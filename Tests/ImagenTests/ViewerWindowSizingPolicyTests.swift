@@ -42,48 +42,63 @@ struct ViewerWindowSizingPolicyTests {
     }
 
     @Test func zoomScalesTheWindowAroundTheImage() {
-        let layout = policy.zoomedLayout(
+        let zoom = policy.zoom(
             visibleScreenSize: screen,
             currentContentSize: CGSize(width: 960, height: 648),
             factor: 1.25
         )
 
-        #expect(layout.imageViewportSize == CGSize(width: 1200, height: 675))
-        #expect(layout.contentSize == CGSize(width: 1200, height: 783))
+        #expect(zoom.layout.imageViewportSize == CGSize(width: 1200, height: 675))
+        #expect(zoom.layout.contentSize == CGSize(width: 1200, height: 783))
+        #expect(zoom.remainingCanvasFactor == nil)
     }
 
     @Test func zoomContinuesAlongTheFreeAxisAfterTheFirstBoundary() {
         let currentSize = CGSize(width: 900, height: 904)
-        let zoomedLayout = policy.zoomedLayout(
+        let zoom = policy.zoom(
             visibleScreenSize: screen,
             currentContentSize: currentSize,
             factor: 1.25
         )
 
-        #expect(zoomedLayout.contentSize.width > currentSize.width)
-        #expect(zoomedLayout.contentSize.height == currentSize.height)
+        #expect(zoom.layout.contentSize.width > currentSize.width)
+        #expect(zoom.layout.contentSize.height == currentSize.height)
+        #expect(zoom.remainingCanvasFactor == nil)
     }
 
     @Test func zoomStopsOnlyAfterBothAxesReachTheVisibleScreenBoundary() {
         let maximumSize = CGSize(width: 1504, height: 904)
-        let zoomedLayout = policy.zoomedLayout(
+        let zoom = policy.zoom(
             visibleScreenSize: screen,
             currentContentSize: maximumSize,
             factor: 1.25
         )
 
-        #expect(zoomedLayout.contentSize == maximumSize)
+        #expect(zoom.layout.contentSize == maximumSize)
+        #expect(zoom.remainingCanvasFactor == 1.25)
     }
 
     @Test func zoomInAlwaysGrowsASmallWindowWhenScreenSpaceRemains() {
         let currentSize = CGSize(width: 580, height: 428)
-        let zoomedLayout = policy.zoomedLayout(
+        let zoom = policy.zoom(
             visibleScreenSize: screen,
             currentContentSize: currentSize,
             factor: 1.25
         )
 
-        #expect(zoomedLayout.contentSize.width > currentSize.width)
-        #expect(zoomedLayout.contentSize.height > currentSize.height)
+        #expect(zoom.layout.contentSize.width > currentSize.width)
+        #expect(zoom.layout.contentSize.height > currentSize.height)
+    }
+
+    @Test func crossingTheSecondBoundaryReturnsTheUnconsumedScale() throws {
+        let zoom = policy.zoom(
+            visibleScreenSize: screen,
+            currentContentSize: CGSize(width: 1400, height: 904),
+            factor: 1.25
+        )
+
+        #expect(zoom.layout.contentSize == CGSize(width: 1504, height: 904))
+        let remainingFactor = try #require(zoom.remainingCanvasFactor)
+        #expect(abs(remainingFactor - 1.1635) < 0.001)
     }
 }

@@ -5,6 +5,16 @@ struct ViewerWindowLayout: Equatable {
     let imageViewportSize: CGSize
 }
 
+struct ViewerWindowZoomLayout: Equatable {
+    let layout: ViewerWindowLayout
+    let remainingCanvasFactor: CGFloat?
+}
+
+struct WindowZoomResult: Equatable {
+    let resizedWindow: Bool
+    let canvasFactor: CGFloat?
+}
+
 struct ViewerWindowSizingPolicy {
     static let chromeHeight: CGFloat = 108
     static let minimumViewport = CGSize(width: 580, height: 320)
@@ -26,11 +36,11 @@ struct ViewerWindowSizingPolicy {
         )
     }
 
-    func zoomedLayout(
+    func zoom(
         visibleScreenSize: CGSize,
         currentContentSize: CGSize,
         factor: CGFloat
-    ) -> ViewerWindowLayout {
+    ) -> ViewerWindowZoomLayout {
         let maximumViewport = maximumViewport(visibleScreenSize: visibleScreenSize)
         let minimumViewport = CGSize(
             width: min(Self.minimumViewport.width, maximumViewport.width),
@@ -45,9 +55,21 @@ struct ViewerWindowSizingPolicy {
             width: floor(min(max(currentViewport.width * scale, minimumViewport.width), maximumViewport.width)),
             height: floor(min(max(currentViewport.height * scale, minimumViewport.height), maximumViewport.height))
         )
-        return ViewerWindowLayout(
-            contentSize: CGSize(width: viewport.width, height: viewport.height + Self.chromeHeight),
+        let layout = ViewerWindowLayout(
+            contentSize: CGSize(
+                width: viewport.width,
+                height: viewport.height + Self.chromeHeight
+            ),
             imageViewportSize: viewport
+        )
+        return ViewerWindowZoomLayout(
+            layout: layout,
+            remainingCanvasFactor: remainingCanvasFactor(
+                requestedFactor: scale,
+                currentViewport: currentViewport,
+                minimumViewport: minimumViewport,
+                maximumViewport: maximumViewport
+            )
         )
     }
 
@@ -87,6 +109,35 @@ struct ViewerWindowSizingPolicy {
             width: max(1, visibleScreenSize.width - Self.screenInset * 2),
             height: max(1, visibleScreenSize.height - Self.screenInset * 2 - Self.chromeHeight)
         )
+    }
+
+    private func remainingCanvasFactor(
+        requestedFactor: CGFloat,
+        currentViewport: CGSize,
+        minimumViewport: CGSize,
+        maximumViewport: CGSize
+    ) -> CGFloat? {
+        let boundaryFactor: CGFloat
+        if requestedFactor > 1 {
+            boundaryFactor = max(
+                1,
+                maximumViewport.width / max(currentViewport.width, 1),
+                maximumViewport.height / max(currentViewport.height, 1)
+            )
+            guard requestedFactor > boundaryFactor else { return nil }
+        } else if requestedFactor < 1 {
+            boundaryFactor = min(
+                1,
+                minimumViewport.width / max(currentViewport.width, 1),
+                minimumViewport.height / max(currentViewport.height, 1)
+            )
+            guard requestedFactor < boundaryFactor else { return nil }
+        } else {
+            return nil
+        }
+
+        let remainingFactor = requestedFactor / boundaryFactor
+        return abs(remainingFactor - 1) > 0.0001 ? remainingFactor : nil
     }
 
     private var fallbackLayout: ViewerWindowLayout {
@@ -147,17 +198,25 @@ final class ViewerWindowSizer {
         window.setFrame(targetFrame, display: true, animate: window.isVisible && isSubsequentFit)
     }
 
-    func zoom(window: NSWindow, factor: CGFloat) -> Bool {
-        guard fittedRequest != nil, let screen = window.screen ?? NSScreen.main else { return false }
+    func zoom(window: NSWindow, factor: CGFloat) -> WindowZoomResult {
+        guard fittedRequest != nil, let screen = window.screen ?? NSScreen.main else {
+            return WindowZoomResult(resizedWindow: false, canvasFactor: factor)
+        }
         let currentContentSize = window.contentView?.bounds.size ?? window.contentLayoutRect.size
-        let layout = policy.zoomedLayout(
+        let zoom = policy.zoom(
             visibleScreenSize: screen.visibleFrame.size,
             currentContentSize: currentContentSize,
             factor: factor
         )
-        guard differs(layout.contentSize, from: currentContentSize) else { return false }
+        let didResize = differs(zoom.layout.contentSize, from: currentContentSize)
+        guard didResize else {
+            return WindowZoomResult(
+                resizedWindow: false,
+                canvasFactor: zoom.remainingCanvasFactor
+            )
+        }
 
-        let contentRect = CGRect(origin: .zero, size: layout.contentSize)
+        let contentRect = CGRect(origin: .zero, size: zoom.layout.contentSize)
         let frameSize = window.frameRect(forContentRect: contentRect).size
         let targetFrame = centeredFrame(
             size: frameSize,
@@ -165,7 +224,10 @@ final class ViewerWindowSizer {
             constrainedTo: screen.visibleFrame
         )
         window.setFrame(targetFrame, display: true)
-        return true
+        return WindowZoomResult(
+            resizedWindow: true,
+            canvasFactor: zoom.remainingCanvasFactor
+        )
     }
 
     private func differs(_ lhs: CGSize, from rhs: CGSize) -> Bool {

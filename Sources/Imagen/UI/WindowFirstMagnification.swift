@@ -4,6 +4,7 @@ struct WindowFirstMagnification {
     enum Action: Equatable {
         case waiting
         case resizedWindow
+        case resizedWindowAndZoomCanvas(CGFloat)
         case zoomCanvas(CGFloat)
     }
 
@@ -28,7 +29,7 @@ struct WindowFirstMagnification {
 
     mutating func update(
         magnification: CGFloat,
-        resizeWindow: (CGFloat) -> Bool
+        resizeWindow: (CGFloat) -> WindowZoomResult
     ) -> Action {
         let eventFactor = min(max(1 + magnification, 0.1), 10)
         if target == .canvas {
@@ -41,14 +42,23 @@ struct WindowFirstMagnification {
         }
 
         let factor = accumulatedFactor
+        let result = resizeWindow(factor)
+        guard result.resizedWindow || result.canvasFactor != nil else {
+            return .waiting
+        }
+
         accumulatedFactor = 1
-        if resizeWindow(factor) {
+        if result.resizedWindow, let canvasFactor = result.canvasFactor {
+            target = .canvas
+            return .resizedWindowAndZoomCanvas(canvasFactor)
+        }
+        if result.resizedWindow {
             target = .window
             return .resizedWindow
         }
 
         target = .canvas
-        return .zoomCanvas(factor)
+        return .zoomCanvas(result.canvasFactor ?? factor)
     }
 
     mutating func end() {

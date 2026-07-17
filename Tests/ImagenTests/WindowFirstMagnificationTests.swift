@@ -10,7 +10,7 @@ struct WindowFirstMagnificationTests {
         magnification.begin()
         let action = magnification.update(magnification: 0) { _ in
             resizeAttempts += 1
-            return true
+            return WindowZoomResult(resizedWindow: true, canvasFactor: nil)
         }
 
         #expect(action == .waiting)
@@ -22,11 +22,12 @@ struct WindowFirstMagnificationTests {
         var receivedFactor: CGFloat?
 
         magnification.begin()
-        #expect(magnification.update(magnification: 0.004) { _ in true } == .waiting)
-        #expect(magnification.update(magnification: 0.004) { _ in true } == .waiting)
+        let resized = WindowZoomResult(resizedWindow: true, canvasFactor: nil)
+        #expect(magnification.update(magnification: 0.004) { _ in resized } == .waiting)
+        #expect(magnification.update(magnification: 0.004) { _ in resized } == .waiting)
         let action = magnification.update(magnification: 0.004) { factor in
             receivedFactor = factor
-            return true
+            return resized
         }
 
         #expect(action == .resizedWindow)
@@ -37,9 +38,11 @@ struct WindowFirstMagnificationTests {
     @Test func staysWithTheWindowUntilItReachesTheBoundary() {
         var magnification = WindowFirstMagnification()
         var resizeAttempts = 0
-        let resizeWindow: (CGFloat) -> Bool = { _ in
+        let resizeWindow: (CGFloat) -> WindowZoomResult = { factor in
             resizeAttempts += 1
             return resizeAttempts == 1
+                ? WindowZoomResult(resizedWindow: true, canvasFactor: nil)
+                : WindowZoomResult(resizedWindow: false, canvasFactor: factor)
         }
 
         magnification.begin()
@@ -47,5 +50,16 @@ struct WindowFirstMagnificationTests {
         #expect(magnification.update(magnification: 0.1, resizeWindow: resizeWindow) == .zoomCanvas(1.1))
         #expect(magnification.update(magnification: 0.05, resizeWindow: resizeWindow) == .zoomCanvas(1.05))
         #expect(resizeAttempts == 2)
+    }
+
+    @Test func preservesTheResidualZoomWhenTheWindowCrossesTheSecondBoundary() {
+        var magnification = WindowFirstMagnification()
+        magnification.begin()
+
+        let action = magnification.update(magnification: 0.25) { _ in
+            WindowZoomResult(resizedWindow: true, canvasFactor: 1.08)
+        }
+
+        #expect(action == .resizedWindowAndZoomCanvas(1.08))
     }
 }

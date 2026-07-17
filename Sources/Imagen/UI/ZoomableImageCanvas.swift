@@ -5,7 +5,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     let image: CGImage
     let sourcePixelSize: CGSize
     let command: CanvasCommandRequest
-    let resizeWindow: (CGFloat) -> Bool
+    let resizeWindow: (CGFloat) -> WindowZoomResult
     let accessibilityName: String
 
     func makeCoordinator() -> Coordinator {
@@ -70,6 +70,10 @@ struct ZoomableImageCanvas: NSViewRepresentable {
                 case .actualSize: scrollView.showActualSize()
                 case .zoomIn: scrollView.changeMagnification(by: 1.25)
                 case .zoomOut: scrollView.changeMagnification(by: 0.8)
+                case let .zoomBy(factor): scrollView.changeMagnification(by: factor)
+                case let .fitThenZoom(factor):
+                    scrollView.fitImage()
+                    scrollView.changeMagnification(by: factor)
                 }
             }
         }
@@ -85,7 +89,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
 
 final class CenteredImageScrollView: NSScrollView {
     var sourcePixelSize: CGSize = .zero
-    var resizeWindow: ((CGFloat) -> Bool)?
+    var resizeWindow: ((CGFloat) -> WindowZoomResult)?
     private var fittedMagnification: CGFloat = 1
     private var windowFirstMagnification = WindowFirstMagnification()
 
@@ -107,13 +111,20 @@ final class CenteredImageScrollView: NSScrollView {
         }
 
         let action = windowFirstMagnification.update(magnification: event.magnification) { [weak self] factor in
-            self?.resizeWindow?(factor) == true
+            self?.resizeWindow?(factor) ?? WindowZoomResult(
+                resizedWindow: false,
+                canvasFactor: factor
+            )
         }
         switch action {
         case .waiting:
             break
         case .resizedWindow:
             fitImage()
+        case let .resizedWindowAndZoomCanvas(factor):
+            fitImage()
+            let center = documentView?.convert(event.locationInWindow, from: nil)
+            changeMagnification(by: factor, centeredAt: center)
         case let .zoomCanvas(factor):
             let center = documentView?.convert(event.locationInWindow, from: nil)
             changeMagnification(by: factor, centeredAt: center)

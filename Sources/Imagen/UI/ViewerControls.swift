@@ -4,7 +4,7 @@ import Foundation
 final class ViewerControls: ObservableObject {
     @Published private(set) var canvasCommand = CanvasCommandRequest(command: .fit)
 
-    var resizeWindow: ((CGFloat) -> Bool)?
+    var resizeWindow: ((CGFloat) -> WindowZoomResult)?
 
     func perform(_ command: CanvasCommand) {
         switch command {
@@ -12,13 +12,16 @@ final class ViewerControls: ObservableObject {
             resizeOrControlCanvas(command, factor: 1.25)
         case .zoomOut:
             resizeOrControlCanvas(command, factor: 0.8)
-        case .fit, .actualSize:
+        case .fit, .actualSize, .zoomBy, .fitThenZoom:
             controlCanvas(command)
         }
     }
 
-    func resizeWindowForMagnification(by factor: CGFloat) -> Bool {
-        resizeWindow?(factor) == true
+    func resizeWindowForMagnification(by factor: CGFloat) -> WindowZoomResult {
+        resizeWindow?(factor) ?? WindowZoomResult(
+            resizedWindow: false,
+            canvasFactor: factor
+        )
     }
 
     func fitCanvas() {
@@ -26,10 +29,13 @@ final class ViewerControls: ObservableObject {
     }
 
     private func resizeOrControlCanvas(_ command: CanvasCommand, factor: CGFloat) {
-        if resizeWindow?(factor) == true {
+        let result = resizeWindowForMagnification(by: factor)
+        if result.resizedWindow, let canvasFactor = result.canvasFactor {
+            controlCanvas(.fitThenZoom(canvasFactor))
+        } else if result.resizedWindow {
             fitCanvas()
         } else {
-            controlCanvas(command)
+            controlCanvas(result.canvasFactor.map(CanvasCommand.zoomBy) ?? command)
         }
     }
 

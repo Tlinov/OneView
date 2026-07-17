@@ -67,7 +67,9 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate, NSWindow
         window.center()
         self.window = window
         controls.resizeWindow = { [weak window, weak windowSizer] factor in
-            guard let window, let windowSizer else { return false }
+            guard let window, let windowSizer else {
+                return WindowZoomResult(resizedWindow: false, canvasFactor: factor)
+            }
             return windowSizer.zoom(window: window, factor: factor)
         }
 

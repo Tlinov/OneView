@@ -5,6 +5,8 @@ enum CanvasCommand {
     case actualSize
     case zoomIn
     case zoomOut
+    case zoomBy(CGFloat)
+    case fitThenZoom(CGFloat)
 }
 
 struct CanvasCommandRequest: Equatable {

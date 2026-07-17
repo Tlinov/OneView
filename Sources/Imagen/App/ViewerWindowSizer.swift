@@ -50,7 +50,6 @@ final class ViewerWindowSizer {
         )
         guard request != fittedRequest else { return }
 
-        let isSubsequentFit = fittedRequest != nil
         fittedRequest = request
         let contentSize = policy.fittedContentSize(
             imagePixelSize: request.imagePixelSize,
@@ -72,7 +71,7 @@ final class ViewerWindowSizer {
             around: window.frame,
             visibleFrame: display.visibleFrame
         )
-        window.setFrame(fittedFrame, display: true, animate: window.isVisible && isSubsequentFit)
+        window.setFrame(fittedFrame, display: true)
     }
 
     func zoom(

@@ -51,12 +51,38 @@ struct ViewerModelTests {
         try await waitUntil { viewer.isReady }
 
         viewer.showNextFrame()
+        #expect(viewer.readyFrameIndex == 0)
         try await waitUntil { viewer.readyFrameIndex == 1 }
 
         #expect(viewer.frameIndex == 1)
         #expect(viewer.frameCount == 3)
         #expect(viewer.canShowPreviousFrame)
         #expect(viewer.canShowNextFrame)
+    }
+
+    @MainActor
+    @Test func navigationKeepsTheCurrentImageVisibleUntilItsReplacementIsReady() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let firstURL = directory.appendingPathComponent("01.png")
+        let secondURL = directory.appendingPathComponent("02.png")
+        FileManager.default.createFile(atPath: firstURL.path, contents: Data())
+        FileManager.default.createFile(atPath: secondURL.path, contents: Data())
+        let decodeGate = DecodeGate(blockedURL: secondURL)
+        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [ViewerTestDecoder(decodeGate: decodeGate)]))
+
+        viewer.open(firstURL)
+        try await waitUntil { viewer.readyAssetID == firstURL && viewer.catalog.count == 2 }
+
+        viewer.showNext()
+        try await Task.sleep(for: .milliseconds(20))
+
+        #expect(viewer.readyAssetID == firstURL)
+        await decodeGate.release()
+        try await waitUntil { viewer.readyAssetID == secondURL }
     }
 
     @MainActor
@@ -145,6 +171,11 @@ private extension ViewerModel {
         guard case let .ready(_, decoded) = state else { return nil }
         return decoded.frameIndex
     }
+
+    var readyAssetID: URL? {
+        guard case let .ready(asset, _) = state else { return nil }
+        return asset.id
+    }
 }
 
 private actor ControlledCatalogDiscovery: FolderCatalogDiscovering {
@@ -190,17 +221,42 @@ private actor DecodeRequests {
     }
 }
 
+private actor DecodeGate {
+    private let blockedURL: URL
+    private var isReleased = false
+    private var continuations: [CheckedContinuation<Void, Never>] = []
+
+    init(blockedURL: URL) {
+        self.blockedURL = blockedURL
+    }
+
+    func waitIfNeeded(for url: URL) async {
+        guard url == blockedURL, !isReleased else { return }
+        await withCheckedContinuation { continuation in
+            continuations.append(continuation)
+        }
+    }
+
+    func release() {
+        isReleased = true
+        continuations.forEach { $0.resume() }
+        continuations.removeAll()
+    }
+}
+
 private struct ViewerTestDecoder: ImageDecoder {
     var frameCount = 1
     var frameDuration: TimeInterval?
     var sourcePixelSize = CGSize(width: 2, height: 1)
     var requests: DecodeRequests?
+    var decodeGate: DecodeGate?
 
     func canDecode(_: URL) -> Bool {
         true
     }
 
-    func decode(_: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+        await decodeGate?.waitIfNeeded(for: url)
         await requests?.record(maxPixelSize: maxPixelSize)
         let context = CGContext(
             data: nil,

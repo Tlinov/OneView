@@ -3,6 +3,12 @@ import Foundation
 
 @MainActor
 final class ViewerModel: ObservableObject {
+    private enum LoadPresentation {
+        case loading
+        case navigation
+        case refinement
+    }
+
     enum State {
         case empty
         case loading(ImageAsset)
@@ -80,7 +86,7 @@ final class ViewerModel: ObservableObject {
         catalog = [selectedAsset]
         selectedIndex = 0
         resetFrames()
-        loadSelected(showLoading: true)
+        loadSelected(presentation: .loading)
         discoverCatalog(containing: normalizedURL, selectedAsset: selectedAsset)
     }
 
@@ -88,14 +94,14 @@ final class ViewerModel: ObservableObject {
         guard let selectedIndex, selectedIndex > 0 else { return }
         self.selectedIndex = selectedIndex - 1
         resetFrames()
-        loadSelected(showLoading: true)
+        loadSelected(presentation: .navigation)
     }
 
     func showNext() {
         guard let selectedIndex, selectedIndex + 1 < catalog.count else { return }
         self.selectedIndex = selectedIndex + 1
         resetFrames()
-        loadSelected(showLoading: true)
+        loadSelected(presentation: .navigation)
     }
 
     func showPreviousFrame() {
@@ -133,7 +139,7 @@ final class ViewerModel: ObservableObject {
         guard demand > loadedMaxPixelSize,
               case .ready = state
         else { return }
-        loadSelected(showLoading: false)
+        loadSelected(presentation: .refinement)
     }
 
     func revealInFinder(_ asset: ImageAsset) {
@@ -144,7 +150,7 @@ final class ViewerModel: ObservableObject {
         showsChrome.toggle()
     }
 
-    private func loadSelected(showLoading: Bool) {
+    private func loadSelected(presentation: LoadPresentation) {
         loadingTask?.cancel()
         framePlayback.cancel()
         guard let asset = currentAsset else {
@@ -152,7 +158,7 @@ final class ViewerModel: ObservableObject {
             return
         }
 
-        if showLoading {
+        if presentation == .loading {
             state = .loading(asset)
         }
         let requestedFrameIndex = frameIndex
@@ -182,7 +188,7 @@ final class ViewerModel: ObservableObject {
                 acceptDecoded(decoded, asset: asset, maxPixelSize: requestedMaxPixelSize)
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                if showLoading {
+                if presentation != .refinement {
                     state = .failed(asset, error.localizedDescription)
                 }
             }
@@ -211,7 +217,7 @@ final class ViewerModel: ObservableObject {
         }
         frameIndex = index
         loadedMaxPixelSize = 0
-        loadSelected(showLoading: !isAnimated)
+        loadSelected(presentation: isAnimated ? .refinement : .navigation)
     }
 
     private func schedulePlayback(asset: ImageAsset, frame: DecodedImage) {
@@ -261,9 +267,13 @@ final class ViewerModel: ObservableObject {
         let assets = neighborIndices.map { catalog[$0] }
         guard !assets.isEmpty else { return }
         prefetchTask = Task { [pipeline] in
-            for asset in assets {
-                guard !Task.isCancelled else { return }
-                await pipeline.prefetch(asset)
+            await withTaskGroup(of: Void.self) { group in
+                for asset in assets {
+                    group.addTask {
+                        guard !Task.isCancelled else { return }
+                        await pipeline.prefetch(asset)
+                    }
+                }
             }
         }
     }

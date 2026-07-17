@@ -118,6 +118,8 @@ final class ImageCanvasScrollView: NSScrollView {
         allowsMagnification = true
         horizontalScrollElasticity = .none
         verticalScrollElasticity = .none
+        automaticallyAdjustsContentInsets = false
+        contentInsets = NSEdgeInsets()
 
         let clipView = ImageCenteringClipView()
         clipView.drawsBackground = false

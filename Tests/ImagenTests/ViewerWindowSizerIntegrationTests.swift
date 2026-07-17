@@ -59,6 +59,69 @@ struct ViewerWindowSizerIntegrationTests {
     }
 
     @MainActor
+    @Test func zoomOutLeavesTheScreenBoundaryWithoutLatentWindowScale() {
+        let window = makeWindow()
+        let sizer = ViewerWindowSizer()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
+            backingScale: 1
+        )
+        sizer.fit(
+            window: window,
+            presentationID: .asset(URL(fileURLWithPath: "/tmp/image.png")),
+            imagePixelSize: CGSize(width: 800, height: 500),
+            display: display
+        )
+
+        #expect(sizer.zoom(window: window, factor: 10, display: display))
+        #expect(window.frame == display.visibleFrame)
+        #expect(sizer.zoom(window: window, factor: 0.8, display: display))
+        #expect(window.frame.width < display.visibleFrame.width)
+        #expect(window.frame.height < display.visibleFrame.height)
+    }
+
+    @MainActor
+    @Test func oneZoomGestureScalesTheCanvasWhileWindowMeetsTheBoundary() {
+        let window = makeWindow()
+        let scrollView = ImageCanvasScrollView(frame: window.contentView?.bounds ?? .zero)
+        let imageSize = CGSize(width: 595, height: 842)
+        scrollView.documentView = NSView(frame: CGRect(origin: .zero, size: imageSize))
+        scrollView.imagePointSize = imageSize
+        window.contentView = scrollView
+
+        let sizer = ViewerWindowSizer()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
+            backingScale: 1
+        )
+        sizer.fit(
+            window: window,
+            presentationID: .asset(URL(fileURLWithPath: "/tmp/image.png")),
+            imagePixelSize: imageSize,
+            display: display
+        )
+        scrollView.layoutSubtreeIfNeeded()
+        scrollView.fitImage()
+
+        let initialFrame = window.frame
+        let initialMagnification = scrollView.magnification
+        var magnificationWhenWindowResizes: CGFloat?
+        scrollView.resizeWindow = { factor in
+            magnificationWhenWindowResizes = scrollView.magnification
+            return sizer.zoom(window: window, factor: factor, display: display)
+        }
+
+        scrollView.zoom(by: 1.25)
+        scrollView.layoutSubtreeIfNeeded()
+
+        #expect(window.frame.width > initialFrame.width)
+        #expect(window.frame.height == display.visibleFrame.height)
+        #expect(abs((magnificationWhenWindowResizes ?? 0) - initialMagnification * 1.25) < 0.001)
+        #expect(abs(scrollView.magnification - initialMagnification * 1.25) < 0.001)
+        #expect(scrollView.allowsScrollPanning)
+    }
+
+    @MainActor
     @Test func refitsARealWindowWhenNavigationChangesTheImageShape() {
         let window = makeWindow()
         let sizer = ViewerWindowSizer()

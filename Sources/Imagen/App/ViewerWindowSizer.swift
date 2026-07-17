@@ -130,12 +130,20 @@ final class ViewerWindowSizer {
         let minimumFrameSize = window.frameRect(
             forContentRect: CGRect(origin: .zero, size: window.contentMinSize)
         ).size
-        let nextMagnification = max(
-            windowMagnification * factor,
-            policy.minimumMagnification(
+        let minimumMagnification = policy.minimumMagnification(
+            fittedFrameSize: fittedFrameSize,
+            minimumFrameSize: minimumFrameSize
+        )
+        let maximumMagnification = max(
+            minimumMagnification,
+            policy.maximumMagnification(
                 fittedFrameSize: fittedFrameSize,
-                minimumFrameSize: minimumFrameSize
+                maximumFrameSize: display.visibleFrame.size
             )
+        )
+        let nextMagnification = min(
+            max(windowMagnification * factor, minimumMagnification),
+            maximumMagnification
         )
         let targetFrame = policy.zoomedFrame(
             currentFrame: window.frame,

@@ -78,6 +78,16 @@ struct ViewerWindowSizingPolicy {
         )
     }
 
+    func maximumMagnification(fittedFrameSize: CGSize, maximumFrameSize: CGSize) -> CGFloat {
+        guard fittedFrameSize.width > 0, fittedFrameSize.height > 0,
+              maximumFrameSize.width > 0, maximumFrameSize.height > 0
+        else { return 1 }
+        return max(
+            maximumFrameSize.width / fittedFrameSize.width,
+            maximumFrameSize.height / fittedFrameSize.height
+        )
+    }
+
     func constrainedFrame(
         size: CGSize,
         around currentFrame: CGRect,

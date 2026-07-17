@@ -82,8 +82,10 @@ struct ImageCanvasScrollViewTests {
         scrollView.changeMagnification(by: 0.8)
         let shrunkenMagnification = scrollView.magnification
         var resizeFactors: [CGFloat] = []
+        var magnificationWhenResizing: CGFloat?
         scrollView.resizeWindow = { factor in
             resizeFactors.append(factor)
+            magnificationWhenResizing = scrollView.magnification
             return true
         }
 
@@ -101,6 +103,8 @@ struct ImageCanvasScrollViewTests {
         scrollView.zoom(by: 1.25)
 
         #expect(resizeFactors == [1.25])
+        #expect(abs((magnificationWhenResizing ?? 0) - fittedMagnification * 1.25) < 0.001)
+        #expect(abs(scrollView.magnification - fittedMagnification * 1.25) < 0.001)
     }
 
     @MainActor

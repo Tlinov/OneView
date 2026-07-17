@@ -1,6 +1,11 @@
 import AppKit
 
 final class ImageCanvasScrollView: NSScrollView {
+    private struct PendingWindowZoom {
+        let magnification: CGFloat
+        let center: CGPoint
+    }
+
     var imagePointSize: CGSize = .zero
     var resizeWindow: (CGFloat) -> Bool = { _ in false }
     var magnificationChanged: (CGFloat) -> Void = { _ in }
@@ -10,6 +15,8 @@ final class ImageCanvasScrollView: NSScrollView {
     private var fittedMagnification: CGFloat = 1
     private var accumulatedMagnificationFactor: CGFloat = 1
     private var mediaNavigationGesture = MediaNavigationGesture()
+    private var pendingWindowZoom: PendingWindowZoom?
+    private var isResizingWindowForZoom = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -28,7 +35,16 @@ final class ImageCanvasScrollView: NSScrollView {
     override func layout() {
         let wasFitted = isAtFittedMagnification
         super.layout()
-        if wasFitted, imagePointSize != .zero {
+        if let pendingWindowZoom {
+            updateFittedMagnification()
+            setCanvasMagnification(
+                pendingWindowZoom.magnification,
+                centeredAt: pendingWindowZoom.center
+            )
+            if !isResizingWindowForZoom {
+                self.pendingWindowZoom = nil
+            }
+        } else if wasFitted, imagePointSize != .zero {
             fitImage()
         }
     }
@@ -72,18 +88,8 @@ final class ImageCanvasScrollView: NSScrollView {
     }
 
     func fitImage() {
-        guard imagePointSize.width > 0, imagePointSize.height > 0 else { return }
-        let viewport = contentSize
-        guard viewport.width > 0, viewport.height > 0 else { return }
-
-        let scale = ImageDisplayGeometry.fittedMagnification(
-            imageSize: imagePointSize,
-            viewport: viewport
-        )
-        minMagnification = min(scale, 0.05)
-        maxMagnification = max(16, 1 / max(scale, 0.01))
-        fittedMagnification = scale
-        setCanvasMagnification(scale, centeredAt: imageCenter)
+        guard updateFittedMagnification() else { return }
+        setCanvasMagnification(fittedMagnification, centeredAt: imageCenter)
     }
 
     func showActualSize() {
@@ -111,17 +117,46 @@ final class ImageCanvasScrollView: NSScrollView {
             return
         }
 
-        if resizeWindow(factor) {
-            fitImage()
+        let targetMagnification = constrainedMagnification(magnification * factor)
+        pendingWindowZoom = PendingWindowZoom(
+            magnification: targetMagnification,
+            center: center
+        )
+        setCanvasMagnification(targetMagnification, centeredAt: center)
+        isResizingWindowForZoom = true
+        let didResizeWindow = resizeWindow(factor)
+        isResizingWindowForZoom = false
+        if didResizeWindow {
+            needsLayout = true
         } else {
-            changeMagnification(by: factor, centeredAt: center)
+            pendingWindowZoom = nil
         }
     }
 
     func changeMagnification(by factor: CGFloat, centeredAt point: CGPoint? = nil) {
         let center = point ?? CGPoint(x: documentVisibleRect.midX, y: documentVisibleRect.midY)
-        let next = min(max(magnification * factor, minMagnification), maxMagnification)
+        let next = constrainedMagnification(magnification * factor)
         setCanvasMagnification(next, centeredAt: center)
+    }
+
+    @discardableResult
+    private func updateFittedMagnification() -> Bool {
+        guard imagePointSize.width > 0, imagePointSize.height > 0 else { return false }
+        let viewport = contentSize
+        guard viewport.width > 0, viewport.height > 0 else { return false }
+
+        let scale = ImageDisplayGeometry.fittedMagnification(
+            imageSize: imagePointSize,
+            viewport: viewport
+        )
+        minMagnification = min(scale, 0.05)
+        maxMagnification = max(16, 1 / max(scale, 0.01))
+        fittedMagnification = scale
+        return true
+    }
+
+    private func constrainedMagnification(_ magnification: CGFloat) -> CGFloat {
+        min(max(magnification, minMagnification), maxMagnification)
     }
 
     private func configureCanvas() {

@@ -5,7 +5,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     let image: CGImage
     let sourcePixelSize: CGSize
     let command: CanvasCommandRequest
-    let resizeWindow: (CGFloat) -> WindowZoomResult
+    let resizeWindow: (CGFloat) -> Bool
     let accessibilityName: String
 
     func makeCoordinator() -> Coordinator {
@@ -70,10 +70,6 @@ struct ZoomableImageCanvas: NSViewRepresentable {
                 case .actualSize: scrollView.showActualSize()
                 case .zoomIn: scrollView.changeMagnification(by: 1.25)
                 case .zoomOut: scrollView.changeMagnification(by: 0.8)
-                case let .zoomBy(factor): scrollView.changeMagnification(by: factor)
-                case let .fitThenZoom(factor):
-                    scrollView.fitImage()
-                    scrollView.changeMagnification(by: factor)
                 }
             }
         }
@@ -89,9 +85,9 @@ struct ZoomableImageCanvas: NSViewRepresentable {
 
 final class CenteredImageScrollView: NSScrollView {
     var sourcePixelSize: CGSize = .zero
-    var resizeWindow: ((CGFloat) -> WindowZoomResult)?
+    var resizeWindow: ((CGFloat) -> Bool)?
     private var fittedMagnification: CGFloat = 1
-    private var windowFirstMagnification = WindowFirstMagnification()
+    private var accumulatedMagnificationFactor: CGFloat = 1
 
     override func layout() {
         let wasFitted = abs(magnification - fittedMagnification) < 0.002
@@ -103,29 +99,25 @@ final class CenteredImageScrollView: NSScrollView {
 
     override func magnify(with event: NSEvent) {
         if event.phase.contains(.began) {
-            windowFirstMagnification.begin()
+            accumulatedMagnificationFactor = 1
         }
         if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
-            windowFirstMagnification.end()
+            accumulatedMagnificationFactor = 1
             return
         }
 
-        let action = windowFirstMagnification.update(magnification: event.magnification) { [weak self] factor in
-            self?.resizeWindow?(factor) ?? WindowZoomResult(
-                resizedWindow: false,
-                canvasFactor: factor
-            )
-        }
-        switch action {
-        case .waiting:
-            break
-        case .resizedWindow:
+        let eventFactor = min(max(1 + event.magnification, 0.1), 10)
+        accumulatedMagnificationFactor = min(
+            max(accumulatedMagnificationFactor * eventFactor, 0.1),
+            10
+        )
+        guard abs(accumulatedMagnificationFactor - 1) >= 0.002 else { return }
+
+        let factor = accumulatedMagnificationFactor
+        accumulatedMagnificationFactor = 1
+        if resizeWindow?(factor) == true {
             fitImage()
-        case let .resizedWindowAndZoomCanvas(factor):
-            fitImage()
-            let center = documentView?.convert(event.locationInWindow, from: nil)
-            changeMagnification(by: factor, centeredAt: center)
-        case let .zoomCanvas(factor):
+        } else {
             let center = documentView?.convert(event.locationInWindow, from: nil)
             changeMagnification(by: factor, centeredAt: center)
         }

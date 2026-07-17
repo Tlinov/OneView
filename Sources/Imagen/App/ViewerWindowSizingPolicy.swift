@@ -5,149 +5,89 @@ struct ViewerWindowLayout: Equatable {
     let imageViewportSize: CGSize
 }
 
-struct ViewerWindowZoomLayout: Equatable {
-    let layout: ViewerWindowLayout
-    let remainingCanvasFactor: CGFloat?
-}
-
-struct WindowZoomResult: Equatable {
-    let resizedWindow: Bool
-    let canvasFactor: CGFloat?
-}
-
 struct ViewerWindowSizingPolicy {
     static let chromeHeight: CGFloat = 108
     static let minimumViewport = CGSize(width: 580, height: 320)
-    static let screenInset: CGFloat = 48
 
     func layout(
         imagePixelSize: CGSize,
         backingScale: CGFloat,
-        visibleScreenSize: CGSize
+        availableContentSize: CGSize
     ) -> ViewerWindowLayout {
         let naturalSize = CanvasGeometry.naturalPointSize(
             pixelSize: imagePixelSize,
             backingScale: backingScale
         )
-        return layout(
-            naturalSize: naturalSize,
-            preferredScale: 1,
-            visibleScreenSize: visibleScreenSize
+        let maximumViewport = CGSize(
+            width: max(1, availableContentSize.width),
+            height: max(1, availableContentSize.height - Self.chromeHeight)
         )
-    }
-
-    func zoom(
-        visibleScreenSize: CGSize,
-        currentContentSize: CGSize,
-        factor: CGFloat
-    ) -> ViewerWindowZoomLayout {
-        let maximumViewport = maximumViewport(visibleScreenSize: visibleScreenSize)
         let minimumViewport = CGSize(
             width: min(Self.minimumViewport.width, maximumViewport.width),
             height: min(Self.minimumViewport.height, maximumViewport.height)
         )
-        let currentViewport = CGSize(
-            width: currentContentSize.width,
-            height: max(1, currentContentSize.height - Self.chromeHeight)
-        )
-        let scale = max(factor, 0.01)
-        let viewport = CGSize(
-            width: floor(min(max(currentViewport.width * scale, minimumViewport.width), maximumViewport.width)),
-            height: floor(min(max(currentViewport.height * scale, minimumViewport.height), maximumViewport.height))
-        )
-        let layout = ViewerWindowLayout(
-            contentSize: CGSize(
-                width: viewport.width,
-                height: viewport.height + Self.chromeHeight
-            ),
-            imageViewportSize: viewport
-        )
-        return ViewerWindowZoomLayout(
-            layout: layout,
-            remainingCanvasFactor: remainingCanvasFactor(
-                requestedFactor: scale,
-                currentViewport: currentViewport,
-                minimumViewport: minimumViewport,
-                maximumViewport: maximumViewport
-            )
-        )
-    }
-
-    private func layout(
-        naturalSize: CGSize,
-        preferredScale: CGFloat,
-        visibleScreenSize: CGSize
-    ) -> ViewerWindowLayout {
         guard naturalSize.width > 0, naturalSize.height > 0 else {
-            return fallbackLayout
+            return ViewerWindowLayout(
+                contentSize: CGSize(
+                    width: minimumViewport.width,
+                    height: minimumViewport.height + Self.chromeHeight
+                ),
+                imageViewportSize: minimumViewport
+            )
         }
 
-        let maximumViewport = maximumViewport(visibleScreenSize: visibleScreenSize)
         let minimumScale = max(
-            Self.minimumViewport.width / naturalSize.width,
-            Self.minimumViewport.height / naturalSize.height
+            minimumViewport.width / naturalSize.width,
+            minimumViewport.height / naturalSize.height
         )
         let maximumScale = min(
             maximumViewport.width / naturalSize.width,
             maximumViewport.height / naturalSize.height
         )
-        let lowerScale = min(minimumScale, maximumScale)
-        let scale = min(max(preferredScale, lowerScale), maximumScale)
+        let scale = min(max(1, min(minimumScale, maximumScale)), maximumScale)
         let viewport = CGSize(
             width: floor(naturalSize.width * scale),
             height: floor(naturalSize.height * scale)
         )
-        let content = CGSize(
-            width: max(viewport.width, min(Self.minimumViewport.width, maximumViewport.width)),
-            height: viewport.height + Self.chromeHeight
-        )
-        return ViewerWindowLayout(contentSize: content, imageViewportSize: viewport)
-    }
-
-    private func maximumViewport(visibleScreenSize: CGSize) -> CGSize {
-        CGSize(
-            width: max(1, visibleScreenSize.width - Self.screenInset * 2),
-            height: max(1, visibleScreenSize.height - Self.screenInset * 2 - Self.chromeHeight)
+        return ViewerWindowLayout(
+            contentSize: CGSize(
+                width: max(viewport.width, minimumViewport.width),
+                height: viewport.height + Self.chromeHeight
+            ),
+            imageViewportSize: viewport
         )
     }
 
-    private func remainingCanvasFactor(
-        requestedFactor: CGFloat,
-        currentViewport: CGSize,
-        minimumViewport: CGSize,
-        maximumViewport: CGSize
-    ) -> CGFloat? {
-        let boundaryFactor: CGFloat
-        if requestedFactor > 1 {
-            boundaryFactor = max(
-                1,
-                maximumViewport.width / max(currentViewport.width, 1),
-                maximumViewport.height / max(currentViewport.height, 1)
-            )
-            guard requestedFactor > boundaryFactor else { return nil }
-        } else if requestedFactor < 1 {
-            boundaryFactor = min(
-                1,
-                minimumViewport.width / max(currentViewport.width, 1),
-                minimumViewport.height / max(currentViewport.height, 1)
-            )
-            guard requestedFactor < boundaryFactor else { return nil }
-        } else {
-            return nil
+    func zoomedFrame(
+        currentFrame: CGRect,
+        visibleFrame: CGRect,
+        minimumFrameSize: CGSize,
+        factor: CGFloat
+    ) -> CGRect {
+        guard factor.isFinite, factor > 0,
+              visibleFrame.width > 0, visibleFrame.height > 0
+        else { return currentFrame }
+
+        let minimumWidth = min(max(1, minimumFrameSize.width), visibleFrame.width)
+        let minimumHeight = min(max(1, minimumFrameSize.height), visibleFrame.height)
+        let width = min(max(currentFrame.width * factor, minimumWidth), visibleFrame.width)
+        let height = min(max(currentFrame.height * factor, minimumHeight), visibleFrame.height)
+
+        if width == visibleFrame.width, height == visibleFrame.height {
+            return visibleFrame
         }
 
-        let remainingFactor = requestedFactor / boundaryFactor
-        return abs(remainingFactor - 1) > 0.0001 ? remainingFactor : nil
-    }
-
-    private var fallbackLayout: ViewerWindowLayout {
-        ViewerWindowLayout(
-            contentSize: CGSize(
-                width: Self.minimumViewport.width,
-                height: Self.minimumViewport.height + Self.chromeHeight
+        let origin = CGPoint(
+            x: min(
+                max(currentFrame.midX - width / 2, visibleFrame.minX),
+                visibleFrame.maxX - width
             ),
-            imageViewportSize: Self.minimumViewport
+            y: min(
+                max(currentFrame.midY - height / 2, visibleFrame.minY),
+                visibleFrame.maxY - height
+            )
         )
+        return CGRect(origin: origin, size: CGSize(width: width, height: height))
     }
 }
 
@@ -157,7 +97,7 @@ final class ViewerWindowSizer {
         let assetID: URL
         let imagePixelSize: CGSize
         let backingScale: CGFloat
-        let visibleScreenSize: CGSize
+        let availableContentSize: CGSize
     }
 
     private let policy: ViewerWindowSizingPolicy
@@ -173,7 +113,7 @@ final class ViewerWindowSizer {
             assetID: assetID,
             imagePixelSize: imagePixelSize,
             backingScale: screen.backingScaleFactor,
-            visibleScreenSize: screen.visibleFrame.size
+            availableContentSize: window.contentRect(forFrameRect: screen.visibleFrame).size
         )
         guard fittedRequest != request else { return }
         let isSubsequentFit = fittedRequest != nil
@@ -182,69 +122,59 @@ final class ViewerWindowSizer {
         let layout = policy.layout(
             imagePixelSize: request.imagePixelSize,
             backingScale: request.backingScale,
-            visibleScreenSize: request.visibleScreenSize
+            availableContentSize: request.availableContentSize
         )
         window.contentMinSize = CGSize(
             width: min(ViewerWindowSizingPolicy.minimumViewport.width, layout.contentSize.width),
-            height: 360
+            height: min(360, layout.contentSize.height)
         )
-        let contentRect = CGRect(origin: .zero, size: layout.contentSize)
-        let frameSize = window.frameRect(forContentRect: contentRect).size
-        let targetFrame = centeredFrame(
-            size: frameSize,
+        let targetSize = window.frameRect(
+            forContentRect: CGRect(origin: .zero, size: layout.contentSize)
+        ).size
+        let targetFrame = constrainedFrame(
+            size: targetSize,
             around: window.frame,
-            constrainedTo: screen.visibleFrame
+            visibleFrame: screen.visibleFrame
         )
         window.setFrame(targetFrame, display: true, animate: window.isVisible && isSubsequentFit)
     }
 
-    func zoom(window: NSWindow, factor: CGFloat) -> WindowZoomResult {
-        guard fittedRequest != nil, let screen = window.screen ?? NSScreen.main else {
-            return WindowZoomResult(resizedWindow: false, canvasFactor: factor)
-        }
-        let currentContentSize = window.contentView?.bounds.size ?? window.contentLayoutRect.size
-        let zoom = policy.zoom(
-            visibleScreenSize: screen.visibleFrame.size,
-            currentContentSize: currentContentSize,
+    func zoom(window: NSWindow, factor: CGFloat) -> Bool {
+        guard fittedRequest != nil, let screen = window.screen ?? NSScreen.main else { return false }
+        let minimumFrameSize = window.frameRect(
+            forContentRect: CGRect(origin: .zero, size: window.contentMinSize)
+        ).size
+        let targetFrame = policy.zoomedFrame(
+            currentFrame: window.frame,
+            visibleFrame: screen.visibleFrame,
+            minimumFrameSize: minimumFrameSize,
             factor: factor
         )
-        let didResize = differs(zoom.layout.contentSize, from: currentContentSize)
-        guard didResize else {
-            return WindowZoomResult(
-                resizedWindow: false,
-                canvasFactor: zoom.remainingCanvasFactor
-            )
-        }
+        guard targetFrame != window.frame else { return false }
 
-        let contentRect = CGRect(origin: .zero, size: zoom.layout.contentSize)
-        let frameSize = window.frameRect(forContentRect: contentRect).size
-        let targetFrame = centeredFrame(
-            size: frameSize,
-            around: window.frame,
-            constrainedTo: screen.visibleFrame
-        )
         window.setFrame(targetFrame, display: true)
-        return WindowZoomResult(
-            resizedWindow: true,
-            canvasFactor: zoom.remainingCanvasFactor
-        )
+        return true
     }
 
-    private func differs(_ lhs: CGSize, from rhs: CGSize) -> Bool {
-        abs(lhs.width - rhs.width) > 0.5 || abs(lhs.height - rhs.height) > 0.5
-    }
-
-    private func centeredFrame(
+    private func constrainedFrame(
         size: CGSize,
         around currentFrame: CGRect,
-        constrainedTo visibleFrame: CGRect
+        visibleFrame: CGRect
     ) -> CGRect {
-        var origin = CGPoint(
-            x: currentFrame.midX - size.width / 2,
-            y: currentFrame.midY - size.height / 2
+        let targetSize = CGSize(
+            width: min(size.width, visibleFrame.width),
+            height: min(size.height, visibleFrame.height)
         )
-        origin.x = min(max(origin.x, visibleFrame.minX), visibleFrame.maxX - size.width)
-        origin.y = min(max(origin.y, visibleFrame.minY), visibleFrame.maxY - size.height)
-        return CGRect(origin: origin, size: size)
+        let origin = CGPoint(
+            x: min(
+                max(currentFrame.midX - targetSize.width / 2, visibleFrame.minX),
+                visibleFrame.maxX - targetSize.width
+            ),
+            y: min(
+                max(currentFrame.midY - targetSize.height / 2, visibleFrame.minY),
+                visibleFrame.maxY - targetSize.height
+            )
+        )
+        return CGRect(origin: origin, size: targetSize)
     }
 }

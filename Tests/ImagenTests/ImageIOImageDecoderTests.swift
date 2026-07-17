@@ -68,6 +68,7 @@ struct ImageIOImageDecoderTests {
         #expect(decoded.frameIndex == 1)
         #expect(decoded.frameCount == 2)
         #expect(decoded.isAnimated)
+        #expect(!decoded.isPaginated)
         #expect(abs((decoded.frameDuration ?? 0) - 0.12) < 0.001)
     }
 

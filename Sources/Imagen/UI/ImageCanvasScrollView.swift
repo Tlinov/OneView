@@ -1,67 +1,15 @@
 import AppKit
 
-enum HorizontalNavigationDirection: Equatable {
-    case previous
-    case next
-}
-
-struct HorizontalNavigationGesture {
-    private var distance: CGFloat = 0
-    private var didNavigate = false
-
-    mutating func update(
-        horizontalDelta: CGFloat,
-        verticalDelta: CGFloat,
-        threshold: CGFloat
-    ) -> HorizontalNavigationDirection? {
-        guard !didNavigate,
-              abs(horizontalDelta) > abs(verticalDelta),
-              horizontalDelta != 0
-        else { return nil }
-
-        distance += horizontalDelta
-        guard abs(distance) >= threshold else { return nil }
-        didNavigate = true
-        return distance > 0 ? .next : .previous
-    }
-
-    mutating func reset() {
-        distance = 0
-        didNavigate = false
-    }
-
-    mutating func consume(_ event: NSEvent) -> HorizontalNavigationDirection? {
-        guard event.momentumPhase.isEmpty else { return nil }
-
-        let hasGesturePhase = !event.phase.isEmpty
-        if event.phase.contains(.began) || !hasGesturePhase {
-            reset()
-        }
-        let threshold: CGFloat = event.hasPreciseScrollingDeltas ? 56 : 1
-        let horizontalDelta = event.isDirectionInvertedFromDevice
-            ? -event.scrollingDeltaX
-            : event.scrollingDeltaX
-        let direction = update(
-            horizontalDelta: horizontalDelta,
-            verticalDelta: event.scrollingDeltaY,
-            threshold: threshold
-        )
-        if event.phase.contains(.ended) || event.phase.contains(.cancelled) || !hasGesturePhase {
-            reset()
-        }
-        return direction
-    }
-}
-
 final class ImageCanvasScrollView: NSScrollView {
     var imagePointSize: CGSize = .zero
     var resizeWindow: (CGFloat) -> Bool = { _ in false }
     var magnificationChanged: (CGFloat) -> Void = { _ in }
-    var navigateHorizontally: (HorizontalNavigationDirection) -> Void = { _ in }
+    var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
+    var navigatePagesVertically: ((NavigationDirection) -> Void)?
 
     private var fittedMagnification: CGFloat = 1
     private var accumulatedMagnificationFactor: CGFloat = 1
-    private var horizontalNavigationGesture = HorizontalNavigationGesture()
+    private var mediaNavigationGesture = MediaNavigationGesture()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -109,12 +57,17 @@ final class ImageCanvasScrollView: NSScrollView {
 
     override func scrollWheel(with event: NSEvent) {
         guard !allowsScrollPanning else {
-            horizontalNavigationGesture.reset()
+            mediaNavigationGesture.reset()
             super.scrollWheel(with: event)
             return
         }
-        if let direction = horizontalNavigationGesture.consume(event) {
+        switch mediaNavigationGesture.consume(event) {
+        case let .horizontal(direction):
             navigateHorizontally(direction)
+        case let .vertical(direction):
+            navigatePagesVertically?(direction)
+        case nil:
+            break
         }
     }
 

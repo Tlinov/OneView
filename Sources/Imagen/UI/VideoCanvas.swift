@@ -4,7 +4,7 @@ import SwiftUI
 
 struct VideoCanvas: NSViewRepresentable {
     let player: AVPlayer
-    let navigateHorizontally: (HorizontalNavigationDirection) -> Void
+    let navigateHorizontally: (NavigationDirection) -> Void
     let singleClick: () -> Void
 
     func makeNSView(context _: Context) -> VideoSurfaceView {
@@ -24,9 +24,9 @@ struct VideoCanvas: NSViewRepresentable {
 
 final class VideoSurfaceView: NSView {
     private let videoLayer = AVPlayerLayer()
-    private var horizontalNavigationGesture = HorizontalNavigationGesture()
+    private var mediaNavigationGesture = MediaNavigationGesture()
 
-    var navigateHorizontally: (HorizontalNavigationDirection) -> Void = { _ in }
+    var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
     var singleClick: () -> Void = {}
 
     var player: AVPlayer? {
@@ -60,7 +60,7 @@ final class VideoSurfaceView: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        if let direction = horizontalNavigationGesture.consume(event) {
+        if case let .horizontal(direction) = mediaNavigationGesture.consume(event) {
             navigateHorizontally(direction)
         }
     }

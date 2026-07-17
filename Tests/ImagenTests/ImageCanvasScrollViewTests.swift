@@ -25,28 +25,10 @@ struct ImageCanvasScrollViewTests {
         #expect(!scrollView.allowsScrollPanning)
     }
 
-    @Test func horizontalGestureNavigatesOnceAfterCrossingItsThreshold() {
-        var gesture = HorizontalNavigationGesture()
-
-        #expect(gesture.update(horizontalDelta: 24, verticalDelta: 3, threshold: 56) == nil)
-        #expect(gesture.update(horizontalDelta: 34, verticalDelta: 2, threshold: 56) == .next)
-        #expect(gesture.update(horizontalDelta: -80, verticalDelta: 0, threshold: 56) == nil)
-
-        gesture.reset()
-        #expect(gesture.update(horizontalDelta: -60, verticalDelta: 4, threshold: 56) == .previous)
-    }
-
-    @Test func verticalGestureDoesNotChangeTheFile() {
-        var gesture = HorizontalNavigationGesture()
-
-        #expect(gesture.update(horizontalDelta: 20, verticalDelta: 40, threshold: 56) == nil)
-        #expect(gesture.update(horizontalDelta: 20, verticalDelta: 35, threshold: 56) == nil)
-    }
-
     @MainActor
     @Test func fittedCanvasNavigatesWhileDetailCanvasKeepsHorizontalPanning() throws {
         let scrollView = makeScrollView()
-        var directions: [HorizontalNavigationDirection] = []
+        var directions: [NavigationDirection] = []
         scrollView.navigateHorizontally = { directions.append($0) }
 
         try scrollView.scrollWheel(with: #require(horizontalScrollEvent(delta: 1)))
@@ -55,6 +37,41 @@ struct ImageCanvasScrollViewTests {
         scrollView.changeMagnification(by: 1.25)
         try scrollView.scrollWheel(with: #require(horizontalScrollEvent(delta: -1)))
         #expect(directions == [.next])
+    }
+
+    @MainActor
+    @Test func fittedDocumentNavigatesPagesVertically() throws {
+        let scrollView = makeScrollView()
+        var directions: [NavigationDirection] = []
+        scrollView.navigatePagesVertically = { directions.append($0) }
+
+        try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
+        try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: -1)))
+
+        #expect(directions == [.next, .previous])
+    }
+
+    @MainActor
+    @Test func verticalSwipeNeverChangesTheSelectedFile() throws {
+        let scrollView = makeScrollView()
+        var directions: [NavigationDirection] = []
+        scrollView.navigateHorizontally = { directions.append($0) }
+
+        try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
+
+        #expect(directions.isEmpty)
+    }
+
+    @MainActor
+    @Test func detailZoomPansInsteadOfChangingDocumentPages() throws {
+        let scrollView = makeScrollView()
+        var directions: [NavigationDirection] = []
+        scrollView.navigatePagesVertically = { directions.append($0) }
+        scrollView.changeMagnification(by: 1.25)
+
+        try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
+
+        #expect(directions.isEmpty)
     }
 
     @MainActor
@@ -136,6 +153,18 @@ struct ImageCanvasScrollViewTests {
             wheelCount: 2,
             wheel1: 0,
             wheel2: delta,
+            wheel3: 0
+        ) else { return nil }
+        return NSEvent(cgEvent: event)
+    }
+
+    private func verticalScrollEvent(delta: Int32) -> NSEvent? {
+        guard let event = CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: .line,
+            wheelCount: 1,
+            wheel1: delta,
+            wheel2: 0,
             wheel3: 0
         ) else { return nil }
         return NSEvent(cgEvent: event)

@@ -19,7 +19,7 @@ struct VideoCanvasTests {
     @Test func horizontalGestureNavigatesFromTheVideoSurface() throws {
         let surface = VideoSurfaceView()
         surface.player = AVPlayer()
-        var directions: [HorizontalNavigationDirection] = []
+        var directions: [NavigationDirection] = []
         surface.navigateHorizontally = { directions.append($0) }
 
         try surface.scrollWheel(with: #require(horizontalScrollEvent(delta: 1)))

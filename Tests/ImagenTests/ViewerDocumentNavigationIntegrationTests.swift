@@ -1,0 +1,100 @@
+import AppKit
+@testable import Imagen
+import SwiftUI
+import Testing
+
+struct ViewerDocumentNavigationIntegrationTests {
+    @MainActor
+    @Test func verticalSwipeAdvancesARealPDFPage() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-vertical-pages-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try makePDF(at: url)
+
+        let viewer = ViewerModel()
+        viewer.open(url)
+        try await waitUntil {
+            guard case let .ready(_, decoded) = viewer.state else { return false }
+            return decoded.isPaginated
+        }
+
+        let rootView = ViewerScreen(
+            viewer: viewer,
+            controls: ViewerControls(),
+            resizeWindow: { _ in false },
+            didAppear: {}
+        )
+        .environmentObject(viewer)
+        let hostingController = NSHostingController(rootView: rootView)
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = hostingController
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(30))
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        let contentView = try #require(window.contentView)
+        let scrollView = try #require(findScrollView(in: contentView))
+        try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
+        try await waitUntil {
+            guard case let .ready(_, decoded) = viewer.state else { return false }
+            return decoded.frameIndex == 1
+        }
+
+        #expect(viewer.frameIndex == 1)
+        guard case let .ready(asset, _) = viewer.state else {
+            Issue.record("Viewer did not keep the PDF ready after page navigation")
+            return
+        }
+        #expect(asset.url == url)
+    }
+
+    @MainActor
+    private func findScrollView(in view: NSView) -> ImageCanvasScrollView? {
+        if let scrollView = view as? ImageCanvasScrollView { return scrollView }
+        return view.subviews.lazy.compactMap(findScrollView).first
+    }
+
+    private func makePDF(at url: URL) throws {
+        let consumer = try #require(CGDataConsumer(url: url as CFURL))
+        var mediaBox = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let context = try #require(CGContext(consumer: consumer, mediaBox: &mediaBox, nil))
+        for gray in [0.2, 0.8] {
+            context.beginPDFPage(nil)
+            context.setFillColor(CGColor(gray: gray, alpha: 1))
+            context.fill(mediaBox)
+            context.endPDFPage()
+        }
+        context.closePDF()
+    }
+
+    @MainActor
+    private func waitUntil(
+        timeout: Duration = .seconds(1),
+        _ condition: @escaping @MainActor () -> Bool
+    ) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while !condition(), clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(condition())
+    }
+
+    private func verticalScrollEvent(delta: Int32) -> NSEvent? {
+        guard let event = CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: .line,
+            wheelCount: 1,
+            wheel1: delta,
+            wheel2: 0,
+            wheel3: 0
+        ) else { return nil }
+        return NSEvent(cgEvent: event)
+    }
+}

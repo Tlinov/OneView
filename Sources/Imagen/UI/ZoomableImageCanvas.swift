@@ -6,7 +6,8 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     let sourcePixelSize: CGSize
     let command: ViewerControls.Event?
     let resizeWindow: (CGFloat) -> Bool
-    let navigateHorizontally: (HorizontalNavigationDirection) -> Void
+    let navigateHorizontally: (NavigationDirection) -> Void
+    let navigatePagesVertically: ((NavigationDirection) -> Void)?
     let singleClick: () -> Void
     let requestRender: (Int) -> Void
     let accessibilityName: String
@@ -19,6 +20,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
         let scrollView = ImageCanvasScrollView()
         scrollView.resizeWindow = resizeWindow
         scrollView.navigateHorizontally = navigateHorizontally
+        scrollView.navigatePagesVertically = navigatePagesVertically
 
         let imageView = CanvasImageView()
         imageView.singleClick = singleClick
@@ -30,6 +32,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     func updateNSView(_ scrollView: ImageCanvasScrollView, context: Context) {
         scrollView.resizeWindow = resizeWindow
         scrollView.navigateHorizontally = navigateHorizontally
+        scrollView.navigatePagesVertically = navigatePagesVertically
         scrollView.magnificationChanged = { magnification in
             requestRender(ImageRenderPolicy.decodeBudget(
                 sourcePixelSize: sourcePixelSize,

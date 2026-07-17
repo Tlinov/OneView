@@ -71,6 +71,7 @@ struct ViewerScreen: View {
                 command: controls.command,
                 resizeWindow: resizeWindow,
                 navigateHorizontally: navigateHorizontally,
+                navigatePagesVertically: verticalPageNavigation(for: decoded),
                 singleClick: viewer.toggleChrome,
                 requestRender: viewer.requestRender,
                 accessibilityName: asset.name
@@ -90,10 +91,26 @@ struct ViewerScreen: View {
         }
     }
 
-    private func navigateHorizontally(_ direction: HorizontalNavigationDirection) {
+    private func navigateHorizontally(_ direction: NavigationDirection) {
         switch direction {
         case .previous: viewer.showPrevious()
         case .next: viewer.showNext()
+        }
+    }
+
+    private func navigateDocumentVertically(_ direction: NavigationDirection) {
+        switch direction {
+        case .previous: viewer.showPreviousFrame()
+        case .next: viewer.showNextFrame()
+        }
+    }
+
+    private func verticalPageNavigation(
+        for decoded: DecodedImage
+    ) -> ((NavigationDirection) -> Void)? {
+        guard decoded.isPaginated else { return nil }
+        return { direction in
+            navigateDocumentVertically(direction)
         }
     }
 

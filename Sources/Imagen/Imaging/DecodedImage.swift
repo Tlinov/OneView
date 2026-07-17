@@ -12,4 +12,8 @@ struct DecodedImage: @unchecked Sendable {
     var isAnimated: Bool {
         frameCount > 1 && frameDuration != nil
     }
+
+    var isPaginated: Bool {
+        frameCount > 1 && !isAnimated
+    }
 }

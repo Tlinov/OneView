@@ -47,6 +47,12 @@ struct ViewerScreen: View {
                 sourcePixelSize: decoded.sourcePixelSize,
                 command: controls.command,
                 resizeWindow: resizeWindow,
+                navigateHorizontally: { direction in
+                    switch direction {
+                    case .previous: viewer.showPrevious()
+                    case .next: viewer.showNext()
+                    }
+                },
                 requestRender: viewer.requestRender,
                 accessibilityName: asset.name
             )

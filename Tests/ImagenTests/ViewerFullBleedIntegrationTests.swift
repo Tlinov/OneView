@@ -11,6 +11,7 @@ struct ViewerFullBleedIntegrationTests {
             sourcePixelSize: CGSize(width: 800, height: 500),
             command: nil,
             resizeWindow: { _ in false },
+            navigateHorizontally: { _ in },
             requestRender: { _ in },
             accessibilityName: "Full bleed"
         )

@@ -1,12 +1,45 @@
 import AppKit
 
+enum HorizontalNavigationDirection: Equatable {
+    case previous
+    case next
+}
+
+struct HorizontalNavigationGesture {
+    private var distance: CGFloat = 0
+    private var didNavigate = false
+
+    mutating func update(
+        horizontalDelta: CGFloat,
+        verticalDelta: CGFloat,
+        threshold: CGFloat
+    ) -> HorizontalNavigationDirection? {
+        guard !didNavigate,
+              abs(horizontalDelta) > abs(verticalDelta),
+              horizontalDelta != 0
+        else { return nil }
+
+        distance += horizontalDelta
+        guard abs(distance) >= threshold else { return nil }
+        didNavigate = true
+        return distance > 0 ? .next : .previous
+    }
+
+    mutating func reset() {
+        distance = 0
+        didNavigate = false
+    }
+}
+
 final class ImageCanvasScrollView: NSScrollView {
     var imagePointSize: CGSize = .zero
     var resizeWindow: (CGFloat) -> Bool = { _ in false }
     var magnificationChanged: (CGFloat) -> Void = { _ in }
+    var navigateHorizontally: (HorizontalNavigationDirection) -> Void = { _ in }
 
     private var fittedMagnification: CGFloat = 1
     private var accumulatedMagnificationFactor: CGFloat = 1
+    private var horizontalNavigationGesture = HorizontalNavigationGesture()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -53,8 +86,31 @@ final class ImageCanvasScrollView: NSScrollView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        guard allowsScrollPanning else { return }
-        super.scrollWheel(with: event)
+        guard !allowsScrollPanning else {
+            horizontalNavigationGesture.reset()
+            super.scrollWheel(with: event)
+            return
+        }
+        guard event.momentumPhase.isEmpty else { return }
+
+        let hasGesturePhase = !event.phase.isEmpty
+        if event.phase.contains(.began) || !hasGesturePhase {
+            horizontalNavigationGesture.reset()
+        }
+        let threshold: CGFloat = event.hasPreciseScrollingDeltas ? 56 : 1
+        let horizontalDelta = event.isDirectionInvertedFromDevice
+            ? -event.scrollingDeltaX
+            : event.scrollingDeltaX
+        if let direction = horizontalNavigationGesture.update(
+            horizontalDelta: horizontalDelta,
+            verticalDelta: event.scrollingDeltaY,
+            threshold: threshold
+        ) {
+            navigateHorizontally(direction)
+        }
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) || !hasGesturePhase {
+            horizontalNavigationGesture.reset()
+        }
     }
 
     func fitImage() {

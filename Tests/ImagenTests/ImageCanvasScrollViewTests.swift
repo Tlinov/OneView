@@ -25,6 +25,38 @@ struct ImageCanvasScrollViewTests {
         #expect(!scrollView.allowsScrollPanning)
     }
 
+    @Test func horizontalGestureNavigatesOnceAfterCrossingItsThreshold() {
+        var gesture = HorizontalNavigationGesture()
+
+        #expect(gesture.update(horizontalDelta: 24, verticalDelta: 3, threshold: 56) == nil)
+        #expect(gesture.update(horizontalDelta: 34, verticalDelta: 2, threshold: 56) == .next)
+        #expect(gesture.update(horizontalDelta: -80, verticalDelta: 0, threshold: 56) == nil)
+
+        gesture.reset()
+        #expect(gesture.update(horizontalDelta: -60, verticalDelta: 4, threshold: 56) == .previous)
+    }
+
+    @Test func verticalGestureDoesNotChangeTheFile() {
+        var gesture = HorizontalNavigationGesture()
+
+        #expect(gesture.update(horizontalDelta: 20, verticalDelta: 40, threshold: 56) == nil)
+        #expect(gesture.update(horizontalDelta: 20, verticalDelta: 35, threshold: 56) == nil)
+    }
+
+    @MainActor
+    @Test func fittedCanvasNavigatesWhileDetailCanvasKeepsHorizontalPanning() throws {
+        let scrollView = makeScrollView()
+        var directions: [HorizontalNavigationDirection] = []
+        scrollView.navigateHorizontally = { directions.append($0) }
+
+        try scrollView.scrollWheel(with: #require(horizontalScrollEvent(delta: 1)))
+        #expect(directions == [.next])
+
+        scrollView.changeMagnification(by: 1.25)
+        try scrollView.scrollWheel(with: #require(horizontalScrollEvent(delta: -1)))
+        #expect(directions == [.next])
+    }
+
     @MainActor
     @Test func zoomInReversesCanvasZoomStepByStepBeforeGrowingTheWindow() {
         let scrollView = makeScrollView()
@@ -95,5 +127,17 @@ struct ImageCanvasScrollViewTests {
         scrollView.layoutSubtreeIfNeeded()
         scrollView.fitImage()
         return scrollView
+    }
+
+    private func horizontalScrollEvent(delta: Int32) -> NSEvent? {
+        guard let event = CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: .line,
+            wheelCount: 2,
+            wheel1: 0,
+            wheel2: delta,
+            wheel3: 0
+        ) else { return nil }
+        return NSEvent(cgEvent: event)
     }
 }

@@ -68,8 +68,8 @@ struct ZoomableImageCanvas: NSViewRepresentable {
                 switch command.command {
                 case .fit: scrollView.fitImage()
                 case .actualSize: scrollView.showActualSize()
-                case .zoomIn: scrollView.changeMagnification(by: 1.25)
-                case .zoomOut: scrollView.changeMagnification(by: 0.8)
+                case .zoomIn: scrollView.zoom(by: 1.25)
+                case .zoomOut: scrollView.zoom(by: 0.8)
                 }
             }
         }
@@ -115,12 +115,8 @@ final class CenteredImageScrollView: NSScrollView {
 
         let factor = accumulatedMagnificationFactor
         accumulatedMagnificationFactor = 1
-        if resizeWindow?(factor) == true {
-            fitImage()
-        } else {
-            let center = documentView?.convert(event.locationInWindow, from: nil)
-            changeMagnification(by: factor, centeredAt: center)
-        }
+        let center = documentView?.convert(event.locationInWindow, from: nil)
+        zoom(by: factor, centeredAt: center)
     }
 
     func fitImage() {
@@ -140,6 +136,26 @@ final class CenteredImageScrollView: NSScrollView {
     func showActualSize() {
         let center = CGPoint(x: sourcePixelSize.width / 2, y: sourcePixelSize.height / 2)
         setMagnification(1, centeredAt: center)
+    }
+
+    func zoom(by factor: CGFloat, centeredAt point: CGPoint? = nil) {
+        guard factor.isFinite, factor > 0, factor != 1 else { return }
+        let center = point ?? CGPoint(x: documentVisibleRect.midX, y: documentVisibleRect.midY)
+
+        if factor > 1, magnification < fittedMagnification - 0.002 {
+            setMagnification(min(magnification * factor, fittedMagnification), centeredAt: center)
+            return
+        }
+        if factor < 1, magnification > fittedMagnification + 0.002 {
+            setMagnification(max(magnification * factor, fittedMagnification), centeredAt: center)
+            return
+        }
+
+        if resizeWindow?(factor) == true {
+            fitImage()
+        } else {
+            changeMagnification(by: factor, centeredAt: center)
+        }
     }
 
     func changeMagnification(by factor: CGFloat, centeredAt point: CGPoint? = nil) {

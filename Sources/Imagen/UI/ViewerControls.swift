@@ -7,14 +7,7 @@ final class ViewerControls: ObservableObject {
     var resizeWindow: ((CGFloat) -> Bool)?
 
     func perform(_ command: CanvasCommand) {
-        switch command {
-        case .zoomIn:
-            resizeOrControlCanvas(command, factor: 1.25)
-        case .zoomOut:
-            resizeOrControlCanvas(command, factor: 0.8)
-        case .fit, .actualSize:
-            controlCanvas(command)
-        }
+        controlCanvas(command)
     }
 
     func resizeWindowForMagnification(by factor: CGFloat) -> Bool {
@@ -23,14 +16,6 @@ final class ViewerControls: ObservableObject {
 
     func fitCanvas() {
         controlCanvas(.fit)
-    }
-
-    private func resizeOrControlCanvas(_ command: CanvasCommand, factor: CGFloat) {
-        if resizeWindowForMagnification(by: factor) {
-            fitCanvas()
-        } else {
-            controlCanvas(command)
-        }
     }
 
     private func controlCanvas(_ command: CanvasCommand) {

@@ -1,35 +1,33 @@
-import CoreGraphics
 @testable import Imagen
 import Testing
 
 struct ViewerControlsTests {
     @MainActor
-    @Test func zoomResizesTheWindowBeforeTheCanvas() {
+    @Test func zoomIntentReachesTheCanvasBeforeWindowRouting() {
         let controls = ViewerControls()
-        var receivedFactor: CGFloat?
-        controls.resizeWindow = { factor in
-            receivedFactor = factor
-            return true
+        var resizeAttempts = 0
+        controls.resizeWindow = { _ in
+            resizeAttempts += 1
+            return false
         }
 
         controls.perform(.zoomIn)
 
-        #expect(receivedFactor == 1.25)
-        guard case .fit = controls.canvasCommand.command else {
-            Issue.record("Canvas must remain fitted while the window is resized")
+        #expect(resizeAttempts == 0)
+        guard case .zoomIn = controls.canvasCommand.command else {
+            Issue.record("Canvas must decide whether its own zoom or the window moves")
             return
         }
     }
 
     @MainActor
-    @Test func zoomFallsThroughToTheCanvasOnlyAtTheWindowBoundary() {
+    @Test func fitCanvasPublishesAFitCommand() {
         let controls = ViewerControls()
-        controls.resizeWindow = { _ in false }
 
-        controls.perform(.zoomOut)
+        controls.fitCanvas()
 
-        guard case .zoomOut = controls.canvasCommand.command else {
-            Issue.record("Canvas must receive zoom when the window cannot resize")
+        guard case .fit = controls.canvasCommand.command else {
+            Issue.record("Fit must be delivered to the canvas")
             return
         }
     }

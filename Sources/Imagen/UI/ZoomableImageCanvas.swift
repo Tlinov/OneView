@@ -89,6 +89,16 @@ final class CenteredImageScrollView: NSScrollView {
     private var fittedMagnification: CGFloat = 1
     private var accumulatedMagnificationFactor: CGFloat = 1
 
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        disablePageLikeElasticity()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        disablePageLikeElasticity()
+    }
+
     override func layout() {
         let wasFitted = abs(magnification - fittedMagnification) < 0.002
         super.layout()
@@ -162,6 +172,11 @@ final class CenteredImageScrollView: NSScrollView {
         let viewportCenter = point ?? CGPoint(x: documentVisibleRect.midX, y: documentVisibleRect.midY)
         let next = min(max(magnification * factor, minMagnification), maxMagnification)
         setMagnification(next, centeredAt: viewportCenter)
+    }
+
+    private func disablePageLikeElasticity() {
+        horizontalScrollElasticity = .none
+        verticalScrollElasticity = .none
     }
 }
 

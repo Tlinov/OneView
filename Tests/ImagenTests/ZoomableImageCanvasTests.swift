@@ -4,6 +4,14 @@ import Testing
 
 struct ZoomableImageCanvasTests {
     @MainActor
+    @Test func singleMediaCanvasDoesNotRubberBandAtItsEdges() {
+        let scrollView = CenteredImageScrollView()
+
+        #expect(scrollView.horizontalScrollElasticity == .none)
+        #expect(scrollView.verticalScrollElasticity == .none)
+    }
+
+    @MainActor
     @Test func zoomInReversesCanvasZoomStepByStepBeforeGrowingTheWindow() {
         let scrollView = makeScrollView()
         let fittedMagnification = scrollView.magnification

@@ -129,6 +129,18 @@ struct ImageCanvasScrollViewTests {
     }
 
     @MainActor
+    @Test func zoomOutStopsAtTheMinimumWindowInsteadOfDetachingTheCanvas() {
+        let scrollView = makeScrollView()
+        let fittedMagnification = scrollView.magnification
+        scrollView.resizeWindow = { _ in false }
+
+        scrollView.zoom(by: 0.8)
+
+        #expect(abs(scrollView.magnification - fittedMagnification) < 0.001)
+        #expect(!scrollView.allowsScrollPanning)
+    }
+
+    @MainActor
     @Test func actualSizeToggleReturnsToTheFittedCanvas() {
         let scrollView = makeScrollView(imageSize: CGSize(width: 1200, height: 800))
         let fittedMagnification = scrollView.magnification

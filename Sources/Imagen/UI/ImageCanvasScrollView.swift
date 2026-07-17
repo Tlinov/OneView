@@ -118,6 +118,7 @@ final class ImageCanvasScrollView: NSScrollView {
         }
 
         let targetMagnification = constrainedMagnification(magnification * factor)
+        let currentMagnification = magnification
         pendingWindowZoom = PendingWindowZoom(
             magnification: targetMagnification,
             center: center
@@ -130,6 +131,9 @@ final class ImageCanvasScrollView: NSScrollView {
             needsLayout = true
         } else {
             pendingWindowZoom = nil
+            if factor < 1 {
+                setCanvasMagnification(currentMagnification, centeredAt: center)
+            }
         }
     }
 

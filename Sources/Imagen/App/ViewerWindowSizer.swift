@@ -171,7 +171,10 @@ final class ViewerWindowSizer {
             minimumFrameSize: minimumFrameSize,
             magnification: nextMagnification
         )
-        guard targetFrame != window.frame else { return false }
+        let pixelTolerance = 0.5 / max(display.backingScale, 1)
+        guard abs(targetFrame.width - window.frame.width) > pixelTolerance
+            || abs(targetFrame.height - window.frame.height) > pixelTolerance
+        else { return false }
 
         windowMagnification = nextMagnification
         window.setFrame(targetFrame, display: true)

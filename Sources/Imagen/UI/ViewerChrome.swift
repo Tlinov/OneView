@@ -60,18 +60,29 @@ struct ViewerChrome: View {
     }
 
     private var detailsButton: some View {
-        Button {
+        MediaDetailsButton {
             showsDetails.toggle()
+        }
+        .popover(isPresented: $showsDetails, arrowEdge: .bottom) {
+            MediaDetailsPanel(asset: asset, content: content)
+        }
+    }
+}
+
+struct MediaDetailsButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            action()
         } label: {
             Image(systemName: "info")
                 .font(.system(size: 11, weight: .semibold))
                 .frame(width: 28, height: 28)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: Circle())
-        .popover(isPresented: $showsDetails, arrowEdge: .bottom) {
-            MediaDetailsPanel(asset: asset, content: content)
-        }
         .allowsWindowActivationEvents()
         .accessibilityLabel("Сведения о файле")
         .help("Сведения о файле")

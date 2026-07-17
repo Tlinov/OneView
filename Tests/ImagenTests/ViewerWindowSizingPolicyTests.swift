@@ -71,4 +71,18 @@ struct ViewerWindowSizingPolicyTests {
 
         #expect(zoomedLayout == maximumLayout)
     }
+
+    @Test func zoomInAlwaysGrowsASmallWindowWhenScreenSpaceRemains() {
+        let currentSize = CGSize(width: 580, height: 428)
+        let zoomedLayout = policy.zoomedLayout(
+            imagePixelSize: CGSize(width: 1920, height: 1080),
+            backingScale: 2,
+            visibleScreenSize: screen,
+            currentContentSize: currentSize,
+            factor: 1.25
+        )
+
+        #expect(zoomedLayout.contentSize.width > currentSize.width)
+        #expect(zoomedLayout.contentSize.height > currentSize.height)
+    }
 }

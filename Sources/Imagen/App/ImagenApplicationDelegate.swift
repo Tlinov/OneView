@@ -45,7 +45,7 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate, NSWindow
         let rootView = ViewerScreen()
             .environmentObject(viewer)
             .environmentObject(controls)
-            .frame(minWidth: 580, minHeight: 360)
+            .frame(minWidth: 580, minHeight: 320)
         let hostingController = NSHostingController(rootView: rootView)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),
@@ -56,6 +56,7 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate, NSWindow
         window.contentViewController = hostingController
         window.title = "Imagen"
         window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
         window.isRestorable = false

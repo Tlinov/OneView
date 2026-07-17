@@ -1,60 +1,41 @@
 import AppKit
 
-struct ViewerWindowLayout: Equatable {
-    let contentSize: CGSize
-    let imageViewportSize: CGSize
-}
-
 struct ViewerWindowSizingPolicy {
-    static let chromeHeight: CGFloat = 108
     static let minimumViewport = CGSize(width: 580, height: 320)
 
-    func layout(
+    func fittedContentSize(
         imagePixelSize: CGSize,
         backingScale: CGFloat,
         availableContentSize: CGSize
-    ) -> ViewerWindowLayout {
+    ) -> CGSize {
         let naturalSize = CanvasGeometry.naturalPointSize(
             pixelSize: imagePixelSize,
             backingScale: backingScale
         )
-        let maximumViewport = CGSize(
+        let maximumSize = CGSize(
             width: max(1, availableContentSize.width),
-            height: max(1, availableContentSize.height - Self.chromeHeight)
+            height: max(1, availableContentSize.height)
         )
-        let minimumViewport = CGSize(
-            width: min(Self.minimumViewport.width, maximumViewport.width),
-            height: min(Self.minimumViewport.height, maximumViewport.height)
+        let minimumSize = CGSize(
+            width: min(Self.minimumViewport.width, maximumSize.width),
+            height: min(Self.minimumViewport.height, maximumSize.height)
         )
         guard naturalSize.width > 0, naturalSize.height > 0 else {
-            return ViewerWindowLayout(
-                contentSize: CGSize(
-                    width: minimumViewport.width,
-                    height: minimumViewport.height + Self.chromeHeight
-                ),
-                imageViewportSize: minimumViewport
-            )
+            return minimumSize
         }
 
         let minimumScale = max(
-            minimumViewport.width / naturalSize.width,
-            minimumViewport.height / naturalSize.height
+            minimumSize.width / naturalSize.width,
+            minimumSize.height / naturalSize.height
         )
         let maximumScale = min(
-            maximumViewport.width / naturalSize.width,
-            maximumViewport.height / naturalSize.height
+            maximumSize.width / naturalSize.width,
+            maximumSize.height / naturalSize.height
         )
         let scale = min(max(1, min(minimumScale, maximumScale)), maximumScale)
-        let viewport = CGSize(
-            width: floor(naturalSize.width * scale),
-            height: floor(naturalSize.height * scale)
-        )
-        return ViewerWindowLayout(
-            contentSize: CGSize(
-                width: max(viewport.width, minimumViewport.width),
-                height: viewport.height + Self.chromeHeight
-            ),
-            imageViewportSize: viewport
+        return CGSize(
+            width: max(floor(naturalSize.width * scale), minimumSize.width),
+            height: max(floor(naturalSize.height * scale), minimumSize.height)
         )
     }
 
@@ -119,17 +100,17 @@ final class ViewerWindowSizer {
         let isSubsequentFit = fittedRequest != nil
         fittedRequest = request
 
-        let layout = policy.layout(
+        let contentSize = policy.fittedContentSize(
             imagePixelSize: request.imagePixelSize,
             backingScale: request.backingScale,
             availableContentSize: request.availableContentSize
         )
         window.contentMinSize = CGSize(
-            width: min(ViewerWindowSizingPolicy.minimumViewport.width, layout.contentSize.width),
-            height: min(360, layout.contentSize.height)
+            width: min(ViewerWindowSizingPolicy.minimumViewport.width, contentSize.width),
+            height: min(ViewerWindowSizingPolicy.minimumViewport.height, contentSize.height)
         )
         let targetSize = window.frameRect(
-            forContentRect: CGRect(origin: .zero, size: layout.contentSize)
+            forContentRect: CGRect(origin: .zero, size: contentSize)
         ).size
         let targetFrame = constrainedFrame(
             size: targetSize,

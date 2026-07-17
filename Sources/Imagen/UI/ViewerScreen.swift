@@ -49,8 +49,6 @@ struct ViewerScreen: View {
                 accessibilityName: asset.name
             )
             .id(asset.id)
-            .padding(.top, 36)
-            .padding(.bottom, viewer.showsDetails ? 72 : 30)
         case let .failed(asset, message):
             FailureView(assetName: asset.name, message: message) {
                 viewer.presentOpenPanel()

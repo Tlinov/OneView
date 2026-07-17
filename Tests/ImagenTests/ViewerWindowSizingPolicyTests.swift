@@ -8,38 +8,37 @@ struct ViewerWindowSizingPolicyTests {
     private let visibleFrame = CGRect(x: 0, y: 25, width: 1600, height: 975)
 
     @Test func usesNaturalScreenPixelSizeWhenItFits() {
-        let layout = policy.layout(
+        let contentSize = policy.fittedContentSize(
             imagePixelSize: CGSize(width: 1920, height: 1080),
             backingScale: 2,
             availableContentSize: availableContentSize
         )
 
-        #expect(layout.imageViewportSize == CGSize(width: 960, height: 540))
-        #expect(layout.contentSize == CGSize(width: 960, height: 648))
+        #expect(contentSize == CGSize(width: 960, height: 540))
     }
 
     @Test func enlargesTinyImagesToAnUsableWindow() {
-        let layout = policy.layout(
+        let contentSize = policy.fittedContentSize(
             imagePixelSize: CGSize(width: 214, height: 130),
             backingScale: 2,
             availableContentSize: availableContentSize
         )
 
-        #expect(layout.imageViewportSize.width >= 580)
-        #expect(layout.imageViewportSize.height >= 320)
-        #expect(abs(layout.imageViewportSize.width / layout.imageViewportSize.height - 214.0 / 130.0) < 0.01)
+        #expect(contentSize.width >= 580)
+        #expect(contentSize.height >= 320)
+        #expect(abs(contentSize.width / contentSize.height - 214.0 / 130.0) < 0.01)
     }
 
     @Test func constrainsHugeImagesToAllAvailableContentSpace() {
-        let layout = policy.layout(
+        let contentSize = policy.fittedContentSize(
             imagePixelSize: CGSize(width: 12000, height: 8000),
             backingScale: 2,
             availableContentSize: availableContentSize
         )
 
-        #expect(layout.contentSize.width <= availableContentSize.width)
-        #expect(layout.contentSize.height == availableContentSize.height)
-        #expect(layout.imageViewportSize.width / layout.imageViewportSize.height == 1.5)
+        #expect(contentSize.width <= availableContentSize.width)
+        #expect(contentSize.height == availableContentSize.height)
+        #expect(contentSize.width / contentSize.height == 1.5)
     }
 
     @Test func continuesGrowingTheFreeAxisAfterTheOtherAxisHitsTheScreen() {

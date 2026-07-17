@@ -49,7 +49,7 @@ struct ViewerChrome: View {
 
             Text(positionLabel)
                 .font(.system(size: 11, weight: .medium, design: .rounded))
-                .foregroundStyle(.white.opacity(0.42))
+                .foregroundStyle(.secondary)
                 .frame(minWidth: 34)
 
             Button(action: viewer.showNext) {
@@ -82,16 +82,14 @@ struct ViewerChrome: View {
         .buttonStyle(ChromeIconButtonStyle())
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.105), lineWidth: 0.7))
-        .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
+        .glassEffect(.regular.interactive(), in: Capsule())
         .fixedSize()
         .frame(maxWidth: .infinity)
     }
 
     private var separator: some View {
         Rectangle()
-            .fill(Color.white.opacity(0.12))
+            .fill(Color.primary.opacity(0.12))
             .frame(width: 1, height: 16)
             .padding(.horizontal, 3)
     }
@@ -108,7 +106,7 @@ struct ViewerChrome: View {
             }
         }
         .font(.system(size: 11, weight: .medium, design: .rounded))
-        .foregroundStyle(.white.opacity(0.55))
+        .foregroundStyle(.secondary)
         .padding(.horizontal, 4)
     }
 
@@ -123,7 +121,8 @@ struct ChromeIconButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(.white.opacity(isEnabled ? (configuration.isPressed ? 0.48 : 0.78) : 0.18))
+            .foregroundStyle(.primary)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.55 : 0.82) : 0.24)
             .frame(minWidth: 26, minHeight: 26)
             .contentShape(Rectangle())
     }

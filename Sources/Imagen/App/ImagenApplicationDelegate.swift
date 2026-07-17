@@ -8,6 +8,7 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate, NSWindow
     private var window: NSWindow?
     private var menuController: ImagenMenuController?
     private var titleObservation: AnyCancellable?
+    private let windowSizer = ViewerWindowSizer()
 
     func applicationWillFinishLaunching(_: Notification) {
         let menuController = ImagenMenuController(viewer: viewer)
@@ -42,7 +43,7 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate, NSWindow
     private func makeWindow() -> NSWindow {
         let rootView = ViewerScreen()
             .environmentObject(viewer)
-            .frame(minWidth: 680, minHeight: 480)
+            .frame(minWidth: 580, minHeight: 360)
         let hostingController = NSHostingController(rootView: rootView)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),
@@ -64,10 +65,17 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate, NSWindow
         window.center()
         self.window = window
 
-        titleObservation = viewer.$state.sink { [weak window] state in
+        titleObservation = viewer.$state.sink { [weak self, weak window] state in
             window?.title = switch state {
             case .empty: "Imagen"
             case let .loading(asset), let .ready(asset, _), let .failed(asset, _): asset.name
+            }
+            if case let .ready(asset, decoded) = state, let window {
+                self?.windowSizer.fit(
+                    window: window,
+                    assetID: asset.id,
+                    imagePixelSize: decoded.sourcePixelSize
+                )
             }
         }
         return window

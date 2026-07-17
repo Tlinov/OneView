@@ -39,9 +39,13 @@ struct ZoomableImageCanvas: NSViewRepresentable {
         imageView.displayedImage = image
         imageView.setAccessibilityLabel(accessibilityName)
 
+        let pointSize = CanvasGeometry.naturalPointSize(
+            pixelSize: sourcePixelSize,
+            backingScale: scrollView.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
+        )
         let safeSize = CGSize(
-            width: max(sourcePixelSize.width, 1),
-            height: max(sourcePixelSize.height, 1)
+            width: max(pointSize.width, 1),
+            height: max(pointSize.height, 1)
         )
         if imageView.frame.size != safeSize {
             imageView.frame = CGRect(origin: .zero, size: safeSize)

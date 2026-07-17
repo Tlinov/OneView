@@ -41,18 +41,20 @@ struct ViewerWindowSizingPolicy {
 
     func zoomedFrame(
         currentFrame: CGRect,
+        fittedFrameSize: CGSize,
         visibleFrame: CGRect,
         minimumFrameSize: CGSize,
-        factor: CGFloat
+        magnification: CGFloat
     ) -> CGRect {
-        guard factor.isFinite, factor > 0,
+        guard magnification.isFinite, magnification > 0,
+              fittedFrameSize.width > 0, fittedFrameSize.height > 0,
               visibleFrame.width > 0, visibleFrame.height > 0
         else { return currentFrame }
 
         let minimumWidth = min(max(1, minimumFrameSize.width), visibleFrame.width)
         let minimumHeight = min(max(1, minimumFrameSize.height), visibleFrame.height)
-        let width = min(max(currentFrame.width * factor, minimumWidth), visibleFrame.width)
-        let height = min(max(currentFrame.height * factor, minimumHeight), visibleFrame.height)
+        let width = min(max(fittedFrameSize.width * magnification, minimumWidth), visibleFrame.width)
+        let height = min(max(fittedFrameSize.height * magnification, minimumHeight), visibleFrame.height)
 
         if width == visibleFrame.width, height == visibleFrame.height {
             return visibleFrame
@@ -83,6 +85,8 @@ final class ViewerWindowSizer {
 
     private let policy: ViewerWindowSizingPolicy
     private var fittedRequest: FitRequest?
+    private var fittedFrameSize: CGSize = .zero
+    private var windowMagnification: CGFloat = 1
 
     init(policy: ViewerWindowSizingPolicy = ViewerWindowSizingPolicy()) {
         self.policy = policy
@@ -112,6 +116,8 @@ final class ViewerWindowSizer {
         let targetSize = window.frameRect(
             forContentRect: CGRect(origin: .zero, size: contentSize)
         ).size
+        fittedFrameSize = targetSize
+        windowMagnification = 1
         let targetFrame = constrainedFrame(
             size: targetSize,
             around: window.frame,
@@ -121,18 +127,24 @@ final class ViewerWindowSizer {
     }
 
     func zoom(window: NSWindow, factor: CGFloat) -> Bool {
-        guard fittedRequest != nil, let screen = window.screen ?? NSScreen.main else { return false }
+        guard fittedRequest != nil,
+              factor.isFinite, factor > 0,
+              let screen = window.screen ?? NSScreen.main
+        else { return false }
         let minimumFrameSize = window.frameRect(
             forContentRect: CGRect(origin: .zero, size: window.contentMinSize)
         ).size
+        let nextMagnification = windowMagnification * factor
         let targetFrame = policy.zoomedFrame(
             currentFrame: window.frame,
+            fittedFrameSize: fittedFrameSize,
             visibleFrame: screen.visibleFrame,
             minimumFrameSize: minimumFrameSize,
-            factor: factor
+            magnification: nextMagnification
         )
         guard targetFrame != window.frame else { return false }
 
+        windowMagnification = nextMagnification
         window.setFrame(targetFrame, display: true)
         return true
     }

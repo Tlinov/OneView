@@ -45,9 +45,10 @@ struct ViewerWindowSizingPolicyTests {
         let currentFrame = CGRect(x: 0, y: 175, width: 1600, height: 600)
         let zoomed = policy.zoomedFrame(
             currentFrame: currentFrame,
+            fittedFrameSize: CGSize(width: 1280, height: 480),
             visibleFrame: visibleFrame,
             minimumFrameSize: CGSize(width: 580, height: 360),
-            factor: 1.25
+            magnification: 1.5625
         )
 
         #expect(zoomed.width == visibleFrame.width)
@@ -58,9 +59,10 @@ struct ViewerWindowSizingPolicyTests {
     @Test func fillsTheVisibleFrameExactlyWhenBothAxesAreExhausted() {
         let zoomed = policy.zoomedFrame(
             currentFrame: CGRect(x: 100, y: 62.5, width: 1400, height: 900),
+            fittedFrameSize: CGSize(width: 1120, height: 720),
             visibleFrame: visibleFrame,
             minimumFrameSize: CGSize(width: 580, height: 360),
-            factor: 1.25
+            magnification: 1.5625
         )
 
         #expect(zoomed == visibleFrame)
@@ -70,15 +72,17 @@ struct ViewerWindowSizingPolicyTests {
         let initial = CGRect(x: 300, y: 200, width: 800, height: 500)
         let zoomedIn = policy.zoomedFrame(
             currentFrame: initial,
+            fittedFrameSize: initial.size,
             visibleFrame: visibleFrame,
             minimumFrameSize: CGSize(width: 580, height: 360),
-            factor: 1.25
+            magnification: 1.25
         )
         let zoomedOut = policy.zoomedFrame(
             currentFrame: zoomedIn,
+            fittedFrameSize: initial.size,
             visibleFrame: visibleFrame,
             minimumFrameSize: CGSize(width: 580, height: 360),
-            factor: 0.8
+            magnification: 1
         )
 
         #expect(zoomedOut == initial)
@@ -87,9 +91,10 @@ struct ViewerWindowSizingPolicyTests {
     @Test func growingAnOffsetWindowKeepsItsFrameInsideTheScreen() {
         let zoomed = policy.zoomedFrame(
             currentFrame: CGRect(x: 780, y: 480, width: 800, height: 500),
+            fittedFrameSize: CGSize(width: 800, height: 500),
             visibleFrame: visibleFrame,
             minimumFrameSize: CGSize(width: 580, height: 360),
-            factor: 1.25
+            magnification: 1.25
         )
 
         #expect(visibleFrame.contains(zoomed))
@@ -100,14 +105,40 @@ struct ViewerWindowSizingPolicyTests {
     @Test func maximumWindowHasNoSyntheticScreenGap() {
         let zoomed = policy.zoomedFrame(
             currentFrame: visibleFrame,
+            fittedFrameSize: CGSize(width: 800, height: 500),
             visibleFrame: visibleFrame,
             minimumFrameSize: CGSize(width: 580, height: 360),
-            factor: 1.25
+            magnification: 2
         )
 
         #expect(zoomed.minX == visibleFrame.minX)
         #expect(zoomed.minY == visibleFrame.minY)
         #expect(zoomed.maxX == visibleFrame.maxX)
         #expect(zoomed.maxY == visibleFrame.maxY)
+    }
+
+    @Test func shrinkingAFullScreenPortraitRestoresItsWindowShape() {
+        let fittedFrameSize = CGSize(width: 600, height: 900)
+        let zoomed = policy.zoomedFrame(
+            currentFrame: visibleFrame,
+            fittedFrameSize: fittedFrameSize,
+            visibleFrame: visibleFrame,
+            minimumFrameSize: CGSize(width: 580, height: 360),
+            magnification: 2
+        )
+
+        #expect(zoomed.width == 1200)
+        #expect(zoomed.height == visibleFrame.height)
+
+        let restored = policy.zoomedFrame(
+            currentFrame: zoomed,
+            fittedFrameSize: fittedFrameSize,
+            visibleFrame: visibleFrame,
+            minimumFrameSize: CGSize(width: 580, height: 360),
+            magnification: 1
+        )
+
+        #expect(restored.size == fittedFrameSize)
+        #expect(restored.width / restored.height == fittedFrameSize.width / fittedFrameSize.height)
     }
 }

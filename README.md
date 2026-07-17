@@ -29,6 +29,6 @@ open Build/Imagen.app
 
 ## Архитектурный контракт
 
-`ImagenApplicationDelegate` владеет единственным окном и всеми Finder-open событиями, а `ViewerWindowSizingPolicy` — его связью с геометрией изображения и экрана. `ViewerModel` владеет жизненным циклом выбранного файла, пока `FolderCatalogDiscovery` достраивает навигацию вне main thread. `ZoomableImageCanvas` удерживает текущий масштаб: обратный zoom сначала возвращает холст к fit и только затем меняет окно. `ImagePipeline` владеет выбором декодера, bounded cache и fallback. Каждый decoder переводит конкретный формат в единый `DecodedImage`.
+`ImagenApplicationDelegate` владеет единственным окном и всеми Finder-open событиями, а `ViewerWindowSizingPolicy` — его связью с геометрией изображения и экрана: масштаб окна всегда считается от fitted-формы текущего изображения, поэтому после экранных границ возвращается к его пропорциям. `ViewerModel` владеет жизненным циклом выбранного файла, пока `FolderCatalogDiscovery` достраивает навигацию вне main thread. `ZoomableImageCanvas` удерживает текущий масштаб: обратный zoom сначала возвращает холст к fit и только затем меняет окно. `ImagePipeline` владеет выбором декодера, bounded cache и fallback. Каждый decoder переводит конкретный формат в единый `DecodedImage`.
 
 Критический путь не содержит Electron, WebView, собственной базы, сети или телеметрии.

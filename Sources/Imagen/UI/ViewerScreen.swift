@@ -68,14 +68,6 @@ struct ViewerScreen: View {
 
 private struct ViewerBackground: View {
     var body: some View {
-        ZStack {
-            Color(red: 0.032, green: 0.034, blue: 0.04)
-            RadialGradient(
-                colors: [Color.white.opacity(0.035), .clear],
-                center: .topLeading,
-                startRadius: 10,
-                endRadius: 760
-            )
-        }
+        Color(white: 0.12)
     }
 }

@@ -41,6 +41,23 @@ struct ViewerWindowSizingPolicyTests {
         #expect(contentSize.width / contentSize.height == 1.5)
     }
 
+    @Test func preservesExtremeAspectRatiosInsteadOfPaddingThemToTheMinimumViewport() {
+        for imageSize in [
+            CGSize(width: 2290, height: 120),
+            CGSize(width: 120, height: 2290),
+        ] {
+            let contentSize = policy.fittedContentSize(
+                imagePixelSize: imageSize,
+                backingScale: 1,
+                availableContentSize: availableContentSize
+            )
+
+            #expect(contentSize.width <= availableContentSize.width)
+            #expect(contentSize.height <= availableContentSize.height)
+            #expect(abs(contentSize.width / contentSize.height - imageSize.width / imageSize.height) < 0.02)
+        }
+    }
+
     @Test func continuesGrowingTheFreeAxisAfterTheOtherAxisHitsTheScreen() {
         let currentFrame = CGRect(x: 0, y: 175, width: 1600, height: 600)
         let zoomed = policy.zoomedFrame(

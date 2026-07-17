@@ -59,6 +59,34 @@ struct ViewerWindowSizerIntegrationTests {
     }
 
     @MainActor
+    @Test func refitsARealWindowWhenNavigationChangesTheImageShape() {
+        let window = makeWindow()
+        let sizer = ViewerWindowSizer()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
+            backingScale: 1
+        )
+
+        sizer.fit(
+            window: window,
+            assetID: URL(fileURLWithPath: "/tmp/landscape.png"),
+            imagePixelSize: CGSize(width: 1200, height: 800),
+            display: display
+        )
+        sizer.fit(
+            window: window,
+            assetID: URL(fileURLWithPath: "/tmp/wide.png"),
+            imagePixelSize: CGSize(width: 2290, height: 120),
+            display: display
+        )
+
+        let contentSize = window.contentRect(forFrameRect: window.frame).size
+        #expect(abs(contentSize.width / contentSize.height - 2290.0 / 120.0) < 0.05)
+        #expect(contentSize.width == display.visibleFrame.width)
+        #expect(contentSize.height < ViewerWindowSizingPolicy.minimumViewport.height)
+    }
+
+    @MainActor
     private func makeWindow() -> NSWindow {
         NSWindow(
             contentRect: CGRect(x: 200, y: 200, width: 800, height: 500),

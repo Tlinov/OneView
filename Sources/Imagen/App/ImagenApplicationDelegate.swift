@@ -48,10 +48,6 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         }
         .environmentObject(viewer)
         .environmentObject(controls)
-        .frame(
-            minWidth: ViewerWindowSizingPolicy.minimumViewport.width,
-            minHeight: ViewerWindowSizingPolicy.minimumViewport.height
-        )
         let hostingController = NSHostingController(rootView: rootView)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),

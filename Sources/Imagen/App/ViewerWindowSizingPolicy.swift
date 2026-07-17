@@ -32,10 +32,10 @@ struct ViewerWindowSizingPolicy {
             maximumSize.width / naturalSize.width,
             maximumSize.height / naturalSize.height
         )
-        let scale = min(max(1, min(minimumScale, maximumScale)), maximumScale)
+        let scale = min(max(1, minimumScale), maximumScale)
         return CGSize(
-            width: max(floor(naturalSize.width * scale), minimumSize.width),
-            height: max(floor(naturalSize.height * scale), minimumSize.height)
+            width: naturalSize.width * scale,
+            height: naturalSize.height * scale
         )
     }
 

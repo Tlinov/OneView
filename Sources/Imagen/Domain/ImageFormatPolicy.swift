@@ -1,7 +1,7 @@
 import UniformTypeIdentifiers
 
 enum ImageFormatPolicy {
-    static let additionalExtensions: Set<String> = [
+    private static let additionalExtensions: Set<String> = [
         "3fr", "ari", "arw", "avif", "bay", "cap", "cr2", "cr3", "crw",
         "dcr", "dcs", "dib", "dng", "drf", "eip", "erf", "fff", "gpr",
         "heic", "heif", "iiq", "j2c", "j2k", "jp2", "jpe", "k25", "kdc",

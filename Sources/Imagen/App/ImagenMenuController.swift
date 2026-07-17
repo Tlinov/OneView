@@ -73,7 +73,7 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
         menu.addItem(item("Увеличить", action: #selector(zoomIn), key: "+"))
         menu.addItem(item("Уменьшить", action: #selector(zoomOut), key: "-"))
         menu.addItem(.separator())
-        menu.addItem(item("Показать или скрыть сведения", action: #selector(toggleDetails), key: "i"))
+        menu.addItem(item("Показать или скрыть интерфейс", action: #selector(toggleChrome), key: "i"))
         menu.addItem(item(
             "На весь экран",
             action: #selector(toggleFullScreen),
@@ -157,8 +157,8 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
         controls.perform(.zoomOut)
     }
 
-    @objc private func toggleDetails() {
-        viewer.toggleChromeVisibility()
+    @objc private func toggleChrome() {
+        viewer.toggleChrome()
     }
 
     @objc private func toggleFullScreen() {

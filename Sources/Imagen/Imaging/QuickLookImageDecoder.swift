@@ -3,8 +3,6 @@ import Foundation
 import QuickLookThumbnailing
 
 struct QuickLookImageDecoder: ImageDecoder {
-    let name = "Quick Look"
-
     func canDecode(_: URL) -> Bool {
         true
     }
@@ -24,9 +22,7 @@ struct QuickLookImageDecoder: ImageDecoder {
             image: image,
             sourcePixelSize: CGSize(width: image.width, height: image.height),
             formatName: url.pathExtension.uppercased(),
-            frameCount: 1,
-            colorProfile: nil,
-            decoderName: name
+            frameCount: 1
         )
     }
 }

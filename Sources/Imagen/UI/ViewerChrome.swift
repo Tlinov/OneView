@@ -8,7 +8,7 @@ struct ViewerChrome: View {
 
     var body: some View {
         Group {
-            if viewer.showsDetails {
+            if viewer.showsChrome {
                 VStack {
                     topBar
                     Spacer()
@@ -21,7 +21,7 @@ struct ViewerChrome: View {
                 .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.16), value: viewer.showsDetails)
+        .animation(.easeOut(duration: 0.16), value: viewer.showsChrome)
     }
 
     private var topBar: some View {
@@ -197,7 +197,7 @@ struct ViewerChrome: View {
     }
 }
 
-struct ChromeIconButtonStyle: ButtonStyle {
+private struct ChromeIconButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {

@@ -8,11 +8,11 @@ struct ViewerModelTests {
     @Test func singleToggleHidesAndRestoresChrome() {
         let viewer = ViewerModel()
 
-        viewer.toggleChromeVisibility()
-        #expect(!viewer.showsDetails)
+        viewer.toggleChrome()
+        #expect(!viewer.showsChrome)
 
-        viewer.toggleChromeVisibility()
-        #expect(viewer.showsDetails)
+        viewer.toggleChrome()
+        #expect(viewer.showsChrome)
     }
 
     @MainActor
@@ -81,8 +81,6 @@ private actor ControlledCatalogDiscovery: FolderCatalogDiscovering {
 }
 
 private struct ViewerTestDecoder: ImageDecoder {
-    let name = "viewer-test"
-
     func canDecode(_: URL) -> Bool {
         true
     }
@@ -101,9 +99,7 @@ private struct ViewerTestDecoder: ImageDecoder {
             image: context.makeImage()!,
             sourcePixelSize: CGSize(width: 2, height: 1),
             formatName: "TEST",
-            frameCount: 1,
-            colorProfile: nil,
-            decoderName: name
+            frameCount: 1
         )
     }
 }

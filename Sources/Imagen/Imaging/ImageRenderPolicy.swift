@@ -1,6 +1,6 @@
 import CoreGraphics
 
-enum RenderPolicy {
+enum ImageRenderPolicy {
     static let defaultPreviewMaxPixelSize = 6144
     static let prefetchMaxPixelSize = 2048
 

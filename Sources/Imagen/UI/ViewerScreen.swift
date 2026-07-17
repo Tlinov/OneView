@@ -4,18 +4,17 @@ import UniformTypeIdentifiers
 struct ViewerScreen: View {
     @EnvironmentObject private var viewer: ViewerModel
     @EnvironmentObject private var controls: ViewerControls
+    let resizeWindow: (CGFloat) -> Bool
 
     var body: some View {
         ZStack {
-            ViewerBackground()
+            Color(white: 0.12)
 
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if case let .ready(asset, decoded) = viewer.state {
                 ViewerChrome(asset: asset, decoded: decoded)
-                    .environmentObject(viewer)
-                    .environmentObject(controls)
                     .transition(.opacity)
             }
 
@@ -35,7 +34,7 @@ struct ViewerScreen: View {
     private var content: some View {
         switch viewer.state {
         case .empty:
-            EmptyViewerState { viewer.presentOpenPanel() }
+            ViewerEmptyState { viewer.presentOpenPanel() }
         case .loading:
             ProgressView()
                 .controlSize(.small)
@@ -44,17 +43,17 @@ struct ViewerScreen: View {
             ZoomableImageCanvas(
                 image: decoded.image,
                 sourcePixelSize: decoded.sourcePixelSize,
-                command: controls.canvasCommand,
-                resizeWindow: controls.resizeWindowForMagnification,
+                command: controls.command,
+                resizeWindow: resizeWindow,
                 accessibilityName: asset.name
             )
             .id(asset.id)
             .contentShape(Rectangle())
             .onTapGesture {
-                viewer.toggleChromeVisibility()
+                viewer.toggleChrome()
             }
         case let .failed(asset, message):
-            FailureView(assetName: asset.name, message: message) {
+            ViewerFailureState(assetName: asset.name, message: message) {
                 viewer.presentOpenPanel()
             }
         }
@@ -67,11 +66,5 @@ struct ViewerScreen: View {
             .padding(18)
             .allowsHitTesting(false)
             .transition(.opacity)
-    }
-}
-
-private struct ViewerBackground: View {
-    var body: some View {
-        Color(white: 0.12)
     }
 }

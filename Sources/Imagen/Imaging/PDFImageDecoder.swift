@@ -4,8 +4,6 @@ import Foundation
 import PDFKit
 
 struct PDFImageDecoder: ImageDecoder {
-    let name = "PDFKit"
-
     func canDecode(_ url: URL) -> Bool {
         url.pathExtension.caseInsensitiveCompare("pdf") == .orderedSame
     }
@@ -16,7 +14,7 @@ struct PDFImageDecoder: ImageDecoder {
         }
 
         let bounds = page.bounds(for: .mediaBox)
-        let target = RenderPolicy.constrainedSize(
+        let target = ImageRenderPolicy.constrainedSize(
             source: bounds.size,
             maxPixelSize: maxPixelSize
         )
@@ -37,9 +35,7 @@ struct PDFImageDecoder: ImageDecoder {
             image: image,
             sourcePixelSize: bounds.size,
             formatName: "PDF",
-            frameCount: document.pageCount,
-            colorProfile: nil,
-            decoderName: name
+            frameCount: document.pageCount
         )
     }
 }

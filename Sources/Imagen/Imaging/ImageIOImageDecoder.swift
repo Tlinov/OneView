@@ -4,8 +4,6 @@ import ImageIO
 import UniformTypeIdentifiers
 
 struct ImageIOImageDecoder: ImageDecoder {
-    let name = "ImageIO"
-
     func canDecode(_ url: URL) -> Bool {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return false }
         return CGImageSourceGetCount(source) > 0
@@ -50,17 +48,13 @@ struct ImageIOImageDecoder: ImageDecoder {
             .flatMap(UTType.init)
             .flatMap(\.preferredFilenameExtension)?
             .uppercased() ?? url.pathExtension.uppercased()
-        let profile = properties?[kCGImagePropertyProfileName] as? String
-
         return DecodedImage(
             image: image,
             sourcePixelSize: sourceSize == .zero
                 ? CGSize(width: image.width, height: image.height)
                 : sourceSize,
             formatName: format,
-            frameCount: count,
-            colorProfile: profile,
-            decoderName: name
+            frameCount: count
         )
     }
 

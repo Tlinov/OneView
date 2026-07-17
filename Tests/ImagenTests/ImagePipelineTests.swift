@@ -10,7 +10,7 @@ struct ImagePipelineTests {
 
         let decoded = try await pipeline.decode(asset, maxPixelSize: 200)
 
-        #expect(decoded.decoderName == "test-success")
+        #expect(decoded.formatName == "TEST")
     }
 
     @Test func exposesPrefetchedNeighborAsImmediatePreview() async {
@@ -21,13 +21,12 @@ struct ImagePipelineTests {
         await pipeline.prefetch(asset)
         let preview = await pipeline.cachedPreview(asset)
 
-        #expect(preview?.decoderName == "test-success")
+        #expect(preview?.formatName == "TEST")
         #expect(preview?.image.width == 2)
     }
 }
 
 private struct FailingDecoder: ImageDecoder {
-    let name = "test-failure"
     func canDecode(_: URL) -> Bool {
         true
     }
@@ -38,7 +37,6 @@ private struct FailingDecoder: ImageDecoder {
 }
 
 private struct SuccessfulDecoder: ImageDecoder {
-    let name = "test-success"
     func canDecode(_: URL) -> Bool {
         true
     }
@@ -57,9 +55,7 @@ private struct SuccessfulDecoder: ImageDecoder {
             image: context.makeImage()!,
             sourcePixelSize: CGSize(width: 2, height: 1),
             formatName: "TEST",
-            frameCount: 1,
-            colorProfile: nil,
-            decoderName: name
+            frameCount: 1
         )
     }
 }

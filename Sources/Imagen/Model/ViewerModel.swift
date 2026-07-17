@@ -14,13 +14,14 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var state: State = .empty
     @Published private(set) var catalog: [ImageAsset] = []
     @Published private(set) var selectedIndex: Int?
-    @Published private(set) var showsDetails = true
+    @Published private(set) var showsChrome = true
     @Published var isDropTargeted = false
 
     private let pipeline: ImagePipeline
     private let catalogDiscovery: any FolderCatalogDiscovering
     private var loadingTask: Task<Void, Never>?
     private var catalogTask: Task<Void, Never>?
+    private var prefetchTask: Task<Void, Never>?
 
     init(
         pipeline: ImagePipeline = ImagePipeline(),
@@ -40,7 +41,7 @@ final class ViewerModel: ObservableObject {
         return selectedIndex + 1 < catalog.count
     }
 
-    var currentAsset: ImageAsset? {
+    private var currentAsset: ImageAsset? {
         guard let selectedIndex, catalog.indices.contains(selectedIndex) else { return nil }
         return catalog[selectedIndex]
     }
@@ -83,8 +84,8 @@ final class ViewerModel: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([asset.url])
     }
 
-    func toggleChromeVisibility() {
-        showsDetails.toggle()
+    func toggleChrome() {
+        showsChrome.toggle()
     }
 
     func acceptDrop(_ providers: [NSItemProvider]) -> Bool {
@@ -108,6 +109,8 @@ final class ViewerModel: ObservableObject {
 
     private func loadSelected() {
         loadingTask?.cancel()
+        prefetchTask?.cancel()
+        prefetchTask = nil
         guard let asset = currentAsset else {
             state = .empty
             return
@@ -123,11 +126,11 @@ final class ViewerModel: ObservableObject {
 
                 let decoded = try await pipeline.decode(
                     asset,
-                    maxPixelSize: RenderPolicy.defaultPreviewMaxPixelSize
+                    maxPixelSize: ImageRenderPolicy.defaultPreviewMaxPixelSize
                 )
                 guard !Task.isCancelled else { return }
                 state = .ready(asset, decoded)
-                prefetchNeighbors(using: pipeline)
+                prefetchNeighbors()
             } catch {
                 guard !Task.isCancelled else { return }
                 state = .failed(asset, error.localizedDescription)
@@ -146,17 +149,22 @@ final class ViewerModel: ObservableObject {
                 assets[index] = selectedAsset
                 catalog = assets
                 selectedIndex = index
+                prefetchNeighbors()
             }
         }
     }
 
-    private func prefetchNeighbors(using pipeline: ImagePipeline) {
+    private func prefetchNeighbors() {
+        prefetchTask?.cancel()
+        prefetchTask = nil
         guard let selectedIndex else { return }
         let neighborIndices = [selectedIndex - 1, selectedIndex + 1]
             .filter(catalog.indices.contains)
         let assets = neighborIndices.map { catalog[$0] }
-        Task {
+        guard !assets.isEmpty else { return }
+        prefetchTask = Task { [pipeline] in
             for asset in assets {
+                guard !Task.isCancelled else { return }
                 await pipeline.prefetch(asset)
             }
         }

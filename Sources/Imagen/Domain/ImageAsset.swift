@@ -19,10 +19,4 @@ struct ImageAsset: Identifiable, Equatable {
         fileSize = values?.fileSize.map(Int64.init)
         modifiedAt = values?.contentModificationDate
     }
-
-    init(url: URL, fileSize: Int64?, modifiedAt: Date?) {
-        self.url = url
-        self.fileSize = fileSize
-        self.modifiedAt = modifiedAt
-    }
 }

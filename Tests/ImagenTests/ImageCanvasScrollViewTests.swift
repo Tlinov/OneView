@@ -2,13 +2,14 @@ import AppKit
 @testable import Imagen
 import Testing
 
-struct ZoomableImageCanvasTests {
+struct ImageCanvasScrollViewTests {
     @MainActor
     @Test func singleMediaCanvasDoesNotRubberBandAtItsEdges() {
-        let scrollView = CenteredImageScrollView()
+        let scrollView = ImageCanvasScrollView()
 
         #expect(scrollView.horizontalScrollElasticity == .none)
         #expect(scrollView.verticalScrollElasticity == .none)
+        #expect(scrollView.allowsMagnification)
     }
 
     @MainActor
@@ -75,11 +76,22 @@ struct ZoomableImageCanvasTests {
     }
 
     @MainActor
-    private func makeScrollView() -> CenteredImageScrollView {
-        let scrollView = CenteredImageScrollView(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
-        scrollView.allowsMagnification = true
-        scrollView.documentView = NSView(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
-        scrollView.sourcePixelSize = CGSize(width: 600, height: 400)
+    @Test func actualSizeToggleReturnsToTheFittedCanvas() {
+        let scrollView = makeScrollView(imageSize: CGSize(width: 1200, height: 800))
+        let fittedMagnification = scrollView.magnification
+
+        scrollView.toggleActualSize()
+        #expect(scrollView.magnification == 1)
+
+        scrollView.toggleActualSize()
+        #expect(scrollView.magnification == fittedMagnification)
+    }
+
+    @MainActor
+    private func makeScrollView(imageSize: CGSize = CGSize(width: 600, height: 400)) -> ImageCanvasScrollView {
+        let scrollView = ImageCanvasScrollView(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
+        scrollView.documentView = NSView(frame: CGRect(origin: .zero, size: imageSize))
+        scrollView.imagePointSize = imageSize
         scrollView.layoutSubtreeIfNeeded()
         scrollView.fitImage()
         return scrollView

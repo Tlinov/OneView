@@ -37,7 +37,6 @@ struct ImageIOImageDecoderTests {
         #expect(decoded.image.width == 200)
         #expect(decoded.image.height == 100)
         #expect(decoded.formatName == "PNG")
-        #expect(decoded.decoderName == "ImageIO")
 
         let nativeSize = try await ImageIOImageDecoder().decode(url, maxPixelSize: 1600)
         #expect(nativeSize.image.width == 800)

@@ -8,7 +8,8 @@ enum ImagenLauncher {
         let delegate = ImagenApplicationDelegate()
         application.setActivationPolicy(.regular)
         application.delegate = delegate
-        application.run()
-        _ = delegate
+        withExtendedLifetime(delegate) {
+            application.run()
+        }
     }
 }

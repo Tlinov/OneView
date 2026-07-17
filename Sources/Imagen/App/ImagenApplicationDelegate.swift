@@ -3,7 +3,7 @@ import Combine
 import SwiftUI
 
 @MainActor
-final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     let viewer = ViewerModel()
     let controls = ViewerControls()
     private var window: NSWindow?
@@ -42,13 +42,16 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate, NSWindow
     }
 
     private func makeWindow() -> NSWindow {
-        let rootView = ViewerScreen()
-            .environmentObject(viewer)
-            .environmentObject(controls)
-            .frame(
-                minWidth: ViewerWindowSizingPolicy.minimumViewport.width,
-                minHeight: ViewerWindowSizingPolicy.minimumViewport.height
-            )
+        let rootView = ViewerScreen { [weak self] factor in
+            guard let self, let window = self.window else { return false }
+            return windowSizer.zoom(window: window, factor: factor)
+        }
+        .environmentObject(viewer)
+        .environmentObject(controls)
+        .frame(
+            minWidth: ViewerWindowSizingPolicy.minimumViewport.width,
+            minHeight: ViewerWindowSizingPolicy.minimumViewport.height
+        )
         let hostingController = NSHostingController(rootView: rootView)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),
@@ -67,13 +70,8 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate, NSWindow
         window.backgroundColor = NSColor(red: 0.035, green: 0.037, blue: 0.043, alpha: 1)
         window.tabbingMode = .disallowed
         window.collectionBehavior.insert(.fullScreenPrimary)
-        window.delegate = self
         window.center()
         self.window = window
-        controls.resizeWindow = { [weak window, weak windowSizer] factor in
-            guard let window, let windowSizer else { return false }
-            return windowSizer.zoom(window: window, factor: factor)
-        }
 
         titleObservation = viewer.$state.sink { [weak self, weak window] state in
             window?.title = switch state {
@@ -86,7 +84,6 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate, NSWindow
                     assetID: asset.id,
                     imagePixelSize: decoded.sourcePixelSize
                 )
-                self?.controls.fitCanvas()
             }
         }
         return window

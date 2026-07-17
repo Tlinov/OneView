@@ -35,11 +35,11 @@ actor ImagePipeline {
     }
 
     func prefetch(_ asset: ImageAsset) async {
-        _ = try? await decode(asset, maxPixelSize: RenderPolicy.prefetchMaxPixelSize)
+        _ = try? await decode(asset, maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize)
     }
 
     func cachedPreview(_ asset: ImageAsset) -> DecodedImage? {
-        let key = cacheKey(asset: asset, maxPixelSize: RenderPolicy.prefetchMaxPixelSize)
+        let key = cacheKey(asset: asset, maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize)
         return cache.object(forKey: key as NSString)?.value
     }
 

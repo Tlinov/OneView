@@ -2,9 +2,9 @@ import CoreGraphics
 @testable import Imagen
 import Testing
 
-struct RenderPolicyTests {
+struct ImageRenderPolicyTests {
     @Test func leavesSmallImagesAtNativeResolution() {
-        let result = RenderPolicy.constrainedSize(
+        let result = ImageRenderPolicy.constrainedSize(
             source: CGSize(width: 1200, height: 800),
             maxPixelSize: 2048
         )
@@ -12,7 +12,7 @@ struct RenderPolicyTests {
     }
 
     @Test func downsamplesHugeImagesWithoutChangingAspectRatio() {
-        let result = RenderPolicy.constrainedSize(
+        let result = ImageRenderPolicy.constrainedSize(
             source: CGSize(width: 24000, height: 12000),
             maxPixelSize: 6000
         )

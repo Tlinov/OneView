@@ -24,7 +24,7 @@ struct FolderCatalog {
         }
 
         assets = Array(Set(accepted))
-            .map { ImageAsset(url: $0, fileSize: nil, modifiedAt: nil) }
+            .map(ImageAsset.init(url:))
             .sorted {
                 $0.name.localizedStandardCompare($1.name) == .orderedAscending
             }

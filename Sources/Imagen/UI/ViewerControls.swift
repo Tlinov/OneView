@@ -2,23 +2,21 @@ import Foundation
 
 @MainActor
 final class ViewerControls: ObservableObject {
-    @Published private(set) var canvasCommand = CanvasCommandRequest(command: .fit)
-
-    var resizeWindow: ((CGFloat) -> Bool)?
-
-    func perform(_ command: CanvasCommand) {
-        controlCanvas(command)
+    enum Command {
+        case fit
+        case actualSize
+        case zoomIn
+        case zoomOut
     }
 
-    func resizeWindowForMagnification(by factor: CGFloat) -> Bool {
-        resizeWindow?(factor) ?? false
+    struct Event {
+        let id = UUID()
+        let command: Command
     }
 
-    func fitCanvas() {
-        controlCanvas(.fit)
-    }
+    @Published private(set) var command: Event?
 
-    private func controlCanvas(_ command: CanvasCommand) {
-        canvasCommand = CanvasCommandRequest(command: command)
+    func perform(_ command: Command) {
+        self.command = Event(command: command)
     }
 }

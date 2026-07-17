@@ -15,7 +15,7 @@ struct ViewerWindowSizerIntegrationTests {
         sizer.fit(
             window: window,
             presentationID: .asset(URL(fileURLWithPath: "/tmp/image.tiff")),
-            imagePixelSize: CGSize(width: 1920, height: 1080),
+            sourceGeometry: .pixels(CGSize(width: 1920, height: 1080)),
             display: retinaDisplay
         )
 
@@ -30,13 +30,34 @@ struct ViewerWindowSizerIntegrationTests {
         sizer.fit(
             window: window,
             presentationID: .asset(URL(fileURLWithPath: "/tmp/image.tiff")),
-            imagePixelSize: CGSize(width: 1920, height: 1080),
+            sourceGeometry: .pixels(CGSize(width: 1920, height: 1080)),
             display: standardDisplay
         )
 
         #expect(standardDisplay.visibleFrame.contains(window.frame))
         #expect(window.frame.width > retinaContentSize.width)
         #expect(abs(window.frame.width / window.frame.height - 16.0 / 9.0) < 0.01)
+    }
+
+    @MainActor
+    @Test func resolutionIndependentPageKeepsAnAdequatePointSizeOnRetina() {
+        let window = makeWindow()
+        let sizer = ViewerWindowSizer()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
+            backingScale: 2
+        )
+        let pageSize = CGSize(width: 595, height: 842)
+
+        sizer.fit(
+            window: window,
+            presentationID: .page(assetID: URL(fileURLWithPath: "/tmp/document.pdf"), index: 0),
+            sourceGeometry: .points(pageSize),
+            display: display
+        )
+
+        #expect(window.contentRect(forFrameRect: window.frame).size == pageSize)
+        #expect(display.visibleFrame.contains(window.frame))
     }
 
     @MainActor
@@ -50,7 +71,7 @@ struct ViewerWindowSizerIntegrationTests {
         sizer.fit(
             window: window,
             presentationID: .asset(URL(fileURLWithPath: "/tmp/image.png")),
-            imagePixelSize: CGSize(width: 800, height: 500),
+            sourceGeometry: .pixels(CGSize(width: 800, height: 500)),
             display: display
         )
 
@@ -69,7 +90,7 @@ struct ViewerWindowSizerIntegrationTests {
         sizer.fit(
             window: window,
             presentationID: .asset(URL(fileURLWithPath: "/tmp/image.png")),
-            imagePixelSize: CGSize(width: 800, height: 500),
+            sourceGeometry: .pixels(CGSize(width: 800, height: 500)),
             display: display
         )
 
@@ -97,7 +118,7 @@ struct ViewerWindowSizerIntegrationTests {
         sizer.fit(
             window: window,
             presentationID: .asset(URL(fileURLWithPath: "/tmp/image.png")),
-            imagePixelSize: imageSize,
+            sourceGeometry: .pixels(imageSize),
             display: display
         )
         scrollView.layoutSubtreeIfNeeded()
@@ -133,13 +154,13 @@ struct ViewerWindowSizerIntegrationTests {
         sizer.fit(
             window: window,
             presentationID: .asset(URL(fileURLWithPath: "/tmp/landscape.png")),
-            imagePixelSize: CGSize(width: 1200, height: 800),
+            sourceGeometry: .pixels(CGSize(width: 1200, height: 800)),
             display: display
         )
         sizer.fit(
             window: window,
             presentationID: .asset(URL(fileURLWithPath: "/tmp/wide.png")),
-            imagePixelSize: CGSize(width: 2290, height: 120),
+            sourceGeometry: .pixels(CGSize(width: 2290, height: 120)),
             display: display
         )
 
@@ -163,7 +184,7 @@ struct ViewerWindowSizerIntegrationTests {
         sizer.fit(
             window: window,
             presentationID: .page(assetID: assetID, index: 0),
-            imagePixelSize: pageSize,
+            sourceGeometry: .points(pageSize),
             display: display
         )
         let fittedFrame = window.frame
@@ -175,7 +196,7 @@ struct ViewerWindowSizerIntegrationTests {
         sizer.fit(
             window: window,
             presentationID: .page(assetID: assetID, index: 0),
-            imagePixelSize: pageSize,
+            sourceGeometry: .points(pageSize),
             display: display
         )
         #expect(window.frame == zoomedFrame)
@@ -183,7 +204,7 @@ struct ViewerWindowSizerIntegrationTests {
         sizer.fit(
             window: window,
             presentationID: .page(assetID: assetID, index: 1),
-            imagePixelSize: pageSize,
+            sourceGeometry: .points(pageSize),
             display: display
         )
 
@@ -202,7 +223,7 @@ struct ViewerWindowSizerIntegrationTests {
         sizer.fit(
             window: window,
             presentationID: .asset(URL(fileURLWithPath: "/tmp/extreme.png")),
-            imagePixelSize: CGSize(width: 100, height: 2000),
+            sourceGeometry: .pixels(CGSize(width: 100, height: 2000)),
             display: display
         )
         sizer.fitTextDocument(

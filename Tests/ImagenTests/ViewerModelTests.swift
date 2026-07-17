@@ -284,7 +284,7 @@ private struct ViewerTestDecoder: ImageDecoder {
         )!
         return DecodedImage(
             image: context.makeImage()!,
-            sourcePixelSize: sourcePixelSize,
+            sourceGeometry: .pixels(sourcePixelSize),
             formatName: "TEST",
             frameIndex: frameIndex,
             frameCount: frameCount,

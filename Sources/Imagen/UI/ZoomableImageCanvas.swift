@@ -4,8 +4,7 @@ import SwiftUI
 struct ZoomableImageCanvas: NSViewRepresentable {
     let image: CGImage
     let presentationID: MediaPresentationID
-    let sourcePixelSize: CGSize
-    let isResolutionIndependent: Bool
+    let sourceGeometry: ImageSourceGeometry
     let command: ViewerControls.Event?
     let resizeWindow: (CGFloat) -> Bool
     let navigateHorizontally: (NavigationDirection) -> Void
@@ -37,9 +36,8 @@ struct ZoomableImageCanvas: NSViewRepresentable {
         scrollView.navigatePagesVertically = navigatePagesVertically
         scrollView.magnificationChanged = { magnification in
             requestRender(ImageRenderPolicy.decodeBudget(
-                sourcePixelSize: sourcePixelSize,
-                magnification: magnification,
-                isResolutionIndependent: isResolutionIndependent
+                sourceGeometry: sourceGeometry,
+                magnification: magnification
             ))
         }
         guard let imageView = scrollView.documentView as? CanvasImageView else { return }
@@ -47,8 +45,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
         imageView.displayedImage = image
         imageView.setAccessibilityLabel(accessibilityName)
 
-        let pointSize = ImageDisplayGeometry.naturalPointSize(
-            pixelSize: sourcePixelSize,
+        let pointSize = sourceGeometry.naturalPointSize(
             backingScale: scrollView.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
         )
         let safeSize = CGSize(

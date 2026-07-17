@@ -33,7 +33,10 @@ struct MediaDetailsPanel: View {
         case let .image(decoded):
             details = [
                 Detail(label: "Формат", value: decoded.formatName),
-                Detail(label: "Разрешение", value: sizeLabel(decoded.sourcePixelSize)),
+                Detail(
+                    label: decoded.sourceGeometry.isResolutionIndependent ? "Размер страницы" : "Разрешение",
+                    value: sizeLabel(decoded.sourceGeometry.size)
+                ),
             ]
             if decoded.frameCount > 1 {
                 details.append(Detail(

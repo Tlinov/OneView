@@ -102,7 +102,7 @@ private struct SuccessfulDecoder: ImageDecoder {
         )!
         return DecodedImage(
             image: context.makeImage()!,
-            sourcePixelSize: CGSize(width: 2, height: 1),
+            sourceGeometry: .pixels(CGSize(width: 2, height: 1)),
             formatName: "TEST",
             frameIndex: frameIndex,
             frameCount: 1,

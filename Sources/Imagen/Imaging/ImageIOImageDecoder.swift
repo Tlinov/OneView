@@ -55,11 +55,10 @@ struct ImageIOImageDecoder: ImageDecoder {
             .flatMap(UTType.init)
             .flatMap(\.preferredFilenameExtension)?
             .uppercased() ?? url.pathExtension.uppercased()
+        let decodedSourceSize = sourceSize == .zero ? CGSize(width: image.width, height: image.height) : sourceSize
         return DecodedImage(
             image: image,
-            sourcePixelSize: sourceSize == .zero
-                ? CGSize(width: image.width, height: image.height)
-                : sourceSize,
+            sourceGeometry: .pixels(decodedSourceSize),
             formatName: format,
             frameIndex: frameIndex,
             frameCount: count,

@@ -4,14 +4,9 @@ struct ViewerWindowSizingPolicy {
     static let minimumViewport = CGSize(width: 360, height: 240)
 
     func fittedContentSize(
-        imagePixelSize: CGSize,
-        backingScale: CGFloat,
+        imagePointSize: CGSize,
         availableContentSize: CGSize
     ) -> CGSize {
-        let naturalSize = ImageDisplayGeometry.naturalPointSize(
-            pixelSize: imagePixelSize,
-            backingScale: backingScale
-        )
         let maximumSize = CGSize(
             width: max(1, availableContentSize.width),
             height: max(1, availableContentSize.height)
@@ -20,22 +15,22 @@ struct ViewerWindowSizingPolicy {
             width: min(Self.minimumViewport.width, maximumSize.width),
             height: min(Self.minimumViewport.height, maximumSize.height)
         )
-        guard naturalSize.width > 0, naturalSize.height > 0 else {
+        guard imagePointSize.width > 0, imagePointSize.height > 0 else {
             return minimumSize
         }
 
         let minimumScale = max(
-            minimumSize.width / naturalSize.width,
-            minimumSize.height / naturalSize.height
+            minimumSize.width / imagePointSize.width,
+            minimumSize.height / imagePointSize.height
         )
         let maximumScale = min(
-            maximumSize.width / naturalSize.width,
-            maximumSize.height / naturalSize.height
+            maximumSize.width / imagePointSize.width,
+            maximumSize.height / imagePointSize.height
         )
         let scale = min(max(1, minimumScale), maximumScale)
         return CGSize(
-            width: naturalSize.width * scale,
-            height: naturalSize.height * scale
+            width: imagePointSize.width * scale,
+            height: imagePointSize.height * scale
         )
     }
 

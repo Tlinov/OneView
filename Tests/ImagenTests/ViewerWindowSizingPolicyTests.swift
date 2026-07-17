@@ -9,8 +9,7 @@ struct ViewerWindowSizingPolicyTests {
 
     @Test func usesNaturalScreenPixelSizeWhenItFits() {
         let contentSize = policy.fittedContentSize(
-            imagePixelSize: CGSize(width: 1920, height: 1080),
-            backingScale: 2,
+            imagePointSize: CGSize(width: 960, height: 540),
             availableContentSize: availableContentSize
         )
 
@@ -19,8 +18,7 @@ struct ViewerWindowSizingPolicyTests {
 
     @Test func enlargesTinyImagesToAnUsableWindow() {
         let contentSize = policy.fittedContentSize(
-            imagePixelSize: CGSize(width: 214, height: 130),
-            backingScale: 2,
+            imagePointSize: CGSize(width: 107, height: 65),
             availableContentSize: availableContentSize
         )
 
@@ -31,8 +29,7 @@ struct ViewerWindowSizingPolicyTests {
 
     @Test func constrainsHugeImagesToAllAvailableContentSpace() {
         let contentSize = policy.fittedContentSize(
-            imagePixelSize: CGSize(width: 12000, height: 8000),
-            backingScale: 2,
+            imagePointSize: CGSize(width: 6000, height: 4000),
             availableContentSize: availableContentSize
         )
 
@@ -47,8 +44,7 @@ struct ViewerWindowSizingPolicyTests {
             CGSize(width: 120, height: 2290),
         ] {
             let contentSize = policy.fittedContentSize(
-                imagePixelSize: imageSize,
-                backingScale: 1,
+                imagePointSize: imageSize,
                 availableContentSize: availableContentSize
             )
 

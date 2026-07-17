@@ -1,0 +1,17 @@
+import CoreGraphics
+@testable import Imagen
+import Testing
+
+struct ImageSourceGeometryTests {
+    @Test func rasterPixelsUseTheDisplayBackingScale() {
+        let geometry = ImageSourceGeometry.pixels(CGSize(width: 1200, height: 800))
+
+        #expect(geometry.naturalPointSize(backingScale: 2) == CGSize(width: 600, height: 400))
+    }
+
+    @Test func documentPointsKeepTheirNaturalSizeOnRetina() {
+        let geometry = ImageSourceGeometry.points(CGSize(width: 595, height: 842))
+
+        #expect(geometry.naturalPointSize(backingScale: 2) == CGSize(width: 595, height: 842))
+    }
+}

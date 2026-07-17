@@ -71,8 +71,7 @@ struct ViewerScreen: View {
             ZoomableImageCanvas(
                 image: decoded.image,
                 presentationID: MediaPresentationID(asset: asset, decoded: decoded),
-                sourcePixelSize: decoded.sourcePixelSize,
-                isResolutionIndependent: decoded.isResolutionIndependent,
+                sourceGeometry: decoded.sourceGeometry,
                 command: controls.command,
                 resizeWindow: resizeWindow,
                 navigateHorizontally: navigateHorizontally,

@@ -33,7 +33,7 @@ struct ImageIOImageDecoderTests {
         #expect(CGImageDestinationFinalize(destination))
 
         let decoded = try await ImageIOImageDecoder().decode(url, frameIndex: 0, maxPixelSize: 200)
-        #expect(decoded.sourcePixelSize == CGSize(width: 800, height: 400))
+        #expect(decoded.sourceGeometry == .pixels(CGSize(width: 800, height: 400)))
         #expect(decoded.image.width == 200)
         #expect(decoded.image.height == 100)
         #expect(decoded.formatName == "PNG")

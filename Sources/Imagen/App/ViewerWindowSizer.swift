@@ -26,7 +26,6 @@ final class ViewerWindowSizer {
 
     private struct FitRequest: Equatable {
         let subject: FitSubject
-        let backingScale: CGFloat
         let availableContentSize: CGSize
     }
 
@@ -42,18 +41,17 @@ final class ViewerWindowSizer {
     func fit(
         window: NSWindow,
         presentationID: MediaPresentationID,
-        imagePixelSize: CGSize,
+        sourceGeometry: ImageSourceGeometry,
         display: ViewerDisplayContext? = nil
     ) {
         guard let display = display ?? ViewerDisplayContext(window: window) else { return }
+        let imagePointSize = sourceGeometry.naturalPointSize(backingScale: display.backingScale)
         let request = FitRequest(
-            subject: .media(presentationID, imagePixelSize),
-            backingScale: display.backingScale,
+            subject: .media(presentationID, imagePointSize),
             availableContentSize: window.contentRect(forFrameRect: display.visibleFrame).size
         )
         let contentSize = policy.fittedContentSize(
-            imagePixelSize: imagePixelSize,
-            backingScale: request.backingScale,
+            imagePointSize: imagePointSize,
             availableContentSize: request.availableContentSize
         )
         applyFit(
@@ -74,7 +72,6 @@ final class ViewerWindowSizer {
         let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
         let request = FitRequest(
             subject: .textDocument(assetID),
-            backingScale: display.backingScale,
             availableContentSize: availableContentSize
         )
         let contentSize = CGSize(

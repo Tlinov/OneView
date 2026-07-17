@@ -36,12 +36,11 @@ struct PDFImageDecoder: ImageDecoder {
 
         return DecodedImage(
             image: image,
-            sourcePixelSize: bounds.size,
+            sourceGeometry: .points(bounds.size),
             formatName: "PDF",
             frameIndex: frameIndex,
             frameCount: document.pageCount,
-            frameDuration: nil,
-            isResolutionIndependent: true
+            frameDuration: nil
         )
     }
 }

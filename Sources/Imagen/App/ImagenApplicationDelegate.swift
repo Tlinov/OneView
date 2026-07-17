@@ -124,13 +124,13 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
                 self?.windowSizer.fit(
                     window: window,
                     presentationID: MediaPresentationID(asset: asset, decoded: decoded),
-                    imagePixelSize: decoded.sourcePixelSize
+                    sourceGeometry: decoded.sourceGeometry
                 )
             case let .video(asset, playback):
                 self?.windowSizer.fit(
                     window: window,
                     presentationID: MediaPresentationID(asset: asset),
-                    imagePixelSize: playback.pixelSize
+                    sourceGeometry: .pixels(playback.pixelSize)
                 )
             case let .text(asset, _):
                 self?.windowSizer.fitTextDocument(window: window, assetID: asset.id)
@@ -159,14 +159,14 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
             windowSizer.fit(
                 window: window,
                 presentationID: MediaPresentationID(asset: asset, decoded: decoded),
-                imagePixelSize: decoded.sourcePixelSize,
+                sourceGeometry: decoded.sourceGeometry,
                 display: display
             )
         case let .video(asset, playback):
             windowSizer.fit(
                 window: window,
                 presentationID: MediaPresentationID(asset: asset),
-                imagePixelSize: playback.pixelSize,
+                sourceGeometry: .pixels(playback.pixelSize),
                 display: display
             )
         case let .text(asset, _):

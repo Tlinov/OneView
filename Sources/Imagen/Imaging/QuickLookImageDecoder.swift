@@ -53,7 +53,7 @@ struct QuickLookImageDecoder: ImageDecoder {
         }
         return DecodedImage(
             image: image,
-            sourcePixelSize: CGSize(width: image.width, height: image.height),
+            sourceGeometry: .pixels(CGSize(width: image.width, height: image.height)),
             formatName: url.pathExtension.uppercased(),
             frameIndex: 0,
             frameCount: 1,

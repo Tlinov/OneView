@@ -13,15 +13,15 @@ struct ImageRenderPolicyTests {
     }
 
     @Test func growsWithCanvasMagnificationWithoutExceedingTheMemoryCeiling() {
-        let source = CGSize(width: 12000, height: 8000)
+        let source = ImageSourceGeometry.pixels(CGSize(width: 12000, height: 8000))
 
-        #expect(ImageRenderPolicy.decodeBudget(sourcePixelSize: source, magnification: 0.2) == 3072)
-        #expect(ImageRenderPolicy.decodeBudget(sourcePixelSize: source, magnification: 1) == 8192)
+        #expect(ImageRenderPolicy.decodeBudget(sourceGeometry: source, magnification: 0.2) == 3072)
+        #expect(ImageRenderPolicy.decodeBudget(sourceGeometry: source, magnification: 1) == 8192)
     }
 
     @Test func neverRequestsMorePixelsThanTheSourceContains() {
         let budget = ImageRenderPolicy.decodeBudget(
-            sourcePixelSize: CGSize(width: 1800, height: 1200),
+            sourceGeometry: .pixels(CGSize(width: 1800, height: 1200)),
             magnification: 4
         )
 
@@ -30,9 +30,8 @@ struct ImageRenderPolicyTests {
 
     @Test func resolutionIndependentDocumentsRenderForTheActualZoom() {
         let budget = ImageRenderPolicy.decodeBudget(
-            sourcePixelSize: CGSize(width: 400, height: 300),
-            magnification: 2,
-            isResolutionIndependent: true
+            sourceGeometry: .points(CGSize(width: 400, height: 300)),
+            magnification: 2
         )
 
         #expect(budget == 1024)

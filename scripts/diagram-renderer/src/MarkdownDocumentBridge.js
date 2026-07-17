@@ -1,3 +1,5 @@
+import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
+
 (() => {
   "use strict";
 
@@ -10,7 +12,22 @@
   let commitCount = 0;
   let committedSource = "";
   let committedBlocks = [];
+  let rejectedSource = null;
   let lastError = null;
+  const blockEditor = new MarkdownBlockEditor({
+    root,
+    marked,
+    sanitize,
+    onSourceChange: (source) => {
+      committedSource = source;
+      globalThis.webkit?.messageHandlers?.imagenDocument?.postMessage({ kind: "sourceChanged", source });
+    },
+    onFinish: (source) => update({
+      version: BRIDGE_VERSION,
+      revision: Math.max(pendingRevision, committedRevision) + 1,
+      source,
+    }),
+  });
 
   async function update(payload) {
     validate(payload);
@@ -23,8 +40,8 @@
     clearError();
 
     try {
-      const template = buildDetachedDocument(payload.source);
-      const codeBlocks = [...template.content.querySelectorAll("pre > code.language-mermaid")];
+      const documentBuild = buildDetachedDocument(payload.source);
+      const codeBlocks = [...documentBuild.template.content.querySelectorAll("pre > code.language-mermaid")];
       const blockResults = new Array(codeBlocks.length);
       const renderErrors = [];
 
@@ -69,15 +86,18 @@
         throw failure.error;
       }
 
-      root.replaceChildren(template.content);
+      root.replaceChildren(documentBuild.template.content);
       committedBlocks = blockResults;
       committedSource = payload.source;
       committedRevision = payload.revision;
       commitCount += 1;
+      rejectedSource = null;
       lastError = renderErrors.length > 0 ? errorText(renderErrors[0].error) : null;
+      blockEditor.acceptDocument(payload.source, documentBuild.blocks);
       return { status: "committed", committedRevision, commitCount, engines: engines() };
     } catch (error) {
       if (payload.revision === pendingRevision) {
+        rejectedSource = payload.source;
         lastError = errorText(error);
         showError(error, null);
       }
@@ -86,10 +106,7 @@
   }
 
   function buildDetachedDocument(source) {
-    const template = document.createElement("template");
-    template.innerHTML = marked.parse(source, { gfm: true, breaks: false });
-    sanitize(template.content);
-    return template;
+    return blockEditor.buildDocument(source);
   }
 
   function sanitize(fragment) {
@@ -142,6 +159,7 @@
       diagrams,
       officialLoaded: rendererState.officialLoaded,
       renderer: rendererState,
+      editor: blockEditor.inspect(),
       lastError,
       resourceURLs: performance.getEntriesByType("resource").map((entry) => entry.name),
     };
@@ -168,10 +186,7 @@
   }
 
   function requestSource(blockIndex) {
-    globalThis.webkit?.messageHandlers?.imagenDocument?.postMessage({
-      kind: "openSource",
-      blockIndex,
-    });
+    blockEditor.revealDiagramSource(blockIndex, rejectedSource);
   }
 
   function wireDiagramActions(host, blockIndex) {
@@ -203,7 +218,7 @@
     text.textContent = `Новая версия документа не показана: ${errorText(error)}`;
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = "Открыть исходник";
+    button.textContent = "Редактировать блок";
     button.addEventListener("click", () => requestSource(blockIndex));
     errorRegion.append(text, button);
     errorRegion.hidden = false;
@@ -227,6 +242,9 @@
       version: BRIDGE_VERSION,
       update,
       inspect,
+      beginEditing: (blockIndex, selectionOffset) => blockEditor.begin(blockIndex, selectionOffset),
+      replaceActiveSource: (source) => blockEditor.replaceActiveSource(source),
+      finishEditing: () => blockEditor.finish(),
       svgForBlock,
       analyzeDiagram: (source) => renderer.analyze(source),
     }),

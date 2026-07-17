@@ -18,8 +18,21 @@ struct TextDocumentTests {
             source: "graph TD; A-->B"
         )
 
-        #expect(document.presentation == .document)
-        #expect(try #require(document.previewSource).contains("```mermaid"))
+        #expect(try #require(document.documentSource).contains("```mermaid"))
+    }
+
+    @MainActor
+    @Test func renderedMermaidEditsReturnToTheSourceDocument() {
+        let document = EditableTextDocument(
+            url: URL(fileURLWithPath: "/tmp/flow.mmd"),
+            format: .mermaid,
+            source: "graph TD; A-->B"
+        )
+
+        document.replaceDocumentSource("```mermaid\ngraph LR; Start-->Done\n```")
+
+        #expect(document.source == "graph LR; Start-->Done")
+        #expect(document.isModified)
     }
 
     @Test func documentShellOwnsNoMarkdownPayloadOrEagerOfficialRenderer() throws {

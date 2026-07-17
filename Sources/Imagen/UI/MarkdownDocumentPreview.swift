@@ -5,10 +5,10 @@ import WebKit
 struct MarkdownDocumentPreview: NSViewRepresentable {
     let source: String
     let baseURL: URL
-    var openSource: () -> Void = {}
+    let replaceSource: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(openSource: openSource)
+        Coordinator(replaceSource: replaceSource)
     }
 
     func makeNSView(context: Context) -> WKWebView {
@@ -30,7 +30,7 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
-        context.coordinator.openSource = openSource
+        context.coordinator.replaceSource = replaceSource
         context.coordinator.update(webView, source: source, baseURL: baseURL)
     }
 
@@ -46,7 +46,7 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         static let messageHandlerName = "imagenDocument"
 
-        var openSource: () -> Void
+        var replaceSource: (String) -> Void
         private var loadedBaseURL: URL?
         private var isLoadingShell = false
         private var hasLoadedShell = false
@@ -57,8 +57,8 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
         private var inFlightUpdates: [Int: String] = [:]
         private let diagramActions = DiagramSVGActionController()
 
-        init(openSource: @escaping () -> Void) {
-            self.openSource = openSource
+        init(replaceSource: @escaping (String) -> Void) {
+            self.replaceSource = replaceSource
         }
 
         func update(_ webView: WKWebView, source: String, baseURL: URL) {
@@ -134,8 +134,10 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
                 return
             }
             switch kind {
-            case "openSource":
-                openSource()
+            case "sourceChanged":
+                guard let source = body["source"] as? String else { return }
+                lastAcceptedSource = source
+                replaceSource(source)
             case "diagramMenu":
                 guard let webView = message.webView,
                       let blockIndex = body["blockIndex"] as? Int,

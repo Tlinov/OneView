@@ -2,15 +2,6 @@ import Foundation
 
 @MainActor
 final class EditableTextDocument: ObservableObject {
-    enum Presentation: String, CaseIterable, Identifiable {
-        case document
-        case source
-
-        var id: Self {
-            self
-        }
-    }
-
     enum SaveState: Equatable {
         case saved
         case modified
@@ -21,7 +12,6 @@ final class EditableTextDocument: ObservableObject {
     let url: URL
     let format: TextDocumentFormat
     @Published private(set) var source: String
-    @Published var presentation: Presentation
     @Published private(set) var saveState: SaveState = .saved
     private var saveTask: Task<Void, Never>?
 
@@ -29,11 +19,10 @@ final class EditableTextDocument: ObservableObject {
         self.url = url
         self.format = format
         self.source = source
-        presentation = format.previewSource(source) == nil ? .source : .document
     }
 
-    var previewSource: String? {
-        format.previewSource(source)
+    var documentSource: String? {
+        format.documentSource(source)
     }
 
     var isModified: Bool {
@@ -46,6 +35,11 @@ final class EditableTextDocument: ObservableObject {
         guard self.source != source else { return }
         self.source = source
         saveState = .modified
+    }
+
+    func replaceDocumentSource(_ documentSource: String) {
+        guard let source = format.source(fromDocumentSource: documentSource) else { return }
+        replaceSource(source)
     }
 
     func save() {

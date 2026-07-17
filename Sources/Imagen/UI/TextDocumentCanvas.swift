@@ -15,18 +15,13 @@ struct TextDocumentCanvas: View {
 
     @ViewBuilder
     private var content: some View {
-        switch document.presentation {
-        case .document:
-            if let source = document.previewSource {
-                MarkdownDocumentPreview(
-                    source: source,
-                    baseURL: document.url.deletingLastPathComponent(),
-                    openSource: { document.presentation = .source }
-                )
-            } else {
-                editor
-            }
-        case .source:
+        if let source = document.documentSource {
+            MarkdownDocumentPreview(
+                source: source,
+                baseURL: document.url.deletingLastPathComponent(),
+                replaceSource: document.replaceDocumentSource
+            )
+        } else {
             editor
         }
     }
@@ -39,27 +34,15 @@ struct TextDocumentCanvas: View {
     }
 
     private var documentControls: some View {
-        HStack(spacing: 8) {
-            if document.previewSource != nil {
-                Picker("Режим", selection: $document.presentation) {
-                    Text("Документ").tag(EditableTextDocument.Presentation.document)
-                    Text("Исходник").tag(EditableTextDocument.Presentation.source)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 176)
-            }
-
-            Button(action: document.save) {
-                Image(systemName: saveSymbol)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!document.isModified)
-            .accessibilityLabel("Сохранить документ")
-            .help(saveHelp)
+        Button(action: document.save) {
+            Image(systemName: saveSymbol)
+                .frame(width: 28, height: 28)
+                .contentShape(Circle())
         }
+        .buttonStyle(.plain)
+        .disabled(!document.isModified)
+        .accessibilityLabel("Сохранить документ")
+        .help(saveHelp)
         .padding(6)
         .glassEffect(.regular.interactive(), in: Capsule())
         .allowsWindowActivationEvents()

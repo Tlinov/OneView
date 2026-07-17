@@ -93,6 +93,21 @@ enum MarkdownDocumentHTML {
     body { margin:0; color:var(--ink); font:16px/1.65 -apple-system,BlinkMacSystemFont,
       "SF Pro Text",sans-serif; text-rendering:optimizeLegibility; }
     article { width:min(100%,940px); margin:0 auto; padding:118px 72px 112px; }
+    .imagen-block { min-width:0; }
+    .imagen-block-editor { display:block; width:100%; min-height:1.65em; margin:1.05em 0; padding:0;
+      overflow:hidden; resize:none; border:0; outline:0; background:transparent; color:var(--ink);
+      caret-color:var(--accent); font:inherit; line-height:1.65; letter-spacing:inherit; white-space:pre-wrap; }
+    .imagen-block-editor[data-block-type="heading"] { line-height:1.15; letter-spacing:-.025em;
+      font-weight:700; margin:1.7em 0 .65em; }
+    .imagen-block-editor[data-heading-level="1"] { font-size:2.55rem; margin-top:.25em; }
+    .imagen-block-editor[data-heading-level="2"] { font-size:1.75rem; }
+    .imagen-block-editor[data-heading-level="3"] { font-size:1.3rem; }
+    .imagen-block-editor[data-heading-level="4"] { font-size:1.08rem; }
+    .imagen-block-editor[data-heading-level="5"],.imagen-block-editor[data-heading-level="6"] { font-size:1rem; }
+    .imagen-block-editor[data-block-type="code"] { padding:18px 20px; border:1px solid var(--line);
+      border-radius:12px; background:var(--soft); font:.9em/1.5 "SFMono-Regular",Menlo,monospace; }
+    .imagen-block-editor[data-block-type="blockquote"] { padding:.35em 1.2em; border-left:3px solid var(--accent);
+      border-radius:0 10px 10px 0; background:var(--soft); color:var(--muted); }
     h1,h2,h3,h4 { color:var(--ink); line-height:1.15; letter-spacing:-.025em; margin:1.7em 0 .65em; }
     h1 { font-size:2.55rem; margin-top:.25em; }
     h2 { font-size:1.75rem; padding-bottom:.38em; border-bottom:1px solid var(--line); }
@@ -123,7 +138,8 @@ enum MarkdownDocumentHTML {
     #document-error[hidden] { display:none; }
     #document-error button { flex:none; border:1px solid var(--line); border-radius:999px; padding:6px 10px;
       color:var(--ink); background:var(--soft); font:inherit; cursor:pointer; }
-    @media (max-width:620px) { article { padding:106px 26px 96px; } h1 { font-size:2rem; }
+    @media (max-width:620px) { article { padding:106px 26px 96px; } h1,
+      .imagen-block-editor[data-heading-level="1"] { font-size:2rem; }
       body { font-size:15px; } .imagen-diagram { padding:12px; } }
     @media (prefers-color-scheme:dark) { :root { --paper:#202124; --ink:#f1f1ef; --muted:#aaadb2;
       --line:rgba(255,255,255,.12); --soft:rgba(255,255,255,.055); --accent:#79bdd4; } }

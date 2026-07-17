@@ -26,6 +26,7 @@ const sourceArtifacts = await Promise.all([
   'package.json',
   'package-lock.json',
   'src/BeautifulMermaidWorker.js',
+  'src/MarkdownBlockEditor.js',
   'src/MarkdownDocumentBridge.js',
   'src/MermaidDiagramRenderer.js',
 ].map(async artifact => {

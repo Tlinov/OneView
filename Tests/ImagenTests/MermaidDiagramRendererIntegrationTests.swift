@@ -46,7 +46,7 @@ struct MermaidDiagramRendererIntegrationTests {
             webView: webView,
             after: flowCheckpoint.state
         )
-        try await Self.proveFailedDocumentRetention(webView, document: document, checkpoint: crossEngineCheckpoint)
+        try await Self.proveFailedDocumentRetention(webView, checkpoint: crossEngineCheckpoint)
     }
 
     private static func isLocalResource(_ value: String) -> Bool {
@@ -139,7 +139,6 @@ struct MermaidDiagramRendererIntegrationTests {
     @MainActor
     private static func proveFailedDocumentRetention(
         _ webView: WKWebView,
-        document: EditableTextDocument,
         checkpoint: MermaidRevisionCheckpoint
     ) async throws {
         let partiallyInvalidSource = MermaidRendererFixture.flowOnly +
@@ -163,16 +162,16 @@ struct MermaidDiagramRendererIntegrationTests {
             webView,
             "document.querySelector('#document-error:not([hidden]) button')?.textContent || ''"
         )
-        #expect(errorAction == "Открыть исходник")
+        #expect(errorAction == "Редактировать блок")
         _ = try await MermaidDiagramIntegrationHarness.evaluate(
             webView,
             "document.querySelector('#document-error:not([hidden]) button')?.click(); 'clicked'"
         )
-        let deadline = ContinuousClock().now.advanced(by: .seconds(1))
-        while document.presentation != .source, ContinuousClock().now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(document.presentation == .source)
+        let editor = try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            "document.querySelector('.imagen-block-editor')?.getAttribute('aria-label') || ''"
+        )
+        #expect(editor == "Редактирование блока Markdown")
     }
 
     private static func expectFlowState(_ state: MermaidIntegrationState) throws {

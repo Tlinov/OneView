@@ -30,7 +30,7 @@ enum TextDocumentFormat: Equatable {
         }
     }
 
-    func previewSource(_ source: String) -> String? {
+    func documentSource(_ source: String) -> String? {
         switch self {
         case .markdown:
             source
@@ -39,6 +39,30 @@ enum TextDocumentFormat: Equatable {
         case .plainText:
             nil
         }
+    }
+
+    func source(fromDocumentSource documentSource: String) -> String? {
+        switch self {
+        case .markdown:
+            documentSource
+        case .mermaid:
+            Self.unwrapMermaidDocument(documentSource)
+        case .plainText:
+            nil
+        }
+    }
+
+    private static func unwrapMermaidDocument(_ documentSource: String) -> String? {
+        let opening = "```mermaid\n"
+        guard documentSource.hasPrefix(opening),
+              let closing = documentSource.range(of: "\n```", options: .backwards),
+              documentSource[closing.upperBound...].allSatisfy(\.isWhitespace)
+        else { return nil }
+        let contentStart = documentSource.index(
+            documentSource.startIndex,
+            offsetBy: opening.count
+        )
+        return String(documentSource[contentStart ..< closing.lowerBound])
     }
 
     private static let sourceLanguages: [String: String] = [

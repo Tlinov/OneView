@@ -43,8 +43,6 @@ struct ViewerWindowSizingPolicyTests {
 
     @Test func zoomScalesTheWindowAroundTheImage() {
         let layout = policy.zoomedLayout(
-            imagePixelSize: CGSize(width: 1920, height: 1080),
-            backingScale: 2,
             visibleScreenSize: screen,
             currentContentSize: CGSize(width: 960, height: 648),
             factor: 1.25
@@ -54,29 +52,32 @@ struct ViewerWindowSizingPolicyTests {
         #expect(layout.contentSize == CGSize(width: 1200, height: 783))
     }
 
-    @Test func zoomStopsAtTheVisibleScreenBoundary() {
-        let imageSize = CGSize(width: 12000, height: 8000)
-        let maximumLayout = policy.layout(
-            imagePixelSize: imageSize,
-            backingScale: 2,
-            visibleScreenSize: screen
-        )
+    @Test func zoomContinuesAlongTheFreeAxisAfterTheFirstBoundary() {
+        let currentSize = CGSize(width: 900, height: 904)
         let zoomedLayout = policy.zoomedLayout(
-            imagePixelSize: imageSize,
-            backingScale: 2,
             visibleScreenSize: screen,
-            currentContentSize: maximumLayout.contentSize,
+            currentContentSize: currentSize,
             factor: 1.25
         )
 
-        #expect(zoomedLayout == maximumLayout)
+        #expect(zoomedLayout.contentSize.width > currentSize.width)
+        #expect(zoomedLayout.contentSize.height == currentSize.height)
+    }
+
+    @Test func zoomStopsOnlyAfterBothAxesReachTheVisibleScreenBoundary() {
+        let maximumSize = CGSize(width: 1504, height: 904)
+        let zoomedLayout = policy.zoomedLayout(
+            visibleScreenSize: screen,
+            currentContentSize: maximumSize,
+            factor: 1.25
+        )
+
+        #expect(zoomedLayout.contentSize == maximumSize)
     }
 
     @Test func zoomInAlwaysGrowsASmallWindowWhenScreenSpaceRemains() {
         let currentSize = CGSize(width: 580, height: 428)
         let zoomedLayout = policy.zoomedLayout(
-            imagePixelSize: CGSize(width: 1920, height: 1080),
-            backingScale: 2,
             visibleScreenSize: screen,
             currentContentSize: currentSize,
             factor: 1.25

@@ -27,28 +27,27 @@ struct ViewerWindowSizingPolicy {
     }
 
     func zoomedLayout(
-        imagePixelSize: CGSize,
-        backingScale: CGFloat,
         visibleScreenSize: CGSize,
         currentContentSize: CGSize,
         factor: CGFloat
     ) -> ViewerWindowLayout {
-        let naturalSize = CanvasGeometry.naturalPointSize(
-            pixelSize: imagePixelSize,
-            backingScale: backingScale
+        let maximumViewport = maximumViewport(visibleScreenSize: visibleScreenSize)
+        let minimumViewport = CGSize(
+            width: min(Self.minimumViewport.width, maximumViewport.width),
+            height: min(Self.minimumViewport.height, maximumViewport.height)
         )
         let currentViewport = CGSize(
             width: currentContentSize.width,
             height: max(1, currentContentSize.height - Self.chromeHeight)
         )
-        let currentScale = min(
-            currentViewport.width / max(naturalSize.width, 1),
-            currentViewport.height / max(naturalSize.height, 1)
+        let scale = max(factor, 0.01)
+        let viewport = CGSize(
+            width: floor(min(max(currentViewport.width * scale, minimumViewport.width), maximumViewport.width)),
+            height: floor(min(max(currentViewport.height * scale, minimumViewport.height), maximumViewport.height))
         )
-        return layout(
-            naturalSize: naturalSize,
-            preferredScale: currentScale * max(factor, 0.01),
-            visibleScreenSize: visibleScreenSize
+        return ViewerWindowLayout(
+            contentSize: CGSize(width: viewport.width, height: viewport.height + Self.chromeHeight),
+            imageViewportSize: viewport
         )
     }
 
@@ -61,10 +60,7 @@ struct ViewerWindowSizingPolicy {
             return fallbackLayout
         }
 
-        let maximumViewport = CGSize(
-            width: max(1, visibleScreenSize.width - Self.screenInset * 2),
-            height: max(1, visibleScreenSize.height - Self.screenInset * 2 - Self.chromeHeight)
-        )
+        let maximumViewport = maximumViewport(visibleScreenSize: visibleScreenSize)
         let minimumScale = max(
             Self.minimumViewport.width / naturalSize.width,
             Self.minimumViewport.height / naturalSize.height
@@ -84,6 +80,13 @@ struct ViewerWindowSizingPolicy {
             height: viewport.height + Self.chromeHeight
         )
         return ViewerWindowLayout(contentSize: content, imageViewportSize: viewport)
+    }
+
+    private func maximumViewport(visibleScreenSize: CGSize) -> CGSize {
+        CGSize(
+            width: max(1, visibleScreenSize.width - Self.screenInset * 2),
+            height: max(1, visibleScreenSize.height - Self.screenInset * 2 - Self.chromeHeight)
+        )
     }
 
     private var fallbackLayout: ViewerWindowLayout {
@@ -145,11 +148,9 @@ final class ViewerWindowSizer {
     }
 
     func zoom(window: NSWindow, factor: CGFloat) -> Bool {
-        guard let fittedRequest, let screen = window.screen ?? NSScreen.main else { return false }
+        guard fittedRequest != nil, let screen = window.screen ?? NSScreen.main else { return false }
         let currentContentSize = window.contentView?.bounds.size ?? window.contentLayoutRect.size
         let layout = policy.zoomedLayout(
-            imagePixelSize: fittedRequest.imagePixelSize,
-            backingScale: screen.backingScaleFactor,
             visibleScreenSize: screen.visibleFrame.size,
             currentContentSize: currentContentSize,
             factor: factor

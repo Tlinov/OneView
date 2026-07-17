@@ -3,7 +3,6 @@ import SwiftUI
 
 struct ViewerBottomBar: View {
     @EnvironmentObject private var viewer: ViewerModel
-    @EnvironmentObject private var controls: ViewerControls
     let asset: ImageAsset
     let content: ViewerChromeContent
 
@@ -31,11 +30,6 @@ struct ViewerBottomBar: View {
 
             separator
             metadata
-
-            if hasZoomControls {
-                separator
-                zoomControls
-            }
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -53,11 +47,6 @@ struct ViewerBottomBar: View {
             Text(formatName)
                 .font(.system(size: 11, weight: .medium, design: .rounded))
                 .foregroundStyle(.secondary)
-
-            if hasZoomControls {
-                separator
-                zoomControls
-            }
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -71,13 +60,6 @@ struct ViewerBottomBar: View {
 
             previousButton
             nextButton
-
-            if hasZoomControls {
-                separator
-                zoomOutButton
-                fitButton
-                zoomInButton
-            }
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -117,19 +99,6 @@ struct ViewerBottomBar: View {
         }
     }
 
-    private var zoomControls: some View {
-        HStack(spacing: 7) {
-            zoomOutButton
-            fitButton
-            Button { controls.perform(.actualSize) } label: {
-                Text("1:1")
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-            }
-            .help("Исходный размер")
-            zoomInButton
-        }
-    }
-
     private var previousButton: some View {
         Button(action: viewer.showPrevious) {
             Image(systemName: "chevron.left")
@@ -144,28 +113,6 @@ struct ViewerBottomBar: View {
         }
         .disabled(!viewer.canShowNext)
         .accessibilityLabel("Следующий файл")
-    }
-
-    private var zoomOutButton: some View {
-        Button { controls.perform(.zoomOut) } label: {
-            Image(systemName: "minus")
-        }
-        .accessibilityLabel("Уменьшить")
-    }
-
-    private var fitButton: some View {
-        Button { controls.perform(.fit) } label: {
-            Image(systemName: "arrow.down.right.and.arrow.up.left")
-        }
-        .help("Вместить")
-        .accessibilityLabel("Вместить")
-    }
-
-    private var zoomInButton: some View {
-        Button { controls.perform(.zoomIn) } label: {
-            Image(systemName: "plus")
-        }
-        .accessibilityLabel("Увеличить")
     }
 
     private var separator: some View {
@@ -209,10 +156,6 @@ struct ViewerBottomBar: View {
         case let .image(decoded): decoded.frameCount > 1
         case .video: true
         }
-    }
-
-    private var hasZoomControls: Bool {
-        if case .image = content { true } else { false }
     }
 
     private var formatName: String {

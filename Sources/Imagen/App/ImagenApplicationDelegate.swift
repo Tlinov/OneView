@@ -67,7 +67,7 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         .environmentObject(controls)
         let hostingController = NSHostingController(rootView: rootView)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),
+            contentRect: NSRect(origin: .zero, size: ViewerWindowSizer.emptyContentSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -120,6 +120,8 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
             }
             guard let window else { return }
             switch state {
+            case .empty:
+                self?.windowSizer.fitEmpty(window: window)
             case let .ready(asset, decoded):
                 self?.windowSizer.fit(
                     window: window,
@@ -155,6 +157,8 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
         viewer.updateRenderViewport(size: availableContentSize, backingScale: display.backingScale)
         switch viewer.state {
+        case .empty:
+            windowSizer.fitEmpty(window: window, display: display)
         case let .ready(asset, decoded):
             windowSizer.fit(
                 window: window,

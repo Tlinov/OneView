@@ -19,7 +19,10 @@ struct ViewerDisplayContext: Equatable {
 
 @MainActor
 final class ViewerWindowSizer {
+    static let emptyContentSize = CGSize(width: 360, height: 360)
+
     private enum FitSubject: Equatable {
+        case empty
         case media(MediaPresentationID, CGSize)
         case textDocument(URL)
     }
@@ -36,6 +39,25 @@ final class ViewerWindowSizer {
 
     init(policy: ViewerWindowSizingPolicy = ViewerWindowSizingPolicy()) {
         self.policy = policy
+    }
+
+    func fitEmpty(
+        window: NSWindow,
+        display: ViewerDisplayContext? = nil
+    ) {
+        guard let display = display ?? ViewerDisplayContext(window: window) else { return }
+        let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
+        let contentSize = CGSize(
+            width: min(Self.emptyContentSize.width, availableContentSize.width),
+            height: min(Self.emptyContentSize.height, availableContentSize.height)
+        )
+        applyFit(
+            FitRequest(subject: .empty, availableContentSize: availableContentSize),
+            contentSize: contentSize,
+            minimumContentSize: contentSize,
+            to: window,
+            visibleFrame: display.visibleFrame
+        )
     }
 
     func fit(

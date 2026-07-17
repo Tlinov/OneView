@@ -4,6 +4,46 @@ import Testing
 
 struct ViewerWindowSizerIntegrationTests {
     @MainActor
+    @Test func emptyViewerHasAnIntentionalCompactSize() {
+        let window = makeWindow()
+        let sizer = ViewerWindowSizer()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
+            backingScale: 2
+        )
+
+        sizer.fitEmpty(window: window, display: display)
+
+        #expect(
+            window.contentRect(forFrameRect: window.frame).size
+                == ViewerWindowSizer.emptyContentSize
+        )
+        #expect(window.contentMinSize == ViewerWindowSizer.emptyContentSize)
+        #expect(display.visibleFrame.contains(window.frame))
+    }
+
+    @MainActor
+    @Test func mediaFitReplacesTheEmptyViewerMinimum() {
+        let window = makeWindow()
+        let sizer = ViewerWindowSizer()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
+            backingScale: 1
+        )
+
+        sizer.fitEmpty(window: window, display: display)
+        sizer.fit(
+            window: window,
+            presentationID: .asset(URL(fileURLWithPath: "/tmp/wide.png")),
+            sourceGeometry: .pixels(CGSize(width: 1200, height: 400)),
+            display: display
+        )
+
+        #expect(window.contentMinSize == ViewerWindowSizingPolicy.minimumViewport)
+        #expect(display.visibleFrame.contains(window.frame))
+    }
+
+    @MainActor
     @Test func fitsARealWindowAgainstOneAndTwoXDisplays() {
         let window = makeWindow()
         let sizer = ViewerWindowSizer()

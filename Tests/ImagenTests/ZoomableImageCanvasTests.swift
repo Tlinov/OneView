@@ -12,6 +12,19 @@ struct ZoomableImageCanvasTests {
     }
 
     @MainActor
+    @Test func scrollPanningStartsOnlyAfterEnteringDetailZoom() {
+        let scrollView = makeScrollView()
+
+        #expect(!scrollView.allowsScrollPanning)
+
+        scrollView.changeMagnification(by: 1.25)
+        #expect(scrollView.allowsScrollPanning)
+
+        scrollView.fitImage()
+        #expect(!scrollView.allowsScrollPanning)
+    }
+
+    @MainActor
     @Test func zoomInReversesCanvasZoomStepByStepBeforeGrowingTheWindow() {
         let scrollView = makeScrollView()
         let fittedMagnification = scrollView.magnification

@@ -99,6 +99,10 @@ final class CenteredImageScrollView: NSScrollView {
         disablePageLikeElasticity()
     }
 
+    var allowsScrollPanning: Bool {
+        magnification > fittedMagnification + max(0.0001, fittedMagnification * 0.002)
+    }
+
     override func layout() {
         let wasFitted = abs(magnification - fittedMagnification) < 0.002
         super.layout()
@@ -127,6 +131,11 @@ final class CenteredImageScrollView: NSScrollView {
         accumulatedMagnificationFactor = 1
         let center = documentView?.convert(event.locationInWindow, from: nil)
         zoom(by: factor, centeredAt: center)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard allowsScrollPanning else { return }
+        super.scrollWheel(with: event)
     }
 
     func fitImage() {

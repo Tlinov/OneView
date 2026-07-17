@@ -19,9 +19,14 @@ struct ViewerDisplayContext: Equatable {
 
 @MainActor
 final class ViewerWindowSizer {
+    private enum FitSubject: Equatable {
+        case media(CGSize)
+        case textDocument
+    }
+
     private struct FitRequest: Equatable {
         let assetID: URL
-        let imagePixelSize: CGSize
+        let subject: FitSubject
         let backingScale: CGFloat
         let availableContentSize: CGSize
     }
@@ -44,21 +49,62 @@ final class ViewerWindowSizer {
         guard let display = display ?? ViewerDisplayContext(window: window) else { return }
         let request = FitRequest(
             assetID: assetID,
-            imagePixelSize: imagePixelSize,
+            subject: .media(imagePixelSize),
             backingScale: display.backingScale,
             availableContentSize: window.contentRect(forFrameRect: display.visibleFrame).size
         )
-        guard request != fittedRequest else { return }
-
-        fittedRequest = request
         let contentSize = policy.fittedContentSize(
-            imagePixelSize: request.imagePixelSize,
+            imagePixelSize: imagePixelSize,
             backingScale: request.backingScale,
             availableContentSize: request.availableContentSize
         )
+        applyFit(
+            request,
+            contentSize: contentSize,
+            minimumContentSize: ViewerWindowSizingPolicy.minimumViewport,
+            to: window,
+            visibleFrame: display.visibleFrame
+        )
+    }
+
+    func fitTextDocument(
+        window: NSWindow,
+        assetID: URL,
+        display: ViewerDisplayContext? = nil
+    ) {
+        guard let display = display ?? ViewerDisplayContext(window: window) else { return }
+        let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
+        let request = FitRequest(
+            assetID: assetID,
+            subject: .textDocument,
+            backingScale: display.backingScale,
+            availableContentSize: availableContentSize
+        )
+        let contentSize = CGSize(
+            width: min(960, availableContentSize.width),
+            height: min(760, availableContentSize.height)
+        )
+        applyFit(
+            request,
+            contentSize: contentSize,
+            minimumContentSize: CGSize(width: 520, height: 360),
+            to: window,
+            visibleFrame: display.visibleFrame
+        )
+    }
+
+    private func applyFit(
+        _ request: FitRequest,
+        contentSize: CGSize,
+        minimumContentSize: CGSize,
+        to window: NSWindow,
+        visibleFrame: CGRect
+    ) {
+        guard request != fittedRequest else { return }
+        fittedRequest = request
         window.contentMinSize = CGSize(
-            width: min(ViewerWindowSizingPolicy.minimumViewport.width, contentSize.width),
-            height: min(ViewerWindowSizingPolicy.minimumViewport.height, contentSize.height)
+            width: min(minimumContentSize.width, contentSize.width),
+            height: min(minimumContentSize.height, contentSize.height)
         )
 
         let fittedFrameSize = window.frameRect(
@@ -69,7 +115,7 @@ final class ViewerWindowSizer {
         let fittedFrame = policy.constrainedFrame(
             size: fittedFrameSize,
             around: window.frame,
-            visibleFrame: display.visibleFrame
+            visibleFrame: visibleFrame
         )
         window.setFrame(fittedFrame, display: true)
     }

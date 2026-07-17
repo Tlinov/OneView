@@ -26,6 +26,7 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
         case #selector(previousFrame): viewer.canShowPreviousFrame
         case #selector(nextFrame): viewer.canShowNextFrame
         case #selector(togglePlayback): viewer.canTogglePlayback
+        case #selector(save): viewer.canSaveTextDocument
         default: true
         }
     }
@@ -51,6 +52,7 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
     private func fileMenu() -> NSMenu {
         let menu = NSMenu(title: "Файл")
         menu.addItem(item("Открыть…", action: #selector(open), key: "o"))
+        menu.addItem(item("Сохранить", action: #selector(save), key: "s"))
         menu.addItem(.separator())
         menu.addItem(item("Закрыть окно", action: #selector(closeWindow), key: "w"))
         return menu
@@ -148,6 +150,10 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
 
     @objc private func open() {
         viewer.presentOpenPanel()
+    }
+
+    @objc private func save() {
+        viewer.saveTextDocument()
     }
 
     @objc private func closeWindow() {

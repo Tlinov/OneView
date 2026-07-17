@@ -83,6 +83,8 @@ struct ViewerBottomBar: View {
             )
         case let .video(playback):
             VideoTimelineNavigator(playback: playback, compact: compact)
+        case .text:
+            EmptyView()
         default:
             EmptyView()
         }
@@ -120,6 +122,7 @@ struct ViewerBottomBar: View {
         switch content {
         case let .image(decoded): decoded.isAnimated
         case .video: true
+        case .text: false
         }
     }
 }

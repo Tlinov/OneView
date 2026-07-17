@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 enum MediaKind: Equatable {
     case image
     case video
+    case text(TextDocumentFormat)
 }
 
 enum MediaFormatPolicy {
@@ -32,6 +33,10 @@ enum MediaFormatPolicy {
             return .image
         }
 
-        return type?.conforms(to: .image) == true ? .image : nil
+        if type?.conforms(to: .image) == true {
+            return .image
+        }
+
+        return TextDocumentFormat.detect(url).map(MediaKind.text)
     }
 }

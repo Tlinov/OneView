@@ -14,6 +14,7 @@ final class ViewerModel: ObservableObject {
         case loading(ImageAsset)
         case ready(ImageAsset, DecodedImage)
         case video(ImageAsset, VideoPlaybackController)
+        case text(ImageAsset, EditableTextDocument)
         case failed(ImageAsset, String)
     }
 
@@ -51,18 +52,6 @@ final class ViewerModel: ObservableObject {
     private var currentAsset: ImageAsset? {
         guard let selectedIndex, catalog.indices.contains(selectedIndex) else { return nil }
         return catalog[selectedIndex]
-    }
-
-    func presentOpenPanel() {
-        let panel = NSOpenPanel()
-        panel.title = "Открыть медиафайл"
-        panel.prompt = "Открыть"
-        panel.canChooseDirectories = false
-        panel.canChooseFiles = true
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url {
-            open(url)
-        }
     }
 
     func open(_ url: URL) {
@@ -136,19 +125,14 @@ final class ViewerModel: ObservableObject {
         loadSelected(presentation: .refinement)
     }
 
-    func revealInFinder(_ asset: ImageAsset) {
-        NSWorkspace.shared.activateFileViewerSelecting([asset.url])
-    }
-
-    func toggleChrome() {
-        showsChrome.toggle()
-    }
-
     private func loadSelected(presentation: ViewerLoadPresentation) {
         loadingTask?.cancel()
         framePlayback.cancel()
         if case let .video(_, playback) = state {
             playback.invalidate()
+        }
+        if case let .text(_, document) = state, document.isModified {
+            document.save()
         }
         guard let asset = currentAsset else {
             state = .empty
@@ -158,11 +142,14 @@ final class ViewerModel: ObservableObject {
         if presentation == .loading {
             state = .loading(asset)
         }
-        if MediaFormatPolicy.kind(for: asset.url) == .video {
+        switch MediaFormatPolicy.kind(for: asset.url) {
+        case .video:
             loadVideo(asset, presentation: presentation)
-            return
+        case .text:
+            loadTextDocument(asset, presentation: presentation)
+        default:
+            loadImage(asset, presentation: presentation)
         }
-        loadImage(asset, presentation: presentation)
     }
 
     private func loadImage(_ asset: ImageAsset, presentation: ViewerLoadPresentation) {
@@ -206,6 +193,24 @@ final class ViewerModel: ObservableObject {
                 let playback = try await VideoPlaybackController.load(asset.url)
                 guard let self, !Task.isCancelled, currentAsset?.id == asset.id else { return }
                 state = .video(asset, playback)
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                if presentation != .refinement {
+                    state = .failed(asset, error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func loadTextDocument(_ asset: ImageAsset, presentation: ViewerLoadPresentation) {
+        loadingTask = Task { [weak self] in
+            do {
+                let (format, source) = try await TextDocumentLoader.load(asset.url)
+                guard let self, !Task.isCancelled, currentAsset?.id == asset.id else { return }
+                state = .text(
+                    asset,
+                    EditableTextDocument(url: asset.url, format: format, source: source)
+                )
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 if presentation != .refinement {
@@ -280,6 +285,31 @@ final class ViewerModel: ObservableObject {
 }
 
 extension ViewerModel {
+    func presentOpenPanel() {
+        let panel = NSOpenPanel()
+        panel.title = "Открыть медиафайл"
+        panel.prompt = "Открыть"
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            open(url)
+        }
+    }
+
+    func saveTextDocument() {
+        guard case let .text(_, document) = state else { return }
+        document.save()
+    }
+
+    func revealInFinder(_ asset: ImageAsset) {
+        NSWorkspace.shared.activateFileViewerSelecting([asset.url])
+    }
+
+    func toggleChrome() {
+        showsChrome.toggle()
+    }
+
     var canShowPrevious: Bool {
         guard let selectedIndex else { return false }
         return selectedIndex > 0
@@ -303,5 +333,10 @@ extension ViewerModel {
             return true
         }
         return isAnimated
+    }
+
+    var canSaveTextDocument: Bool {
+        guard case let .text(_, document) = state else { return false }
+        return document.isModified
     }
 }

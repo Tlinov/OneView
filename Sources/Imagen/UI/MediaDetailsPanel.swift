@@ -47,6 +47,12 @@ struct MediaDetailsPanel: View {
                 Detail(label: "Разрешение", value: sizeLabel(playback.pixelSize)),
                 Detail(label: "Длительность", value: durationLabel(playback.duration)),
             ]
+        case let .text(document):
+            details = [
+                Detail(label: "Формат", value: document.format.displayName),
+                Detail(label: "Строки", value: "\(document.source.lineCount)"),
+                Detail(label: "Символы", value: "\(document.source.count)"),
+            ]
         }
         if let size = asset.fileSize {
             details.append(Detail(
@@ -69,6 +75,12 @@ struct MediaDetailsPanel: View {
             return String(format: "%d:%02d:%02d", hours, minutes, seconds % 60)
         }
         return String(format: "%d:%02d", minutes, seconds % 60)
+    }
+}
+
+private extension String {
+    var lineCount: Int {
+        isEmpty ? 0 : split(separator: "\n", omittingEmptySubsequences: false).count
     }
 }
 

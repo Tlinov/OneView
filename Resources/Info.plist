@@ -30,9 +30,9 @@
     <true/>
     <key>CFBundleDocumentTypes</key>
     <array>
-        <dict>
-            <key>CFBundleTypeName</key>
-            <string>Images and Video</string>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Images and Video</string>
             <key>CFBundleTypeRole</key>
             <string>Viewer</string>
             <key>LSHandlerRank</key>
@@ -44,8 +44,20 @@
                 <string>public.svg-image</string>
                 <string>public.camera-raw-image</string>
                 <string>public.movie</string>
-            </array>
-        </dict>
-    </array>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Text Documents</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.text</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

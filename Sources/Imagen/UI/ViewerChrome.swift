@@ -3,6 +3,7 @@ import SwiftUI
 enum ViewerChromeContent {
     case image(DecodedImage)
     case video(VideoPlaybackController)
+    case text(EditableTextDocument)
 }
 
 struct ViewerChrome: View {

@@ -115,7 +115,8 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         viewer.$state.sink { [weak self, weak window] state in
             window?.title = switch state {
             case .empty: "Imagen"
-            case let .loading(asset), let .ready(asset, _), let .video(asset, _), let .failed(asset, _): asset.name
+            case let .loading(asset), let .ready(asset, _), let .video(asset, _),
+                 let .text(asset, _), let .failed(asset, _): asset.name
             }
             guard let window else { return }
             switch state {
@@ -131,6 +132,8 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
                     assetID: asset.id,
                     imagePixelSize: playback.pixelSize
                 )
+            case let .text(asset, _):
+                self?.windowSizer.fitTextDocument(window: window, assetID: asset.id)
             default:
                 break
             }
@@ -166,6 +169,8 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
                 imagePixelSize: playback.pixelSize,
                 display: display
             )
+        case let .text(asset, _):
+            windowSizer.fitTextDocument(window: window, assetID: asset.id, display: display)
         default:
             break
         }

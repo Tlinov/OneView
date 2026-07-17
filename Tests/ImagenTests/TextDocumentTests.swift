@@ -1,0 +1,82 @@
+import Foundation
+@testable import Imagen
+import Testing
+
+struct TextDocumentTests {
+    @Test func detectsRenderedAndSourceTextFormats() {
+        #expect(TextDocumentFormat.detect(URL(fileURLWithPath: "/tmp/readme.md")) == .markdown)
+        #expect(TextDocumentFormat.detect(URL(fileURLWithPath: "/tmp/flow.mmd")) == .mermaid)
+        #expect(TextDocumentFormat.detect(URL(fileURLWithPath: "/tmp/data.json")) == .plainText(language: "JSON"))
+        #expect(MediaFormatPolicy.accepts(URL(fileURLWithPath: "/tmp/notes.txt")))
+    }
+
+    @MainActor
+    @Test func mermaidFilesBecomeRenderedMarkdownDocuments() throws {
+        let document = EditableTextDocument(
+            url: URL(fileURLWithPath: "/tmp/flow.mmd"),
+            format: .mermaid,
+            source: "graph TD; A-->B"
+        )
+
+        #expect(document.presentation == .document)
+        #expect(try #require(document.previewSource).contains("```mermaid"))
+    }
+
+    @Test func renderedMarkdownCannotTerminateItsPayloadScript() throws {
+        let html = try MarkdownDocumentHTML.render("</script><script>window.injected=true</script>")
+
+        #expect(!html.contains("</script><script>window.injected=true"))
+        #expect(html.contains("mermaid.run"))
+    }
+
+    @MainActor
+    @Test func editsAndAtomicallySavesTheSourceDocument() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-text-\(UUID().uuidString).md")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("# Before".utf8).write(to: url)
+
+        let (format, source) = try await TextDocumentLoader.load(url)
+        let document = EditableTextDocument(url: url, format: format, source: source)
+        document.replaceSource("# After")
+        document.save()
+        try await waitUntil { document.saveState == .saved }
+
+        #expect(try String(contentsOf: url, encoding: .utf8) == "# After")
+    }
+
+    @MainActor
+    @Test func viewerOpensMarkdownThroughTheTextDocumentOwner() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-viewer-\(UUID().uuidString).md")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("# Document".utf8).write(to: url)
+
+        let viewer = ViewerModel()
+        viewer.open(url)
+        try await waitUntil {
+            if case .text = viewer.state { return true }
+            return false
+        }
+
+        guard case let .text(asset, document) = viewer.state else {
+            Issue.record("Viewer did not open Markdown as an editable text document")
+            return
+        }
+        #expect(asset.url == url)
+        #expect(document.source == "# Document")
+    }
+
+    @MainActor
+    private func waitUntil(
+        timeout: Duration = .seconds(1),
+        _ condition: @escaping @MainActor () -> Bool
+    ) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while !condition(), clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(condition())
+    }
+}

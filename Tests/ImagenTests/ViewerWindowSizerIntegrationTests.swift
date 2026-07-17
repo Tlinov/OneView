@@ -87,6 +87,32 @@ struct ViewerWindowSizerIntegrationTests {
     }
 
     @MainActor
+    @Test func textDocumentsRestoreAComfortableCanvasAfterTinyMedia() {
+        let window = makeWindow()
+        let sizer = ViewerWindowSizer()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
+            backingScale: 2
+        )
+        sizer.fit(
+            window: window,
+            assetID: URL(fileURLWithPath: "/tmp/extreme.png"),
+            imagePixelSize: CGSize(width: 100, height: 2000),
+            display: display
+        )
+        sizer.fitTextDocument(
+            window: window,
+            assetID: URL(fileURLWithPath: "/tmp/readme.md"),
+            display: display
+        )
+
+        let contentSize = window.contentRect(forFrameRect: window.frame).size
+        #expect(contentSize == CGSize(width: 960, height: 760))
+        #expect(window.contentMinSize == CGSize(width: 520, height: 360))
+        #expect(display.visibleFrame.contains(window.frame))
+    }
+
+    @MainActor
     private func makeWindow() -> NSWindow {
         NSWindow(
             contentRect: CGRect(x: 200, y: 200, width: 800, height: 500),

@@ -15,6 +15,7 @@ BIN_PATH="$(swift build -c "$CONFIGURATION" --show-bin-path)"
 rm -rf "$APP"
 mkdir -p "$MACOS" "$RESOURCES"
 cp "$BIN_PATH/Imagen" "$MACOS/Imagen"
+cp -R "$BIN_PATH/Imagen_Imagen.bundle/Resources/DocumentRenderer" "$RESOURCES/DocumentRenderer"
 cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
 cp "$ROOT/Resources/AppIcon.icns" "$RESOURCES/AppIcon.icns"
 

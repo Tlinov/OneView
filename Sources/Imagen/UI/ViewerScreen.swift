@@ -35,6 +35,9 @@ struct ViewerScreen: View {
             case let .video(asset, playback):
                 ViewerChrome(asset: asset, content: .video(playback))
                     .transition(.opacity)
+            case let .text(asset, document):
+                ViewerChrome(asset: asset, content: .text(document))
+                    .transition(.opacity)
             default:
                 EmptyView()
             }
@@ -85,6 +88,9 @@ struct ViewerScreen: View {
                 singleClick: viewer.toggleChrome
             )
             .id(asset.id)
+        case let .text(asset, document):
+            TextDocumentCanvas(document: document)
+                .id(asset.id)
         case let .failed(asset, message):
             ViewerFailureState(assetName: asset.name, message: message) {
                 viewer.presentOpenPanel()

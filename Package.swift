@@ -11,7 +11,8 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "Imagen",
-            path: "Sources/Imagen"
+            path: "Sources/Imagen",
+            resources: [.copy("Resources")]
         ),
         .testTarget(
             name: "ImagenTests",

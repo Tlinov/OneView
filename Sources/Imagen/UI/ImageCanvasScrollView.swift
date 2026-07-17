@@ -3,6 +3,7 @@ import AppKit
 final class ImageCanvasScrollView: NSScrollView {
     var imagePointSize: CGSize = .zero
     var resizeWindow: (CGFloat) -> Bool = { _ in false }
+    var magnificationChanged: (CGFloat) -> Void = { _ in }
 
     private var fittedMagnification: CGFloat = 1
     private var accumulatedMagnificationFactor: CGFloat = 1
@@ -68,11 +69,11 @@ final class ImageCanvasScrollView: NSScrollView {
         minMagnification = min(scale, 0.05)
         maxMagnification = max(16, 1 / max(scale, 0.01))
         fittedMagnification = scale
-        setMagnification(scale, centeredAt: imageCenter)
+        setCanvasMagnification(scale, centeredAt: imageCenter)
     }
 
     func showActualSize() {
-        setMagnification(1, centeredAt: imageCenter)
+        setCanvasMagnification(1, centeredAt: imageCenter)
     }
 
     func toggleActualSize() {
@@ -88,11 +89,11 @@ final class ImageCanvasScrollView: NSScrollView {
         let center = point ?? CGPoint(x: documentVisibleRect.midX, y: documentVisibleRect.midY)
 
         if factor > 1, magnification < fittedMagnification - magnificationTolerance {
-            setMagnification(min(magnification * factor, fittedMagnification), centeredAt: center)
+            setCanvasMagnification(min(magnification * factor, fittedMagnification), centeredAt: center)
             return
         }
         if factor < 1, magnification > fittedMagnification + magnificationTolerance {
-            setMagnification(max(magnification * factor, fittedMagnification), centeredAt: center)
+            setCanvasMagnification(max(magnification * factor, fittedMagnification), centeredAt: center)
             return
         }
 
@@ -106,7 +107,7 @@ final class ImageCanvasScrollView: NSScrollView {
     func changeMagnification(by factor: CGFloat, centeredAt point: CGPoint? = nil) {
         let center = point ?? CGPoint(x: documentVisibleRect.midX, y: documentVisibleRect.midY)
         let next = min(max(magnification * factor, minMagnification), maxMagnification)
-        setMagnification(next, centeredAt: center)
+        setCanvasMagnification(next, centeredAt: center)
     }
 
     private func configureCanvas() {
@@ -122,6 +123,11 @@ final class ImageCanvasScrollView: NSScrollView {
         clipView.drawsBackground = false
         clipView.backgroundColor = .clear
         contentView = clipView
+    }
+
+    private func setCanvasMagnification(_ magnification: CGFloat, centeredAt point: CGPoint) {
+        setMagnification(magnification, centeredAt: point)
+        magnificationChanged(magnification)
     }
 
     private var imageCenter: CGPoint {

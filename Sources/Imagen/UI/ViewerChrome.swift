@@ -68,6 +68,11 @@ struct ViewerChrome: View {
 
             separator
 
+            if decoded.frameCount > 1 {
+                frameControls
+                separator
+            }
+
             metadata
 
             separator
@@ -83,6 +88,11 @@ struct ViewerChrome: View {
 
             separator
 
+            if decoded.frameCount > 1 {
+                frameControls
+                separator
+            }
+
             Text(decoded.formatName)
                 .font(.system(size: 11, weight: .medium, design: .rounded))
                 .foregroundStyle(.secondary)
@@ -96,6 +106,11 @@ struct ViewerChrome: View {
 
     private var minimalControls: some View {
         HStack(spacing: 7) {
+            if decoded.frameCount > 1 {
+                frameControls
+                separator
+            }
+
             previousButton
             nextButton
 
@@ -131,6 +146,34 @@ struct ViewerChrome: View {
             }
             .help("Исходный размер")
             zoomInButton
+        }
+    }
+
+    private var frameControls: some View {
+        HStack(spacing: 7) {
+            Button(action: viewer.showPreviousFrame) {
+                Image(systemName: "chevron.up")
+            }
+            .disabled(!viewer.canShowPreviousFrame)
+            .accessibilityLabel("Предыдущая страница или кадр")
+
+            if decoded.isAnimated {
+                Button(action: viewer.toggleAnimationPlayback) {
+                    Image(systemName: viewer.isAnimationPlaying ? "pause.fill" : "play.fill")
+                }
+                .accessibilityLabel(viewer.isAnimationPlaying ? "Приостановить" : "Воспроизвести")
+            }
+
+            Text("\(decoded.frameIndex + 1)/\(decoded.frameCount)")
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 34)
+
+            Button(action: viewer.showNextFrame) {
+                Image(systemName: "chevron.down")
+            }
+            .disabled(!viewer.canShowNextFrame)
+            .accessibilityLabel("Следующая страница или кадр")
         }
     }
 

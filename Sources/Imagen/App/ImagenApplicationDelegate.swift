@@ -8,7 +8,7 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     let controls = ViewerControls()
     private var window: NSWindow?
     private var menuController: ImagenMenuController?
-    private var titleObservation: AnyCancellable?
+    private var observations = Set<AnyCancellable>()
     private let windowSizer = ViewerWindowSizer()
 
     func applicationWillFinishLaunching(_: Notification) {
@@ -23,8 +23,8 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
 
     func application(_: NSApplication, open urls: [URL]) {
         guard let url = urls.first else { return }
-        viewer.open(url)
         presentViewer()
+        viewer.open(url)
     }
 
     func applicationShouldHandleReopen(
@@ -59,7 +59,14 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
-        window.contentViewController = hostingController
+        configure(window, contentViewController: hostingController)
+        observe(window)
+        updateDisplay(for: window)
+        return window
+    }
+
+    private func configure(_ window: NSWindow, contentViewController: NSViewController) {
+        window.contentViewController = contentViewController
         window.title = "Imagen"
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
@@ -72,8 +79,10 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.center()
         self.window = window
+    }
 
-        titleObservation = viewer.$state.sink { [weak self, weak window] state in
+    private func observe(_ window: NSWindow) {
+        viewer.$state.sink { [weak self, weak window] state in
             window?.title = switch state {
             case .empty: "Imagen"
             case let .loading(asset), let .ready(asset, _), let .failed(asset, _): asset.name
@@ -86,6 +95,29 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
                 )
             }
         }
-        return window
+        .store(in: &observations)
+
+        for name in [NSWindow.didChangeScreenNotification, NSWindow.didChangeBackingPropertiesNotification] {
+            NotificationCenter.default.publisher(for: name, object: window)
+                .sink { [weak self, weak window] _ in
+                    guard let self, let window else { return }
+                    updateDisplay(for: window)
+                }
+                .store(in: &observations)
+        }
+    }
+
+    private func updateDisplay(for window: NSWindow) {
+        guard let display = ViewerDisplayContext(window: window) else { return }
+        let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
+        viewer.updateRenderViewport(size: availableContentSize, backingScale: display.backingScale)
+        if case let .ready(asset, decoded) = viewer.state {
+            windowSizer.fit(
+                window: window,
+                assetID: asset.id,
+                imagePixelSize: decoded.sourcePixelSize,
+                display: display
+            )
+        }
     }
 }

@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import UniformTypeIdentifiers
 
 @MainActor
 final class ViewerModel: ObservableObject {
@@ -14,14 +13,22 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var state: State = .empty
     @Published private(set) var catalog: [ImageAsset] = []
     @Published private(set) var selectedIndex: Int?
+    @Published private(set) var frameIndex = 0
+    @Published private(set) var frameCount = 1
+    @Published private(set) var isAnimated = false
+    @Published private(set) var isAnimationPlaying = true
     @Published private(set) var showsChrome = true
-    @Published var isDropTargeted = false
 
     private let pipeline: ImagePipeline
     private let catalogDiscovery: any FolderCatalogDiscovering
     private var loadingTask: Task<Void, Never>?
     private var catalogTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
+    private let framePlayback = FramePlaybackController()
+    private var viewportMaxPixelSize = ImageRenderPolicy.prefetchMaxPixelSize
+    private var renderMaxPixelSize = ImageRenderPolicy.prefetchMaxPixelSize
+    private var loadedMaxPixelSize = 0
+    private var prefetchedAssetID: URL?
 
     init(
         pipeline: ImagePipeline = ImagePipeline(),
@@ -39,6 +46,14 @@ final class ViewerModel: ObservableObject {
     var canShowNext: Bool {
         guard let selectedIndex else { return false }
         return selectedIndex + 1 < catalog.count
+    }
+
+    var canShowPreviousFrame: Bool {
+        frameIndex > 0
+    }
+
+    var canShowNextFrame: Bool {
+        frameIndex + 1 < frameCount
     }
 
     private var currentAsset: ImageAsset? {
@@ -64,20 +79,61 @@ final class ViewerModel: ObservableObject {
         let selectedAsset = ImageAsset(url: normalizedURL)
         catalog = [selectedAsset]
         selectedIndex = 0
-        loadSelected()
+        resetFrames()
+        loadSelected(showLoading: true)
         discoverCatalog(containing: normalizedURL, selectedAsset: selectedAsset)
     }
 
     func showPrevious() {
         guard let selectedIndex, selectedIndex > 0 else { return }
         self.selectedIndex = selectedIndex - 1
-        loadSelected()
+        resetFrames()
+        loadSelected(showLoading: true)
     }
 
     func showNext() {
         guard let selectedIndex, selectedIndex + 1 < catalog.count else { return }
         self.selectedIndex = selectedIndex + 1
-        loadSelected()
+        resetFrames()
+        loadSelected(showLoading: true)
+    }
+
+    func showPreviousFrame() {
+        guard canShowPreviousFrame else { return }
+        selectFrame(frameIndex - 1, pausesAnimation: true)
+    }
+
+    func showNextFrame() {
+        guard canShowNextFrame else { return }
+        selectFrame(frameIndex + 1, pausesAnimation: true)
+    }
+
+    func toggleAnimationPlayback() {
+        guard isAnimated else { return }
+        isAnimationPlaying.toggle()
+        if isAnimationPlaying, case let .ready(asset, decoded) = state {
+            schedulePlayback(asset: asset, frame: decoded)
+        } else {
+            framePlayback.cancel()
+        }
+    }
+
+    func updateRenderViewport(size: CGSize, backingScale: CGFloat) {
+        let budget = ImageRenderPolicy.decodeBudget(
+            viewport: size,
+            backingScale: backingScale
+        )
+        viewportMaxPixelSize = budget
+        requestRender(maxPixelSize: budget)
+    }
+
+    func requestRender(maxPixelSize: Int) {
+        let demand = min(max(maxPixelSize, 1), ImageRenderPolicy.maximumDecodePixelSize)
+        renderMaxPixelSize = demand
+        guard demand > loadedMaxPixelSize,
+              case .ready = state
+        else { return }
+        loadSelected(showLoading: false)
     }
 
     func revealInFinder(_ asset: ImageAsset) {
@@ -88,54 +144,96 @@ final class ViewerModel: ObservableObject {
         showsChrome.toggle()
     }
 
-    func acceptDrop(_ providers: [NSItemProvider]) -> Bool {
-        guard let provider = providers.first(where: {
-            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
-        }) else {
-            return false
-        }
-
-        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { [weak self] item, _ in
-            let url: URL? = if let data = item as? Data {
-                URL(dataRepresentation: data, relativeTo: nil)
-            } else {
-                item as? URL
-            }
-            guard let url else { return }
-            Task { @MainActor [weak self] in self?.open(url) }
-        }
-        return true
-    }
-
-    private func loadSelected() {
+    private func loadSelected(showLoading: Bool) {
         loadingTask?.cancel()
-        prefetchTask?.cancel()
-        prefetchTask = nil
+        framePlayback.cancel()
         guard let asset = currentAsset else {
             state = .empty
             return
         }
 
-        state = .loading(asset)
-        loadingTask = Task { [pipeline] in
+        if showLoading {
+            state = .loading(asset)
+        }
+        let requestedFrameIndex = frameIndex
+        let requestedMaxPixelSize = renderMaxPixelSize
+        loadingTask = Task { [weak self, pipeline] in
             do {
-                if let preview = await pipeline.cachedPreview(asset) {
+                let preview = requestedFrameIndex == 0
+                    ? await pipeline.cachedPreview(asset, frameIndex: requestedFrameIndex)
+                    : nil
+                if let preview {
                     guard !Task.isCancelled else { return }
-                    state = .ready(asset, preview)
+                    self?.acceptDecoded(preview, asset: asset, maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize)
+                    if requestedMaxPixelSize <= ImageRenderPolicy.prefetchMaxPixelSize {
+                        return
+                    }
                 }
 
                 let decoded = try await pipeline.decode(
                     asset,
-                    maxPixelSize: ImageRenderPolicy.defaultPreviewMaxPixelSize
+                    frameIndex: requestedFrameIndex,
+                    maxPixelSize: requestedMaxPixelSize
                 )
-                guard !Task.isCancelled else { return }
-                state = .ready(asset, decoded)
-                prefetchNeighbors()
+                guard let self, !Task.isCancelled,
+                      currentAsset?.id == asset.id,
+                      frameIndex == requestedFrameIndex
+                else { return }
+                acceptDecoded(decoded, asset: asset, maxPixelSize: requestedMaxPixelSize)
             } catch {
-                guard !Task.isCancelled else { return }
-                state = .failed(asset, error.localizedDescription)
+                guard let self, !Task.isCancelled else { return }
+                if showLoading {
+                    state = .failed(asset, error.localizedDescription)
+                }
             }
         }
+    }
+
+    private func acceptDecoded(_ decoded: DecodedImage, asset: ImageAsset, maxPixelSize: Int) {
+        guard decoded.frameIndex == frameIndex else { return }
+        loadedMaxPixelSize = maxPixelSize
+        frameCount = decoded.frameCount
+        isAnimated = decoded.isAnimated
+        state = .ready(asset, decoded)
+        if isAnimationPlaying {
+            schedulePlayback(asset: asset, frame: decoded)
+        }
+        if prefetchedAssetID != asset.id {
+            prefetchedAssetID = asset.id
+            prefetchNeighbors()
+        }
+    }
+
+    private func selectFrame(_ index: Int, pausesAnimation: Bool) {
+        guard index >= 0, index < frameCount else { return }
+        if pausesAnimation, isAnimated {
+            isAnimationPlaying = false
+        }
+        frameIndex = index
+        loadedMaxPixelSize = 0
+        loadSelected(showLoading: !isAnimated)
+    }
+
+    private func schedulePlayback(asset: ImageAsset, frame: DecodedImage) {
+        framePlayback.schedule(
+            asset: asset,
+            frame: frame,
+            maxPixelSize: renderMaxPixelSize,
+            pipeline: pipeline
+        ) { [weak self] nextFrameIndex in
+            self?.selectFrame(nextFrameIndex, pausesAnimation: false)
+        }
+    }
+
+    private func resetFrames() {
+        framePlayback.cancel()
+        frameIndex = 0
+        frameCount = 1
+        isAnimated = false
+        isAnimationPlaying = true
+        loadedMaxPixelSize = 0
+        renderMaxPixelSize = viewportMaxPixelSize
+        prefetchedAssetID = nil
     }
 
     private func discoverCatalog(containing selectedURL: URL, selectedAsset: ImageAsset) {

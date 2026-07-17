@@ -23,6 +23,9 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
         switch menuItem.action {
         case #selector(previous): viewer.canShowPrevious
         case #selector(next): viewer.canShowNext
+        case #selector(previousFrame): viewer.canShowPreviousFrame
+        case #selector(nextFrame): viewer.canShowNextFrame
+        case #selector(togglePlayback): viewer.isAnimated
         default: true
         }
     }
@@ -66,6 +69,24 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
             action: #selector(next),
             key: arrowKey(NSRightArrowFunctionKey),
             modifiers: []
+        ))
+        menu.addItem(item(
+            "Предыдущая страница или кадр",
+            action: #selector(previousFrame),
+            key: arrowKey(NSUpArrowFunctionKey),
+            modifiers: [.option]
+        ))
+        menu.addItem(item(
+            "Следующая страница или кадр",
+            action: #selector(nextFrame),
+            key: arrowKey(NSDownArrowFunctionKey),
+            modifiers: [.option]
+        ))
+        menu.addItem(item(
+            "Воспроизвести или приостановить",
+            action: #selector(togglePlayback),
+            key: " ",
+            modifiers: [.option]
         ))
         menu.addItem(.separator())
         menu.addItem(item("Вместить", action: #selector(fit), key: "0"))
@@ -139,6 +160,18 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
 
     @objc private func next() {
         viewer.showNext()
+    }
+
+    @objc private func previousFrame() {
+        viewer.showPreviousFrame()
+    }
+
+    @objc private func nextFrame() {
+        viewer.showNextFrame()
+    }
+
+    @objc private func togglePlayback() {
+        viewer.toggleAnimationPlayback()
     }
 
     @objc private func fit() {

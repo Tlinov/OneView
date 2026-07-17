@@ -6,6 +6,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     let sourcePixelSize: CGSize
     let command: ViewerControls.Event?
     let resizeWindow: (CGFloat) -> Bool
+    let requestRender: (Int) -> Void
     let accessibilityName: String
 
     func makeCoordinator() -> Coordinator {
@@ -24,6 +25,12 @@ struct ZoomableImageCanvas: NSViewRepresentable {
 
     func updateNSView(_ scrollView: ImageCanvasScrollView, context: Context) {
         scrollView.resizeWindow = resizeWindow
+        scrollView.magnificationChanged = { magnification in
+            requestRender(ImageRenderPolicy.decodeBudget(
+                sourcePixelSize: sourcePixelSize,
+                magnification: magnification
+            ))
+        }
         guard let imageView = scrollView.documentView as? CanvasImageView else { return }
         imageView.displayedImage = image
         imageView.setAccessibilityLabel(accessibilityName)

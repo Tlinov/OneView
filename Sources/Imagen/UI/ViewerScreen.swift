@@ -1,9 +1,9 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct ViewerScreen: View {
     @EnvironmentObject private var viewer: ViewerModel
     @EnvironmentObject private var controls: ViewerControls
+    @State private var isDropTargeted = false
     let resizeWindow: (CGFloat) -> Bool
 
     var body: some View {
@@ -18,16 +18,18 @@ struct ViewerScreen: View {
                     .transition(.opacity)
             }
 
-            if viewer.isDropTargeted {
+            if isDropTargeted {
                 dropHighlight
             }
         }
         .ignoresSafeArea()
-        .onDrop(
-            of: [UTType.fileURL],
-            isTargeted: $viewer.isDropTargeted,
-            perform: viewer.acceptDrop
-        )
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first(where: \.isFileURL) else { return false }
+            viewer.open(url)
+            return true
+        } isTargeted: {
+            isDropTargeted = $0
+        }
     }
 
     @ViewBuilder
@@ -45,6 +47,7 @@ struct ViewerScreen: View {
                 sourcePixelSize: decoded.sourcePixelSize,
                 command: controls.command,
                 resizeWindow: resizeWindow,
+                requestRender: viewer.requestRender,
                 accessibilityName: asset.name
             )
             .id(asset.id)

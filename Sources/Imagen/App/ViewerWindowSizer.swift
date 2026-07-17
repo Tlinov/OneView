@@ -1,5 +1,22 @@
 import AppKit
 
+struct ViewerDisplayContext: Equatable {
+    let visibleFrame: CGRect
+    let backingScale: CGFloat
+
+    init(visibleFrame: CGRect, backingScale: CGFloat) {
+        self.visibleFrame = visibleFrame
+        self.backingScale = backingScale
+    }
+
+    @MainActor
+    init?(window: NSWindow) {
+        guard let screen = window.screen ?? NSScreen.main else { return nil }
+        visibleFrame = screen.visibleFrame
+        backingScale = screen.backingScaleFactor
+    }
+}
+
 @MainActor
 final class ViewerWindowSizer {
     private struct FitRequest: Equatable {
@@ -18,13 +35,18 @@ final class ViewerWindowSizer {
         self.policy = policy
     }
 
-    func fit(window: NSWindow, assetID: URL, imagePixelSize: CGSize) {
-        guard let screen = window.screen ?? NSScreen.main else { return }
+    func fit(
+        window: NSWindow,
+        assetID: URL,
+        imagePixelSize: CGSize,
+        display: ViewerDisplayContext? = nil
+    ) {
+        guard let display = display ?? ViewerDisplayContext(window: window) else { return }
         let request = FitRequest(
             assetID: assetID,
             imagePixelSize: imagePixelSize,
-            backingScale: screen.backingScaleFactor,
-            availableContentSize: window.contentRect(forFrameRect: screen.visibleFrame).size
+            backingScale: display.backingScale,
+            availableContentSize: window.contentRect(forFrameRect: display.visibleFrame).size
         )
         guard request != fittedRequest else { return }
 
@@ -48,15 +70,19 @@ final class ViewerWindowSizer {
         let fittedFrame = policy.constrainedFrame(
             size: fittedFrameSize,
             around: window.frame,
-            visibleFrame: screen.visibleFrame
+            visibleFrame: display.visibleFrame
         )
         window.setFrame(fittedFrame, display: true, animate: window.isVisible && isSubsequentFit)
     }
 
-    func zoom(window: NSWindow, factor: CGFloat) -> Bool {
+    func zoom(
+        window: NSWindow,
+        factor: CGFloat,
+        display: ViewerDisplayContext? = nil
+    ) -> Bool {
         guard fittedRequest != nil,
               factor.isFinite, factor > 0,
-              let screen = window.screen ?? NSScreen.main
+              let display = display ?? ViewerDisplayContext(window: window)
         else { return false }
 
         let minimumFrameSize = window.frameRect(
@@ -72,7 +98,7 @@ final class ViewerWindowSizer {
         let targetFrame = policy.zoomedFrame(
             currentFrame: window.frame,
             fittedFrameSize: fittedFrameSize,
-            visibleFrame: screen.visibleFrame,
+            visibleFrame: display.visibleFrame,
             minimumFrameSize: minimumFrameSize,
             magnification: nextMagnification
         )

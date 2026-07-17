@@ -8,8 +8,11 @@ struct PDFImageDecoder: ImageDecoder {
         url.pathExtension.caseInsensitiveCompare("pdf") == .orderedSame
     }
 
-    func decode(_ url: URL, maxPixelSize: Int) async throws -> DecodedImage {
-        guard let document = PDFDocument(url: url), let page = document.page(at: 0) else {
+    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+        guard let document = PDFDocument(url: url),
+              frameIndex >= 0,
+              let page = document.page(at: frameIndex)
+        else {
             throw ImageDecodingError.unreadable
         }
 
@@ -35,7 +38,9 @@ struct PDFImageDecoder: ImageDecoder {
             image: image,
             sourcePixelSize: bounds.size,
             formatName: "PDF",
-            frameCount: document.pageCount
+            frameIndex: frameIndex,
+            frameCount: document.pageCount,
+            frameDuration: nil
         )
     }
 }

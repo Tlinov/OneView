@@ -14,11 +14,11 @@ struct FolderCatalog {
 
         var accepted = urls
             .map(\.standardizedFileURL)
-            .filter { !$0.hasDirectoryPath && ImageFormatPolicy.accepts($0) }
+            .filter { !$0.hasDirectoryPath && MediaFormatPolicy.accepts($0) }
 
         let acceptsSelected = !accepted.contains(selectedURL)
             && !selectedURL.hasDirectoryPath
-            && ImageFormatPolicy.accepts(selectedURL)
+            && MediaFormatPolicy.accepts(selectedURL)
         if acceptsSelected {
             accepted.append(selectedURL)
         }

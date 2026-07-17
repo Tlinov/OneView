@@ -29,6 +29,28 @@ struct HorizontalNavigationGesture {
         distance = 0
         didNavigate = false
     }
+
+    mutating func consume(_ event: NSEvent) -> HorizontalNavigationDirection? {
+        guard event.momentumPhase.isEmpty else { return nil }
+
+        let hasGesturePhase = !event.phase.isEmpty
+        if event.phase.contains(.began) || !hasGesturePhase {
+            reset()
+        }
+        let threshold: CGFloat = event.hasPreciseScrollingDeltas ? 56 : 1
+        let horizontalDelta = event.isDirectionInvertedFromDevice
+            ? -event.scrollingDeltaX
+            : event.scrollingDeltaX
+        let direction = update(
+            horizontalDelta: horizontalDelta,
+            verticalDelta: event.scrollingDeltaY,
+            threshold: threshold
+        )
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) || !hasGesturePhase {
+            reset()
+        }
+        return direction
+    }
 }
 
 final class ImageCanvasScrollView: NSScrollView {
@@ -91,25 +113,8 @@ final class ImageCanvasScrollView: NSScrollView {
             super.scrollWheel(with: event)
             return
         }
-        guard event.momentumPhase.isEmpty else { return }
-
-        let hasGesturePhase = !event.phase.isEmpty
-        if event.phase.contains(.began) || !hasGesturePhase {
-            horizontalNavigationGesture.reset()
-        }
-        let threshold: CGFloat = event.hasPreciseScrollingDeltas ? 56 : 1
-        let horizontalDelta = event.isDirectionInvertedFromDevice
-            ? -event.scrollingDeltaX
-            : event.scrollingDeltaX
-        if let direction = horizontalNavigationGesture.update(
-            horizontalDelta: horizontalDelta,
-            verticalDelta: event.scrollingDeltaY,
-            threshold: threshold
-        ) {
+        if let direction = horizontalNavigationGesture.consume(event) {
             navigateHorizontally(direction)
-        }
-        if event.phase.contains(.ended) || event.phase.contains(.cancelled) || !hasGesturePhase {
-            horizontalNavigationGesture.reset()
         }
     }
 

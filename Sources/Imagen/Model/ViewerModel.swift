@@ -1,18 +1,19 @@
 import AppKit
 import Foundation
 
+private enum ViewerLoadPresentation {
+    case loading
+    case navigation
+    case refinement
+}
+
 @MainActor
 final class ViewerModel: ObservableObject {
-    private enum LoadPresentation {
-        case loading
-        case navigation
-        case refinement
-    }
-
     enum State {
         case empty
         case loading(ImageAsset)
         case ready(ImageAsset, DecodedImage)
+        case video(ImageAsset, VideoPlaybackController)
         case failed(ImageAsset, String)
     }
 
@@ -27,9 +28,9 @@ final class ViewerModel: ObservableObject {
 
     private let pipeline: ImagePipeline
     private let catalogDiscovery: any FolderCatalogDiscovering
+    private let neighborPrefetch: NeighborPrefetchController
     private var loadingTask: Task<Void, Never>?
     private var catalogTask: Task<Void, Never>?
-    private var prefetchTask: Task<Void, Never>?
     private let framePlayback = FramePlaybackController()
     private var viewportMaxPixelSize = ImageRenderPolicy.prefetchMaxPixelSize
     private var renderMaxPixelSize = ImageRenderPolicy.prefetchMaxPixelSize
@@ -42,24 +43,7 @@ final class ViewerModel: ObservableObject {
     ) {
         self.pipeline = pipeline
         self.catalogDiscovery = catalogDiscovery
-    }
-
-    var canShowPrevious: Bool {
-        guard let selectedIndex else { return false }
-        return selectedIndex > 0
-    }
-
-    var canShowNext: Bool {
-        guard let selectedIndex else { return false }
-        return selectedIndex + 1 < catalog.count
-    }
-
-    var canShowPreviousFrame: Bool {
-        frameIndex > 0
-    }
-
-    var canShowNextFrame: Bool {
-        frameIndex + 1 < frameCount
+        neighborPrefetch = NeighborPrefetchController(pipeline: pipeline)
     }
 
     private var currentAsset: ImageAsset? {
@@ -69,7 +53,7 @@ final class ViewerModel: ObservableObject {
 
     func presentOpenPanel() {
         let panel = NSOpenPanel()
-        panel.title = "Открыть изображение"
+        panel.title = "Открыть медиафайл"
         panel.prompt = "Открыть"
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
@@ -114,7 +98,15 @@ final class ViewerModel: ObservableObject {
         selectFrame(frameIndex + 1, pausesAnimation: true)
     }
 
-    func toggleAnimationPlayback() {
+    func showFrame(at index: Int) {
+        selectFrame(index, pausesAnimation: true)
+    }
+
+    func togglePlayback() {
+        if case let .video(_, playback) = state {
+            playback.togglePlayback()
+            return
+        }
         guard isAnimated else { return }
         isAnimationPlaying.toggle()
         if isAnimationPlaying, case let .ready(asset, decoded) = state {
@@ -150,9 +142,12 @@ final class ViewerModel: ObservableObject {
         showsChrome.toggle()
     }
 
-    private func loadSelected(presentation: LoadPresentation) {
+    private func loadSelected(presentation: ViewerLoadPresentation) {
         loadingTask?.cancel()
         framePlayback.cancel()
+        if case let .video(_, playback) = state {
+            playback.invalidate()
+        }
         guard let asset = currentAsset else {
             state = .empty
             return
@@ -161,6 +156,14 @@ final class ViewerModel: ObservableObject {
         if presentation == .loading {
             state = .loading(asset)
         }
+        if MediaFormatPolicy.kind(for: asset.url) == .video {
+            loadVideo(asset, presentation: presentation)
+            return
+        }
+        loadImage(asset, presentation: presentation)
+    }
+
+    private func loadImage(_ asset: ImageAsset, presentation: ViewerLoadPresentation) {
         let requestedFrameIndex = frameIndex
         let requestedMaxPixelSize = renderMaxPixelSize
         loadingTask = Task { [weak self, pipeline] in
@@ -195,6 +198,21 @@ final class ViewerModel: ObservableObject {
         }
     }
 
+    private func loadVideo(_ asset: ImageAsset, presentation: ViewerLoadPresentation) {
+        loadingTask = Task { [weak self] in
+            do {
+                let playback = try await VideoPlaybackController.load(asset.url)
+                guard let self, !Task.isCancelled, currentAsset?.id == asset.id else { return }
+                state = .video(asset, playback)
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                if presentation != .refinement {
+                    state = .failed(asset, error.localizedDescription)
+                }
+            }
+        }
+    }
+
     private func acceptDecoded(_ decoded: DecodedImage, asset: ImageAsset, maxPixelSize: Int) {
         guard decoded.frameIndex == frameIndex else { return }
         loadedMaxPixelSize = maxPixelSize
@@ -206,7 +224,7 @@ final class ViewerModel: ObservableObject {
         }
         if prefetchedAssetID != asset.id {
             prefetchedAssetID = asset.id
-            prefetchNeighbors()
+            neighborPrefetch.prefetch(catalog: catalog, selectedIndex: selectedIndex)
         }
     }
 
@@ -253,28 +271,35 @@ final class ViewerModel: ObservableObject {
                 assets[index] = selectedAsset
                 catalog = assets
                 selectedIndex = index
-                prefetchNeighbors()
+                neighborPrefetch.prefetch(catalog: catalog, selectedIndex: selectedIndex)
             }
         }
     }
+}
 
-    private func prefetchNeighbors() {
-        prefetchTask?.cancel()
-        prefetchTask = nil
-        guard let selectedIndex else { return }
-        let neighborIndices = [selectedIndex - 1, selectedIndex + 1]
-            .filter(catalog.indices.contains)
-        let assets = neighborIndices.map { catalog[$0] }
-        guard !assets.isEmpty else { return }
-        prefetchTask = Task { [pipeline] in
-            await withTaskGroup(of: Void.self) { group in
-                for asset in assets {
-                    group.addTask {
-                        guard !Task.isCancelled else { return }
-                        await pipeline.prefetch(asset)
-                    }
-                }
-            }
+extension ViewerModel {
+    var canShowPrevious: Bool {
+        guard let selectedIndex else { return false }
+        return selectedIndex > 0
+    }
+
+    var canShowNext: Bool {
+        guard let selectedIndex else { return false }
+        return selectedIndex + 1 < catalog.count
+    }
+
+    var canShowPreviousFrame: Bool {
+        frameIndex > 0
+    }
+
+    var canShowNextFrame: Bool {
+        frameIndex + 1 < frameCount
+    }
+
+    var canTogglePlayback: Bool {
+        if case .video = state {
+            return true
         }
+        return isAnimated
     }
 }

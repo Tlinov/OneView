@@ -1,6 +1,11 @@
 import UniformTypeIdentifiers
 
-enum ImageFormatPolicy {
+enum MediaKind: Equatable {
+    case image
+    case video
+}
+
+enum MediaFormatPolicy {
     private static let additionalExtensions: Set<String> = [
         "3fr", "ari", "arw", "avif", "bay", "cap", "cr2", "cr3", "crw",
         "dcr", "dcs", "dib", "dng", "drf", "eip", "erf", "fff", "gpr",
@@ -11,14 +16,22 @@ enum ImageFormatPolicy {
     ]
 
     static func accepts(_ url: URL) -> Bool {
-        let ext = url.pathExtension.lowercased()
-        guard !ext.isEmpty else { return false }
+        kind(for: url) != nil
+    }
 
-        if additionalExtensions.contains(ext) || ext == "pdf" {
-            return true
+    static func kind(for url: URL) -> MediaKind? {
+        let ext = url.pathExtension.lowercased()
+        guard !ext.isEmpty else { return nil }
+
+        let type = UTType(filenameExtension: ext)
+        if type?.conforms(to: .movie) == true {
+            return .video
         }
 
-        guard let type = UTType(filenameExtension: ext) else { return false }
-        return type.conforms(to: .image)
+        if additionalExtensions.contains(ext) || ext == "pdf" {
+            return .image
+        }
+
+        return type?.conforms(to: .image) == true ? .image : nil
     }
 }

@@ -1,10 +1,25 @@
 import SwiftUI
 
 struct ViewerScreen: View {
-    @EnvironmentObject private var viewer: ViewerModel
-    @EnvironmentObject private var controls: ViewerControls
+    let viewer: ViewerModel
+    @ObservedObject var controls: ViewerControls
     @State private var isDropTargeted = false
+    @State private var presentedState: ViewerModel.State
     let resizeWindow: (CGFloat) -> Bool
+    let didAppear: () -> Void
+
+    init(
+        viewer: ViewerModel,
+        controls: ViewerControls,
+        resizeWindow: @escaping (CGFloat) -> Bool,
+        didAppear: @escaping () -> Void
+    ) {
+        self.viewer = viewer
+        self.controls = controls
+        self.resizeWindow = resizeWindow
+        self.didAppear = didAppear
+        _presentedState = State(initialValue: viewer.state)
+    }
 
     var body: some View {
         ZStack {
@@ -13,9 +28,15 @@ struct ViewerScreen: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if case let .ready(asset, decoded) = viewer.state {
-                ViewerChrome(asset: asset, decoded: decoded)
+            switch presentedState {
+            case let .ready(asset, decoded):
+                ViewerChrome(asset: asset, content: .image(decoded))
                     .transition(.opacity)
+            case let .video(asset, playback):
+                ViewerChrome(asset: asset, content: .video(playback))
+                    .transition(.opacity)
+            default:
+                EmptyView()
             }
 
             if isDropTargeted {
@@ -23,6 +44,8 @@ struct ViewerScreen: View {
             }
         }
         .ignoresSafeArea()
+        .onAppear(perform: didAppear)
+        .onReceive(viewer.$state) { presentedState = $0 }
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first(where: \.isFileURL) else { return false }
             viewer.open(url)
@@ -34,7 +57,7 @@ struct ViewerScreen: View {
 
     @ViewBuilder
     private var content: some View {
-        switch viewer.state {
+        switch presentedState {
         case .empty:
             ViewerEmptyState { viewer.presentOpenPanel() }
         case .loading:
@@ -47,14 +70,19 @@ struct ViewerScreen: View {
                 sourcePixelSize: decoded.sourcePixelSize,
                 command: controls.command,
                 resizeWindow: resizeWindow,
-                navigateHorizontally: { direction in
-                    switch direction {
-                    case .previous: viewer.showPrevious()
-                    case .next: viewer.showNext()
-                    }
-                },
+                navigateHorizontally: navigateHorizontally,
                 requestRender: viewer.requestRender,
                 accessibilityName: asset.name
+            )
+            .id(asset.id)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                viewer.toggleChrome()
+            }
+        case let .video(asset, playback):
+            VideoCanvas(
+                player: playback.player,
+                navigateHorizontally: navigateHorizontally
             )
             .id(asset.id)
             .contentShape(Rectangle())
@@ -65,6 +93,13 @@ struct ViewerScreen: View {
             ViewerFailureState(assetName: asset.name, message: message) {
                 viewer.presentOpenPanel()
             }
+        }
+    }
+
+    private func navigateHorizontally(_ direction: HorizontalNavigationDirection) {
+        switch direction {
+        case .previous: viewer.showPrevious()
+        case .next: viewer.showNext()
         }
     }
 

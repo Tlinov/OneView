@@ -50,14 +50,29 @@ struct ViewerModelTests {
         viewer.open(URL(fileURLWithPath: "/tmp/document.pdf"))
         try await waitUntil { viewer.isReady }
 
-        viewer.showNextFrame()
+        viewer.showFrame(at: 2)
         #expect(viewer.readyFrameIndex == 0)
-        try await waitUntil { viewer.readyFrameIndex == 1 }
+        try await waitUntil { viewer.readyFrameIndex == 2 }
 
-        #expect(viewer.frameIndex == 1)
+        #expect(viewer.frameIndex == 2)
         #expect(viewer.frameCount == 3)
         #expect(viewer.canShowPreviousFrame)
-        #expect(viewer.canShowNextFrame)
+        #expect(!viewer.canShowNextFrame)
+    }
+
+    @MainActor
+    @Test func selectingAnAnimatedFramePausesPlaybackAndJumpsDirectlyToIt() async throws {
+        let viewer = ViewerModel(
+            pipeline: ImagePipeline(decoders: [ViewerTestDecoder(frameCount: 4, frameDuration: 10)])
+        )
+        viewer.open(URL(fileURLWithPath: "/tmp/animation.gif"))
+        try await waitUntil { viewer.readyFrameIndex == 0 }
+
+        viewer.showFrame(at: 3)
+        try await waitUntil { viewer.readyFrameIndex == 3 }
+
+        #expect(!viewer.isAnimationPlaying)
+        #expect(viewer.frameIndex == 3)
     }
 
     @MainActor
@@ -93,7 +108,7 @@ struct ViewerModelTests {
         viewer.open(URL(fileURLWithPath: "/tmp/animation.gif"))
 
         try await waitUntil { viewer.frameIndex == 1 }
-        viewer.toggleAnimationPlayback()
+        viewer.togglePlayback()
         let pausedFrame = viewer.frameIndex
         try await Task.sleep(for: .milliseconds(80))
 

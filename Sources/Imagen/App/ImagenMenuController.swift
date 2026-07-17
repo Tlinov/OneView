@@ -25,7 +25,7 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
         case #selector(next): viewer.canShowNext
         case #selector(previousFrame): viewer.canShowPreviousFrame
         case #selector(nextFrame): viewer.canShowNextFrame
-        case #selector(togglePlayback): viewer.isAnimated
+        case #selector(togglePlayback): viewer.canTogglePlayback
         default: true
         }
     }
@@ -59,13 +59,13 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
     private func viewMenu() -> NSMenu {
         let menu = NSMenu(title: "Просмотр")
         menu.addItem(item(
-            "Предыдущее изображение",
+            "Предыдущий файл",
             action: #selector(previous),
             key: arrowKey(NSLeftArrowFunctionKey),
             modifiers: []
         ))
         menu.addItem(item(
-            "Следующее изображение",
+            "Следующий файл",
             action: #selector(next),
             key: arrowKey(NSRightArrowFunctionKey),
             modifiers: []
@@ -171,7 +171,7 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
     }
 
     @objc private func togglePlayback() {
-        viewer.toggleAnimationPlayback()
+        viewer.togglePlayback()
     }
 
     @objc private func fit() {

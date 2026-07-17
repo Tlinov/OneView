@@ -10,6 +10,10 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     private var menuController: ImagenMenuController?
     private var observations = Set<AnyCancellable>()
     private let windowSizer = ViewerWindowSizer()
+    private var hasFinishedLaunching = false
+    private var viewerSurfaceReady = false
+    private var pendingOpenURL: URL?
+    private var pendingOpenScheduled = false
 
     func applicationWillFinishLaunching(_: Notification) {
         let menuController = ImagenMenuController(viewer: viewer, controls: controls)
@@ -19,12 +23,16 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_: Notification) {
         presentViewer()
+        hasFinishedLaunching = true
+        schedulePendingFileOpenIfReady()
     }
 
     func application(_: NSApplication, open urls: [URL]) {
         guard let url = urls.first else { return }
+        pendingOpenURL = url
+        guard hasFinishedLaunching else { return }
         presentViewer()
-        viewer.open(url)
+        schedulePendingFileOpenIfReady()
     }
 
     func applicationShouldHandleReopen(
@@ -42,10 +50,19 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func makeWindow() -> NSWindow {
-        let rootView = ViewerScreen { [weak self] factor in
-            guard let self, let window = self.window else { return false }
-            return windowSizer.zoom(window: window, factor: factor)
-        }
+        let rootView = ViewerScreen(
+            viewer: viewer,
+            controls: controls,
+            resizeWindow: { [weak self] factor in
+                guard let self, let window = self.window else { return false }
+                return windowSizer.zoom(window: window, factor: factor)
+            },
+            didAppear: { [weak self] in
+                guard let self else { return }
+                viewerSurfaceReady = true
+                schedulePendingFileOpenIfReady()
+            }
+        )
         .environmentObject(viewer)
         .environmentObject(controls)
         let hostingController = NSHostingController(rootView: rootView)
@@ -59,6 +76,23 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         observe(window)
         updateDisplay(for: window)
         return window
+    }
+
+    private func schedulePendingFileOpenIfReady() {
+        guard hasFinishedLaunching,
+              viewerSurfaceReady,
+              pendingOpenURL != nil,
+              !pendingOpenScheduled
+        else { return }
+
+        pendingOpenScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            pendingOpenScheduled = false
+            guard let url = pendingOpenURL else { return }
+            pendingOpenURL = nil
+            viewer.open(url)
+        }
     }
 
     private func configure(_ window: NSWindow, contentViewController: NSViewController) {
@@ -81,14 +115,24 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         viewer.$state.sink { [weak self, weak window] state in
             window?.title = switch state {
             case .empty: "Imagen"
-            case let .loading(asset), let .ready(asset, _), let .failed(asset, _): asset.name
+            case let .loading(asset), let .ready(asset, _), let .video(asset, _), let .failed(asset, _): asset.name
             }
-            if case let .ready(asset, decoded) = state, let window {
+            guard let window else { return }
+            switch state {
+            case let .ready(asset, decoded):
                 self?.windowSizer.fit(
                     window: window,
                     assetID: asset.id,
                     imagePixelSize: decoded.sourcePixelSize
                 )
+            case let .video(asset, playback):
+                self?.windowSizer.fit(
+                    window: window,
+                    assetID: asset.id,
+                    imagePixelSize: playback.pixelSize
+                )
+            default:
+                break
             }
         }
         .store(in: &observations)
@@ -107,13 +151,23 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         guard let display = ViewerDisplayContext(window: window) else { return }
         let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
         viewer.updateRenderViewport(size: availableContentSize, backingScale: display.backingScale)
-        if case let .ready(asset, decoded) = viewer.state {
+        switch viewer.state {
+        case let .ready(asset, decoded):
             windowSizer.fit(
                 window: window,
                 assetID: asset.id,
                 imagePixelSize: decoded.sourcePixelSize,
                 display: display
             )
+        case let .video(asset, playback):
+            windowSizer.fit(
+                window: window,
+                assetID: asset.id,
+                imagePixelSize: playback.pixelSize,
+                display: display
+            )
+        default:
+            break
         }
     }
 }

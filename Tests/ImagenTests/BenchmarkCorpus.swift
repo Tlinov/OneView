@@ -23,7 +23,7 @@ struct BenchmarkCorpus {
                 options: [.skipsHiddenFiles]
             )
             let externalMedia = try externalURLs
-                .filter(ImageFormatPolicy.accepts)
+                .filter { MediaFormatPolicy.kind(for: $0) == .image }
                 .sorted { $0.lastPathComponent < $1.lastPathComponent }
                 .map { try BenchmarkMedia(url: $0, origin: "external") }
             media.append(contentsOf: externalMedia)

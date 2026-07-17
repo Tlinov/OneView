@@ -1,7 +1,7 @@
 import AppKit
 
 struct ViewerWindowSizingPolicy {
-    static let minimumViewport = CGSize(width: 580, height: 320)
+    static let minimumViewport = CGSize(width: 360, height: 240)
 
     func fittedContentSize(
         imagePixelSize: CGSize,
@@ -53,8 +53,15 @@ struct ViewerWindowSizingPolicy {
 
         let minimumWidth = min(max(1, minimumFrameSize.width), visibleFrame.width)
         let minimumHeight = min(max(1, minimumFrameSize.height), visibleFrame.height)
-        let width = min(max(fittedFrameSize.width * magnification, minimumWidth), visibleFrame.width)
-        let height = min(max(fittedFrameSize.height * magnification, minimumHeight), visibleFrame.height)
+        let effectiveMagnification = max(
+            magnification,
+            minimumMagnification(
+                fittedFrameSize: fittedFrameSize,
+                minimumFrameSize: CGSize(width: minimumWidth, height: minimumHeight)
+            )
+        )
+        let width = min(fittedFrameSize.width * effectiveMagnification, visibleFrame.width)
+        let height = min(fittedFrameSize.height * effectiveMagnification, visibleFrame.height)
 
         if width == visibleFrame.width, height == visibleFrame.height {
             return visibleFrame
@@ -71,6 +78,14 @@ struct ViewerWindowSizingPolicy {
             )
         )
         return CGRect(origin: origin, size: CGSize(width: width, height: height))
+    }
+
+    func minimumMagnification(fittedFrameSize: CGSize, minimumFrameSize: CGSize) -> CGFloat {
+        guard fittedFrameSize.width > 0, fittedFrameSize.height > 0 else { return 1 }
+        return max(
+            minimumFrameSize.width / fittedFrameSize.width,
+            minimumFrameSize.height / fittedFrameSize.height
+        )
     }
 }
 
@@ -134,7 +149,13 @@ final class ViewerWindowSizer {
         let minimumFrameSize = window.frameRect(
             forContentRect: CGRect(origin: .zero, size: window.contentMinSize)
         ).size
-        let nextMagnification = windowMagnification * factor
+        let nextMagnification = max(
+            windowMagnification * factor,
+            policy.minimumMagnification(
+                fittedFrameSize: fittedFrameSize,
+                minimumFrameSize: minimumFrameSize
+            )
+        )
         let targetFrame = policy.zoomedFrame(
             currentFrame: window.frame,
             fittedFrameSize: fittedFrameSize,

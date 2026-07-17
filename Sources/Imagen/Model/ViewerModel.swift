@@ -79,6 +79,10 @@ final class ViewerModel: ObservableObject {
         loadSelected()
     }
 
+    func revealInFinder(_ asset: ImageAsset) {
+        NSWorkspace.shared.activateFileViewerSelecting([asset.url])
+    }
+
     func acceptDrop(_ providers: [NSItemProvider]) -> Bool {
         guard let provider = providers.first(where: {
             $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)

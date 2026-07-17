@@ -24,8 +24,8 @@ struct ViewerWindowSizingPolicyTests {
             availableContentSize: availableContentSize
         )
 
-        #expect(contentSize.width >= 580)
-        #expect(contentSize.height >= 320)
+        #expect(contentSize.width >= 360)
+        #expect(contentSize.height >= 240)
         #expect(abs(contentSize.width / contentSize.height - 214.0 / 130.0) < 0.01)
     }
 
@@ -140,5 +140,19 @@ struct ViewerWindowSizingPolicyTests {
 
         #expect(restored.size == fittedFrameSize)
         #expect(restored.width / restored.height == fittedFrameSize.width / fittedFrameSize.height)
+    }
+
+    @Test func minimumWindowKeepsTheFittedShapeInsteadOfCollapsingOneAxis() {
+        let fittedFrameSize = CGSize(width: 600, height: 900)
+        let zoomed = policy.zoomedFrame(
+            currentFrame: CGRect(origin: .zero, size: fittedFrameSize),
+            fittedFrameSize: fittedFrameSize,
+            visibleFrame: visibleFrame,
+            minimumFrameSize: CGSize(width: 360, height: 240),
+            magnification: 0.1
+        )
+
+        #expect(zoomed.size == CGSize(width: 360, height: 540))
+        #expect(zoomed.width / zoomed.height == fittedFrameSize.width / fittedFrameSize.height)
     }
 }

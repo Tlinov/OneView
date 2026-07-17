@@ -23,11 +23,21 @@ struct ViewerChrome: View {
 
     private var topBar: some View {
         HStack {
-            Text(asset.name)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.white.opacity(0.68))
-                .lineLimit(1)
-                .padding(.leading, 70)
+            Button {
+                viewer.revealInFinder(asset)
+            } label: {
+                Text(asset.name)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: Capsule())
+            .help("Показать в Finder")
+            .padding(.leading, 70)
             Spacer()
             Button {
                 withAnimation(.easeOut(duration: 0.18)) {
@@ -41,21 +51,21 @@ struct ViewerChrome: View {
     }
 
     private var bottomBar: some View {
+        ViewThatFits(in: .horizontal) {
+            fullControls
+            compactControls
+            minimalControls
+        }
+        .buttonStyle(ChromeIconButtonStyle())
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .glassEffect(.regular.interactive(), in: Capsule())
+        .frame(maxWidth: .infinity)
+    }
+
+    private var fullControls: some View {
         HStack(spacing: 7) {
-            Button(action: viewer.showPrevious) {
-                Image(systemName: "chevron.left")
-            }
-            .disabled(!viewer.canShowPrevious)
-
-            Text(positionLabel)
-                .font(.system(size: 11, weight: .medium, design: .rounded))
-                .foregroundStyle(.secondary)
-                .frame(minWidth: 34)
-
-            Button(action: viewer.showNext) {
-                Image(systemName: "chevron.right")
-            }
-            .disabled(!viewer.canShowNext)
+            navigationControls
 
             separator
 
@@ -63,28 +73,104 @@ struct ViewerChrome: View {
 
             separator
 
-            Button { controls.perform(.zoomOut) } label: {
-                Image(systemName: "minus")
-            }
-            Button { controls.perform(.fit) } label: {
-                Image(systemName: "arrow.down.right.and.arrow.up.left")
-            }
-            .help("Вместить")
+            zoomControls
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var compactControls: some View {
+        HStack(spacing: 7) {
+            navigationControls
+
+            separator
+
+            Text(decoded.formatName)
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(.secondary)
+
+            separator
+
+            zoomControls
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var minimalControls: some View {
+        HStack(spacing: 7) {
+            previousButton
+            nextButton
+
+            separator
+
+            zoomOutButton
+            fitButton
+            zoomInButton
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var navigationControls: some View {
+        HStack(spacing: 7) {
+            previousButton
+
+            Text(positionLabel)
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 34)
+
+            nextButton
+        }
+    }
+
+    private var zoomControls: some View {
+        HStack(spacing: 7) {
+            zoomOutButton
+            fitButton
             Button { controls.perform(.actualSize) } label: {
                 Text("1:1")
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
             }
             .help("Исходный размер")
-            Button { controls.perform(.zoomIn) } label: {
-                Image(systemName: "plus")
-            }
+            zoomInButton
         }
-        .buttonStyle(ChromeIconButtonStyle())
-        .padding(.horizontal, 8)
-        .padding(.vertical, 7)
-        .glassEffect(.regular.interactive(), in: Capsule())
-        .fixedSize()
-        .frame(maxWidth: .infinity)
+    }
+
+    private var previousButton: some View {
+        Button(action: viewer.showPrevious) {
+            Image(systemName: "chevron.left")
+        }
+        .disabled(!viewer.canShowPrevious)
+        .accessibilityLabel("Предыдущее изображение")
+    }
+
+    private var nextButton: some View {
+        Button(action: viewer.showNext) {
+            Image(systemName: "chevron.right")
+        }
+        .disabled(!viewer.canShowNext)
+        .accessibilityLabel("Следующее изображение")
+    }
+
+    private var zoomOutButton: some View {
+        Button { controls.perform(.zoomOut) } label: {
+            Image(systemName: "minus")
+        }
+        .accessibilityLabel("Уменьшить")
+    }
+
+    private var fitButton: some View {
+        Button { controls.perform(.fit) } label: {
+            Image(systemName: "arrow.down.right.and.arrow.up.left")
+        }
+        .help("Вместить")
+        .accessibilityLabel("Вместить")
+    }
+
+    private var zoomInButton: some View {
+        Button { controls.perform(.zoomIn) } label: {
+            Image(systemName: "plus")
+        }
+        .accessibilityLabel("Увеличить")
     }
 
     private var separator: some View {

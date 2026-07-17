@@ -14,14 +14,18 @@ struct ViewerChrome: View {
     var body: some View {
         Group {
             if viewer.showsChrome {
-                VStack {
-                    fileTitle
-                    Spacer()
-                    ViewerBottomBar(content: content)
+                ZStack {
+                    VStack {
+                        fileTitle
+                        Spacer()
+                        ViewerBottomBar(content: content)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 11)
+                    .padding(.bottom, 14)
+
+                    documentPageRail
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 11)
-                .padding(.bottom, 14)
                 .allowsHitTesting(true)
                 .transition(.opacity)
             }
@@ -65,6 +69,26 @@ struct ViewerChrome: View {
         }
         .popover(isPresented: $showsDetails, arrowEdge: .bottom) {
             MediaDetailsPanel(asset: asset, content: content)
+        }
+    }
+
+    @ViewBuilder
+    private var documentPageRail: some View {
+        if case let .image(decoded) = content, decoded.isPaginated {
+            HStack {
+                DocumentPageRail(
+                    asset: asset,
+                    selection: viewer.frameIndex,
+                    count: decoded.frameCount,
+                    previews: viewer.documentPagePreviews
+                )
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .padding(.leading, 12)
+            .padding(.top, 52)
+            .padding(.bottom, 58)
+            .transition(.move(edge: .leading).combined(with: .opacity))
         }
     }
 }

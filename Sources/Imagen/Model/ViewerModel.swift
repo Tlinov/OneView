@@ -26,6 +26,7 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var isAnimationPlaying = true
     @Published private(set) var showsChrome = true
 
+    let documentPagePreviews: DocumentPagePreviewProvider
     private let pipeline: ImagePipeline
     private let catalogDiscovery: any FolderCatalogDiscovering
     private let neighborPrefetch: NeighborPrefetchController
@@ -42,6 +43,7 @@ final class ViewerModel: ObservableObject {
         catalogDiscovery: any FolderCatalogDiscovering = FolderCatalogDiscovery()
     ) {
         self.pipeline = pipeline
+        documentPagePreviews = DocumentPagePreviewProvider(pipeline: pipeline)
         self.catalogDiscovery = catalogDiscovery
         neighborPrefetch = NeighborPrefetchController(pipeline: pipeline)
     }

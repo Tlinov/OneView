@@ -17,6 +17,14 @@ struct ViewerDocumentNavigationIntegrationTests {
             guard case let .ready(_, decoded) = viewer.state else { return false }
             return decoded.isPaginated
         }
+        let asset = try #require(viewer.readyAsset)
+        let preview = await viewer.documentPagePreviews.image(
+            for: asset,
+            at: 1,
+            maxPixelSize: 160
+        )
+        let previewImage = try #require(preview)
+        #expect(max(previewImage.width, previewImage.height) <= 160)
 
         let rootView = ViewerScreen(
             viewer: viewer,
@@ -96,5 +104,12 @@ struct ViewerDocumentNavigationIntegrationTests {
             wheel3: 0
         ) else { return nil }
         return NSEvent(cgEvent: event)
+    }
+}
+
+private extension ViewerModel {
+    var readyAsset: ImageAsset? {
+        guard case let .ready(asset, _) = state else { return nil }
+        return asset
     }
 }

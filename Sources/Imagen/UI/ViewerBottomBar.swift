@@ -70,11 +70,10 @@ struct ViewerBottomBar: View {
     @ViewBuilder
     private func innerMediaNavigation(compact: Bool) -> some View {
         switch content {
-        case let .image(decoded) where decoded.frameCount > 1:
-            MediaSequenceNavigator(
+        case let .image(decoded) where decoded.isAnimated:
+            AnimatedFrameNavigator(
                 selection: viewer.frameIndex,
                 count: decoded.frameCount,
-                isAnimated: decoded.isAnimated,
                 isPlaying: viewer.isAnimationPlaying,
                 compact: compact,
                 select: viewer.showFrame,
@@ -119,7 +118,7 @@ struct ViewerBottomBar: View {
 
     private var hasInnerMediaNavigation: Bool {
         switch content {
-        case let .image(decoded): decoded.frameCount > 1
+        case let .image(decoded): decoded.isAnimated
         case .video: true
         }
     }

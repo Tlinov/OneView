@@ -25,6 +25,10 @@ struct FolderCatalogTests {
                 contents: Data()
             )
         }
+        try FileManager.default.createDirectory(
+            at: directory.appendingPathComponent("album.jpg", isDirectory: true),
+            withIntermediateDirectories: false
+        )
 
         let selected = directory.appendingPathComponent("photo 2.png")
         let catalog = FolderCatalog(containing: selected)

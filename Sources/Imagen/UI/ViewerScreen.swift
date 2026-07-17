@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct ViewerScreen: View {
     @EnvironmentObject private var viewer: ViewerModel
+    @EnvironmentObject private var controls: ViewerControls
 
     var body: some View {
         ZStack {
@@ -14,6 +15,7 @@ struct ViewerScreen: View {
             if case let .ready(asset, decoded) = viewer.state {
                 ViewerChrome(asset: asset, decoded: decoded)
                     .environmentObject(viewer)
+                    .environmentObject(controls)
                     .transition(.opacity)
             }
 
@@ -42,7 +44,8 @@ struct ViewerScreen: View {
             ZoomableImageCanvas(
                 image: decoded.image,
                 sourcePixelSize: decoded.sourcePixelSize,
-                command: viewer.canvasCommand,
+                command: controls.canvasCommand,
+                resizeWindow: controls.resizeWindowForMagnification,
                 accessibilityName: asset.name
             )
             .id(asset.id)

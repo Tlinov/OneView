@@ -5,6 +5,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     let image: CGImage
     let sourcePixelSize: CGSize
     let command: CanvasCommandRequest
+    let resizeWindow: (CGFloat) -> Bool
     let accessibilityName: String
 
     func makeCoordinator() -> Coordinator {
@@ -19,6 +20,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
         scrollView.drawsBackground = false
         scrollView.backgroundColor = .clear
         scrollView.allowsMagnification = true
+        scrollView.resizeWindow = resizeWindow
         scrollView.autohidesScrollers = true
         let clipView = CenteringClipView()
         clipView.drawsBackground = false
@@ -35,6 +37,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     }
 
     func updateNSView(_ scrollView: CenteredImageScrollView, context: Context) {
+        scrollView.resizeWindow = resizeWindow
         guard let imageView = context.coordinator.imageView else { return }
         imageView.displayedImage = image
         imageView.setAccessibilityLabel(accessibilityName)
@@ -81,14 +84,54 @@ struct ZoomableImageCanvas: NSViewRepresentable {
 }
 
 final class CenteredImageScrollView: NSScrollView {
+    private enum MagnificationTarget {
+        case undecided
+        case window
+        case canvas
+    }
+
     var sourcePixelSize: CGSize = .zero
+    var resizeWindow: ((CGFloat) -> Bool)?
     private var fittedMagnification: CGFloat = 1
+    private var magnificationTarget = MagnificationTarget.undecided
 
     override func layout() {
         let wasFitted = abs(magnification - fittedMagnification) < 0.002
         super.layout()
         if wasFitted, sourcePixelSize != .zero {
             fitImage()
+        }
+    }
+
+    override func magnify(with event: NSEvent) {
+        if event.phase.contains(.began) {
+            magnificationTarget = .undecided
+        }
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            if magnificationTarget == .canvas {
+                super.magnify(with: event)
+            }
+            magnificationTarget = .undecided
+            return
+        }
+
+        let factor = max(0.1, 1 + event.magnification)
+        switch magnificationTarget {
+        case .undecided:
+            if resizeWindow?(factor) == true {
+                magnificationTarget = .window
+                fitImage()
+            } else {
+                magnificationTarget = .canvas
+                super.magnify(with: event)
+            }
+        case .window where resizeWindow?(factor) == true:
+            fitImage()
+        case .window:
+            magnificationTarget = .canvas
+            super.magnify(with: event)
+        case .canvas:
+            super.magnify(with: event)
         }
     }
 
@@ -100,7 +143,7 @@ final class CenteredImageScrollView: NSScrollView {
             sourcePixelSize: sourcePixelSize,
             viewport: viewport
         )
-        minMagnification = min(scale, 1)
+        minMagnification = min(scale, 0.05)
         maxMagnification = max(16, 1 / max(scale, 0.01))
         fittedMagnification = scale
         setMagnification(scale, centeredAt: CGPoint(x: sourcePixelSize.width / 2, y: sourcePixelSize.height / 2))

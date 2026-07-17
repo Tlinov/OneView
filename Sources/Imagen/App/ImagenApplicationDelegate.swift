@@ -5,13 +5,14 @@ import SwiftUI
 @MainActor
 final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let viewer = ViewerModel()
+    let controls = ViewerControls()
     private var window: NSWindow?
     private var menuController: ImagenMenuController?
     private var titleObservation: AnyCancellable?
     private let windowSizer = ViewerWindowSizer()
 
     func applicationWillFinishLaunching(_: Notification) {
-        let menuController = ImagenMenuController(viewer: viewer)
+        let menuController = ImagenMenuController(viewer: viewer, controls: controls)
         self.menuController = menuController
         NSApp.mainMenu = menuController.makeMainMenu()
     }
@@ -43,6 +44,7 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate, NSWindow
     private func makeWindow() -> NSWindow {
         let rootView = ViewerScreen()
             .environmentObject(viewer)
+            .environmentObject(controls)
             .frame(minWidth: 580, minHeight: 360)
         let hostingController = NSHostingController(rootView: rootView)
         let window = NSWindow(
@@ -64,6 +66,10 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate, NSWindow
         window.delegate = self
         window.center()
         self.window = window
+        controls.resizeWindow = { [weak window, weak windowSizer] factor in
+            guard let window, let windowSizer else { return false }
+            return windowSizer.zoom(window: window, factor: factor)
+        }
 
         titleObservation = viewer.$state.sink { [weak self, weak window] state in
             window?.title = switch state {
@@ -76,6 +82,7 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate, NSWindow
                     assetID: asset.id,
                     imagePixelSize: decoded.sourcePixelSize
                 )
+                self?.controls.fitCanvas()
             }
         }
         return window

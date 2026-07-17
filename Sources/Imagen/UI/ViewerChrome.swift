@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ViewerChrome: View {
     @EnvironmentObject private var viewer: ViewerModel
+    @EnvironmentObject private var controls: ViewerControls
     let asset: ImageAsset
     let decoded: DecodedImage
 
@@ -62,19 +63,19 @@ struct ViewerChrome: View {
 
             separator
 
-            Button { viewer.controlCanvas(.zoomOut) } label: {
+            Button { controls.perform(.zoomOut) } label: {
                 Image(systemName: "minus")
             }
-            Button { viewer.controlCanvas(.fit) } label: {
+            Button { controls.perform(.fit) } label: {
                 Image(systemName: "arrow.down.right.and.arrow.up.left")
             }
             .help("Вместить")
-            Button { viewer.controlCanvas(.actualSize) } label: {
+            Button { controls.perform(.actualSize) } label: {
                 Text("1:1")
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
             }
             .help("Исходный размер")
-            Button { viewer.controlCanvas(.zoomIn) } label: {
+            Button { controls.perform(.zoomIn) } label: {
                 Image(systemName: "plus")
             }
         }

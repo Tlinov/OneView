@@ -3,9 +3,11 @@ import AppKit
 @MainActor
 final class ImagenMenuController: NSObject, NSMenuItemValidation {
     private let viewer: ViewerModel
+    private let controls: ViewerControls
 
-    init(viewer: ViewerModel) {
+    init(viewer: ViewerModel, controls: ViewerControls) {
         self.viewer = viewer
+        self.controls = controls
     }
 
     func makeMainMenu() -> NSMenu {
@@ -140,19 +142,19 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
     }
 
     @objc private func fit() {
-        viewer.controlCanvas(.fit)
+        controls.perform(.fit)
     }
 
     @objc private func actualSize() {
-        viewer.controlCanvas(.actualSize)
+        controls.perform(.actualSize)
     }
 
     @objc private func zoomIn() {
-        viewer.controlCanvas(.zoomIn)
+        controls.perform(.zoomIn)
     }
 
     @objc private func zoomOut() {
-        viewer.controlCanvas(.zoomOut)
+        controls.perform(.zoomOut)
     }
 
     @objc private func toggleDetails() {

@@ -19,14 +19,46 @@ struct ViewerWindowSizingPolicy {
             pixelSize: imagePixelSize,
             backingScale: backingScale
         )
+        return layout(
+            naturalSize: naturalSize,
+            preferredScale: 1,
+            visibleScreenSize: visibleScreenSize
+        )
+    }
+
+    func zoomedLayout(
+        imagePixelSize: CGSize,
+        backingScale: CGFloat,
+        visibleScreenSize: CGSize,
+        currentContentSize: CGSize,
+        factor: CGFloat
+    ) -> ViewerWindowLayout {
+        let naturalSize = CanvasGeometry.naturalPointSize(
+            pixelSize: imagePixelSize,
+            backingScale: backingScale
+        )
+        let currentViewport = CGSize(
+            width: currentContentSize.width,
+            height: max(1, currentContentSize.height - Self.chromeHeight)
+        )
+        let currentScale = min(
+            currentViewport.width / max(naturalSize.width, 1),
+            currentViewport.height / max(naturalSize.height, 1)
+        )
+        return layout(
+            naturalSize: naturalSize,
+            preferredScale: currentScale * max(factor, 0.01),
+            visibleScreenSize: visibleScreenSize
+        )
+    }
+
+    private func layout(
+        naturalSize: CGSize,
+        preferredScale: CGFloat,
+        visibleScreenSize: CGSize
+    ) -> ViewerWindowLayout {
         guard naturalSize.width > 0, naturalSize.height > 0 else {
-            return ViewerWindowLayout(
-                contentSize: CGSize(
-                    width: Self.minimumViewport.width,
-                    height: Self.minimumViewport.height + Self.chromeHeight
-                ),
-                imageViewportSize: Self.minimumViewport
-            )
+            return fallbackLayout
         }
 
         let maximumViewport = CGSize(
@@ -41,9 +73,8 @@ struct ViewerWindowSizingPolicy {
             maximumViewport.width / naturalSize.width,
             maximumViewport.height / naturalSize.height
         )
-        let scale = minimumScale <= maximumScale
-            ? min(max(1, minimumScale), maximumScale)
-            : maximumScale
+        let lowerScale = min(minimumScale, maximumScale)
+        let scale = min(max(preferredScale, lowerScale), maximumScale)
         let viewport = CGSize(
             width: floor(naturalSize.width * scale),
             height: floor(naturalSize.height * scale)
@@ -53,6 +84,16 @@ struct ViewerWindowSizingPolicy {
             height: viewport.height + Self.chromeHeight
         )
         return ViewerWindowLayout(contentSize: content, imageViewportSize: viewport)
+    }
+
+    private var fallbackLayout: ViewerWindowLayout {
+        ViewerWindowLayout(
+            contentSize: CGSize(
+                width: Self.minimumViewport.width,
+                height: Self.minimumViewport.height + Self.chromeHeight
+            ),
+            imageViewportSize: Self.minimumViewport
+        )
     }
 }
 
@@ -101,6 +142,33 @@ final class ViewerWindowSizer {
             constrainedTo: screen.visibleFrame
         )
         window.setFrame(targetFrame, display: true, animate: window.isVisible && isSubsequentFit)
+    }
+
+    func zoom(window: NSWindow, factor: CGFloat) -> Bool {
+        guard let fittedRequest, let screen = window.screen ?? NSScreen.main else { return false }
+        let currentContentSize = window.contentView?.bounds.size ?? window.contentLayoutRect.size
+        let layout = policy.zoomedLayout(
+            imagePixelSize: fittedRequest.imagePixelSize,
+            backingScale: screen.backingScaleFactor,
+            visibleScreenSize: screen.visibleFrame.size,
+            currentContentSize: currentContentSize,
+            factor: factor
+        )
+        guard differs(layout.contentSize, from: currentContentSize) else { return false }
+
+        let contentRect = CGRect(origin: .zero, size: layout.contentSize)
+        let frameSize = window.frameRect(forContentRect: contentRect).size
+        let targetFrame = centeredFrame(
+            size: frameSize,
+            around: window.frame,
+            constrainedTo: screen.visibleFrame
+        )
+        window.setFrame(targetFrame, display: true)
+        return true
+    }
+
+    private func differs(_ lhs: CGSize, from rhs: CGSize) -> Bool {
+        abs(lhs.width - rhs.width) > 0.5 || abs(lhs.height - rhs.height) > 0.5
     }
 
     private func centeredFrame(

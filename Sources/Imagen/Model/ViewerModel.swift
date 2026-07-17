@@ -16,13 +16,18 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var selectedIndex: Int?
     @Published var showsDetails = true
     @Published var isDropTargeted = false
-    @Published private(set) var canvasCommand = CanvasCommandRequest(command: .fit)
 
     private let pipeline: ImagePipeline
+    private let catalogDiscovery: any FolderCatalogDiscovering
     private var loadingTask: Task<Void, Never>?
+    private var catalogTask: Task<Void, Never>?
 
-    init(pipeline: ImagePipeline = ImagePipeline()) {
+    init(
+        pipeline: ImagePipeline = ImagePipeline(),
+        catalogDiscovery: any FolderCatalogDiscovering = FolderCatalogDiscovery()
+    ) {
         self.pipeline = pipeline
+        self.catalogDiscovery = catalogDiscovery
     }
 
     var canShowPrevious: Bool {
@@ -55,16 +60,11 @@ final class ViewerModel: ObservableObject {
     func open(_ url: URL) {
         guard url.isFileURL else { return }
         let normalizedURL = url.standardizedFileURL
-        let folderCatalog = FolderCatalog(containing: normalizedURL)
-        catalog = folderCatalog.assets
-        selectedIndex = catalog.firstIndex(where: { $0.url == normalizedURL })
-
-        if selectedIndex == nil {
-            let asset = ImageAsset(url: normalizedURL)
-            catalog = [asset]
-            selectedIndex = 0
-        }
+        let selectedAsset = ImageAsset(url: normalizedURL)
+        catalog = [selectedAsset]
+        selectedIndex = 0
         loadSelected()
+        discoverCatalog(containing: normalizedURL, selectedAsset: selectedAsset)
     }
 
     func showPrevious() {
@@ -77,10 +77,6 @@ final class ViewerModel: ObservableObject {
         guard let selectedIndex, selectedIndex + 1 < catalog.count else { return }
         self.selectedIndex = selectedIndex + 1
         loadSelected()
-    }
-
-    func controlCanvas(_ command: CanvasCommand) {
-        canvasCommand = CanvasCommandRequest(command: command)
     }
 
     func acceptDrop(_ providers: [NSItemProvider]) -> Bool {
@@ -110,7 +106,6 @@ final class ViewerModel: ObservableObject {
         }
 
         state = .loading(asset)
-        canvasCommand = CanvasCommandRequest(command: .fit)
         loadingTask = Task { [pipeline] in
             do {
                 if let preview = await pipeline.cachedPreview(asset) {
@@ -128,6 +123,21 @@ final class ViewerModel: ObservableObject {
             } catch {
                 guard !Task.isCancelled else { return }
                 state = .failed(asset, error.localizedDescription)
+            }
+        }
+    }
+
+    private func discoverCatalog(containing selectedURL: URL, selectedAsset: ImageAsset) {
+        catalogTask?.cancel()
+        catalogTask = Task { [weak self, catalogDiscovery] in
+            let discovered = await catalogDiscovery.discover(containing: selectedURL)
+            guard let self, !Task.isCancelled, currentAsset?.url == selectedURL else { return }
+
+            var assets = discovered.assets
+            if let index = assets.firstIndex(where: { $0.url == selectedURL }) {
+                assets[index] = selectedAsset
+                catalog = assets
+                selectedIndex = index
             }
         }
     }

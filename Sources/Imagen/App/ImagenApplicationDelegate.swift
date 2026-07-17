@@ -1,0 +1,75 @@
+import AppKit
+import Combine
+import SwiftUI
+
+@MainActor
+final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let viewer = ViewerModel()
+    private var window: NSWindow?
+    private var menuController: ImagenMenuController?
+    private var titleObservation: AnyCancellable?
+
+    func applicationWillFinishLaunching(_: Notification) {
+        let menuController = ImagenMenuController(viewer: viewer)
+        self.menuController = menuController
+        NSApp.mainMenu = menuController.makeMainMenu()
+    }
+
+    func applicationDidFinishLaunching(_: Notification) {
+        presentViewer()
+    }
+
+    func application(_: NSApplication, open urls: [URL]) {
+        guard let url = urls.first else { return }
+        viewer.open(url)
+        presentViewer()
+    }
+
+    func applicationShouldHandleReopen(
+        _: NSApplication,
+        hasVisibleWindows _: Bool
+    ) -> Bool {
+        presentViewer()
+        return true
+    }
+
+    private func presentViewer() {
+        let window = window ?? makeWindow()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func makeWindow() -> NSWindow {
+        let rootView = ViewerScreen()
+            .environmentObject(viewer)
+            .frame(minWidth: 680, minHeight: 480)
+        let hostingController = NSHostingController(rootView: rootView)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = hostingController
+        window.title = "Imagen"
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isMovableByWindowBackground = true
+        window.isRestorable = false
+        window.isReleasedWhenClosed = false
+        window.backgroundColor = NSColor(red: 0.035, green: 0.037, blue: 0.043, alpha: 1)
+        window.tabbingMode = .disallowed
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.delegate = self
+        window.center()
+        self.window = window
+
+        titleObservation = viewer.$state.sink { [weak window] state in
+            window?.title = switch state {
+            case .empty: "Imagen"
+            case let .loading(asset), let .ready(asset, _), let .failed(asset, _): asset.name
+            }
+        }
+        return window
+    }
+}

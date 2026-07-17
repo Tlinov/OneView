@@ -1,0 +1,173 @@
+import AppKit
+
+@MainActor
+final class ImagenMenuController: NSObject, NSMenuItemValidation {
+    private let viewer: ViewerModel
+
+    init(viewer: ViewerModel) {
+        self.viewer = viewer
+    }
+
+    func makeMainMenu() -> NSMenu {
+        let main = NSMenu()
+        main.addItem(menuItem(title: "Imagen", submenu: applicationMenu()))
+        main.addItem(menuItem(title: "Файл", submenu: fileMenu()))
+        main.addItem(menuItem(title: "Просмотр", submenu: viewMenu()))
+        main.addItem(menuItem(title: "Окно", submenu: windowMenu()))
+        return main
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(previous): viewer.canShowPrevious
+        case #selector(next): viewer.canShowNext
+        default: true
+        }
+    }
+
+    private func applicationMenu() -> NSMenu {
+        let menu = NSMenu(title: "Imagen")
+        menu.addItem(item("Об Imagen", action: #selector(showAbout)))
+        menu.addItem(.separator())
+        menu.addItem(item("Скрыть Imagen", action: #selector(NSApplication.hide(_:)), key: "h"))
+        let hideOthers = item(
+            "Скрыть остальные",
+            action: #selector(NSApplication.hideOtherApplications(_:)),
+            key: "h"
+        )
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        menu.addItem(hideOthers)
+        menu.addItem(item("Показать все", action: #selector(NSApplication.unhideAllApplications(_:))))
+        menu.addItem(.separator())
+        menu.addItem(item("Завершить Imagen", action: #selector(NSApplication.terminate(_:)), key: "q"))
+        return menu
+    }
+
+    private func fileMenu() -> NSMenu {
+        let menu = NSMenu(title: "Файл")
+        menu.addItem(item("Открыть…", action: #selector(open), key: "o"))
+        menu.addItem(.separator())
+        menu.addItem(item("Закрыть окно", action: #selector(closeWindow), key: "w"))
+        return menu
+    }
+
+    private func viewMenu() -> NSMenu {
+        let menu = NSMenu(title: "Просмотр")
+        menu.addItem(item(
+            "Предыдущее изображение",
+            action: #selector(previous),
+            key: arrowKey(NSLeftArrowFunctionKey),
+            modifiers: []
+        ))
+        menu.addItem(item(
+            "Следующее изображение",
+            action: #selector(next),
+            key: arrowKey(NSRightArrowFunctionKey),
+            modifiers: []
+        ))
+        menu.addItem(.separator())
+        menu.addItem(item("Вместить", action: #selector(fit), key: "0"))
+        menu.addItem(item("Исходный размер", action: #selector(actualSize), key: "1"))
+        menu.addItem(item("Увеличить", action: #selector(zoomIn), key: "+"))
+        menu.addItem(item("Уменьшить", action: #selector(zoomOut), key: "-"))
+        menu.addItem(.separator())
+        menu.addItem(item("Показать или скрыть сведения", action: #selector(toggleDetails), key: "i"))
+        menu.addItem(item(
+            "На весь экран",
+            action: #selector(toggleFullScreen),
+            key: "f",
+            modifiers: [.command, .control]
+        ))
+        return menu
+    }
+
+    private func windowMenu() -> NSMenu {
+        let menu = NSMenu(title: "Окно")
+        menu.addItem(item("Свернуть", action: #selector(minimize), key: "m"))
+        menu.addItem(item("Увеличить окно", action: #selector(zoomWindow)))
+        return menu
+    }
+
+    private func menuItem(title: String, submenu: NSMenu) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = submenu
+        return item
+    }
+
+    private func item(
+        _ title: String,
+        action: Selector,
+        key: String = "",
+        modifiers: NSEvent.ModifierFlags = .command
+    ) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = actionBelongsToApplication(action) ? NSApp : self
+        item.keyEquivalentModifierMask = modifiers
+        return item
+    }
+
+    private func actionBelongsToApplication(_ action: Selector) -> Bool {
+        [
+            #selector(NSApplication.hide(_:)),
+            #selector(NSApplication.hideOtherApplications(_:)),
+            #selector(NSApplication.unhideAllApplications(_:)),
+            #selector(NSApplication.terminate(_:)),
+        ].contains(action)
+    }
+
+    private func arrowKey(_ functionKey: Int) -> String {
+        UnicodeScalar(functionKey).map(String.init) ?? ""
+    }
+
+    @objc private func showAbout() {
+        NSApp.orderFrontStandardAboutPanel(nil)
+    }
+
+    @objc private func open() {
+        viewer.presentOpenPanel()
+    }
+
+    @objc private func closeWindow() {
+        NSApp.keyWindow?.performClose(nil)
+    }
+
+    @objc private func previous() {
+        viewer.showPrevious()
+    }
+
+    @objc private func next() {
+        viewer.showNext()
+    }
+
+    @objc private func fit() {
+        viewer.controlCanvas(.fit)
+    }
+
+    @objc private func actualSize() {
+        viewer.controlCanvas(.actualSize)
+    }
+
+    @objc private func zoomIn() {
+        viewer.controlCanvas(.zoomIn)
+    }
+
+    @objc private func zoomOut() {
+        viewer.controlCanvas(.zoomOut)
+    }
+
+    @objc private func toggleDetails() {
+        viewer.showsDetails.toggle()
+    }
+
+    @objc private func toggleFullScreen() {
+        NSApp.keyWindow?.toggleFullScreen(nil)
+    }
+
+    @objc private func minimize() {
+        NSApp.keyWindow?.performMiniaturize(nil)
+    }
+
+    @objc private func zoomWindow() {
+        NSApp.keyWindow?.performZoom(nil)
+    }
+}

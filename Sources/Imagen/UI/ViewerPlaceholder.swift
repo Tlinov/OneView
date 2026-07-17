@@ -27,6 +27,7 @@ struct ViewerEmptyState: View {
 
             Button("Выбрать файл", action: open)
                 .buttonStyle(ViewerPrimaryButtonStyle())
+                .focusEffectDisabled()
         }
     }
 }
@@ -51,6 +52,7 @@ struct ViewerFailureState: View {
                 .multilineTextAlignment(.center)
             Button("Открыть другой файл", action: openAnother)
                 .buttonStyle(ViewerPrimaryButtonStyle())
+                .focusEffectDisabled()
         }
         .padding(40)
     }

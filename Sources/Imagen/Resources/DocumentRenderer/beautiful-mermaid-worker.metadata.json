@@ -64,8 +64,8 @@
     {
       "artifact": "mermaid-diagram-renderer.min.js",
       "entry": "scripts/diagram-renderer/src/MermaidDiagramRenderer.js",
-      "bytes": 23172,
-      "sha256": "b9a1878b4b33b1a2f588940dda813d2c69add7b52651817fecd85d01f3eece39"
+      "bytes": 23922,
+      "sha256": "2c5c9aa256ba49433017b23fbade172bf7e16cdddc9e7851d1377f405a51e1f0"
     },
     {
       "artifact": "markdown-document-bridge.min.js",
@@ -112,8 +112,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/MermaidDiagramRenderer.js",
-      "bytes": 37699,
-      "sha256": "503d62e11fc899c98fa8e92de51871882a3935f340717b2aff7ce7c30b9db00d"
+      "bytes": 38464,
+      "sha256": "f0ad419709d45425cdc9473930e071d05e926edd4f91d9e7e50ec005ad840a46"
     }
   ]
 }

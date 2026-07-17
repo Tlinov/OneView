@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const RENDERER_VERSION = "imagen-hybrid-1";
+  const RENDERER_VERSION = "imagen-hybrid-2";
   const BEAUTIFUL_VERSION = "beautiful-mermaid@1.1.3+65f4e0ab";
   const OFFICIAL_VERSION = "mermaid@11.12.0";
   const FONT = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif";
@@ -221,7 +221,7 @@
 
     async renderWithEngine(engine, source, sourceHash, context, analysis) {
       const version = engine === "beautiful" ? BEAUTIFUL_VERSION : OFFICIAL_VERSION;
-      const cacheKey = `${version}|${sourceHash}|${FONT}|${LAYOUT_PROFILE}`;
+      const cacheKey = `${RENDERER_VERSION}|${version}|${sourceHash}|${FONT}|${LAYOUT_PROFILE}`;
       const cached = this.cache.get(cacheKey);
       if (cached) {
         return {
@@ -382,13 +382,13 @@
 
   const ImagenDiagramTheme = Object.freeze({
     workerOptions: Object.freeze({
-      bg: "var(--paper, #f7f7f5)",
-      fg: "var(--ink, #202124)",
-      muted: "var(--muted, #6c7076)",
-      line: "var(--muted, #6c7076)",
-      surface: "var(--soft, rgba(30,32,36,.055))",
-      border: "var(--line, rgba(30,32,36,.12))",
-      accent: "var(--accent, #317d98)",
+      bg: "var(--imagen-diagram-paper, #f7f7f5)",
+      fg: "var(--imagen-diagram-ink, #202124)",
+      muted: "var(--imagen-diagram-muted, #6c7076)",
+      line: "var(--imagen-diagram-muted, #6c7076)",
+      surface: "var(--imagen-diagram-soft, rgba(30,32,36,.055))",
+      border: "var(--imagen-diagram-line, rgba(30,32,36,.12))",
+      accent: "var(--imagen-diagram-accent, #317d98)",
       font: "SF Pro Text",
       transparent: true,
       padding: 32,
@@ -434,36 +434,43 @@
       },
     }),
     shadowStyle: `
-      :host { display:block; color:var(--ink); --diagram-font:${FONT}; }
+      :host { display:block; color:var(--ink); --diagram-font:${FONT};
+        --imagen-diagram-paper:var(--paper,#f7f7f5); --imagen-diagram-ink:var(--ink,#202124);
+        --imagen-diagram-muted:var(--muted,#6c7076); --imagen-diagram-line:var(--line,rgba(30,32,36,.12));
+        --imagen-diagram-soft:var(--soft,rgba(30,32,36,.055)); --imagen-diagram-accent:var(--accent,#317d98); }
       * { box-sizing:border-box; }
       .diagram-canvas { width:100%; overflow:auto; padding:4px; }
       svg { display:block; width:max(100%,var(--imagen-svg-width,100%)); max-width:none; height:auto; margin:auto; overflow:visible;
         background:transparent !important; font-family:var(--diagram-font) !important; }
       svg text, svg tspan, svg .label, svg .nodeLabel, svg .messageText, svg .loopText,
       svg .titleText, svg .sectionTitle, svg .taskText, svg .grid .tick text {
-        fill:var(--ink) !important; color:var(--ink) !important; font-family:var(--diagram-font) !important; }
-      svg .labelBkg, svg .edgeLabel rect { fill:var(--paper) !important; background:var(--paper) !important; }
+        fill:var(--imagen-diagram-ink) !important; color:var(--imagen-diagram-ink) !important;
+        font-family:var(--diagram-font) !important; }
+      svg .labelBkg, svg .edgeLabel rect {
+        fill:var(--imagen-diagram-paper) !important; background:var(--imagen-diagram-paper) !important; }
       svg .node rect, svg .node circle, svg .node ellipse, svg .node polygon, svg .node path,
       svg .cluster rect, svg .actor, svg .entityBox, svg .classGroup rect {
-        fill:var(--soft) !important;
-        stroke:var(--line) !important;
+        fill:var(--imagen-diagram-soft) !important;
+        stroke:var(--imagen-diagram-line) !important;
         stroke-width:1px !important; }
       svg .node[data-shape="rectangle"] rect, svg .node[data-shape="rounded"] rect,
       svg .actor, svg .entityBox, svg .classGroup rect { rx:8px; ry:8px; }
       svg .node[data-shape="diamond"] polygon {
-        fill:var(--soft) !important; stroke:var(--accent) !important; }
+        fill:var(--imagen-diagram-soft) !important; stroke:var(--imagen-diagram-accent) !important; }
       svg .subgraph > rect, svg .cluster > rect { rx:12px; ry:12px; }
       svg .subgraph > rect:first-of-type, svg .cluster > rect:first-of-type {
         fill:transparent !important; }
       svg .node text, svg .node tspan { font-weight:560 !important; letter-spacing:-.01em; }
       svg .edgePath path, svg .flowchart-link, svg .messageLine0, svg .messageLine1,
       svg .relationshipLine, svg .transition, svg .grid .tick line, svg .edge {
-        stroke:var(--muted) !important; stroke-width:1.1px !important; }
+        stroke:var(--imagen-diagram-muted) !important; stroke-width:1.2px !important;
+        stroke-linecap:round; stroke-linejoin:round; }
+      svg polyline.edge { fill:none !important; }
       svg marker path, svg marker polygon, svg .arrowheadPath {
-        fill:var(--accent) !important; stroke:var(--accent) !important; }
+        fill:var(--imagen-diagram-accent) !important; stroke:var(--imagen-diagram-accent) !important; }
       svg .task, svg .task0, svg .task1, svg .task2, svg .task3 {
-        fill:color-mix(in srgb,var(--accent) 18%,var(--soft)) !important;
-        stroke:var(--accent) !important; }
+        fill:color-mix(in srgb,var(--imagen-diagram-accent) 18%,var(--imagen-diagram-soft)) !important;
+        stroke:var(--imagen-diagram-accent) !important; }
       svg .done0, svg .done1, svg .done2, svg .done3 { opacity:.62; }
       .diagram-error { padding:18px 20px; border:1px solid var(--line); border-radius:12px;
         background:var(--soft); color:var(--ink); font:14px/1.5 var(--diagram-font); }

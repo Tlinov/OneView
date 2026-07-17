@@ -128,8 +128,7 @@ enum MarkdownDocumentHTML {
     th { background:var(--soft); font-weight:650; }
     tr:last-child td { border-bottom:0; }
     img,video { display:block; max-width:100%; height:auto; margin:1.5em auto; border-radius:12px; }
-    .imagen-diagram { overflow:auto; padding:20px; border:1px solid var(--line); background:var(--soft);
-      border-radius:14px; contain:content; }
+    .imagen-diagram { min-width:0; }
     #document-error { position:fixed; z-index:10; left:50%; bottom:24px; translate:-50% 0;
       display:flex; align-items:center; gap:12px; max-width:min(720px,calc(100% - 32px)); padding:11px 14px;
       border:1px solid var(--line); border-radius:999px; background:color-mix(in srgb,var(--paper) 88%,transparent);
@@ -140,7 +139,7 @@ enum MarkdownDocumentHTML {
       color:var(--ink); background:var(--soft); font:inherit; cursor:pointer; }
     @media (max-width:620px) { article { padding:106px 26px 96px; } h1,
       .imagen-block-editor[data-heading-level="1"] { font-size:2rem; }
-      body { font-size:15px; } .imagen-diagram { padding:12px; } }
+      body { font-size:15px; } }
     @media (prefers-color-scheme:dark) { :root { --paper:#202124; --ink:#f1f1ef; --muted:#aaadb2;
       --line:rgba(255,255,255,.12); --soft:rgba(255,255,255,.055); --accent:#79bdd4; } }
     """

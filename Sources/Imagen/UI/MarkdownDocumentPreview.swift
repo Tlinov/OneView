@@ -25,6 +25,7 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
         )
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
+        view.allowsMagnification = true
         view.setValue(false, forKey: "drawsBackground")
         return view
     }

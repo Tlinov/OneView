@@ -14,7 +14,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     let accessibilityName: String
 
     func makeCoordinator() -> Coordinator {
-        Coordinator()
+        Coordinator(lastCommandID: command?.id)
     }
 
     func makeNSView(context _: Context) -> ImageCanvasScrollView {
@@ -34,10 +34,23 @@ struct ZoomableImageCanvas: NSViewRepresentable {
         scrollView.resizeWindow = resizeWindow
         scrollView.navigateHorizontally = navigateHorizontally
         scrollView.navigatePagesVertically = navigatePagesVertically
-        scrollView.magnificationChanged = { magnification in
+        scrollView.backingScaleChanged = { [weak scrollView] backingScale in
+            scrollView?.updateImagePointSize(
+                sourceGeometry.naturalPointSize(backingScale: backingScale)
+            )
             requestRender(ImageRenderPolicy.decodeBudget(
                 sourceGeometry: sourceGeometry,
-                magnification: magnification
+                magnification: scrollView?.magnification ?? 1,
+                backingScale: backingScale
+            ))
+        }
+        scrollView.magnificationChanged = { [weak scrollView] magnification in
+            requestRender(ImageRenderPolicy.decodeBudget(
+                sourceGeometry: sourceGeometry,
+                magnification: magnification,
+                backingScale: scrollView?.window?.backingScaleFactor
+                    ?? NSScreen.main?.backingScaleFactor
+                    ?? 1
             ))
         }
         guard let imageView = scrollView.documentView as? CanvasImageView else { return }
@@ -48,17 +61,10 @@ struct ZoomableImageCanvas: NSViewRepresentable {
         let pointSize = sourceGeometry.naturalPointSize(
             backingScale: scrollView.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
         )
-        let safeSize = CGSize(
-            width: max(pointSize.width, 1),
-            height: max(pointSize.height, 1)
-        )
         let presentationChanged = context.coordinator.lastPresentationID != presentationID
         context.coordinator.lastPresentationID = presentationID
-        let sizeChanged = imageView.frame.size != safeSize
-        if sizeChanged {
-            imageView.frame = CGRect(origin: .zero, size: safeSize)
-            scrollView.imagePointSize = safeSize
-        }
+        let sizeChanged = imageView.frame.size != pointSize
+        scrollView.updateImagePointSize(pointSize)
         if sizeChanged || presentationChanged {
             DispatchQueue.main.async { [weak scrollView] in scrollView?.fitImage() }
         }
@@ -80,5 +86,9 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     final class Coordinator {
         var lastCommandID: UUID?
         var lastPresentationID: MediaPresentationID?
+
+        init(lastCommandID: UUID?) {
+            self.lastCommandID = lastCommandID
+        }
     }
 }

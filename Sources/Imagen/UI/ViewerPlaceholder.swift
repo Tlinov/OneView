@@ -10,20 +10,15 @@ struct ViewerEmptyState: View {
                     .fill(Color.white.opacity(0.035))
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .stroke(Color.white.opacity(0.085), lineWidth: 1)
-                Image(systemName: "photo.on.rectangle.angled")
+                Image(systemName: "doc")
                     .font(.system(size: 38, weight: .ultraLight))
                     .foregroundStyle(.white.opacity(0.76))
             }
             .frame(width: 102, height: 102)
 
-            VStack(spacing: 7) {
-                Text("Откройте изображение")
-                    .font(.system(size: 20, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.92))
-                Text("или перетащите его сюда")
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(.white.opacity(0.42))
-            }
+            Text("Откройте файл")
+                .font(.system(size: 20, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.92))
 
             Button("Выбрать файл", action: open)
                 .buttonStyle(ViewerPrimaryButtonStyle())

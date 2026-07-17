@@ -8,6 +8,8 @@ export class MarkdownBlockEditor {
     this.blocks = [];
     this.source = "";
     this.active = null;
+    this.isEditable = true;
+    this.editingProfile = { kind: "markdown" };
   }
 
   buildDocument(source) {
@@ -25,14 +27,16 @@ export class MarkdownBlockEditor {
     return { template, blocks };
   }
 
-  acceptDocument(source, blocks) {
+  acceptDocument(source, blocks, editingProfile = { kind: "markdown" }) {
     this.source = source;
     this.blocks = blocks;
+    this.editingProfile = editingProfile;
     this.active = null;
     this.wireBlocks();
   }
 
   begin(blockIndex, selectionOffset = null) {
+    if (!this.isEditable) return { status: "disabled", blockIndex };
     if (!Number.isSafeInteger(blockIndex) || blockIndex < 0 || blockIndex >= this.blocks.length) {
       return { status: "missing", blockIndex };
     }
@@ -45,12 +49,13 @@ export class MarkdownBlockEditor {
     if (!block) return { status: "missing", blockIndex };
     const editor = document.createElement("textarea");
     editor.className = "imagen-block-editor";
-    editor.value = this.blocks[blockIndex].source;
+    const editableBlock = this.editableBlock(blockIndex);
+    editor.value = editableBlock.source;
     editor.setAttribute("aria-label", "Редактирование блока Markdown");
     block.replaceChildren(editor);
     block.classList.add("is-editing");
-    this.active = { blockIndex, block, editor };
-    this.style(editor);
+    this.active = { blockIndex, block, editor, envelope: editableBlock.envelope };
+    this.style(editor, this.blocks[blockIndex].source);
     this.resize(editor);
 
     editor.addEventListener("input", () => this.handleInput());
@@ -84,26 +89,42 @@ export class MarkdownBlockEditor {
     return this.onFinish(this.source);
   }
 
-  revealDiagramSource(diagramIndex, rejectedSource) {
+  setEditable(isEditable) {
+    const nextValue = Boolean(isEditable);
+    if (nextValue === this.isEditable) return this.inspect();
+    this.isEditable = nextValue;
+    if (!nextValue && this.active) {
+      const editor = this.active.editor;
+      this.active = null;
+      editor.readOnly = true;
+      editor.blur();
+    }
+    return this.inspect();
+  }
+
+  revealDiagramSource(diagramIndex, rejectedSource, editingProfile = this.editingProfile) {
+    if (typeof rejectedSource === "string") {
+      const documentBuild = this.buildDocument(rejectedSource);
+      this.root.replaceChildren(documentBuild.template.content);
+      this.acceptDocument(rejectedSource, documentBuild.blocks, editingProfile);
+      const mermaidBlocks = this.blocks
+        .map((block, index) => ({ block, index }))
+        .filter(({ block }) => {
+          const token = this.marked.lexer(block.source, { gfm: true })[0];
+          return token?.type === "code" && token.lang === "mermaid";
+        });
+      return this.begin(mermaidBlocks[diagramIndex]?.index ?? 0);
+    }
+
     const diagram = this.root.querySelector(`.imagen-diagram[data-block-index="${diagramIndex}"]`);
     const documentBlock = diagram?.closest(".imagen-block");
-    if (documentBlock) return this.begin(Number(documentBlock.dataset.blockIndex));
-    if (typeof rejectedSource !== "string") return { status: "missing", blockIndex: diagramIndex };
-
-    const documentBuild = this.buildDocument(rejectedSource);
-    this.root.replaceChildren(documentBuild.template.content);
-    this.acceptDocument(rejectedSource, documentBuild.blocks);
-    const mermaidBlocks = this.blocks
-      .map((block, index) => ({ block, index }))
-      .filter(({ block }) => {
-        const token = this.marked.lexer(block.source, { gfm: true })[0];
-        return token?.type === "code" && token.lang === "mermaid";
-      });
-    return this.begin(mermaidBlocks[diagramIndex]?.index ?? 0);
+    return documentBlock
+      ? this.begin(Number(documentBlock.dataset.blockIndex))
+      : { status: "missing", blockIndex: diagramIndex };
   }
 
   inspect() {
-    return this.active
+    const state = this.active
       ? {
           status: "editing",
           blockIndex: this.active.blockIndex,
@@ -112,6 +133,7 @@ export class MarkdownBlockEditor {
           headingLevel: Number(this.active.editor.dataset.headingLevel) || null,
         }
       : { status: "idle", blockIndex: null, source: null, blockType: null, headingLevel: null };
+    return { ...state, isEditable: this.isEditable };
   }
 
   markdownBlocks(source) {
@@ -120,15 +142,21 @@ export class MarkdownBlockEditor {
     for (const token of tokens) {
       const raw = token.raw || "";
       if (token.type === "space" && blocks.length > 0) {
-        blocks[blocks.length - 1].source += raw;
+        blocks[blocks.length - 1].separator += raw;
       } else {
-        blocks.push({ source: raw, type: token.type || "paragraph" });
+        const match = raw.match(/(?:\r?\n)+$/);
+        const separator = match?.[0] || "";
+        blocks.push({
+          source: separator ? raw.slice(0, -separator.length) : raw,
+          separator,
+          type: token.type || "paragraph",
+        });
       }
     }
-    if (blocks.length === 0) blocks.push({ source, type: "paragraph" });
-    const consumed = blocks.map((block) => block.source).join("");
+    if (blocks.length === 0) blocks.push({ source, separator: "", type: "paragraph" });
+    const consumed = blocks.map((block) => block.source + block.separator).join("");
     if (consumed !== source) {
-      return [{ source, type: tokens[0]?.type || "paragraph" }];
+      return [{ source, separator: "", type: tokens[0]?.type || "paragraph" }];
     }
     return blocks;
   }
@@ -136,7 +164,9 @@ export class MarkdownBlockEditor {
   wireBlocks() {
     for (const block of this.root.querySelectorAll(":scope > .imagen-block")) {
       block.addEventListener("pointerdown", (event) => {
-        if (event.button !== 0 || event.defaultPrevented || event.target.closest("a,button")) return;
+        if (!this.isEditable || event.button !== 0 || event.defaultPrevented || event.target.closest("a,button")) {
+          return;
+        }
         event.preventDefault();
         const offset = this.sourceOffsetAtPoint(block, event.clientX, event.clientY);
         this.begin(Number(block.dataset.blockIndex), offset);
@@ -146,23 +176,47 @@ export class MarkdownBlockEditor {
 
   handleInput() {
     if (!this.active) return;
-    const { blockIndex, editor } = this.active;
-    this.blocks[blockIndex].source = editor.value;
-    this.blocks[blockIndex].type = this.blockType(editor.value);
-    this.source = this.blocks.map((block) => block.source).join("");
-    this.style(editor);
+    const { blockIndex, editor, envelope } = this.active;
+    const documentSource = envelope
+      ? envelope.prefix + editor.value + envelope.suffix
+      : editor.value;
+    this.blocks[blockIndex].source = documentSource;
+    this.blocks[blockIndex].type = this.blockType(documentSource);
+    this.source = this.blocks.map((block) => block.source + block.separator).join("");
+    this.style(editor, documentSource);
     this.resize(editor);
     this.onSourceChange(this.source);
   }
 
-  style(editor) {
-    editor.dataset.blockType = this.blockType(editor.value);
-    const heading = /^(#{1,6})(?:\s|$)/.exec(editor.value);
+  style(editor, documentSource = null) {
+    const source = documentSource ?? editor.value;
+    editor.dataset.blockType = this.blockType(source);
+    const heading = /^(#{1,6})(?:\s|$)/.exec(source);
     editor.dataset.headingLevel = heading ? String(heading[1].length) : "";
   }
 
   blockType(source) {
     return this.marked.lexer(source, { gfm: true })[0]?.type || "paragraph";
+  }
+
+  editableBlock(blockIndex) {
+    const source = this.blocks[blockIndex].source;
+    const profile = this.editingProfile;
+    if (
+      this.blocks.length === 1 &&
+      profile?.kind === "standaloneMermaid" &&
+      source.startsWith(profile.documentPrefix) &&
+      source.endsWith(profile.documentSuffix)
+    ) {
+      return {
+        source: source.slice(profile.documentPrefix.length, -profile.documentSuffix.length),
+        envelope: {
+          prefix: profile.documentPrefix,
+          suffix: profile.documentSuffix,
+        },
+      };
+    }
+    return { source, envelope: null };
   }
 
   resize(editor) {

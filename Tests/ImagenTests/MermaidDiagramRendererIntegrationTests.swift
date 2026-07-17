@@ -169,9 +169,18 @@ struct MermaidDiagramRendererIntegrationTests {
         )
         let editor = try await MermaidDiagramIntegrationHarness.evaluate(
             webView,
-            "document.querySelector('.imagen-block-editor')?.getAttribute('aria-label') || ''"
+            """
+            JSON.stringify((() => {
+              const editor = document.querySelector('.imagen-block-editor');
+              return {
+                label: editor?.getAttribute('aria-label') || '',
+                source: editor?.value || ''
+              };
+            })())
+            """
         )
-        #expect(editor == "Редактирование блока Markdown")
+        #expect(editor.contains("Редактирование блока Markdown"))
+        #expect(editor.contains("not-a-real-diagram"))
     }
 
     private static func expectFlowState(_ state: MermaidIntegrationState) throws {

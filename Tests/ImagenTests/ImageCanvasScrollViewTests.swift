@@ -4,6 +4,25 @@ import Testing
 
 struct ImageCanvasScrollViewTests {
     @MainActor
+    @Test func backingScaleChangeRecomputesTheCanvasNaturalPointSize() {
+        let scrollView = ImageCanvasScrollView(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
+        let imageView = NSView(frame: CGRect(x: 0, y: 0, width: 1200, height: 600))
+        scrollView.documentView = imageView
+        scrollView.imagePointSize = imageView.frame.size
+        var receivedScale: CGFloat?
+        scrollView.backingScaleChanged = { scale in
+            receivedScale = scale
+            scrollView.updateImagePointSize(CGSize(width: 2400, height: 1200))
+        }
+
+        scrollView.viewDidChangeBackingProperties()
+
+        #expect(receivedScale != nil)
+        #expect(scrollView.imagePointSize == CGSize(width: 2400, height: 1200))
+        #expect(imageView.frame.size == CGSize(width: 2400, height: 1200))
+    }
+
+    @MainActor
     @Test func singleMediaCanvasDoesNotRubberBandAtItsEdges() {
         let scrollView = ImageCanvasScrollView()
 
@@ -150,6 +169,18 @@ struct ImageCanvasScrollViewTests {
 
         scrollView.toggleActualSize()
         #expect(scrollView.magnification == fittedMagnification)
+    }
+
+    @MainActor
+    @Test func backingPropertyChangesRepublishTheCurrentMagnification() {
+        let scrollView = makeScrollView()
+        scrollView.changeMagnification(by: 1.5)
+        var reportedMagnification: CGFloat?
+        scrollView.magnificationChanged = { reportedMagnification = $0 }
+
+        scrollView.viewDidChangeBackingProperties()
+
+        #expect(reportedMagnification == scrollView.magnification)
     }
 
     @MainActor

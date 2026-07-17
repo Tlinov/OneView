@@ -9,6 +9,7 @@ final class ImageCanvasScrollView: NSScrollView {
     var imagePointSize: CGSize = .zero
     var resizeWindow: (CGFloat) -> Bool = { _ in false }
     var magnificationChanged: (CGFloat) -> Void = { _ in }
+    var backingScaleChanged: (CGFloat) -> Void = { _ in }
     var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
     var navigatePagesVertically: ((NavigationDirection) -> Void)?
 
@@ -47,6 +48,12 @@ final class ImageCanvasScrollView: NSScrollView {
         } else if wasFitted, imagePointSize != .zero {
             fitImage()
         }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        backingScaleChanged(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1)
+        magnificationChanged(magnification)
     }
 
     override func magnify(with event: NSEvent) {
@@ -141,6 +148,19 @@ final class ImageCanvasScrollView: NSScrollView {
         let center = point ?? CGPoint(x: documentVisibleRect.midX, y: documentVisibleRect.midY)
         let next = constrainedMagnification(magnification * factor)
         setCanvasMagnification(next, centeredAt: center)
+    }
+
+    func updateImagePointSize(_ size: CGSize) {
+        let safeSize = CGSize(width: max(size.width, 1), height: max(size.height, 1))
+        guard imagePointSize != safeSize else { return }
+        let wasFitted = isAtFittedMagnification
+        imagePointSize = safeSize
+        documentView?.frame.size = safeSize
+        if wasFitted {
+            fitImage()
+        } else {
+            setCanvasMagnification(magnification, centeredAt: imageCenter)
+        }
     }
 
     @discardableResult

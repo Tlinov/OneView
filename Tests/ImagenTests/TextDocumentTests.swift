@@ -6,7 +6,10 @@ struct TextDocumentTests {
     @Test func detectsRenderedAndSourceTextFormats() {
         #expect(TextDocumentFormat.detect(URL(fileURLWithPath: "/tmp/readme.md")) == .markdown)
         #expect(TextDocumentFormat.detect(URL(fileURLWithPath: "/tmp/flow.mmd")) == .mermaid)
-        #expect(TextDocumentFormat.detect(URL(fileURLWithPath: "/tmp/data.json")) == .plainText(language: "JSON"))
+        #expect(
+            TextDocumentFormat.detect(URL(fileURLWithPath: "/tmp/data.json"))
+                == .plainText(language: "JSON")
+        )
         #expect(MediaFormatPolicy.accepts(URL(fileURLWithPath: "/tmp/notes.txt")))
     }
 
@@ -29,10 +32,26 @@ struct TextDocumentTests {
             source: "graph TD; A-->B"
         )
 
-        document.replaceDocumentSource("```mermaid\ngraph LR; Start-->Done\n```")
+        let accepted = document.replaceDocumentSource("```mermaid\ngraph LR; Start-->Done\n```")
 
+        #expect(accepted)
         #expect(document.source == "graph LR; Start-->Done")
         #expect(document.isModified)
+    }
+
+    @MainActor
+    @Test func malformedMermaidDocumentEnvelopeIsRejectedWithoutMutation() {
+        let document = EditableTextDocument(
+            url: URL(fileURLWithPath: "/tmp/flow.mmd"),
+            format: .mermaid,
+            source: "graph TD; A-->B"
+        )
+
+        let accepted = document.replaceDocumentSource("```mermaid\ngraph LR; A-->B")
+
+        #expect(!accepted)
+        #expect(document.source == "graph TD; A-->B")
+        #expect(document.saveState == .saved)
     }
 
     @Test func documentShellOwnsNoMarkdownPayloadOrEagerOfficialRenderer() throws {

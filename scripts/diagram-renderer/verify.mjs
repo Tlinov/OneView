@@ -79,9 +79,12 @@ for (const source of [
   'erDiagram\n A oo--|| B : invalid',
   'erDiagram\n A {\n string name UNKNOWN\n }',
   'flowchart LR\n A:::hot --> B\n classDef hot invalid-style-token',
+  'flowchart LR\n A --> B\n style A fill:#ff0000\n linkStyle 0 stroke:#ff00ff',
+  'sequenceDiagram\n looping is not a Mermaid block\n A->>B: message',
   'stateDiagram-v2\n Idle : silently dropped description',
   'stateDiagram-v2\n [*] --> Ready\n state "Ready label" as Ready',
   'stateDiagram-v2\n state Parent {\n [*] --> Ready\n state "Nested label" as Ready\n }',
+  'flowchart LR\n A --> B\n end',
 ]) {
   const analysis = analyzer.analyze(source)
   if (analysis.fullyConsumed || !analysis.diagnostics.some(item => item.code === 'unconsumed_syntax')) {
@@ -90,6 +93,19 @@ for (const source of [
 }
 if (analyzer.analyze('gantt\n title Fallback').supported) {
   throw new Error('unsupported diagram type did not select official fallback')
+}
+
+for (const [source, code] of [
+  ['flowchart LR\n A --> B\n A[Start]\n B[End]', 'semantic_node_redefinition'],
+  ['sequenceDiagram\n A->>B: hello\n participant A as Alice', 'semantic_late_actor_declaration'],
+  ['xychart-beta\n x-axis ["cold", "warm", "cache"]\n bar [1, 2, 3]', 'semantic_quoted_xy_category'],
+  ['classDiagram\n class Animal["Pet"]', 'semantic_class_display_label'],
+  ['classDiagram\n accTitle: Official\n class Animal', 'unsupported_accessibility_metadata'],
+]) {
+  const analysis = analyzer.analyze(source)
+  if (analysis.fullyConsumed || !analysis.diagnostics.some(item => item.code === code)) {
+    throw new Error(`semantic compatibility gap did not select fallback: ${source}`)
+  }
 }
 
 const text = bytes.toString('utf8')

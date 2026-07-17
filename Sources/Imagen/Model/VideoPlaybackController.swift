@@ -20,10 +20,13 @@ final class VideoPlaybackController: ObservableObject {
     @Published private(set) var currentTime: TimeInterval = 0
     @Published private(set) var isPlaying = false
 
-    private var timeObserver: Any?
-    private var endObserver: NSObjectProtocol?
+    private var timeObserver: VideoObserverToken?
+    private var endObserver: VideoObserverToken?
+    private var previewSeekTask: Task<Void, Never>?
+    private var isScrubbing = false
 
     static func load(_ url: URL) async throws -> VideoPlaybackController {
+        try Task.checkCancellation()
         let asset = AVURLAsset(url: url)
         guard try await asset.load(.isPlayable),
               let track = try await asset.loadTracks(withMediaType: .video).first
@@ -40,6 +43,7 @@ final class VideoPlaybackController: ObservableObject {
             throw VideoPlaybackError.unreadable
         }
 
+        try Task.checkCancellation()
         return VideoPlaybackController(
             playerItem: AVPlayerItem(asset: asset),
             pixelSize: pixelSize,
@@ -54,14 +58,28 @@ final class VideoPlaybackController: ObservableObject {
         observePlayback()
     }
 
+    deinit {
+        previewSeekTask?.cancel()
+        player.pause()
+        if let timeObserver {
+            player.removeTimeObserver(timeObserver.value)
+        }
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver.value)
+        }
+    }
+
     func invalidate() {
+        previewSeekTask?.cancel()
+        previewSeekTask = nil
+        isScrubbing = false
         pause()
         if let timeObserver {
-            player.removeTimeObserver(timeObserver)
+            player.removeTimeObserver(timeObserver.value)
             self.timeObserver = nil
         }
         if let endObserver {
-            NotificationCenter.default.removeObserver(endObserver)
+            NotificationCenter.default.removeObserver(endObserver.value)
             self.endObserver = nil
         }
     }
@@ -88,34 +106,86 @@ final class VideoPlaybackController: ObservableObject {
     }
 
     func seek(to time: TimeInterval) {
-        let target = min(max(time, 0), duration)
+        previewSeekTask?.cancel()
+        previewSeekTask = nil
+        isScrubbing = false
+        performSeek(to: constrainedTime(time), tolerance: .zero)
+    }
+
+    func previewSeek(to time: TimeInterval) {
+        let target = constrainedTime(time)
+        isScrubbing = true
         currentTime = target
+        previewSeekTask?.cancel()
+        previewSeekTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(16))
+            guard let self, !Task.isCancelled else { return }
+            previewSeekTask = nil
+            performSeek(
+                to: target,
+                tolerance: CMTime(seconds: 1.0 / 30.0, preferredTimescale: 600)
+            )
+        }
+    }
+
+    func commitPreviewSeek() {
+        previewSeekTask?.cancel()
+        previewSeekTask = nil
+        performSeek(to: currentTime, tolerance: .zero)
+        isScrubbing = false
+    }
+
+    func acceptObservedTime(_ time: TimeInterval) {
+        guard !isScrubbing, time.isFinite else { return }
+        currentTime = constrainedTime(time)
+    }
+
+    func acceptPlaybackEnded() {
+        isPlaying = false
+        guard !isScrubbing else { return }
+        currentTime = duration
+    }
+
+    private func performSeek(to target: TimeInterval, tolerance: CMTime) {
+        currentTime = target
+        player.currentItem?.cancelPendingSeeks()
         player.seek(
             to: CMTime(seconds: target, preferredTimescale: 600),
-            toleranceBefore: .zero,
-            toleranceAfter: .zero
+            toleranceBefore: tolerance,
+            toleranceAfter: tolerance
         )
+    }
+
+    private func constrainedTime(_ time: TimeInterval) -> TimeInterval {
+        min(max(time, 0), duration)
     }
 
     private func observePlayback() {
         let interval = CMTime(seconds: 1.0 / 30.0, preferredTimescale: 600)
-        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
-            DispatchQueue.main.async {
-                guard let self, time.seconds.isFinite else { return }
-                self.currentTime = min(max(time.seconds, 0), self.duration)
+        timeObserver = VideoObserverToken(
+            player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+                DispatchQueue.main.async {
+                    self?.acceptObservedTime(time.seconds)
+                }
             }
-        }
-        endObserver = NotificationCenter.default.addObserver(
+        )
+        endObserver = VideoObserverToken(NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
             object: player.currentItem,
             queue: .main
         ) { [weak self] _ in
             DispatchQueue.main.async {
-                guard let self else { return }
-                self.currentTime = self.duration
-                self.isPlaying = false
+                self?.acceptPlaybackEnded()
             }
-        }
+        })
         player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+}
+
+private final class VideoObserverToken: @unchecked Sendable {
+    let value: Any
+
+    init(_ value: Any) {
+        self.value = value
     }
 }

@@ -1,0 +1,315 @@
+import CoreGraphics
+import Foundation
+@testable import Imagen
+import Testing
+
+struct ViewerLifecycleTests {
+    @MainActor
+    @Test func displayUpdatesDoNotDiscardCurrentDetailDemand() async throws {
+        let requests = RenderDemandRequests()
+        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [RenderDemandDecoder(requests: requests)]))
+        viewer.updateRenderViewport(size: CGSize(width: 1512, height: 982), backingScale: 2)
+        viewer.open(URL(fileURLWithPath: "/tmp/detail-pages.tiff"))
+        try await waitUntil { await requests.contains(frame: 0, maxPixelSize: 3072) }
+
+        viewer.requestRender(maxPixelSize: 6144)
+        try await waitUntil { await requests.contains(frame: 0, maxPixelSize: 6144) }
+
+        viewer.updateRenderViewport(size: CGSize(width: 400, height: 300), backingScale: 1)
+        viewer.showFrame(at: 1)
+        try await waitUntil { await requests.contains(frame: 1, maxPixelSize: 6144) }
+
+        #expect(await !requests.contains(frame: 1, maxPixelSize: 1024))
+    }
+
+    @MainActor
+    @Test func imageAndEmptyStatesTerminateWithoutAsyncPreparation() {
+        #expect(!ViewerModel().requiresTerminationPreparation)
+    }
+
+    @MainActor
+    @Test func terminationPreparationFlushesTheVisibleTextDocument() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-termination-\(UUID().uuidString).md")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("# Before".utf8).write(to: url)
+        let viewer = ViewerModel()
+        viewer.open(url)
+        try await waitUntil { viewer.visibleTextDocument != nil }
+        let document = try #require(viewer.visibleTextDocument)
+        document.replaceSource("# Saved on quit")
+
+        #expect(viewer.requiresTerminationPreparation)
+        #expect(await viewer.prepareForTermination())
+        #expect(!viewer.requiresTerminationPreparation)
+        #expect(try String(contentsOf: url, encoding: .utf8) == "# Saved on quit")
+    }
+
+    @MainActor
+    @Test func outgoingCanvasCannotCancelOrDowngradeTheIncomingAssetLoad() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-navigation-race-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let firstURL = directory.appendingPathComponent("01.png")
+        let secondURL = directory.appendingPathComponent("02.png")
+        FileManager.default.createFile(atPath: firstURL.path, contents: Data())
+        FileManager.default.createFile(atPath: secondURL.path, contents: Data())
+        let probe = NavigationRaceProbe(blockedURL: secondURL)
+        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [
+            NavigationRaceDecoder(probe: probe, failingURL: secondURL),
+        ]))
+
+        viewer.open(firstURL)
+        try await waitUntil { viewer.visibleReadyAssetID == firstURL && viewer.catalog.count == 2 }
+        viewer.showNext()
+        try await waitUntil {
+            await probe.count(url: secondURL, maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize) == 1
+        }
+
+        viewer.requestRender(maxPixelSize: 6144, for: .asset(firstURL))
+        try await Task.sleep(for: .milliseconds(30))
+
+        #expect(await probe.count(url: secondURL, maxPixelSize: 6144) == 0)
+        await probe.release()
+        try await waitUntil { viewer.visibleFailureAssetID == secondURL }
+        #expect(
+            await probe.count(
+                url: secondURL,
+                maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize
+            ) == 1
+        )
+    }
+
+    @MainActor
+    @Test func failedAnimatedFrameKeepsTheVisibleFrameAndStopsPlayback() async throws {
+        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [FailingAnimatedFrameDecoder()]))
+        viewer.open(URL(fileURLWithPath: "/tmp/failing-animation.gif"))
+        try await waitUntil { viewer.visibleReadyFrameIndex == 0 }
+
+        viewer.showFrame(at: 1)
+        try await waitUntil { viewer.frameIndex == 0 }
+
+        #expect(viewer.frameIndex == 0)
+        #expect(viewer.visibleReadyFrameIndex == 0)
+    }
+
+    @MainActor
+    @Test func failedDocumentPageKeepsTheVisiblePage() async throws {
+        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [FailingDocumentPageDecoder()]))
+        viewer.open(URL(fileURLWithPath: "/tmp/failing-pages.pdf"))
+        try await waitUntil { viewer.visibleReadyFrameIndex == 0 }
+
+        viewer.showFrame(at: 1)
+        try await waitUntil { viewer.frameIndex == 0 }
+
+        #expect(viewer.visibleReadyFrameIndex == 0)
+        #expect(viewer.frameCount == 2)
+    }
+
+    @MainActor
+    @Test func hiddenViewerSuspendsAnimatedPlayback() async throws {
+        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [StableAnimatedFrameDecoder()]))
+        viewer.open(URL(fileURLWithPath: "/tmp/hidden-animation.gif"))
+        try await waitUntil { viewer.visibleReadyFrameIndex == 0 }
+
+        viewer.suspendPlayback()
+        try await Task.sleep(for: .milliseconds(80))
+
+        #expect(!viewer.isAnimationPlaying)
+        #expect(viewer.frameIndex == 0)
+    }
+
+    @MainActor
+    private func waitUntil(
+        timeout: Duration = .seconds(1),
+        _ condition: @escaping @MainActor () async -> Bool
+    ) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while await !condition(), clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await condition())
+    }
+}
+
+private extension ViewerModel {
+    var visibleTextDocument: EditableTextDocument? {
+        guard case let .text(_, document) = state else { return nil }
+        return document
+    }
+
+    var visibleReadyAssetID: URL? {
+        guard case let .ready(asset, _) = state else { return nil }
+        return asset.id
+    }
+
+    var visibleFailureAssetID: URL? {
+        guard case let .failed(asset, _) = state else { return nil }
+        return asset.id
+    }
+
+    var visibleReadyFrameIndex: Int? {
+        guard case let .ready(_, decoded) = state else { return nil }
+        return decoded.frameIndex
+    }
+}
+
+private actor RenderDemandRequests {
+    private var values: [(frame: Int, maxPixelSize: Int)] = []
+
+    func record(frame: Int, maxPixelSize: Int) {
+        values.append((frame, maxPixelSize))
+    }
+
+    func contains(frame: Int, maxPixelSize: Int) -> Bool {
+        values.contains { $0.frame == frame && $0.maxPixelSize == maxPixelSize }
+    }
+}
+
+private struct RenderDemandDecoder: ImageDecoder {
+    let requests: RenderDemandRequests
+
+    func decode(_: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+        await requests.record(frame: frameIndex, maxPixelSize: maxPixelSize)
+        let context = CGContext(
+            data: nil,
+            width: 2,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        return DecodedImage(
+            image: context.makeImage()!,
+            sourceGeometry: .points(CGSize(width: 400, height: 300)),
+            formatName: "TEST",
+            frameIndex: frameIndex,
+            frameCount: 2,
+            frameDuration: nil
+        )
+    }
+}
+
+private actor NavigationRaceProbe {
+    private let blockedURL: URL
+    private var requests: [(url: URL, maxPixelSize: Int)] = []
+    private var isReleased = false
+    private var continuations: [CheckedContinuation<Void, Never>] = []
+
+    init(blockedURL: URL) {
+        self.blockedURL = blockedURL
+    }
+
+    func recordAndWaitIfNeeded(url: URL, maxPixelSize: Int) async {
+        requests.append((url, maxPixelSize))
+        guard url == blockedURL, !isReleased else { return }
+        await withCheckedContinuation { continuation in
+            continuations.append(continuation)
+        }
+    }
+
+    func count(url: URL, maxPixelSize: Int) -> Int {
+        requests.count { $0.url == url && $0.maxPixelSize == maxPixelSize }
+    }
+
+    func release() {
+        isReleased = true
+        continuations.forEach { $0.resume() }
+        continuations.removeAll()
+    }
+}
+
+private struct NavigationRaceDecoder: ImageDecoder {
+    struct ExpectedFailure: LocalizedError {
+        var errorDescription: String? {
+            "Expected navigation decode failure"
+        }
+    }
+
+    let probe: NavigationRaceProbe
+    let failingURL: URL
+
+    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+        await probe.recordAndWaitIfNeeded(url: url, maxPixelSize: maxPixelSize)
+        try Task.checkCancellation()
+        if url == failingURL {
+            throw ExpectedFailure()
+        }
+        let context = CGContext(
+            data: nil,
+            width: 2,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        return DecodedImage(
+            image: context.makeImage()!,
+            sourceGeometry: .points(CGSize(width: 2, height: 1)),
+            formatName: "TEST",
+            frameIndex: frameIndex,
+            frameCount: 1,
+            frameDuration: nil
+        )
+    }
+}
+
+private struct FailingAnimatedFrameDecoder: ImageDecoder {
+    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> DecodedImage {
+        guard frameIndex == 0 else { throw ImageDecodingError.unsupported }
+        return try StableAnimatedFrameDecoder().decodeImage(frameIndex: frameIndex)
+    }
+}
+
+private struct FailingDocumentPageDecoder: ImageDecoder {
+    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> DecodedImage {
+        guard frameIndex == 0 else { throw ImageDecodingError.renderingFailed }
+        let context = CGContext(
+            data: nil,
+            width: 2,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        return DecodedImage(
+            image: context.makeImage()!,
+            sourceGeometry: .points(CGSize(width: 2, height: 1)),
+            formatName: "TEST",
+            frameIndex: 0,
+            frameCount: 2,
+            frameDuration: nil
+        )
+    }
+}
+
+private struct StableAnimatedFrameDecoder: ImageDecoder {
+    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> DecodedImage {
+        try decodeImage(frameIndex: frameIndex)
+    }
+
+    func decodeImage(frameIndex: Int) throws -> DecodedImage {
+        let context = CGContext(
+            data: nil,
+            width: 2,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        return DecodedImage(
+            image: context.makeImage()!,
+            sourceGeometry: .points(CGSize(width: 2, height: 1)),
+            formatName: "TEST",
+            frameIndex: frameIndex,
+            frameCount: 2,
+            frameDuration: 10
+        )
+    }
+}

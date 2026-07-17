@@ -82,16 +82,19 @@ struct VideoTimelineNavigator: View {
             Slider(
                 value: Binding(
                     get: { playback.currentTime },
-                    set: { playback.seek(to: $0) }
+                    set: { playback.previewSeek(to: $0) }
                 ),
                 in: 0 ... playback.duration,
                 onEditingChanged: { editing in
                     if editing {
                         wasPlayingBeforeScrub = playback.isPlaying
                         playback.pause()
-                    } else if wasPlayingBeforeScrub {
-                        wasPlayingBeforeScrub = false
-                        playback.play()
+                    } else {
+                        playback.commitPreviewSeek()
+                        if wasPlayingBeforeScrub {
+                            wasPlayingBeforeScrub = false
+                            playback.play()
+                        }
                     }
                 }
             )

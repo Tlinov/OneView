@@ -1,0 +1,103 @@
+import AppKit
+@testable import Imagen
+import Testing
+
+@MainActor
+struct ImagenMenuControllerTests {
+    @Test func mainMenuContainsNativeEditMenu() throws {
+        let menu = makeMainMenu()
+        let editItem = try #require(menu.item(withTitle: "Правка"))
+        let editMenu = try #require(editItem.submenu)
+
+        #expect(editMenu.item(withTitle: "Отменить") != nil)
+        #expect(editMenu.item(withTitle: "Повторить") != nil)
+        #expect(editMenu.item(withTitle: "Вырезать") != nil)
+        #expect(editMenu.item(withTitle: "Копировать") != nil)
+        #expect(editMenu.item(withTitle: "Вставить") != nil)
+        #expect(editMenu.item(withTitle: "Выбрать все") != nil)
+    }
+
+    @Test func editMenuUsesCanonicalResponderActionsAndShortcuts() throws {
+        let editMenu = try #require(makeMainMenu().item(withTitle: "Правка")?.submenu)
+
+        try expectItem(editMenu, title: "Отменить", action: Selector(("undo:")), key: "z")
+        try expectItem(
+            editMenu,
+            title: "Повторить",
+            action: Selector(("redo:")),
+            key: "z",
+            modifiers: [.command, .shift]
+        )
+        try expectItem(editMenu, title: "Вырезать", action: #selector(NSText.cut(_:)), key: "x")
+        try expectItem(editMenu, title: "Копировать", action: #selector(NSText.copy(_:)), key: "c")
+        try expectItem(editMenu, title: "Вставить", action: #selector(NSText.paste(_:)), key: "v")
+        try expectItem(editMenu, title: "Выбрать все", action: #selector(NSText.selectAll(_:)), key: "a")
+    }
+
+    @Test func editCommandsAreOwnedByResponderChain() throws {
+        let editMenu = try #require(makeMainMenu().item(withTitle: "Правка")?.submenu)
+        let commandTitles = ["Отменить", "Повторить", "Вырезать", "Копировать", "Вставить", "Выбрать все"]
+
+        for title in commandTitles {
+            let item = try #require(editMenu.item(withTitle: title))
+            #expect(item.target == nil)
+        }
+    }
+
+    @Test func unmodifiedArrowShortcutsNeverStealTextEditingNavigation() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-menu-text-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let firstURL = directory.appendingPathComponent("01.md")
+        let secondURL = directory.appendingPathComponent("02.md")
+        try Data("# First".utf8).write(to: firstURL)
+        try Data("# Second".utf8).write(to: secondURL)
+
+        let viewer = ViewerModel()
+        let controller = ImagenMenuController(viewer: viewer, controls: ViewerControls())
+        viewer.open(firstURL)
+        try await waitUntil { viewer.canShowNext && viewer.isShowingTextDocument }
+        let viewMenu = try #require(controller.makeMainMenu().item(withTitle: "Просмотр")?.submenu)
+        let next = try #require(viewMenu.item(withTitle: "Следующий файл"))
+
+        #expect(viewer.canShowNext)
+        #expect(!controller.validateMenuItem(next))
+    }
+
+    private func makeMainMenu() -> NSMenu {
+        ImagenMenuController(viewer: ViewerModel(), controls: ViewerControls()).makeMainMenu()
+    }
+
+    private func expectItem(
+        _ menu: NSMenu,
+        title: String,
+        action: Selector,
+        key: String,
+        modifiers: NSEvent.ModifierFlags = .command
+    ) throws {
+        let item = try #require(menu.item(withTitle: title))
+        #expect(item.action == action)
+        #expect(item.keyEquivalent == key)
+        #expect(item.keyEquivalentModifierMask == modifiers)
+    }
+
+    private func waitUntil(
+        timeout: Duration = .seconds(1),
+        _ condition: @escaping @MainActor () -> Bool
+    ) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while !condition(), clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(condition())
+    }
+}
+
+private extension ViewerModel {
+    var isShowingTextDocument: Bool {
+        if case .text = state { return true }
+        return false
+    }
+}

@@ -135,7 +135,7 @@ extension MermaidRendererFixture {
     ```mermaid
     xychart-beta
       title "Latency p95"
-      x-axis ["cold", "warm", "cache"]
+      x-axis [cold, warm, cache]
       y-axis "ms" 0 --> 100
       bar [82, 34, 4]
       line [90, 40, 6]
@@ -299,5 +299,42 @@ extension MermaidRendererFixture {
             state "Nested label" as Ready
           }
         """,
+        """
+        flowchart LR
+          A --> B
+          end
+        """,
     ]
+
+    static let semanticFallbackSources = [
+        """
+        flowchart LR
+          A --> B
+          A[Start]
+          B[End]
+        """,
+        """
+        sequenceDiagram
+          A->>B: hello
+          participant A as Alice
+        """,
+        """
+        xychart-beta
+          x-axis ["cold", "warm", "cache"]
+          bar [1, 2, 3]
+        """,
+        """
+        classDiagram
+          class Animal["Pet"]
+        """,
+        """
+        classDiagram
+          accTitle: Official
+          class Animal
+        """,
+    ]
+
+    static let semanticFallbackDocument = semanticFallbackSources
+        .map { "```mermaid\n\($0)\n```" }
+        .joined(separator: "\n\n")
 }

@@ -28,4 +28,12 @@ struct PDFImageDecoderTests {
         #expect(decoded.isPaginated)
         #expect(decoded.image.width > 0)
     }
+
+    @Test func rejectsNonPDFExtensionBeforeOpeningDocument() async {
+        let url = URL(fileURLWithPath: "/tmp/imagen-not-a-pdf.png")
+
+        await #expect(throws: ImageDecodingError.unsupported) {
+            _ = try await PDFImageDecoder().decode(url, frameIndex: 0, maxPixelSize: 800)
+        }
+    }
 }

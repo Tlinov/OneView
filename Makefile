@@ -8,7 +8,7 @@ lint:
 	swiftlint lint --strict --quiet Sources Tests
 
 test:
-	swift test
+	SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=4 swift test
 
 build:
 	swift build -c release

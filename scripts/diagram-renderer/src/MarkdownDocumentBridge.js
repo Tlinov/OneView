@@ -3,16 +3,25 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
 (() => {
   "use strict";
 
-  const BRIDGE_VERSION = 1;
+  const BRIDGE_VERSION = 3;
   const root = document.getElementById("document");
   const errorRegion = document.getElementById("document-error");
   const renderer = new globalThis.MermaidDiagramRenderer(globalThis.__ImagenRendererAssets);
   let pendingRevision = 0;
+  let pendingDocumentID = "";
   let committedRevision = 0;
+  let committedDocumentID = "test-document";
+  let visibleDocumentID = committedDocumentID;
+  let visibleGeneration = 0;
+  let committedContext = defaultDocumentContext();
+  let editorContext = committedContext;
+  let buildContext = committedContext;
   let commitCount = 0;
   let committedSource = "";
   let committedBlocks = [];
   let rejectedSource = null;
+  let rejectedContext = null;
+  let pendingEditorRequest = null;
   let lastError = null;
   const blockEditor = new MarkdownBlockEditor({
     root,
@@ -20,27 +29,65 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
     sanitize,
     onSourceChange: (source) => {
       committedSource = source;
-      globalThis.webkit?.messageHandlers?.imagenDocument?.postMessage({ kind: "sourceChanged", source });
+      if (pendingDocumentID === editorContext.documentID) {
+        pendingRevision = Math.max(pendingRevision, committedRevision) + 1;
+        pendingDocumentID = editorContext.documentID;
+        renderer.beginRevision(pendingRevision);
+      }
+      globalThis.webkit?.messageHandlers?.imagenDocument?.postMessage({
+        kind: "sourceChanged",
+        documentID: editorContext.documentID,
+        revision: Math.max(pendingRevision, committedRevision),
+        source,
+        ...visibleState(),
+      });
     },
-    onFinish: (source) => update({
-      version: BRIDGE_VERSION,
-      revision: Math.max(pendingRevision, committedRevision) + 1,
-      source,
-    }),
+    onFinish: finishEditor,
   });
 
-  async function update(payload) {
-    validate(payload);
+  function finishEditor(source) {
+    const context = editorContext;
+    const revision = Math.max(pendingRevision, committedRevision) + 1;
+    if (pendingDocumentID && pendingDocumentID !== editorContext.documentID) {
+      const result = { status: "stale", committedRevision, ...visibleState() };
+      reportEditorUpdate("editorUpdateComplete", context, revision, source, result);
+      return Promise.resolve(result);
+    }
+    return update({
+      version: BRIDGE_VERSION,
+      documentID: context.documentID,
+      revision,
+      source,
+      editingProfile: context.editingProfile,
+      documentBaseURL: context.documentBaseURL,
+      resourceBaseURL: context.resourceBaseURL,
+    }).then((result) => {
+      reportEditorUpdate("editorUpdateComplete", context, revision, source, result);
+      return result;
+    }).catch((error) => {
+      reportEditorUpdate("editorUpdateFailed", context, revision, source, {
+        status: "failed",
+        error: errorText(error),
+        ...visibleState(),
+      });
+      throw error;
+    });
+  }
+
+  async function update(rawPayload) {
+    const payload = validate(rawPayload);
     if (payload.revision <= committedRevision || payload.revision < pendingRevision) {
-      return { status: "stale", committedRevision };
+      return { status: "stale", committedRevision, ...visibleState() };
     }
 
     pendingRevision = payload.revision;
+    pendingDocumentID = payload.documentID;
     renderer.beginRevision(payload.revision);
     clearError();
+    let failedBlockIndex = null;
 
     try {
-      const documentBuild = buildDetachedDocument(payload.source);
+      const documentBuild = buildDetachedDocument(payload.source, payload);
       const codeBlocks = [...documentBuild.template.content.querySelectorAll("pre > code.language-mermaid")];
       const blockResults = new Array(codeBlocks.length);
       const renderErrors = [];
@@ -58,13 +105,13 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
             index,
             nonce: `${payload.revision}-${index}`,
           });
-          if (payload.revision !== pendingRevision) return;
+          if (isObsolete(payload)) return;
           renderer.mount(host, result);
           wireDiagramActions(host, index);
           host.removeAttribute("aria-busy");
           blockResults[index] = { ...result, source };
         } catch (error) {
-          if (isStale(error) || payload.revision !== pendingRevision) return;
+          if (isStale(error) || isObsolete(payload)) return;
           renderer.mountError(host, source, error, () => requestSource(index));
           host.removeAttribute("aria-busy");
           renderErrors.push({ index, source, error });
@@ -77,12 +124,12 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
         }
       }));
 
-      if (payload.revision !== pendingRevision) {
-        return { status: "stale", committedRevision };
+      if (isObsolete(payload)) {
+        return { status: "stale", committedRevision, ...visibleState() };
       }
       if (renderErrors.length > 0 && committedRevision > 0) {
         const failure = renderErrors[0];
-        showError(failure.error, failure.index);
+        failedBlockIndex = failure.index;
         throw failure.error;
       }
 
@@ -90,43 +137,107 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
       committedBlocks = blockResults;
       committedSource = payload.source;
       committedRevision = payload.revision;
+      committedDocumentID = payload.documentID;
+      setVisibleDocument(payload);
+      committedContext = payload;
+      editorContext = payload;
       commitCount += 1;
       rejectedSource = null;
+      rejectedContext = null;
       lastError = renderErrors.length > 0 ? errorText(renderErrors[0].error) : null;
-      blockEditor.acceptDocument(payload.source, documentBuild.blocks);
-      return { status: "committed", committedRevision, commitCount, engines: engines() };
+      blockEditor.acceptDocument(payload.source, documentBuild.blocks, payload.editingProfile);
+      return {
+        status: "committed",
+        committedRevision,
+        commitCount,
+        engines: engines(),
+        ...visibleState(),
+      };
     } catch (error) {
-      if (payload.revision === pendingRevision) {
+      if (!isObsolete(payload)) {
         rejectedSource = payload.source;
+        rejectedContext = payload;
         lastError = errorText(error);
-        showError(error, null);
+        showError(error, failedBlockIndex);
       }
       throw error;
     }
   }
 
-  function buildDetachedDocument(source) {
-    return blockEditor.buildDocument(source);
+  function buildDetachedDocument(source, context) {
+    buildContext = context;
+    try {
+      return blockEditor.buildDocument(source);
+    } finally {
+      buildContext = committedContext;
+    }
   }
 
   function sanitize(fragment) {
-    fragment.querySelectorAll("script,iframe,object,embed,link,base,meta").forEach((node) => node.remove());
+    fragment.querySelectorAll("script,iframe,object,embed,link,base,meta,form").forEach((node) => node.remove());
     fragment.querySelectorAll("*").forEach((node) => {
       for (const attribute of [...node.attributes]) {
         const name = attribute.name.toLowerCase();
         const value = attribute.value.trim();
         const lower = value.toLowerCase();
-        const fetchAttribute = name === "src" || name === "srcset" || name === "poster" || name === "data";
-        if (
-          name.startsWith("on") ||
-          name === "style" ||
-          lower.startsWith("javascript:") ||
-          (fetchAttribute && /^https?:\/\//i.test(value))
-        ) {
+        if (name.startsWith("on") || name === "style" || name === "ping" || lower.startsWith("javascript:")) {
           node.removeAttribute(attribute.name);
+        } else if (name === "srcset") {
+          const rewritten = rewriteSourceSet(value);
+          if (rewritten) node.setAttribute(attribute.name, rewritten);
+          else node.removeAttribute(attribute.name);
+        } else if (["src", "poster", "data"].includes(name)) {
+          const rewritten = rewriteFetchURL(value);
+          if (rewritten) node.setAttribute(attribute.name, rewritten);
+          else node.removeAttribute(attribute.name);
+        } else if (name === "href") {
+          const rewritten = rewriteLinkURL(value);
+          if (rewritten) node.setAttribute(attribute.name, rewritten);
+          else node.removeAttribute(attribute.name);
         }
       }
     });
+  }
+
+  function rewriteFetchURL(value) {
+    if (!value || value.startsWith("#") || /^(?:data|blob):/i.test(value)) return value;
+    try {
+      const resolved = new URL(value, buildContext.documentBaseURL);
+      if (resolved.protocol === "file:") {
+        const resource = new URL(buildContext.resourceBaseURL);
+        resource.searchParams.set("url", resolved.href);
+        return resource.href;
+      }
+      if (resolved.protocol === "imagen-document:" && resolved.href.startsWith(buildContext.resourceBaseURL)) {
+        return resolved.href;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function rewriteSourceSet(value) {
+    if (/^data:/i.test(value)) return value;
+    const candidates = value.split(",").map((candidate) => {
+      const match = candidate.trim().match(/^(\S+)(?:\s+(.+))?$/);
+      if (!match) return null;
+      const url = rewriteFetchURL(match[1]);
+      return url ? `${url}${match[2] ? ` ${match[2]}` : ""}` : null;
+    });
+    return candidates.every(Boolean) ? candidates.join(", ") : null;
+  }
+
+  function rewriteLinkURL(value) {
+    if (!value || value.startsWith("#")) return value;
+    try {
+      const resolved = new URL(value, buildContext.documentBaseURL);
+      return ["file:", "http:", "https:", "mailto:"].includes(resolved.protocol)
+        ? resolved.href
+        : null;
+    } catch {
+      return null;
+    }
   }
 
   function inspect() {
@@ -149,6 +260,9 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
       version: BRIDGE_VERSION,
       shellLoadCount: 1,
       navigationCount: 1,
+      documentID: committedDocumentID,
+      visibleDocumentID,
+      visibleGeneration,
       revision: pendingRevision,
       pendingRevision,
       committedRevision,
@@ -183,10 +297,77 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
     if (typeof payload.source !== "string") {
       throw new TypeError("Document source must be a string");
     }
+    const context = {
+      ...payload,
+      documentID: typeof payload.documentID === "string" && payload.documentID
+        ? payload.documentID
+        : "test-document",
+      documentBaseURL: typeof payload.documentBaseURL === "string"
+        ? payload.documentBaseURL
+        : "file:///tmp/",
+      resourceBaseURL: typeof payload.resourceBaseURL === "string"
+        ? payload.resourceBaseURL
+        : "imagen-document://resource/test-document/",
+      editingProfile: validateEditingProfile(payload.editingProfile),
+    };
+    let documentBase;
+    let resourceBase;
+    try {
+      documentBase = new URL(context.documentBaseURL);
+      resourceBase = new URL(context.resourceBaseURL);
+    } catch {
+      throw new TypeError("Document resource context contains an invalid URL");
+    }
+    if (documentBase.protocol !== "file:" || resourceBase.protocol !== "imagen-document:") {
+      throw new TypeError("Document resource context uses an unsupported scheme");
+    }
+    return context;
+  }
+
+  function validateEditingProfile(profile) {
+    if (!profile || typeof profile !== "object") {
+      throw new TypeError("Document editing profile is required");
+    }
+    if (profile.kind === "markdown") return { kind: "markdown" };
+    if (
+      profile.kind === "standaloneMermaid" &&
+      typeof profile.documentPrefix === "string" &&
+      profile.documentPrefix.length > 0 &&
+      typeof profile.documentSuffix === "string" &&
+      profile.documentSuffix.length > 0
+    ) {
+      return {
+        kind: profile.kind,
+        documentPrefix: profile.documentPrefix,
+        documentSuffix: profile.documentSuffix,
+      };
+    }
+    throw new TypeError("Document editing profile is invalid");
   }
 
   function requestSource(blockIndex) {
-    blockEditor.revealDiagramSource(blockIndex, rejectedSource);
+    const source = rejectedSource;
+    const context = typeof source === "string" && rejectedContext
+      ? rejectedContext
+      : committedContext;
+    editorContext = context;
+    const previousBuildContext = buildContext;
+    buildContext = context;
+    try {
+      const editorState = blockEditor.revealDiagramSource(
+        blockIndex,
+        source,
+        context.editingProfile
+      );
+      pendingEditorRequest = editorState.status === "disabled"
+        ? { documentID: context.documentID, blockIndex: editorState.blockIndex }
+        : null;
+      if (typeof source === "string" && rejectedContext) {
+        setVisibleDocument(rejectedContext, true);
+      }
+    } finally {
+      buildContext = previousBuildContext;
+    }
   }
 
   function wireDiagramActions(host, blockIndex) {
@@ -206,10 +387,50 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
   function requestDiagramMenu(blockIndex, x, y) {
     globalThis.webkit?.messageHandlers?.imagenDocument?.postMessage({
       kind: "diagramMenu",
+      documentID: committedDocumentID,
+      revision: committedRevision,
       blockIndex,
       x,
       y,
     });
+  }
+
+  function setVisibleDocument(context, report = false) {
+    visibleDocumentID = context.documentID;
+    visibleGeneration += 1;
+    if (!report) return;
+    globalThis.webkit?.messageHandlers?.imagenDocument?.postMessage({
+      kind: "visibleDocumentChanged",
+      documentID: context.documentID,
+      revision: context.revision || committedRevision,
+      ...visibleState(),
+    });
+  }
+
+  function visibleState() {
+    return { visibleDocumentID, visibleGeneration };
+  }
+
+  function reportEditorUpdate(kind, context, revision, source, result) {
+    globalThis.webkit?.messageHandlers?.imagenDocument?.postMessage({
+      kind,
+      documentID: context.documentID,
+      revision,
+      source,
+      status: result.status,
+      error: result.error || null,
+      visibleDocumentID: result.visibleDocumentID,
+      visibleGeneration: result.visibleGeneration,
+    });
+  }
+
+  function setEditingEnabled(isEnabled) {
+    const state = blockEditor.setEditable(isEnabled);
+    if (!isEnabled || !pendingEditorRequest) return state;
+    const request = pendingEditorRequest;
+    pendingEditorRequest = null;
+    if (request.documentID !== visibleDocumentID) return state;
+    return blockEditor.begin(request.blockIndex);
   }
 
   function showError(error, blockIndex) {
@@ -233,6 +454,19 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
     return Array.isArray(error?.diagnostics) && error.diagnostics.some((item) => item.code === "stale_revision");
   }
 
+  function isObsolete(payload) {
+    return payload.revision !== pendingRevision || payload.documentID !== pendingDocumentID;
+  }
+
+  function defaultDocumentContext() {
+    return {
+      documentID: "test-document",
+      editingProfile: { kind: "markdown" },
+      documentBaseURL: "file:///tmp/",
+      resourceBaseURL: "imagen-document://resource/test-document/",
+    };
+  }
+
   function errorText(error) {
     return error instanceof Error ? error.message : String(error);
   }
@@ -245,6 +479,7 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
       beginEditing: (blockIndex, selectionOffset) => blockEditor.begin(blockIndex, selectionOffset),
       replaceActiveSource: (source) => blockEditor.replaceActiveSource(source),
       finishEditing: () => blockEditor.finish(),
+      setEditingEnabled,
       svgForBlock,
       analyzeDiagram: (source) => renderer.analyze(source),
     }),

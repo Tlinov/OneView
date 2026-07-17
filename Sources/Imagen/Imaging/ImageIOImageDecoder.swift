@@ -4,11 +4,6 @@ import ImageIO
 import UniformTypeIdentifiers
 
 struct ImageIOImageDecoder: ImageDecoder {
-    func canDecode(_ url: URL) -> Bool {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return false }
-        return CGImageSourceGetCount(source) > 0
-    }
-
     func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [
             kCGImageSourceShouldCache: false,
@@ -24,10 +19,10 @@ struct ImageIOImageDecoder: ImageDecoder {
         let containerProperties = CGImageSourceCopyProperties(source, nil) as? [CFString: Any]
         let frameProperties = CGImageSourceCopyPropertiesAtIndex(source, frameIndex, nil) as? [CFString: Any]
         let width = Self.number(
-            containerProperties?[kCGImagePropertyPixelWidth] ?? frameProperties?[kCGImagePropertyPixelWidth]
+            frameProperties?[kCGImagePropertyPixelWidth] ?? containerProperties?[kCGImagePropertyPixelWidth]
         )
         let height = Self.number(
-            containerProperties?[kCGImagePropertyPixelHeight] ?? frameProperties?[kCGImagePropertyPixelHeight]
+            frameProperties?[kCGImagePropertyPixelHeight] ?? containerProperties?[kCGImagePropertyPixelHeight]
         )
         let orientation = Self.number(frameProperties?[kCGImagePropertyOrientation])
         let rotatesDimensions = [5, 6, 7, 8].contains(Int(orientation))

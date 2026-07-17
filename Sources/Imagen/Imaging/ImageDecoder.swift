@@ -1,7 +1,6 @@
 import Foundation
 
 protocol ImageDecoder: Sendable {
-    func canDecode(_ url: URL) -> Bool
     func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage
 }
 

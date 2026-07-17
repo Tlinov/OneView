@@ -16,10 +16,6 @@ struct QuickLookImageDecoder: ImageDecoder {
         self.generate = generate
     }
 
-    func canDecode(_: URL) -> Bool {
-        true
-    }
-
     func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
         guard frameIndex == 0 else { throw ImageDecodingError.unsupported }
         let size = CGSize(width: maxPixelSize, height: maxPixelSize)
@@ -53,7 +49,7 @@ struct QuickLookImageDecoder: ImageDecoder {
         }
         return DecodedImage(
             image: image,
-            sourceGeometry: .pixels(CGSize(width: image.width, height: image.height)),
+            sourceGeometry: .inferredPoints(CGSize(width: image.width, height: image.height)),
             formatName: url.pathExtension.uppercased(),
             frameIndex: 0,
             frameCount: 1,

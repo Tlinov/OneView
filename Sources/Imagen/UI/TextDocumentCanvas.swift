@@ -15,10 +15,12 @@ struct TextDocumentCanvas: View {
 
     @ViewBuilder
     private var content: some View {
-        if let source = document.documentSource {
+        if let presentation = document.markdownPresentation {
             MarkdownDocumentPreview(
-                source: source,
-                baseURL: document.url.deletingLastPathComponent(),
+                source: presentation.source,
+                editingProfile: presentation.editingProfile,
+                documentURL: document.url,
+                isEditable: document.acceptsEdits,
                 replaceSource: document.replaceDocumentSource
             )
         } else {
@@ -30,7 +32,8 @@ struct TextDocumentCanvas: View {
         TextDocumentEditor(source: Binding(
             get: { document.source },
             set: { value in document.replaceSource(value) }
-        ))
+        ), isEditable: document.acceptsEdits)
+            .id(document.url.standardizedFileURL)
     }
 
     private var documentControls: some View {

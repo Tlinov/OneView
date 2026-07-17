@@ -14,6 +14,7 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     private var viewerSurfaceReady = false
     private var pendingOpenURL: URL?
     private var pendingOpenScheduled = false
+    private var terminationTask: Task<Void, Never>?
 
     func applicationWillFinishLaunching(_: Notification) {
         let menuController = ImagenMenuController(viewer: viewer, controls: controls)
@@ -41,6 +42,22 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     ) -> Bool {
         presentViewer()
         return true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard viewer.requiresTerminationPreparation else { return .terminateNow }
+        guard terminationTask == nil else { return .terminateLater }
+
+        terminationTask = Task { [weak self] in
+            guard let self else {
+                sender.reply(toApplicationShouldTerminate: false)
+                return
+            }
+            let saved = await viewer.prepareForTermination()
+            terminationTask = nil
+            sender.reply(toApplicationShouldTerminate: saved)
+        }
+        return .terminateLater
     }
 
     private func presentViewer() {
@@ -119,26 +136,7 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
                  let .text(asset, _), let .failed(asset, _): asset.name
             }
             guard let window else { return }
-            switch state {
-            case .empty:
-                self?.windowSizer.fitEmpty(window: window)
-            case let .ready(asset, decoded):
-                self?.windowSizer.fit(
-                    window: window,
-                    presentationID: MediaPresentationID(asset: asset, decoded: decoded),
-                    sourceGeometry: decoded.sourceGeometry
-                )
-            case let .video(asset, playback):
-                self?.windowSizer.fit(
-                    window: window,
-                    presentationID: MediaPresentationID(asset: asset),
-                    sourceGeometry: .pixels(playback.pixelSize)
-                )
-            case let .text(asset, _):
-                self?.windowSizer.fitTextDocument(window: window, assetID: asset.id)
-            default:
-                break
-            }
+            self?.fit(window: window, state: state)
         }
         .store(in: &observations)
 
@@ -150,13 +148,31 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
                 }
                 .store(in: &observations)
         }
+
+        for name in [NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification] {
+            NotificationCenter.default.publisher(for: name, object: window)
+                .sink { [weak self] _ in self?.viewer.suspendPlayback() }
+                .store(in: &observations)
+        }
+
+        NotificationCenter.default.publisher(for: NSApplication.didHideNotification)
+            .sink { [weak self] _ in self?.viewer.suspendPlayback() }
+            .store(in: &observations)
     }
 
     private func updateDisplay(for window: NSWindow) {
         guard let display = ViewerDisplayContext(window: window) else { return }
         let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
         viewer.updateRenderViewport(size: availableContentSize, backingScale: display.backingScale)
-        switch viewer.state {
+        fit(window: window, state: viewer.state, display: display)
+    }
+
+    private func fit(
+        window: NSWindow,
+        state: ViewerModel.State,
+        display: ViewerDisplayContext? = nil
+    ) {
+        switch state {
         case .empty:
             windowSizer.fitEmpty(window: window, display: display)
         case let .ready(asset, decoded):

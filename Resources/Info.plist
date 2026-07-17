@@ -56,7 +56,31 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>public.text</string>
+				<string>com.imagen.mermaid</string>
 			</array>
+		</dict>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Mermaid Diagram</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.imagen.mermaid</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>mmd</string>
+					<string>mermaid</string>
+				</array>
+				<key>public.mime-type</key>
+				<string>text/vnd.mermaid</string>
+			</dict>
 		</dict>
 	</array>
 </dict>

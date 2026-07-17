@@ -1,0 +1,397 @@
+import AppKit
+import Foundation
+import WebKit
+
+@MainActor
+final class MarkdownDocumentPreviewCoordinator: NSObject {
+    static let messageHandlerName = "imagenDocument"
+
+    var replaceSource: (String) -> Bool
+    let resourceSchemeHandler = DocumentResourceSchemeHandler()
+    private let shellProvider: () throws -> String
+    private var loadedDocumentURL: URL?
+    private var loadedBaseURL: URL?
+    private var documentID = ""
+    private var documentResourceBaseURL: URL?
+    private var isLoadingShell = false
+    private var isLoadingFailurePage = false
+    private var hasLoadedShell = false
+    private var shellNavigation: WKNavigation?
+    private var failureNavigation: WKNavigation?
+    private var latestSource: String?
+    private var latestEditingProfile: MarkdownDocumentEditingProfile = .markdown
+    private var transitionDocumentIDs: Set<String> = []
+    private var lastAcceptedSource: String?
+    private var lastCompletedRevision = 0
+    private var lastCommittedRevision = 0
+    private var revisionHighWatermark = 0
+    private var pendingUpdate: MarkdownDocumentBridgeUpdate?
+    private var inFlightUpdates: [Int: MarkdownDocumentBridgeUpdate] = [:]
+    private let editingGate = MarkdownDocumentEditingGate()
+    private let diagramActions = DiagramSVGActionController()
+
+    init(
+        replaceSource: @escaping (String) -> Bool,
+        shellProvider: @escaping () throws -> String = MarkdownDocumentHTML.shell
+    ) {
+        self.replaceSource = replaceSource
+        self.shellProvider = shellProvider
+    }
+
+    func update(
+        _ webView: WKWebView,
+        source: String,
+        editingProfile: MarkdownDocumentEditingProfile,
+        documentURL: URL,
+        isEditable: Bool
+    ) {
+        let documentURL = documentURL.standardizedFileURL
+        let baseURL = documentURL.deletingLastPathComponent()
+        if loadedDocumentURL != documentURL {
+            if !documentID.isEmpty {
+                transitionDocumentIDs.insert(documentID)
+            }
+            loadedDocumentURL = documentURL
+            loadedBaseURL = baseURL
+            documentID = UUID().uuidString
+            documentResourceBaseURL = resourceSchemeHandler.register(
+                documentID: documentID,
+                root: baseURL
+            )
+            lastAcceptedSource = nil
+            pendingUpdate = nil
+            webView.setMagnification(1, centeredAt: .zero)
+            webView.evaluateJavaScript("window.scrollTo(0, 0)", completionHandler: nil)
+        }
+        latestSource = source
+        latestEditingProfile = editingProfile
+        editingGate.updateCurrent(documentID: documentID, acceptsEdits: isEditable, in: webView)
+
+        // Editor revisions have no native in-flight entry but obsolete every older update.
+        let latestPostedUpdate = inFlightUpdates[revisionHighWatermark]
+        let latestPostMatches = latestPostedUpdate?.documentID == documentID
+            && latestPostedUpdate?.source == source
+            && latestPostedUpdate?.editingProfile == editingProfile
+        guard lastAcceptedSource != source,
+              pendingUpdate?.source != source || pendingUpdate?.editingProfile != editingProfile,
+              !latestPostMatches
+        else { return }
+
+        enqueueBridgeUpdate(source, editingProfile: editingProfile, in: webView)
+    }
+
+    func releaseDocumentResources() {
+        resourceSchemeHandler.retain(documentIDs: [])
+    }
+}
+
+extension MarkdownDocumentPreviewCoordinator: WKNavigationDelegate {
+    func webView(
+        _: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+    ) {
+        let url = navigationAction.request.url
+        let scheme = url?.scheme?.lowercased()
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame != false
+        let isRendererAssetNavigation = scheme == DocumentRendererAssetSchemeHandler.scheme
+        let isBlankNavigation = scheme == "about"
+        let isShellFragmentNavigation = navigationAction.navigationType == .linkActivated
+            && isMainFrame
+            && isRendererAssetNavigation
+            && url?.host == "shell"
+            && url?.path == "/"
+            && url?.fragment?.isEmpty == false
+        if isShellFragmentNavigation {
+            decisionHandler(.allow)
+            return
+        }
+        if isMainFrame {
+            if isLoadingShell, isBlankNavigation || isRendererAssetNavigation {
+                decisionHandler(.allow)
+                return
+            }
+            if isLoadingFailurePage, isBlankNavigation {
+                decisionHandler(.allow)
+                return
+            }
+        }
+        if isRendererAssetNavigation {
+            decisionHandler(isMainFrame ? .cancel : .allow)
+            return
+        }
+        if navigationAction.navigationType == .linkActivated, let url {
+            if DocumentLinkPolicy.canOpen(url, documentRoot: loadedBaseURL) {
+                NSWorkspace.shared.open(url)
+            }
+        }
+        decisionHandler(.cancel)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let shellNavigation, navigation === shellNavigation {
+            self.shellNavigation = nil
+            isLoadingShell = false
+            hasLoadedShell = true
+            editingGate.bridgeDidLoad(in: webView)
+            postPendingUpdate(to: webView)
+            return
+        }
+        if let failureNavigation, navigation === failureNavigation {
+            self.failureNavigation = nil
+            isLoadingFailurePage = false
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if let shellNavigation, navigation === shellNavigation {
+            showShellFailure(error, in: webView)
+            return
+        }
+        finishFailedFailureNavigation(navigation)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        didFailProvisionalNavigation navigation: WKNavigation!,
+        withError error: Error
+    ) {
+        if let shellNavigation, navigation === shellNavigation {
+            showShellFailure(error, in: webView)
+            return
+        }
+        finishFailedFailureNavigation(navigation)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard let latestSource,
+              let loadedBaseURL,
+              let documentResourceBaseURL
+        else { return }
+
+        shellNavigation = nil
+        failureNavigation = nil
+        isLoadingShell = false
+        isLoadingFailurePage = false
+        hasLoadedShell = false
+        inFlightUpdates.removeAll()
+        transitionDocumentIDs.removeAll()
+        lastCommittedRevision = 0
+        editingGate.bridgeDidReset()
+        lastAcceptedSource = nil
+        revisionHighWatermark += 1
+        pendingUpdate = MarkdownDocumentBridgeUpdate(
+            documentID: documentID,
+            revision: revisionHighWatermark,
+            source: latestSource,
+            editingProfile: latestEditingProfile,
+            documentBaseURL: loadedBaseURL,
+            resourceBaseURL: documentResourceBaseURL
+        )
+        retainDocumentResources()
+        loadShell(in: webView)
+    }
+}
+
+extension MarkdownDocumentPreviewCoordinator: WKScriptMessageHandler {
+    func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == Self.messageHandlerName,
+              let body = message.body as? [String: Any],
+              let kind = body["kind"] as? String
+        else { return }
+
+        switch kind {
+        case "sourceChanged":
+            receiveSourceChange(body, in: message.webView)
+        case "visibleDocumentChanged":
+            receiveVisibleDocument(body)
+        case "editorUpdateComplete", "editorUpdateFailed":
+            receiveEditorUpdateResult(body, succeeded: kind == "editorUpdateComplete")
+        case "diagramMenu":
+            diagramActions.presentMenu(
+                from: body,
+                expectedDocumentID: documentID,
+                in: message.webView
+            )
+        case "updateComplete", "updateFailed":
+            receiveUpdateResult(body, succeeded: kind == "updateComplete")
+        default:
+            break
+        }
+        editingGate.reconcile(in: message.webView)
+    }
+}
+
+private extension MarkdownDocumentPreviewCoordinator {
+    func receiveSourceChange(_ body: [String: Any], in webView: WKWebView?) {
+        receiveVisibleDocument(body)
+        guard let source = body["source"] as? String,
+              let sourceDocumentID = body["documentID"] as? String,
+              !sourceDocumentID.isEmpty,
+              let revision = body["revision"] as? Int,
+              revision > 0
+        else { return }
+        // The editor commits its detached render at the next revision.
+        // Reserve it so the next native update always remains newer.
+        revisionHighWatermark = max(revisionHighWatermark, revision + 1)
+        guard editingGate.acceptsSourceChanges,
+              sourceDocumentID == documentID,
+              revision >= lastCompletedRevision
+        else { return }
+
+        guard replaceSource(source) else {
+            if let latestSource, let webView {
+                enqueueBridgeUpdate(
+                    latestSource,
+                    editingProfile: latestEditingProfile,
+                    in: webView
+                )
+            }
+            return
+        }
+        latestSource = source
+        lastAcceptedSource = source
+    }
+
+    func finishFailedFailureNavigation(_ navigation: WKNavigation?) {
+        if let failureNavigation, navigation === failureNavigation {
+            self.failureNavigation = nil
+            isLoadingFailurePage = false
+        }
+    }
+
+    func loadShell(in webView: WKWebView) {
+        do {
+            isLoadingShell = true
+            let shell = try shellProvider()
+            shellNavigation = webView.loadHTMLString(
+                shell,
+                baseURL: URL(string: "imagen-renderer://shell/")
+            )
+        } catch {
+            showShellFailure(error, in: webView)
+        }
+    }
+
+    func showShellFailure(_ error: Error, in webView: WKWebView) {
+        shellNavigation = nil
+        isLoadingShell = false
+        hasLoadedShell = false
+        editingGate.bridgeDidReset()
+        failureNavigation = nil
+        isLoadingFailurePage = true
+        failureNavigation = webView.loadHTMLString(
+            MarkdownDocumentHTML.failurePage(message: error.localizedDescription),
+            baseURL: nil
+        )
+    }
+}
+
+private extension MarkdownDocumentPreviewCoordinator {
+    func postPendingUpdate(to webView: WKWebView) {
+        guard hasLoadedShell, let update = pendingUpdate else { return }
+        do {
+            let script = try update.bridgeScript()
+            pendingUpdate = nil
+            inFlightUpdates[update.revision] = update
+            webView.evaluateJavaScript(script) { [weak self] _, error in
+                self?.receiveBridgeEvaluation(error, for: update)
+            }
+        } catch {
+            pendingUpdate = update
+        }
+    }
+
+    func receiveBridgeEvaluation(_ error: (any Error)?, for update: MarkdownDocumentBridgeUpdate) {
+        if error != nil {
+            inFlightUpdates.removeValue(forKey: update.revision)
+        }
+        let shouldRetry = error != nil
+            && update.documentID == documentID
+            && pendingUpdate == nil
+        if shouldRetry {
+            pendingUpdate = update
+        }
+        retainDocumentResources()
+    }
+
+    func receiveUpdateResult(_ body: [String: Any], succeeded: Bool) {
+        receiveVisibleDocument(body)
+        guard let revision = body["revision"] as? Int,
+              let update = inFlightUpdates.removeValue(forKey: revision),
+              body["documentID"] as? String == update.documentID
+        else { return }
+
+        let isNewestCompletion = revision >= lastCompletedRevision
+        lastCompletedRevision = max(lastCompletedRevision, revision)
+        let committed = succeeded && body["status"] as? String == "committed"
+        if committed, revision > lastCommittedRevision {
+            lastCommittedRevision = revision
+            editingGate.showCommittedDocument(update.documentID)
+            transitionDocumentIDs.removeAll()
+        }
+        retainDocumentResources()
+        guard isNewestCompletion, update.documentID == documentID else { return }
+        if committed {
+            lastAcceptedSource = update.source
+        }
+    }
+
+    func receiveEditorUpdateResult(_ body: [String: Any], succeeded: Bool) {
+        receiveVisibleDocument(body)
+        guard let revision = body["revision"] as? Int,
+              let resultDocumentID = body["documentID"] as? String
+        else { return }
+
+        revisionHighWatermark = max(revisionHighWatermark, revision)
+        lastCompletedRevision = max(lastCompletedRevision, revision)
+        let committed = succeeded && body["status"] as? String == "committed"
+        if committed, revision > lastCommittedRevision {
+            lastCommittedRevision = revision
+            editingGate.showCommittedDocument(resultDocumentID)
+            transitionDocumentIDs.removeAll()
+        }
+        retainDocumentResources()
+    }
+
+    func enqueueBridgeUpdate(
+        _ source: String,
+        editingProfile: MarkdownDocumentEditingProfile,
+        in webView: WKWebView
+    ) {
+        guard let loadedBaseURL, let documentResourceBaseURL else { return }
+        revisionHighWatermark += 1
+        pendingUpdate = MarkdownDocumentBridgeUpdate(
+            documentID: documentID,
+            revision: revisionHighWatermark,
+            source: source,
+            editingProfile: editingProfile,
+            documentBaseURL: loadedBaseURL,
+            resourceBaseURL: documentResourceBaseURL
+        )
+        retainDocumentResources()
+
+        if hasLoadedShell {
+            postPendingUpdate(to: webView)
+        } else if !isLoadingShell {
+            loadShell(in: webView)
+        }
+    }
+
+    func receiveVisibleDocument(_ body: [String: Any]) {
+        guard editingGate.acceptVisibleDocument(body) else { return }
+        transitionDocumentIDs.removeAll()
+        retainDocumentResources()
+    }
+
+    func retainDocumentResources() {
+        var activeIDs = Set(inFlightUpdates.values.map(\.documentID))
+        activeIDs.formUnion(transitionDocumentIDs)
+        activeIDs.formUnion([
+            documentID,
+            editingGate.visibleDocumentID,
+            pendingUpdate?.documentID,
+        ].compactMap(\.self).filter { !$0.isEmpty })
+        resourceSchemeHandler.retain(documentIDs: activeIDs)
+    }
+}

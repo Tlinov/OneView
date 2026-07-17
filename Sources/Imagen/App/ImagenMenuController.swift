@@ -14,6 +14,7 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
         let main = NSMenu()
         main.addItem(menuItem(title: "Imagen", submenu: applicationMenu()))
         main.addItem(menuItem(title: "Файл", submenu: fileMenu()))
+        main.addItem(menuItem(title: "Правка", submenu: editMenu()))
         main.addItem(menuItem(title: "Просмотр", submenu: viewMenu()))
         main.addItem(menuItem(title: "Окно", submenu: windowMenu()))
         return main
@@ -21,8 +22,8 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
-        case #selector(previous): viewer.canShowPrevious
-        case #selector(next): viewer.canShowNext
+        case #selector(previous): viewer.canShowPrevious && viewer.allowsMediaArrowShortcuts
+        case #selector(next): viewer.canShowNext && viewer.allowsMediaArrowShortcuts
         case #selector(previousFrame): viewer.canShowPreviousFrame
         case #selector(nextFrame): viewer.canShowNextFrame
         case #selector(togglePlayback): viewer.canTogglePlayback
@@ -55,6 +56,23 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
         menu.addItem(item("Сохранить", action: #selector(save), key: "s"))
         menu.addItem(.separator())
         menu.addItem(item("Закрыть окно", action: #selector(closeWindow), key: "w"))
+        return menu
+    }
+
+    private func editMenu() -> NSMenu {
+        let menu = NSMenu(title: "Правка")
+        menu.addItem(responderItem("Отменить", action: Selector(("undo:")), key: "z"))
+        menu.addItem(responderItem(
+            "Повторить",
+            action: Selector(("redo:")),
+            key: "z",
+            modifiers: [.command, .shift]
+        ))
+        menu.addItem(.separator())
+        menu.addItem(responderItem("Вырезать", action: #selector(NSText.cut(_:)), key: "x"))
+        menu.addItem(responderItem("Копировать", action: #selector(NSText.copy(_:)), key: "c"))
+        menu.addItem(responderItem("Вставить", action: #selector(NSText.paste(_:)), key: "v"))
+        menu.addItem(responderItem("Выбрать все", action: #selector(NSText.selectAll(_:)), key: "a"))
         return menu
     }
 
@@ -127,6 +145,18 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
     ) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.target = actionBelongsToApplication(action) ? NSApp : self
+        item.keyEquivalentModifierMask = modifiers
+        return item
+    }
+
+    private func responderItem(
+        _ title: String,
+        action: Selector,
+        key: String,
+        modifiers: NSEvent.ModifierFlags = .command
+    ) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = nil
         item.keyEquivalentModifierMask = modifiers
         return item
     }

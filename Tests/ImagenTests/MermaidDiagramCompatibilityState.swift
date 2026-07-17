@@ -37,6 +37,7 @@ struct MermaidCompatibilityDiagramState {
     let title: String
     let desc: String
     let text: String
+    let labels: [String]
     let svgString: String
     let cacheHit: String
 
@@ -50,6 +51,7 @@ struct MermaidCompatibilityDiagramState {
         title = payload["title"] as? String ?? ""
         desc = payload["desc"] as? String ?? ""
         text = payload["text"] as? String ?? ""
+        labels = payload["labels"] as? [String] ?? []
         svgString = payload["svgString"] as? String ?? ""
         cacheHit = payload["cacheHit"] as? String ?? ""
     }
@@ -113,6 +115,29 @@ struct MermaidWorkerTimeoutState {
         let worker = payload["worker"] as? [String: Any] ?? [:]
         restarts = worker["restarts"] as? Int ?? 0
         running = worker["running"] as? Bool ?? true
+    }
+}
+
+struct MermaidWorkerSupersessionState {
+    let engine: String
+    let staleCode: String
+    let elapsedMilliseconds: Double
+    let timeoutMilliseconds: Double
+    let officialBundleLoads: Int
+    let generation: Int
+    let restarts: Int
+    let running: Bool
+
+    init(_ payload: [String: Any]) {
+        engine = payload["engine"] as? String ?? ""
+        staleCode = payload["staleCode"] as? String ?? ""
+        elapsedMilliseconds = payload["elapsedMS"] as? Double ?? .infinity
+        timeoutMilliseconds = payload["timeoutMS"] as? Double ?? 0
+        officialBundleLoads = payload["officialBundleLoads"] as? Int ?? 0
+        let worker = payload["worker"] as? [String: Any] ?? [:]
+        generation = worker["generation"] as? Int ?? 0
+        restarts = worker["restarts"] as? Int ?? 0
+        running = worker["running"] as? Bool ?? false
     }
 }
 

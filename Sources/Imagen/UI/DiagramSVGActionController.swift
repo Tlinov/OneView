@@ -7,6 +7,24 @@ final class DiagramSVGActionController: NSObject {
     private weak var selectedWebView: WKWebView?
     private var selectedBlockIndex = 0
 
+    func presentMenu(
+        from message: [String: Any],
+        expectedDocumentID: String,
+        in webView: WKWebView?
+    ) {
+        guard let webView,
+              message["documentID"] as? String == expectedDocumentID,
+              let blockIndex = message["blockIndex"] as? Int,
+              let locationX = message["x"] as? NSNumber,
+              let locationY = message["y"] as? NSNumber
+        else { return }
+        presentMenu(
+            in: webView,
+            blockIndex: blockIndex,
+            location: NSPoint(x: locationX.doubleValue, y: locationY.doubleValue)
+        )
+    }
+
     func presentMenu(in webView: WKWebView, blockIndex: Int, location: NSPoint) {
         selectedWebView = webView
         selectedBlockIndex = blockIndex

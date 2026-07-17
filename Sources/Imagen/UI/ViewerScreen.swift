@@ -68,16 +68,19 @@ struct ViewerScreen: View {
                 .controlSize(.small)
                 .tint(.white.opacity(0.72))
         case let .ready(asset, decoded):
+            let presentationID = MediaPresentationID(asset: asset, decoded: decoded)
             ZoomableImageCanvas(
                 image: decoded.image,
-                presentationID: MediaPresentationID(asset: asset, decoded: decoded),
+                presentationID: presentationID,
                 sourceGeometry: decoded.sourceGeometry,
                 command: controls.command,
                 resizeWindow: resizeWindow,
                 navigateHorizontally: navigateHorizontally,
                 navigatePagesVertically: verticalPageNavigation(for: decoded),
                 singleClick: viewer.toggleChrome,
-                requestRender: viewer.requestRender,
+                requestRender: { maxPixelSize in
+                    viewer.requestRender(maxPixelSize: maxPixelSize, for: presentationID)
+                },
                 accessibilityName: asset.name
             )
             .id(asset.id)
@@ -88,9 +91,8 @@ struct ViewerScreen: View {
                 singleClick: viewer.toggleChrome
             )
             .id(asset.id)
-        case let .text(asset, document):
+        case let .text(_, document):
             TextDocumentCanvas(document: document)
-                .id(asset.id)
         case let .failed(asset, message):
             ViewerFailureState(assetName: asset.name, message: message) {
                 viewer.presentOpenPanel()

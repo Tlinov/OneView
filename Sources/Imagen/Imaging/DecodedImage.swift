@@ -17,3 +17,16 @@ struct DecodedImage: @unchecked Sendable {
         frameCount > 1 && !isAnimated
     }
 }
+
+extension DecodedImage {
+    func replacingSourceGeometry(_ sourceGeometry: ImageSourceGeometry) -> DecodedImage {
+        DecodedImage(
+            image: image,
+            sourceGeometry: sourceGeometry,
+            formatName: formatName,
+            frameIndex: frameIndex,
+            frameCount: frameCount,
+            frameDuration: frameDuration
+        )
+    }
+}

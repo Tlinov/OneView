@@ -53,9 +53,16 @@ final class MermaidCompatibilityHarness {
         webView.navigationDelegate = nil
         window.orderOut(nil)
     }
+}
 
+extension MermaidCompatibilityHarness {
     func update(source: String, revision: Int) async throws {
-        let payload = try json(["version": 1, "revision": revision, "source": source])
+        let payload = try json([
+            "version": MarkdownDocumentBridgeUpdate.protocolVersion,
+            "revision": revision,
+            "source": source,
+            "editingProfile": MarkdownDocumentEditingProfile.markdown.bridgePayload,
+        ])
         let script = """
         (() => {
           window.__imagenCompatibilityUpdate = window.ImagenDocumentBridge
@@ -140,6 +147,10 @@ final class MermaidCompatibilityHarness {
         return array.map(MermaidAnalysisState.init)
     }
 
+    func evaluateJavaScript(_ script: String) async throws -> String {
+        try await evaluateString(script)
+    }
+
     func probeWorkerTimeout() async throws -> MermaidWorkerTimeoutState {
         let value = try await callAsyncString("""
         const probe = new window.MermaidDiagramRenderer({
@@ -160,6 +171,97 @@ final class MermaidCompatibilityHarness {
         else { throw MermaidCompatibilityHarnessError("Could not decode worker timeout result") }
         return MermaidWorkerTimeoutState(payload)
     }
+
+    func probeWorkerRevisionSupersession() async throws -> MermaidWorkerSupersessionState {
+        let value = try await callAsyncString(Self.workerRevisionSupersessionScript)
+        guard let data = value.data(using: .utf8),
+              let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { throw MermaidCompatibilityHarnessError("Could not decode worker supersession result") }
+        return MermaidWorkerSupersessionState(payload)
+    }
+
+    func probeSVGSanitizer() async throws -> String {
+        try await callAsyncString("""
+        const rawSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60">
+          <style>@import url(https://evil.example/theme); .bad { fill:url(https://evil.example/paint) }</style>
+          <script>globalThis.compromised = true</script>
+          <defs><marker id="arrow"><path d="M0 0L6 3L0 6Z"/></marker><linearGradient id="paint"/></defs>
+          <a href="https://evil.example/link"><rect width="20" height="20"/></a>
+          <image href="https://evil.example/image.png" width="20" height="20"/>
+          <path id="body" d="M0 30L100 30" marker-end="url(#arrow)" stroke="url(#paint)"
+            fill="url(https://evil.example/fill)" style="filter:url(https://evil.example/filter)"/>
+        </svg>`;
+        const workerSource = `globalThis.onmessage = (event) => globalThis.postMessage({
+          requestID: event.data.requestID,
+          revision: event.data.revision,
+          ok: true,
+          svg: ${JSON.stringify(rawSVG)}
+        })`;
+        const probe = new window.MermaidDiagramRenderer({
+          beautifulWorkerSource: workerSource,
+          officialMermaidURL: 'imagen-renderer://assets/mermaid.min.js'
+        });
+        probe.beginRevision(777);
+        const result = await probe.render('flowchart LR\\n A --> B', {
+          revision: 777,
+          index: 0,
+          nonce: 'sanitizer-probe'
+        });
+        return result.svg;
+        """)
+    }
+}
+
+private extension MermaidCompatibilityHarness {
+    static let workerRevisionSupersessionScript = """
+    const workerSource = `globalThis.onmessage = (event) => {
+      const request = event.data;
+      if (request.revision === 1) { while (true) {} }
+      globalThis.postMessage({
+        requestID: request.requestID,
+        revision: request.revision,
+        ok: true,
+        svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><text>Current revision</text></svg>'
+      });
+    }`;
+    const timeoutMS = 1200;
+    const probe = new window.MermaidDiagramRenderer({
+      beautifulWorkerSource: workerSource,
+      officialMermaidURL: 'imagen-renderer://assets/mermaid.min.js',
+      workerTimeoutMS: timeoutMS
+    });
+    probe.beginRevision(1);
+    const obsolete = probe.render('flowchart LR\\n A[Obsolete] --> B[Blocked]', {
+      revision: 1,
+      index: 0,
+      nonce: 'obsolete-revision'
+    }).then(
+      () => 'unexpected_success',
+      (error) => error?.diagnostics?.[0]?.code || 'missing_diagnostic'
+    );
+    for (let attempt = 0; attempt < 50 && probe.inspect().worker.pending === 0; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const startedAt = performance.now();
+    probe.beginRevision(2);
+    const current = await probe.render('flowchart LR\\n A[Current] --> B[Ready]', {
+      revision: 2,
+      index: 0,
+      nonce: 'current-revision'
+    });
+    const elapsedMS = performance.now() - startedAt;
+    const staleCode = await obsolete;
+    const inspection = probe.inspect();
+    return JSON.stringify({
+      engine: current.engine,
+      staleCode,
+      elapsedMS,
+      timeoutMS,
+      officialBundleLoads: inspection.officialBundleLoads,
+      worker: inspection.worker
+    });
+    """
 
     private func evaluateJSONObject(_ script: String) async throws -> [String: Any] {
         let value = try await evaluateString(script)
@@ -218,6 +320,8 @@ final class MermaidCompatibilityHarness {
           title: title?.textContent || '',
           desc: desc?.textContent || '',
           text: svg?.textContent || '',
+          labels: svg ? [...svg.querySelectorAll('text,tspan,foreignObject span,foreignObject p')]
+            .map((node) => node.textContent?.trim()).filter(Boolean) : [],
           svgString: window.ImagenDocumentBridge.svgForBlock(index) || '',
           cacheHit: host.dataset.cacheHit || '',
         };

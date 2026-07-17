@@ -13,7 +13,7 @@ struct ViewerDocumentNavigationIntegrationTests {
 
         let viewer = ViewerModel()
         viewer.open(url)
-        try await waitUntil {
+        try await waitUntil("the first PDF page") {
             guard case let .ready(_, decoded) = viewer.state else { return false }
             return decoded.isPaginated
         }
@@ -24,12 +24,12 @@ struct ViewerDocumentNavigationIntegrationTests {
         scrollView.changeMagnification(by: 0.25)
         #expect(scrollView.magnification < fittedMagnification)
         try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
-        try await waitUntil {
+        try await waitUntil("the vertically selected PDF page") {
             guard case let .ready(_, decoded) = viewer.state else { return false }
             return decoded.frameIndex == 1
         }
-        try await waitUntil {
-            abs(scrollView.magnification - fittedMagnification) < 0.001
+        try await waitUntil("the new page to restore fitted magnification") {
+            isFitted(scrollView)
         }
 
         #expect(viewer.frameIndex == 1)
@@ -42,7 +42,7 @@ struct ViewerDocumentNavigationIntegrationTests {
         #expect(max(decoded.image.width, decoded.image.height) >= 1024)
 
         viewer.showPreviousFrame()
-        try await waitUntil { viewer.readyFrameIndex == 0 }
+        try await waitUntil("the previous PDF page") { viewer.readyFrameIndex == 0 }
         #expect(try #require(viewer.readyImageMaximumPixelSize) >= 1024)
     }
 
@@ -55,7 +55,7 @@ struct ViewerDocumentNavigationIntegrationTests {
 
         let viewer = ViewerModel()
         viewer.open(url)
-        try await waitUntil { viewer.readyAsset != nil }
+        try await waitUntil("the PDF page preview asset") { viewer.readyAsset != nil }
 
         let asset = try #require(viewer.readyAsset)
         let preview = await viewer.documentPagePreviews.image(
@@ -114,7 +114,17 @@ struct ViewerDocumentNavigationIntegrationTests {
     }
 
     @MainActor
+    private func isFitted(_ scrollView: ImageCanvasScrollView) -> Bool {
+        let expected = ImageDisplayGeometry.fittedMagnification(
+            imageSize: scrollView.imagePointSize,
+            viewport: scrollView.contentSize
+        )
+        return abs(scrollView.magnification - expected) < 0.001
+    }
+
+    @MainActor
     private func waitUntil(
+        _ description: String,
         timeout: Duration = .seconds(1),
         _ condition: @escaping @MainActor () -> Bool
     ) async throws {
@@ -123,7 +133,9 @@ struct ViewerDocumentNavigationIntegrationTests {
         while !condition(), clock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(condition())
+        if !condition() {
+            Issue.record("Timed out waiting for \(description)")
+        }
     }
 
     private func verticalScrollEvent(delta: Int32) -> NSEvent? {

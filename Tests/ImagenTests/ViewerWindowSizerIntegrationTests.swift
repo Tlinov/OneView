@@ -99,7 +99,9 @@ struct ViewerWindowSizerIntegrationTests {
         #expect(window.contentRect(forFrameRect: window.frame).size == pageSize)
         #expect(display.visibleFrame.contains(window.frame))
     }
+}
 
+extension ViewerWindowSizerIntegrationTests {
     @MainActor
     @Test func zoomFillsTheSyntheticDisplayUsingARealWindow() {
         let window = makeWindow()
@@ -117,6 +119,31 @@ struct ViewerWindowSizerIntegrationTests {
 
         #expect(sizer.zoom(window: window, factor: 2, display: display))
         #expect(window.frame == display.visibleFrame)
+    }
+
+    @MainActor
+    @Test func fullScreenLeavesWindowSizingToAppKitSoCanvasZoomCanTakeOver() {
+        let window = FullScreenTestWindow(
+            contentRect: CGRect(x: 200, y: 200, width: 800, height: 500),
+            styleMask: [.titled, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        let sizer = ViewerWindowSizer()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
+            backingScale: 1
+        )
+        sizer.fit(
+            window: window,
+            presentationID: .asset(URL(fileURLWithPath: "/tmp/fullscreen.png")),
+            sourceGeometry: .pixels(CGSize(width: 800, height: 500)),
+            display: display
+        )
+        let frame = window.frame
+
+        #expect(!sizer.zoom(window: window, factor: 1.25, display: display))
+        #expect(window.frame == frame)
     }
 
     @MainActor
@@ -286,5 +313,85 @@ struct ViewerWindowSizerIntegrationTests {
             backing: .buffered,
             defer: false
         )
+    }
+}
+
+@MainActor
+private final class FullScreenTestWindow: NSWindow {
+    override var styleMask: NSWindow.StyleMask {
+        get { super.styleMask.union(.fullScreen) }
+        set { super.styleMask = newValue.subtracting(.fullScreen) }
+    }
+}
+
+private extension ViewerWindowSizerIntegrationTests {
+    @MainActor
+    @Test func zoomAfterManualResizeScalesFromTheActualWindowFrame() {
+        let window = makeWindow()
+        let sizer = ViewerWindowSizer()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 2400, height: 1800),
+            backingScale: 1
+        )
+        sizer.fit(
+            window: window,
+            presentationID: .asset(URL(fileURLWithPath: "/tmp/manual-resize.png")),
+            sourceGeometry: .pixels(CGSize(width: 800, height: 500)),
+            display: display
+        )
+
+        let fittedContent = window.contentRect(forFrameRect: window.frame).size
+        let manuallyResizedContent = CGSize(
+            width: fittedContent.width * 1.5,
+            height: fittedContent.height * 1.5
+        )
+        let manuallyResizedFrameSize = window.frameRect(
+            forContentRect: CGRect(origin: .zero, size: manuallyResizedContent)
+        ).size
+        window.setFrame(
+            CGRect(origin: window.frame.origin, size: manuallyResizedFrameSize),
+            display: false
+        )
+
+        #expect(sizer.zoom(window: window, factor: 1.25, display: display))
+
+        #expect(abs(window.frame.width - manuallyResizedFrameSize.width * 1.25) < 1)
+        #expect(abs(window.frame.height - manuallyResizedFrameSize.height * 1.25) < 1)
+    }
+
+    @MainActor
+    @Test func backingScaleTransitionRefitsPixelNaturalSizeBeforeNextZoom() {
+        let window = makeWindow()
+        let sizer = ViewerWindowSizer()
+        let retinaDisplay = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 3200, height: 2200),
+            backingScale: 2
+        )
+        let standardDisplay = ViewerDisplayContext(
+            visibleFrame: retinaDisplay.visibleFrame,
+            backingScale: 1
+        )
+        let sourceGeometry = ImageSourceGeometry.pixels(CGSize(width: 2400, height: 1200))
+        let presentationID = MediaPresentationID.asset(URL(fileURLWithPath: "/tmp/backing.png"))
+
+        sizer.fit(
+            window: window,
+            presentationID: presentationID,
+            sourceGeometry: sourceGeometry,
+            display: retinaDisplay
+        )
+        #expect(window.contentRect(forFrameRect: window.frame).size == CGSize(width: 1200, height: 600))
+        #expect(sizer.zoom(window: window, factor: 1.25, display: retinaDisplay))
+
+        sizer.fit(
+            window: window,
+            presentationID: presentationID,
+            sourceGeometry: sourceGeometry,
+            display: standardDisplay
+        )
+        #expect(window.contentRect(forFrameRect: window.frame).size == CGSize(width: 2400, height: 1200))
+
+        #expect(sizer.zoom(window: window, factor: 1.25, display: standardDisplay))
+        #expect(window.contentRect(forFrameRect: window.frame).size == CGSize(width: 3000, height: 1500))
     }
 }

@@ -34,7 +34,7 @@ struct MediaDetailsPanel: View {
             details = [
                 Detail(label: "Формат", value: decoded.formatName),
                 Detail(
-                    label: decoded.sourceGeometry.isResolutionIndependent ? "Размер страницы" : "Разрешение",
+                    label: geometryLabel(decoded.sourceGeometry),
                     value: sizeLabel(decoded.sourceGeometry.size)
                 ),
             ]
@@ -57,13 +57,28 @@ struct MediaDetailsPanel: View {
                 Detail(label: "Символы", value: "\(document.source.count)"),
             ]
         }
-        if let size = asset.fileSize {
+        if let size = currentFileSize {
             details.append(Detail(
                 label: "Размер",
                 value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
             ))
         }
         return details
+    }
+
+    private var currentFileSize: Int64? {
+        (try? asset.url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
+    }
+
+    private func geometryLabel(_ geometry: ImageSourceGeometry) -> String {
+        switch geometry {
+        case .pixels:
+            "Разрешение"
+        case .points:
+            "Размер страницы"
+        case .inferredPoints:
+            "Размер превью"
+        }
     }
 
     private func sizeLabel(_ size: CGSize) -> String {

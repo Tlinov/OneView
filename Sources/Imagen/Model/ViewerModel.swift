@@ -1,22 +1,8 @@
-import AppKit
 import Foundation
-
-private enum ViewerLoadPresentation {
-    case loading
-    case navigation
-    case refinement
-}
 
 @MainActor
 final class ViewerModel: ObservableObject {
-    enum State {
-        case empty
-        case loading(ImageAsset)
-        case ready(ImageAsset, DecodedImage)
-        case video(ImageAsset, VideoPlaybackController)
-        case text(ImageAsset, EditableTextDocument)
-        case failed(ImageAsset, String)
-    }
+    typealias TextDocumentLoading = @Sendable (URL) async throws -> (TextDocumentFormat, String)
 
     @Published private(set) var state: State = .empty
     @Published private(set) var catalog: [ImageAsset] = []
@@ -30,22 +16,28 @@ final class ViewerModel: ObservableObject {
     let documentPagePreviews: DocumentPagePreviewProvider
     private let pipeline: ImagePipeline
     private let catalogDiscovery: any FolderCatalogDiscovering
+    private let textDocumentLoader: TextDocumentLoading
     private let neighborPrefetch: NeighborPrefetchController
     private var loadingTask: Task<Void, Never>?
     private var catalogTask: Task<Void, Never>?
+    let textDocumentTransitions = TextDocumentTransitionGate()
     private let framePlayback = FramePlaybackController()
     private var viewportMaxPixelSize = ImageRenderPolicy.prefetchMaxPixelSize
     private var renderMaxPixelSize = ImageRenderPolicy.prefetchMaxPixelSize
     private var loadedMaxPixelSize = 0
+    private var inFlightImageRequest: ImageRequest?
+    private var failedImageRequest: ImageRequest?
     private var prefetchedAssetID: URL?
 
     init(
         pipeline: ImagePipeline = ImagePipeline(),
-        catalogDiscovery: any FolderCatalogDiscovering = FolderCatalogDiscovery()
+        catalogDiscovery: any FolderCatalogDiscovering = FolderCatalogDiscovery(),
+        textDocumentLoader: @escaping TextDocumentLoading = { try await TextDocumentLoader.load($0) }
     ) {
         self.pipeline = pipeline
         documentPagePreviews = DocumentPagePreviewProvider(pipeline: pipeline)
         self.catalogDiscovery = catalogDiscovery
+        self.textDocumentLoader = textDocumentLoader
         neighborPrefetch = NeighborPrefetchController(pipeline: pipeline)
     }
 
@@ -57,6 +49,12 @@ final class ViewerModel: ObservableObject {
     func open(_ url: URL) {
         guard url.isFileURL else { return }
         let normalizedURL = url.standardizedFileURL
+        transitionAfterSavingCurrentDocument { [weak self] in
+            self?.openImmediately(normalizedURL)
+        }
+    }
+
+    private func openImmediately(_ normalizedURL: URL) {
         let selectedAsset = ImageAsset(url: normalizedURL)
         catalog = [selectedAsset]
         selectedIndex = 0
@@ -67,16 +65,12 @@ final class ViewerModel: ObservableObject {
 
     func showPrevious() {
         guard let selectedIndex, selectedIndex > 0 else { return }
-        self.selectedIndex = selectedIndex - 1
-        resetFrames()
-        loadSelected(presentation: .navigation)
+        selectAssetAfterSaving(at: selectedIndex - 1)
     }
 
     func showNext() {
         guard let selectedIndex, selectedIndex + 1 < catalog.count else { return }
-        self.selectedIndex = selectedIndex + 1
-        resetFrames()
-        loadSelected(presentation: .navigation)
+        selectAssetAfterSaving(at: selectedIndex + 1)
     }
 
     func showPreviousFrame() {
@@ -107,32 +101,66 @@ final class ViewerModel: ObservableObject {
         }
     }
 
+    func suspendPlayback() {
+        if case let .video(_, playback) = state {
+            playback.pause()
+        }
+        guard isAnimated else { return }
+        isAnimationPlaying = false
+        framePlayback.cancel()
+    }
+}
+
+extension ViewerModel {
     func updateRenderViewport(size: CGSize, backingScale: CGFloat) {
         let budget = ImageRenderPolicy.decodeBudget(
             viewport: size,
             backingScale: backingScale
         )
         viewportMaxPixelSize = budget
-        requestRender(maxPixelSize: budget)
+        requestRender(maxPixelSize: max(renderMaxPixelSize, budget))
     }
 
     func requestRender(maxPixelSize: Int) {
+        guard let presentationID = currentImagePresentationID else { return }
+        requestRender(maxPixelSize: maxPixelSize, for: presentationID)
+    }
+
+    func requestRender(maxPixelSize: Int, for presentationID: MediaPresentationID) {
+        guard currentImagePresentationID == presentationID else { return }
         let demand = min(max(maxPixelSize, 1), ImageRenderPolicy.maximumDecodePixelSize)
         renderMaxPixelSize = demand
-        guard demand > loadedMaxPixelSize,
-              case .ready = state
-        else { return }
+        guard case let .ready(asset, _) = state else {
+            return
+        }
+        if let failedImageRequest, failedImageRequest.matches(assetID: asset.id, frameIndex: frameIndex) {
+            guard failedImageRequest.maxPixelSize != demand else { return }
+            self.failedImageRequest = nil
+        }
+        let request = inFlightImageRequest
+        let requestMatchesFrame = request?.assetID == asset.id && request?.frameIndex == frameIndex
+        let requestMaxPixelSize = request?.maxPixelSize ?? 0
+        if requestMatchesFrame, requestMaxPixelSize >= demand {
+            return
+        }
+        guard demand > loadedMaxPixelSize else { return }
         loadSelected(presentation: .refinement)
     }
 
-    private func loadSelected(presentation: ViewerLoadPresentation) {
+    private var currentImagePresentationID: MediaPresentationID? {
+        guard case let .ready(asset, decoded) = state,
+              currentAsset?.id == asset.id,
+              decoded.frameIndex == frameIndex
+        else { return nil }
+        return MediaPresentationID(asset: asset, decoded: decoded)
+    }
+
+    private func loadSelected(presentation: LoadPresentation) {
         loadingTask?.cancel()
+        inFlightImageRequest = nil
         framePlayback.cancel()
         if case let .video(_, playback) = state {
             playback.invalidate()
-        }
-        if case let .text(_, document) = state, document.isModified {
-            document.save()
         }
         guard let asset = currentAsset else {
             state = .empty
@@ -144,25 +172,37 @@ final class ViewerModel: ObservableObject {
         }
         switch MediaFormatPolicy.kind(for: asset.url) {
         case .video:
-            loadVideo(asset, presentation: presentation)
+            loadVideo(asset)
         case .text:
-            loadTextDocument(asset, presentation: presentation)
+            loadTextDocument(asset)
         default:
             loadImage(asset, presentation: presentation)
         }
     }
 
-    private func loadImage(_ asset: ImageAsset, presentation: ViewerLoadPresentation) {
+    private func loadImage(_ asset: ImageAsset, presentation: LoadPresentation) {
         let requestedFrameIndex = frameIndex
         let requestedMaxPixelSize = renderMaxPixelSize
+        let requestID = UUID()
+        let request = ImageRequest(
+            id: requestID,
+            assetID: asset.id,
+            frameIndex: requestedFrameIndex,
+            maxPixelSize: requestedMaxPixelSize
+        )
+        inFlightImageRequest = request
         loadingTask = Task { [weak self, pipeline] in
+            defer { self?.clearImageRequest(id: requestID) }
             do {
-                let preview = requestedFrameIndex == 0
-                    ? await pipeline.cachedPreview(asset, frameIndex: requestedFrameIndex)
-                    : nil
+                let preview =
+                    presentation != .refinement && requestedFrameIndex == 0
+                        ? await pipeline.cachedPreview(asset, frameIndex: requestedFrameIndex)
+                        : nil
                 if let preview {
                     guard !Task.isCancelled else { return }
-                    self?.acceptDecoded(preview, asset: asset, maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize)
+                    self?.acceptDecoded(
+                        preview, asset: asset, maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize
+                    )
                     if requestedMaxPixelSize <= ImageRenderPolicy.prefetchMaxPixelSize {
                         return
                     }
@@ -180,32 +220,33 @@ final class ViewerModel: ObservableObject {
                 acceptDecoded(decoded, asset: asset, maxPixelSize: requestedMaxPixelSize)
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                if presentation != .refinement {
+                if !recoverFromFailedImageLoad(asset: asset, request: request) {
                     state = .failed(asset, error.localizedDescription)
                 }
             }
         }
     }
 
-    private func loadVideo(_ asset: ImageAsset, presentation: ViewerLoadPresentation) {
+    private func loadVideo(_ asset: ImageAsset) {
         loadingTask = Task { [weak self] in
             do {
                 let playback = try await VideoPlaybackController.load(asset.url)
-                guard let self, !Task.isCancelled, currentAsset?.id == asset.id else { return }
+                guard let self, !Task.isCancelled, currentAsset?.id == asset.id else {
+                    playback.invalidate()
+                    return
+                }
                 state = .video(asset, playback)
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                if presentation != .refinement {
-                    state = .failed(asset, error.localizedDescription)
-                }
+                state = .failed(asset, error.localizedDescription)
             }
         }
     }
 
-    private func loadTextDocument(_ asset: ImageAsset, presentation: ViewerLoadPresentation) {
-        loadingTask = Task { [weak self] in
+    private func loadTextDocument(_ asset: ImageAsset) {
+        loadingTask = Task { [weak self, textDocumentLoader] in
             do {
-                let (format, source) = try await TextDocumentLoader.load(asset.url)
+                let (format, source) = try await textDocumentLoader(asset.url)
                 guard let self, !Task.isCancelled, currentAsset?.id == asset.id else { return }
                 state = .text(
                     asset,
@@ -213,26 +254,59 @@ final class ViewerModel: ObservableObject {
                 )
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                if presentation != .refinement {
-                    state = .failed(asset, error.localizedDescription)
-                }
+                state = .failed(asset, error.localizedDescription)
             }
         }
     }
 
     private func acceptDecoded(_ decoded: DecodedImage, asset: ImageAsset, maxPixelSize: Int) {
         guard decoded.frameIndex == frameIndex else { return }
-        loadedMaxPixelSize = maxPixelSize
-        frameCount = decoded.frameCount
-        isAnimated = decoded.isAnimated
-        state = .ready(asset, decoded)
+        let visibleDecoded = decodedWithStableInferredGeometry(decoded, asset: asset)
+        failedImageRequest = nil
+        loadedMaxPixelSize = max(loadedMaxPixelSize, maxPixelSize)
+        frameCount = visibleDecoded.frameCount
+        isAnimated = visibleDecoded.isAnimated
+        state = .ready(asset, visibleDecoded)
         if isAnimationPlaying {
-            schedulePlayback(asset: asset, frame: decoded)
+            schedulePlayback(asset: asset, frame: visibleDecoded)
         }
         if prefetchedAssetID != asset.id {
             prefetchedAssetID = asset.id
             neighborPrefetch.prefetch(catalog: catalog, selectedIndex: selectedIndex)
         }
+    }
+
+    private func clearImageRequest(id: UUID) {
+        guard inFlightImageRequest?.id == id else { return }
+        inFlightImageRequest = nil
+    }
+
+    private func recoverFromFailedImageLoad(asset: ImageAsset, request: ImageRequest) -> Bool {
+        guard currentAsset?.id == asset.id,
+              case let .ready(visibleAsset, decoded) = state,
+              visibleAsset.id == asset.id
+        else { return false }
+        failedImageRequest = request
+        if decoded.frameIndex != frameIndex {
+            frameIndex = decoded.frameIndex
+            if isAnimated {
+                isAnimationPlaying = false
+                framePlayback.cancel()
+            }
+        } else if isAnimationPlaying {
+            schedulePlayback(asset: visibleAsset, frame: decoded)
+        }
+        return true
+    }
+
+    private func decodedWithStableInferredGeometry(_ decoded: DecodedImage, asset: ImageAsset) -> DecodedImage {
+        guard decoded.sourceGeometry.isInferred,
+              case let .ready(currentAsset, currentDecoded) = state,
+              currentAsset.id == asset.id,
+              currentDecoded.frameIndex == decoded.frameIndex,
+              currentDecoded.sourceGeometry.isInferred
+        else { return decoded }
+        return decoded.replacingSourceGeometry(currentDecoded.sourceGeometry)
     }
 
     private func selectFrame(_ index: Int, pausesAnimation: Bool) {
@@ -242,6 +316,7 @@ final class ViewerModel: ObservableObject {
         }
         frameIndex = index
         loadedMaxPixelSize = 0
+        failedImageRequest = nil
         loadSelected(presentation: isAnimated ? .refinement : .navigation)
     }
 
@@ -263,6 +338,8 @@ final class ViewerModel: ObservableObject {
         isAnimated = false
         isAnimationPlaying = true
         loadedMaxPixelSize = 0
+        inFlightImageRequest = nil
+        failedImageRequest = nil
         renderMaxPixelSize = viewportMaxPixelSize
         prefetchedAssetID = nil
     }
@@ -270,7 +347,7 @@ final class ViewerModel: ObservableObject {
     private func discoverCatalog(containing selectedURL: URL, selectedAsset: ImageAsset) {
         catalogTask?.cancel()
         catalogTask = Task { [weak self, catalogDiscovery] in
-            let discovered = await catalogDiscovery.discover(containing: selectedURL)
+            guard let discovered = try? await catalogDiscovery.discover(containing: selectedURL) else { return }
             guard let self, !Task.isCancelled, currentAsset?.url == selectedURL else { return }
 
             var assets = discovered.assets
@@ -285,58 +362,30 @@ final class ViewerModel: ObservableObject {
 }
 
 extension ViewerModel {
-    func presentOpenPanel() {
-        let panel = NSOpenPanel()
-        panel.title = "Открыть медиафайл"
-        panel.prompt = "Открыть"
-        panel.canChooseDirectories = false
-        panel.canChooseFiles = true
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url {
-            open(url)
-        }
-    }
-
-    func saveTextDocument() {
-        guard case let .text(_, document) = state else { return }
-        document.save()
-    }
-
-    func revealInFinder(_ asset: ImageAsset) {
-        NSWorkspace.shared.activateFileViewerSelecting([asset.url])
-    }
-
     func toggleChrome() {
         showsChrome.toggle()
     }
 
-    var canShowPrevious: Bool {
-        guard let selectedIndex else { return false }
-        return selectedIndex > 0
-    }
-
-    var canShowNext: Bool {
-        guard let selectedIndex else { return false }
-        return selectedIndex + 1 < catalog.count
-    }
-
-    var canShowPreviousFrame: Bool {
-        frameIndex > 0
-    }
-
-    var canShowNextFrame: Bool {
-        frameIndex + 1 < frameCount
-    }
-
-    var canTogglePlayback: Bool {
-        if case .video = state {
-            return true
+    private func selectAssetAfterSaving(at index: Int) {
+        guard catalog.indices.contains(index) else { return }
+        let targetID = catalog[index].id
+        transitionAfterSavingCurrentDocument { [weak self] in
+            guard let self,
+                  let targetIndex = catalog.firstIndex(where: { $0.id == targetID })
+            else { return }
+            selectedIndex = targetIndex
+            resetFrames()
+            loadSelected(presentation: .navigation)
         }
-        return isAnimated
     }
 
-    var canSaveTextDocument: Bool {
-        guard case let .text(_, document) = state else { return false }
-        return document.isModified
+    private func transitionAfterSavingCurrentDocument(
+        _ transition: @escaping @MainActor () -> Void
+    ) {
+        let document = currentTextDocument
+        textDocumentTransitions.perform(afterSaving: document) {
+            document?.freezeForTransition()
+            transition()
+        }
     }
 }

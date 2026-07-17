@@ -37,6 +37,15 @@ struct MermaidDiagramCompatibilityTests {
         #expect(timeout.engine == "official")
         #expect(timeout.restarts == 1)
         #expect(!timeout.running)
+
+        let supersession = try await harness.probeWorkerRevisionSupersession()
+        #expect(supersession.engine == "beautiful")
+        #expect(supersession.staleCode == "stale_revision")
+        #expect(supersession.officialBundleLoads == 0)
+        #expect(supersession.generation == 2)
+        #expect(supersession.restarts == 1)
+        #expect(supersession.running)
+        #expect(supersession.elapsedMilliseconds < supersession.timeoutMilliseconds / 2)
     }
 
     @MainActor
@@ -67,6 +76,116 @@ struct MermaidDiagramCompatibilityTests {
         #expect(adversarial.allSatisfy { $0.diagnosticCodes.contains("unconsumed_syntax") })
     }
 
+    @MainActor
+    @Test("Semantic parser gaps select official Mermaid without losing authored labels")
+    func semanticCompatibilityFallsBackBeforeBeautifulCanDropMeaning() async throws {
+        let harness = try await MermaidCompatibilityHarness.loadShell()
+        defer { harness.close() }
+
+        let analyses = try await harness.analyzeSources(MermaidRendererFixture.semanticFallbackSources)
+        #expect(analyses.count == 5)
+        #expect(analyses.allSatisfy { $0.supported && !$0.fullyConsumed })
+        #expect(analyses[0].diagnosticCodes.contains("semantic_node_redefinition"))
+        #expect(analyses[1].diagnosticCodes.contains("semantic_late_actor_declaration"))
+        #expect(analyses[2].diagnosticCodes.contains("semantic_quoted_xy_category"))
+        #expect(analyses[3].diagnosticCodes.contains("semantic_class_display_label"))
+        #expect(analyses[4].diagnosticCodes.contains("unsupported_accessibility_metadata"))
+
+        try await harness.update(source: MermaidRendererFixture.semanticFallbackDocument, revision: 1)
+        let state = try await harness.waitForState(description: "semantic Mermaid fallbacks") {
+            $0.engines == ["official", "official", "official", "official", "official"]
+        }
+        try #require(state.diagrams.count == 5)
+
+        let flowLabels = state.diagrams[0].labels
+        #expect(flowLabels.contains("Start"))
+        #expect(flowLabels.contains("End"))
+        #expect(!flowLabels.contains("A"))
+        #expect(!flowLabels.contains("B"))
+
+        let sequenceLabels = state.diagrams[1].labels
+        #expect(sequenceLabels.contains("Alice"))
+        #expect(sequenceLabels.contains("hello"))
+        #expect(!sequenceLabels.contains("A"))
+
+        let categoryLabels = state.diagrams[2].labels
+        #expect(categoryLabels.contains("cold"))
+        #expect(categoryLabels.contains("warm"))
+        #expect(categoryLabels.contains("cache"))
+        #expect(!categoryLabels.contains("\"cold\""))
+        #expect(!categoryLabels.contains("\"warm\""))
+        #expect(!categoryLabels.contains("\"cache\""))
+
+        let classLabels = state.diagrams[3].labels
+        #expect(classLabels.contains("Pet"))
+        #expect(!classLabels.contains("Animal[\"Pet\"]"))
+
+        #expect(state.diagrams[4].title == "Official")
+        #expect(state.diagrams[4].labels.contains("Animal"))
+        #expect(!state.diagrams[4].labels.contains("accTitle"))
+    }
+
+    @MainActor
+    @Test("Diagram theme remains a default and preserves Mermaid style semantics")
+    func authoredNodeAndLinkStylesWinOverTheSharedTheme() async throws {
+        let harness = try await MermaidCompatibilityHarness.loadShell()
+        defer { harness.close() }
+        let source = """
+        ```mermaid
+        flowchart LR
+          A[Styled] --> B[Target]
+          style A fill:#ff0000,stroke:#00ff00,color:#0000ff
+          linkStyle 0 stroke:#ff00ff,stroke-width:4px
+        ```
+        """
+
+        try await harness.update(source: source, revision: 1)
+        let state = try await harness.waitForState(description: "authored Mermaid styles") {
+            $0.engines == ["official"]
+        }
+        let snapshot = try await harness.evaluateJavaScript("""
+        JSON.stringify((() => {
+          const shadow = document.querySelector('.imagen-diagram')?.shadowRoot;
+          const shape = shadow?.querySelector('.node rect,.node polygon,.node circle,.node ellipse');
+          const label = shadow?.querySelector('.node text,.node tspan,.node .nodeLabel');
+          const edge = shadow?.querySelector('.edgePath path,.flowchart-link,.edge');
+          const labelStyle = label ? getComputedStyle(label) : null;
+          return {
+            fill: shape ? getComputedStyle(shape).fill : '',
+            stroke: shape ? getComputedStyle(shape).stroke : '',
+            textFill: labelStyle?.fill || '',
+            textColor: labelStyle?.color || '',
+            edge: edge ? getComputedStyle(edge).stroke : '',
+            edgeWidth: edge ? getComputedStyle(edge).strokeWidth : ''
+          };
+        })())
+        """)
+
+        #expect(state.engines == ["official"])
+        #expect(snapshot.contains("rgb(255, 0, 0)"))
+        #expect(snapshot.contains("rgb(0, 255, 0)"))
+        #expect(snapshot.contains("rgb(0, 0, 255)"))
+        #expect(snapshot.contains("rgb(255, 0, 255)"))
+        #expect(snapshot.contains("4px"))
+    }
+
+    @MainActor
+    @Test("Final Mermaid SVG strips external resources and preserves local marker references")
+    func finalSVGSanitizerUsesStructuralLocalReferencePolicy() async throws {
+        let harness = try await MermaidCompatibilityHarness.loadShell()
+        defer { harness.close() }
+
+        let svg = try await harness.probeSVGSanitizer()
+        #expect(!svg.contains("evil.example"))
+        #expect(!svg.localizedCaseInsensitiveContains("<script"))
+        #expect(!svg.localizedCaseInsensitiveContains("@import"))
+        #expect(svg.contains("marker-end=\"url(#arrow)\""))
+        #expect(svg.contains("stroke=\"url(#paint)\""))
+        #expect(svg.contains("role=\"img\""))
+    }
+}
+
+private extension MermaidDiagramCompatibilityTests {
     private static func expectDocumentContract(_ state: MermaidCompatibilityRendererState) {
         #expect(state.shellLoadCount == 1)
         #expect(state.navigationCount == 1)
@@ -96,6 +215,8 @@ struct MermaidDiagramCompatibilityTests {
         #expect(diagrams[6].text.contains("Task A") && diagrams[6].text.contains("Official fallback"))
         #expect(diagrams[7].text.contains("Документ") && diagrams[7].text.contains("Branch"))
         #expect(diagrams[8].text.contains("Alpha") && diagrams[8].text.contains("Beta"))
+        #expect(diagrams[8].title == "Official accessibility line")
+        #expect(diagrams[8].desc == "Legal Mermaid metadata that the Beautiful compatibility contract does not consume")
         #expect(diagrams[9].text.contains("Критичная подпись состояния"))
         #expect(diagrams[10].text.contains("Directive") && diagrams[10].text.contains("Preserved"))
         #expect(diagrams[11].text.contains("Client") && diagrams[11].text.contains("shaded"))
@@ -147,7 +268,7 @@ struct MermaidDiagramCompatibilityTests {
     private static func expectUnknownSyntaxFallback(_ analyses: [MermaidAnalysisState]) {
         #expect(analyses[8].supported)
         #expect(!analyses[8].fullyConsumed)
-        #expect(analyses[8].diagnosticCodes.contains("unconsumed_syntax"))
+        #expect(analyses[8].diagnosticCodes.contains("unsupported_accessibility_metadata"))
         #expect(analyses[8].consumedTokens.contains { $0.kind == "node_or_edge" })
         #expect(analyses[9].supported)
         #expect(!analyses[9].fullyConsumed)

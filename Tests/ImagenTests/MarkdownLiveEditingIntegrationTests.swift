@@ -28,7 +28,7 @@ struct MarkdownLiveEditingIntegrationTests {
 
         _ = try await MermaidDiagramIntegrationHarness.evaluate(
             webView,
-            "window.ImagenDocumentBridge.replaceActiveSource('## After\\n\\n'); 'changed'"
+            "window.ImagenDocumentBridge.replaceActiveSource('## After'); 'changed'"
         )
         try await waitUntil { document.source == "## After\n\nBody" }
         let headingLevel = try await MermaidDiagramIntegrationHarness.evaluate(
@@ -51,6 +51,62 @@ struct MarkdownLiveEditingIntegrationTests {
             "document.querySelector('#document h2')?.textContent || ''"
         )
         #expect(renderedHeading == "After")
+
+        document.replaceSource("# External update\n\nBody")
+        let external = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "native update after an editor-owned render"
+        ) { $0.source == "# External update\n\nBody" }
+        #expect(external.committedRevision > initial.committedRevision + 1)
+    }
+
+    @MainActor
+    @Test func rejectedRevisionCanBeEditedAndFollowedByANativeUpdate() async throws {
+        let document = EditableTextDocument(
+            url: FileManager.default.temporaryDirectory
+                .appendingPathComponent("imagen-live-recovery-\(UUID().uuidString).md"),
+            format: .markdown,
+            source: "# Stable"
+        )
+        let (window, webView) = try await MermaidDiagramIntegrationHarness.hostedWindow(for: document)
+        defer { window.orderOut(nil) }
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "stable Markdown before rejected edit"
+        ) { $0.source == "# Stable" }
+
+        let rejected = "# Stable\n\n```mermaid\nnot-a-real-diagram\n  broken syntax\n```\n"
+        document.replaceSource(rejected)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "rejected Markdown revision"
+        ) { $0.lastError != nil }
+        _ = try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            "document.querySelector('#document-error:not([hidden]) button')?.click(); 'editing'"
+        )
+
+        let fixedBlock = "```mermaid\nflowchart LR\n  A --> B\n```\n"
+        let fixedDocument = "# Stable\n\n\(fixedBlock)"
+        _ = try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            "window.ImagenDocumentBridge.replaceActiveSource('```mermaid\\nflowchart LR\\n  A --> B\\n```'); 'fixed'"
+        )
+        try await waitUntil { document.source == fixedDocument }
+        _ = try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            "window.ImagenDocumentBridge.finishEditing(); 'finishing'"
+        )
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "corrected rejected Markdown revision"
+        ) { $0.source == fixedDocument && $0.lastError == nil }
+
+        document.replaceSource("# Native after recovery")
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "native update after rejected-revision recovery"
+        ) { $0.source == "# Native after recovery" }
     }
 
     @MainActor

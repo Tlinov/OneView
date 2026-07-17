@@ -3,9 +3,10 @@ import SwiftUI
 
 struct TextDocumentEditor: NSViewRepresentable {
     @Binding var source: String
+    let isEditable: Bool
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(source: $source)
+        Coordinator(source: $source, acceptsEdits: isEditable)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -14,10 +15,11 @@ struct TextDocumentEditor: NSViewRepresentable {
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
 
-        let textView = NSTextView()
+        let textView = DocumentTextView()
         textView.delegate = context.coordinator
+        textView.isEditable = isEditable
         textView.isRichText = false
-        textView.allowsUndo = true
+        textView.allowsUndo = false
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
@@ -37,14 +39,19 @@ struct TextDocumentEditor: NSViewRepresentable {
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.lineFragmentPadding = 0
+        textView.allowsUndo = true
         scrollView.documentView = textView
         return scrollView
     }
 
-    func updateNSView(_ scrollView: NSScrollView, context _: Context) {
-        guard let textView = scrollView.documentView as? NSTextView,
-              textView.string != source
-        else { return }
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        guard let textView = scrollView.documentView as? NSTextView else { return }
+        context.coordinator.acceptsEdits = isEditable
+        textView.isEditable = isEditable
+        if !isEditable, textView.window?.firstResponder === textView {
+            textView.window?.makeFirstResponder(nil)
+        }
+        guard textView.string != source else { return }
         let selection = textView.selectedRanges
         textView.string = source
         textView.selectedRanges = selection.filter {
@@ -54,14 +61,29 @@ struct TextDocumentEditor: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         private var source: Binding<String>
+        var acceptsEdits: Bool
 
-        init(source: Binding<String>) {
+        init(source: Binding<String>, acceptsEdits: Bool) {
             self.source = source
+            self.acceptsEdits = acceptsEdits
         }
 
         func textDidChange(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView else { return }
+            guard acceptsEdits, let textView = notification.object as? NSTextView else { return }
             source.wrappedValue = textView.string
+        }
+    }
+}
+
+private final class DocumentTextView: NSTextView {
+    private var didScheduleInitialUndoReset = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, !didScheduleInitialUndoReset else { return }
+        didScheduleInitialUndoReset = true
+        DispatchQueue.main.async { [weak self] in
+            self?.undoManager?.removeAllActions()
         }
     }
 }

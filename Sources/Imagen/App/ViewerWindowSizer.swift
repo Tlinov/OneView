@@ -35,7 +35,6 @@ final class ViewerWindowSizer {
     private let policy: ViewerWindowSizingPolicy
     private var fittedRequest: FitRequest?
     private var fittedFrameSize: CGSize = .zero
-    private var windowMagnification: CGFloat = 1
 
     init(policy: ViewerWindowSizingPolicy = ViewerWindowSizingPolicy()) {
         self.policy = policy
@@ -127,7 +126,6 @@ final class ViewerWindowSizer {
             forContentRect: CGRect(origin: .zero, size: contentSize)
         ).size
         self.fittedFrameSize = fittedFrameSize
-        windowMagnification = 1
         let fittedFrame = policy.constrainedFrame(
             size: fittedFrameSize,
             around: window.frame,
@@ -142,6 +140,7 @@ final class ViewerWindowSizer {
         display: ViewerDisplayContext? = nil
     ) -> Bool {
         guard fittedRequest != nil,
+              !window.styleMask.contains(.fullScreen),
               factor.isFinite, factor > 0,
               let display = display ?? ViewerDisplayContext(window: window)
         else { return false }
@@ -160,8 +159,12 @@ final class ViewerWindowSizer {
                 maximumFrameSize: display.visibleFrame.size
             )
         )
+        let currentMagnification = min(
+            max(currentFrameMagnification(window.frame), minimumMagnification),
+            maximumMagnification
+        )
         let nextMagnification = min(
-            max(windowMagnification * factor, minimumMagnification),
+            max(currentMagnification * factor, minimumMagnification),
             maximumMagnification
         )
         let targetFrame = policy.zoomedFrame(
@@ -176,8 +179,18 @@ final class ViewerWindowSizer {
             || abs(targetFrame.height - window.frame.height) > pixelTolerance
         else { return false }
 
-        windowMagnification = nextMagnification
         window.setFrame(targetFrame, display: true)
         return true
+    }
+
+    private func currentFrameMagnification(_ frame: CGRect) -> CGFloat {
+        guard fittedFrameSize.width > 0, fittedFrameSize.height > 0 else {
+            return 1
+        }
+
+        return max(
+            frame.width / fittedFrameSize.width,
+            frame.height / fittedFrameSize.height
+        )
     }
 }

@@ -82,19 +82,49 @@
 
     setActiveRevision(revision) {
       this.activeRevision = revision;
+      const staleRequests = [...this.pending.entries()]
+        .filter(([, pending]) => pending.revision !== revision);
+      if (staleRequests.length === 0) return;
+
+      this.restartCount += 1;
+      this.stopWorker();
+      for (const [requestID, pending] of staleRequests) {
+        this.pending.delete(requestID);
+        clearTimeout(pending.timer);
+        pending.reject(staleRevisionError());
+      }
+
+      // A revision change normally leaves only stale work. If a caller has
+      // already queued current-revision work, move it to the fresh worker too.
+      for (const [requestID, pending] of this.pending) {
+        clearTimeout(pending.timer);
+        pending.timer = this.watchdog(requestID);
+        this.ensureWorker();
+        this.worker.postMessage({
+          requestID,
+          revision: pending.revision,
+          source: pending.source,
+          options: pending.options,
+        });
+      }
     }
 
     render(source, options, revision) {
+      if (revision !== this.activeRevision) return Promise.reject(staleRevisionError());
       this.ensureWorker();
       const requestID = this.nextRequestID++;
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-          if (!this.pending.has(requestID)) return;
-          this.restart(`Beautiful Mermaid layout exceeded ${this.timeoutMS} ms`);
-        }, this.timeoutMS);
-        this.pending.set(requestID, { revision, resolve, reject, timer });
+        const timer = this.watchdog(requestID);
+        this.pending.set(requestID, { revision, source, options, resolve, reject, timer });
         this.worker.postMessage({ requestID, revision, source, options });
       });
+    }
+
+    watchdog(requestID) {
+      return setTimeout(() => {
+        if (!this.pending.has(requestID)) return;
+        this.restart(`Beautiful Mermaid layout exceeded ${this.timeoutMS} ms`);
+      }, this.timeoutMS);
     }
 
     ensureWorker() {
@@ -121,9 +151,7 @@
       this.pending.delete(message.requestID);
       clearTimeout(pending.timer);
       if (message.revision !== pending.revision || message.revision !== this.activeRevision) {
-        pending.reject(new MermaidRenderError("Discarded stale diagram revision", [
-          diagnostic("stale_revision", "Diagram result belongs to an obsolete document revision"),
-        ]));
+        pending.reject(staleRevisionError());
         return;
       }
       if (message.ok && typeof message.svg === "string") {
@@ -137,15 +165,19 @@
 
     restart(reason) {
       this.restartCount += 1;
-      if (this.worker) this.worker.terminate();
-      if (this.workerURL) URL.revokeObjectURL(this.workerURL);
-      this.worker = null;
-      this.workerURL = null;
+      this.stopWorker();
       for (const pending of this.pending.values()) {
         clearTimeout(pending.timer);
         pending.reject(new MermaidRenderError(reason, [diagnostic("worker_restarted", reason)]));
       }
       this.pending.clear();
+    }
+
+    stopWorker() {
+      if (this.worker) this.worker.terminate();
+      if (this.workerURL) URL.revokeObjectURL(this.workerURL);
+      this.worker = null;
+      this.workerURL = null;
     }
 
     inspect() {
@@ -441,37 +473,34 @@
       * { box-sizing:border-box; }
       .diagram-canvas { width:100%; overflow:auto; padding:4px; }
       svg { display:block; width:max(100%,var(--imagen-svg-width,100%)); max-width:none; height:auto; margin:auto; overflow:visible;
-        background:transparent !important; font-family:var(--diagram-font) !important; }
-      svg text, svg tspan, svg .label, svg .nodeLabel, svg .messageText, svg .loopText,
-      svg .titleText, svg .sectionTitle, svg .taskText, svg .grid .tick text {
-        fill:var(--imagen-diagram-ink) !important; color:var(--imagen-diagram-ink) !important;
-        font-family:var(--diagram-font) !important; }
-      svg .labelBkg, svg .edgeLabel rect {
-        fill:var(--imagen-diagram-paper) !important; background:var(--imagen-diagram-paper) !important; }
-      svg .node rect, svg .node circle, svg .node ellipse, svg .node polygon, svg .node path,
-      svg .cluster rect, svg .actor, svg .entityBox, svg .classGroup rect {
-        fill:var(--imagen-diagram-soft) !important;
-        stroke:var(--imagen-diagram-line) !important;
-        stroke-width:1px !important; }
-      svg .node[data-shape="rectangle"] rect, svg .node[data-shape="rounded"] rect,
-      svg .actor, svg .entityBox, svg .classGroup rect { rx:8px; ry:8px; }
-      svg .node[data-shape="diamond"] polygon {
-        fill:var(--imagen-diagram-soft) !important; stroke:var(--imagen-diagram-accent) !important; }
-      svg .subgraph > rect, svg .cluster > rect { rx:12px; ry:12px; }
-      svg .subgraph > rect:first-of-type, svg .cluster > rect:first-of-type {
-        fill:transparent !important; }
-      svg .node text, svg .node tspan { font-weight:560 !important; letter-spacing:-.01em; }
-      svg .edgePath path, svg .flowchart-link, svg .messageLine0, svg .messageLine1,
-      svg .relationshipLine, svg .transition, svg .grid .tick line, svg .edge {
-        stroke:var(--imagen-diagram-muted) !important; stroke-width:1.2px !important;
+        background:transparent !important; font-family:var(--diagram-font); }
+      :where(svg text,svg tspan,svg .label,svg .nodeLabel,svg .messageText,svg .loopText,
+      svg .titleText,svg .sectionTitle,svg .taskText,svg .grid .tick text) {
+        fill:var(--imagen-diagram-ink); color:var(--imagen-diagram-ink);
+        font-family:var(--diagram-font); }
+      :where(svg .labelBkg,svg .edgeLabel rect) {
+        fill:var(--imagen-diagram-paper); background:var(--imagen-diagram-paper); }
+      :where(svg .node rect,svg .node circle,svg .node ellipse,svg .node polygon,svg .node path,
+      svg .cluster rect,svg .actor,svg .entityBox,svg .classGroup rect) {
+        fill:var(--imagen-diagram-soft); stroke:var(--imagen-diagram-line); stroke-width:1px; }
+      :where(svg .node[data-shape="rectangle"] rect,svg .node[data-shape="rounded"] rect,
+      svg .actor,svg .entityBox,svg .classGroup rect) { rx:8px; ry:8px; }
+      :where(svg .node[data-shape="diamond"] polygon) {
+        fill:var(--imagen-diagram-soft); stroke:var(--imagen-diagram-accent); }
+      :where(svg .subgraph > rect,svg .cluster > rect) { rx:12px; ry:12px; }
+      :where(svg .subgraph > rect:first-of-type,svg .cluster > rect:first-of-type) { fill:transparent; }
+      :where(svg .node text,svg .node tspan) { font-weight:560; letter-spacing:-.01em; }
+      :where(svg .edgePath path,svg .flowchart-link,svg .messageLine0,svg .messageLine1,
+      svg .relationshipLine,svg .transition,svg .grid .tick line,svg .edge) {
+        stroke:var(--imagen-diagram-muted); stroke-width:1.2px;
         stroke-linecap:round; stroke-linejoin:round; }
-      svg polyline.edge { fill:none !important; }
-      svg marker path, svg marker polygon, svg .arrowheadPath {
-        fill:var(--imagen-diagram-accent) !important; stroke:var(--imagen-diagram-accent) !important; }
-      svg .task, svg .task0, svg .task1, svg .task2, svg .task3 {
-        fill:color-mix(in srgb,var(--imagen-diagram-accent) 18%,var(--imagen-diagram-soft)) !important;
-        stroke:var(--imagen-diagram-accent) !important; }
-      svg .done0, svg .done1, svg .done2, svg .done3 { opacity:.62; }
+      :where(svg polyline.edge) { fill:none; }
+      :where(svg marker path,svg marker polygon,svg .arrowheadPath) {
+        fill:var(--imagen-diagram-accent); stroke:var(--imagen-diagram-accent); }
+      :where(svg .task,svg .task0,svg .task1,svg .task2,svg .task3) {
+        fill:color-mix(in srgb,var(--imagen-diagram-accent) 18%,var(--imagen-diagram-soft));
+        stroke:var(--imagen-diagram-accent); }
+      :where(svg .done0,svg .done1,svg .done2,svg .done3) { opacity:.62; }
       .diagram-error { padding:18px 20px; border:1px solid var(--line); border-radius:12px;
         background:var(--soft); color:var(--ink); font:14px/1.5 var(--diagram-font); }
       .diagram-error strong { font-size:15px; }
@@ -528,15 +557,19 @@
       entityBody: false,
       stateReferences: new Set(),
       stateAliases: new Set(),
+      flowNodes: new Map(),
+      sequenceActors: new Map(),
     };
     for (const token of body) {
-      const kind = consumeLine(headerType.type, token.text, state);
+      const consumption = consumeLine(headerType.type, token.text, state);
+      const kind = typeof consumption === "string" ? consumption : null;
       if (kind) {
         consumedTokens.push({ ...token, syntax: kind });
       } else {
+        const issue = consumption?.diagnostic;
         diagnostics.push(diagnostic(
-          "unconsumed_syntax",
-          `Beautiful Mermaid does not fully consume line ${token.line}; using official Mermaid`,
+          issue?.code || "unconsumed_syntax",
+          issue?.message || `Beautiful Mermaid does not fully consume line ${token.line}; using official Mermaid`,
           token.line,
           token.column
         ));
@@ -599,6 +632,8 @@
   }
 
   function consumeLine(type, line, state) {
+    const metadata = consumeAccessibilityMetadata(line);
+    if (metadata) return metadata;
     switch (type) {
       case "flowchart": return consumeFlowchartLine(line, state);
       case "state": return consumeStateLine(line, state);
@@ -610,14 +645,15 @@
     }
   }
 
+  function consumeAccessibilityMetadata(line) {
+    if (!/^acc(?:Title|Descr)(?:\s*:|\s*\{)/.test(line)) return null;
+    return incompatible(
+      "unsupported_accessibility_metadata",
+      "Mermaid accessibility metadata requires official Mermaid"
+    );
+  }
+
   function consumeFlowchartLine(line, state) {
-    const classDefinition = line.match(/^classDef\s+\w+\s+(.+)$/);
-    if (classDefinition && fullyConsumesStyleProperties(classDefinition[1])) return "class_definition";
-    if (/^class\s+[\w,-]+\s+\w+$/.test(line)) return "class_assignment";
-    const nodeStyle = line.match(/^style\s+[\w,-]+\s+(.+)$/);
-    if (nodeStyle && fullyConsumesStyleProperties(nodeStyle[1])) return "node_style";
-    const linkStyle = line.match(/^linkStyle\s+(?:default|[\d,\s]+)\s+(.+)$/);
-    if (linkStyle && fullyConsumesStyleProperties(linkStyle[1])) return "link_style";
     if (/^direction\s+(?:TD|TB|LR|BT|RL)$/i.test(line) && state.stack.length > 0) return "direction";
     if (/^subgraph\s+.+$/.test(line)) {
       state.stack.push("subgraph");
@@ -627,59 +663,93 @@
       state.stack.pop();
       return "subgraph_end";
     }
-    return fullyConsumesFlowNodeLine(line) ? "node_or_edge" : null;
+    if (line === "end") {
+      return incompatible(
+        "unconsumed_syntax",
+        "Flowchart end does not close an open subgraph; using official Mermaid"
+      );
+    }
+    return consumeFlowNodeLine(line, state);
   }
 
-  function fullyConsumesFlowNodeLine(line) {
-    let cursor = consumeNodeGroup(line, 0);
-    if (cursor < 0) return false;
-    cursor = skipSpace(line, cursor);
-    if (cursor === line.length) return true;
+  function consumeFlowNodeLine(line, state) {
+    let group = consumeNodeGroup(line, 0);
+    if (!group) return null;
+    const nodes = [...group.nodes];
+    let cursor = skipSpace(line, group.cursor);
+    if (cursor === line.length) return consumeFlowNodeSemantics(nodes, state);
     let edgeCount = 0;
     while (cursor < line.length) {
       cursor = consumeArrow(line, cursor);
-      if (cursor < 0) return false;
-      cursor = consumeNodeGroup(line, cursor);
-      if (cursor < 0) return false;
-      cursor = skipSpace(line, cursor);
+      if (cursor < 0) return null;
+      group = consumeNodeGroup(line, cursor);
+      if (!group) return null;
+      nodes.push(...group.nodes);
+      cursor = skipSpace(line, group.cursor);
       edgeCount += 1;
     }
-    return edgeCount > 0;
+    return edgeCount > 0 ? consumeFlowNodeSemantics(nodes, state) : null;
   }
 
   function consumeNodeGroup(line, start) {
-    let cursor = consumeNode(line, start);
-    if (cursor < 0) return -1;
+    let node = consumeNode(line, start);
+    if (!node) return null;
+    const nodes = [node];
+    let cursor = node.cursor;
     while (true) {
       cursor = skipSpace(line, cursor);
-      if (line[cursor] !== "&") return cursor;
-      cursor = consumeNode(line, skipSpace(line, cursor + 1));
-      if (cursor < 0) return -1;
+      if (line[cursor] !== "&") return { cursor, nodes };
+      node = consumeNode(line, skipSpace(line, cursor + 1));
+      if (!node) return null;
+      nodes.push(node);
+      cursor = node.cursor;
     }
   }
 
   function consumeNode(line, start) {
     let cursor = skipSpace(line, start);
+    const nodeStart = cursor;
     const id = line.slice(cursor).match(/^[A-Za-z0-9_-]+/);
-    if (!id) return -1;
+    if (!id) return null;
     cursor += id[0].length;
     const pairs = [
       ["(((", ")))"], ["([", "])"], ["((", "))"], ["[[", "]]"], ["[(", ")]"],
       ["[/", "\\]"], ["[\\", "/]"], [">", "]"], ["{{", "}}"], ["[", "]"], ["(", ")"], ["{", "}"],
     ];
+    let explicit = false;
     for (const [open, close] of pairs) {
       if (!line.startsWith(open, cursor)) continue;
       const closeAt = line.indexOf(close, cursor + open.length);
-      if (closeAt < 0) return -1;
+      if (closeAt < 0) return null;
       cursor = closeAt + close.length;
+      explicit = true;
       break;
     }
-    if (line.startsWith(":::", cursor)) {
-      const className = line.slice(cursor + 3).match(/^[A-Za-z0-9_-]+/);
-      if (!className) return -1;
-      cursor += 3 + className[0].length;
+    return {
+      cursor,
+      id: id[0],
+      explicit,
+      definition: explicit ? line.slice(nodeStart, cursor) : null,
+    };
+  }
+
+  function consumeFlowNodeSemantics(nodes, state) {
+    for (const node of nodes) {
+      const hasPriorDefinition = state.flowNodes.has(node.id);
+      const priorDefinition = state.flowNodes.get(node.id);
+      if (
+        node.explicit &&
+        hasPriorDefinition &&
+        (priorDefinition === null || priorDefinition !== node.definition)
+      ) {
+        return incompatible(
+          "semantic_node_redefinition",
+          `Node “${node.id}” is defined after Beautiful Mermaid already created it; using official Mermaid`
+        );
+      }
+      if (!hasPriorDefinition) state.flowNodes.set(node.id, node.definition);
     }
-    return cursor;
+    return "node_or_edge";
   }
 
   function consumeArrow(line, start) {
@@ -700,8 +770,6 @@
 
   function consumeStateLine(line, state) {
     if (/^direction\s+(?:TD|TB|LR|BT|RL)$/i.test(line)) return "direction";
-    const linkStyle = line.match(/^linkStyle\s+(?:default|[\d,\s]+)\s+(.+)$/);
-    if (linkStyle && fullyConsumesStyleProperties(linkStyle[1])) return "link_style";
     const group = line.match(/^state\s+(?:"[^"]+"\s+as\s+)?([\w\p{L}]+)\s*\{$/u);
     if (group) {
       const hasAlias = /^state\s+"/.test(line);
@@ -732,9 +800,26 @@
   }
 
   function consumeSequenceLine(line, state) {
-    if (/^(?:participant|actor)\s+\S+?(?:\s+as\s+.+)?$/.test(line)) return "actor";
-    if (/^Note\s+(?:left of|right of|over)\s+[^:]+:\s*.+$/i.test(line)) return "note";
-    const block = line.match(/^(loop|alt|opt|par|critical|break)\s*(.*)$/);
+    const actor = line.match(/^(?:participant|actor)\s+(\S+?)(?:\s+as\s+.+)?$/);
+    if (actor) {
+      const existing = state.sequenceActors.get(actor[1]);
+      if (existing && !(existing.origin === "declared" && existing.signature === line)) {
+        return incompatible(
+          "semantic_late_actor_declaration",
+          `Actor “${actor[1]}” is declared after Beautiful Mermaid already created it; using official Mermaid`
+        );
+      }
+      state.sequenceActors.set(actor[1], { origin: "declared", signature: line });
+      return "actor";
+    }
+    const note = line.match(/^Note\s+(?:left of|right of|over)\s+([^:]+):\s*.+$/i);
+    if (note) {
+      for (const identifier of note[1].split(",").map((item) => item.trim()).filter(Boolean)) {
+        consumeSequenceActorReference(identifier, state);
+      }
+      return "note";
+    }
+    const block = line.match(/^(loop|alt|opt|par|critical|break)(?:\s+.*)?$/);
     if (block) {
       state.stack.push("sequence");
       return "block_start";
@@ -744,8 +829,19 @@
       state.stack.pop();
       return "block_end";
     }
-    if (/^\S+?\s*(?:->>|-->>|-\)|--\)|-x|--x|->|-->)\s*[+-]?\S+?\s*:\s*.+$/.test(line)) return "message";
+    const message = line.match(/^(\S+?)\s*(?:->>|-->>|-\)|--\)|-x|--x|->|-->)\s*[+-]?(\S+?)\s*:\s*.+$/);
+    if (message) {
+      consumeSequenceActorReference(message[1], state);
+      consumeSequenceActorReference(message[2], state);
+      return "message";
+    }
     return null;
+  }
+
+  function consumeSequenceActorReference(identifier, state) {
+    if (!state.sequenceActors.has(identifier)) {
+      state.sequenceActors.set(identifier, { origin: "inferred", signature: null });
+    }
   }
 
   function consumeClassLine(line, state) {
@@ -756,7 +852,11 @@
       }
       return fullyConsumesClassMember(line) ? "class_member" : null;
     }
-    if (/^namespace\s+\S+\s*\{$/.test(line) && !state.namespaceOpen) {
+    const namespace = line.match(/^namespace\s+(\S+)\s*\{$/);
+    if (namespace && !isPlainClassIdentifier(namespace[1])) {
+      return incompatibleClassIdentifier(namespace[1]);
+    }
+    if (namespace && !state.namespaceOpen) {
       state.namespaceOpen = true;
       return "namespace_start";
     }
@@ -764,16 +864,44 @@
       state.namespaceOpen = false;
       return "namespace_end";
     }
-    if (/^class\s+\S+?(?:\s*~\w+~)?\s*\{$/.test(line)) {
+    const classBlock = line.match(/^class\s+(\S+?)(?:\s*~\w+~)?\s*\{$/);
+    if (classBlock && !isPlainClassIdentifier(classBlock[1])) {
+      return incompatibleClassIdentifier(classBlock[1]);
+    }
+    if (classBlock) {
       state.classBody = true;
       return "class_start";
     }
-    if (/^class\s+\S+?\s*\{\s*<<\w+>>\s*\}$/.test(line)) return "class_annotation";
-    if (/^class\s+\S+?(?:\s*~\w+~)?$/.test(line)) return "class";
-    if (fullyConsumesClassRelationship(line)) return "relationship";
-    const inlineMember = line.match(/^\S+?\s*:\s*(.+)$/);
-    if (inlineMember && fullyConsumesClassMember(inlineMember[1])) return "class_member_inline";
+    const annotation = line.match(/^class\s+(\S+?)\s*\{\s*<<\w+>>\s*\}$/);
+    if (annotation && !isPlainClassIdentifier(annotation[1])) {
+      return incompatibleClassIdentifier(annotation[1]);
+    }
+    if (annotation) return "class_annotation";
+    const declaration = line.match(/^class\s+(\S+?)(?:\s*~\w+~)?$/);
+    if (declaration && !isPlainClassIdentifier(declaration[1])) {
+      return incompatibleClassIdentifier(declaration[1]);
+    }
+    if (declaration) return "class";
+    const relationship = consumeClassRelationship(line);
+    if (relationship) return relationship;
+    const inlineMember = line.match(/^(\S+?)\s*:\s*(.+)$/);
+    if (inlineMember && fullyConsumesClassMember(inlineMember[2])) {
+      return isPlainClassIdentifier(inlineMember[1])
+        ? "class_member_inline"
+        : incompatibleClassIdentifier(inlineMember[1]);
+    }
     return null;
+  }
+
+  function isPlainClassIdentifier(identifier) {
+    return /^[\p{L}_][\p{L}\p{N}_-]*$/u.test(identifier);
+  }
+
+  function incompatibleClassIdentifier(identifier) {
+    return incompatible(
+      "semantic_class_display_label",
+      `Class identifier “${identifier}” carries syntax Beautiful Mermaid renders as literal text; using official Mermaid`
+    );
   }
 
   function consumeERLine(line, state) {
@@ -792,15 +920,6 @@
     return null;
   }
 
-  function fullyConsumesStyleProperties(source) {
-    const cleaned = source.replace(/;\s*$/, "");
-    if (cleaned.length === 0) return false;
-    return cleaned.split(",").every((pair) => {
-      const colon = pair.indexOf(":");
-      return colon > 0 && pair.slice(0, colon).trim().length > 0 && pair.slice(colon + 1).trim().length > 0;
-    });
-  }
-
   function fullyConsumesClassMember(line) {
     if (/^<<\w+>>$/.test(line)) return true;
     const member = line.trim().replace(/;$/, "");
@@ -809,8 +928,13 @@
     return /^[+\-#~]?(?:[\w\p{L}.$*<>-]+\s+)?[\w\p{L}.$*<>-]+$/u.test(member);
   }
 
-  function fullyConsumesClassRelationship(line) {
-    return /^\S+?\s+(?:"[^"]*"\s+)?(?:<\|--|<\|\.\.|\*--|o--|-->|--\*|--o|--\|>|\.\.>|\.\.\|>|<--|<\.\.|--)\s+(?:"[^"]*"\s+)?\S+?(?:\s*:\s*.+)?$/.test(line);
+  function consumeClassRelationship(line) {
+    const relationship = line.match(/^(\S+?)\s+(?:"[^"]*"\s+)?(?:<\|--|<\|\.\.|\*--|o--|-->|--\*|--o|--\|>|\.\.>|\.\.\|>|<--|<\.\.|--)\s+(?:"[^"]*"\s+)?(\S+?)(?:\s*:\s*.+)?$/);
+    if (!relationship) return null;
+    const incompatibleIdentifier = relationship.slice(1).find((identifier) => !isPlainClassIdentifier(identifier));
+    return incompatibleIdentifier
+      ? incompatibleClassIdentifier(incompatibleIdentifier)
+      : "relationship";
   }
 
   function fullyConsumesERAttribute(line) {
@@ -832,12 +956,44 @@
 
   function consumeXYLine(line) {
     if (/^title\s+"[^"]+"$/.test(line)) return "title";
-    if (/^x-axis\s+(?:"[^"]*"\s*)?\[[^\]]+\]$/.test(line)) return "x_categories";
+    const categories = line.match(/^x-axis\s+(?:"[^"]*"\s*)?\[([^\]]+)\]$/);
+    if (categories) {
+      const items = parseXYCategories(categories[1]);
+      if (!items) return null;
+      if (items.some((item) => item.quoted)) {
+        return incompatible(
+          "semantic_quoted_xy_category",
+          "Beautiful Mermaid preserves Mermaid category quotes as visible text; using official Mermaid"
+        );
+      }
+      return "x_categories";
+    }
     if (/^[xy]-axis\s+(?:"[^"]*"\s+)?-?\d+(?:\.\d+)?\s*-->\s*-?\d+(?:\.\d+)?$/.test(line)) return "axis_range";
     if (/^y-axis\s+"[^"]+"$/.test(line)) return "axis_title";
     const series = line.match(/^(?:bar|line)\s+\[([^\]]+)\]$/);
     if (series && series[1].split(",").every((value) => Number.isFinite(Number(value.trim())))) return "series";
     return null;
+  }
+
+  function parseXYCategories(source) {
+    const items = [];
+    let start = 0;
+    let quoted = false;
+    for (let index = 0; index <= source.length; index += 1) {
+      const character = source[index];
+      if (character === '"' && source[index - 1] !== "\\") quoted = !quoted;
+      if (index < source.length && (character !== "," || quoted)) continue;
+      if (quoted) return null;
+      const value = source.slice(start, index).trim();
+      if (!value) return null;
+      items.push({ value, quoted: value.startsWith('"') && value.endsWith('"') });
+      start = index + 1;
+    }
+    return items.length > 0 ? items : null;
+  }
+
+  function incompatible(code, message) {
+    return { diagnostic: { code, message } };
   }
 
   function analysisResult(type, supported, tokens, consumedTokens, diagnostics) {
@@ -865,6 +1021,12 @@
     return { severity: "warning", code, message, line, column };
   }
 
+  function staleRevisionError() {
+    return new MermaidRenderError("Discarded stale diagram revision", [
+      diagnostic("stale_revision", "Diagram work belongs to an obsolete document revision"),
+    ]);
+  }
+
   function prepareAccessibleSVG(rawSVG, source, engine, hash) {
     const documentNode = new DOMParser().parseFromString(rawSVG, "image/svg+xml");
     if (documentNode.querySelector("parsererror")) {
@@ -875,28 +1037,49 @@
     const svg = documentNode.documentElement;
     if (svg.localName !== "svg") throw new MermaidRenderError("Renderer returned no SVG root");
     if (engine === "official") normalizeOfficialPalette(svg);
-    svg.querySelectorAll("script").forEach((node) => node.remove());
+    svg.querySelectorAll("script,iframe,object,embed").forEach((node) => node.remove());
     svg.querySelectorAll("style").forEach((node) => {
-      node.textContent = node.textContent.replace(/^\s*@import\s+url\(.+$/gim, "");
+      if (hasUnsafeStyleURL(node.textContent) || /@import\b/i.test(node.textContent)) node.remove();
     });
-    svg.querySelectorAll("*").forEach((node) => {
+    [svg, ...svg.querySelectorAll("*")].forEach((node) => {
       for (const attribute of [...node.attributes]) {
         const name = attribute.name.toLowerCase();
-        const value = attribute.value.trim().toLowerCase();
-        if (name.startsWith("on") || value.startsWith("javascript:") || /^https?:/.test(value)) {
+        const value = attribute.value.trim();
+        const lower = value.toLowerCase();
+        const linkAttribute = name === "href" || name === "xlink:href" || name === "src";
+        const paintAttribute = [
+          "fill", "stroke", "filter", "clip-path", "mask",
+          "marker", "marker-start", "marker-mid", "marker-end",
+        ].includes(name);
+        if (
+          name.startsWith("on") ||
+          lower.startsWith("javascript:") ||
+          (linkAttribute && value !== "" && !value.startsWith("#")) ||
+          ((paintAttribute || name === "style") && hasUnsafeStyleURL(value))
+        ) {
           node.removeAttribute(attribute.name);
         }
       }
     });
     const titleID = `imagen-title-${hash.slice(0, 12)}`;
     const descID = `imagen-desc-${hash.slice(0, 12)}`;
-    svg.querySelectorAll(":scope > title, :scope > desc").forEach((node) => node.remove());
+    const directChildren = [...svg.children];
+    const authoredTitle = directChildren
+      .find((node) => node.localName === "title" && node.textContent.trim())
+      ?.textContent.trim();
+    const authoredDescription = directChildren
+      .find((node) => node.localName === "desc" && node.textContent.trim())
+      ?.textContent.trim();
+    directChildren
+      .filter((node) => node.localName === "title" || node.localName === "desc")
+      .forEach((node) => node.remove());
     const title = documentNode.createElementNS("http://www.w3.org/2000/svg", "title");
     title.id = titleID;
-    title.textContent = diagramTitle(source);
+    title.textContent = authoredTitle || diagramTitle(source);
     const desc = documentNode.createElementNS("http://www.w3.org/2000/svg", "desc");
     desc.id = descID;
-    desc.textContent = `Mermaid diagram rendered by ${engine === "beautiful" ? "Beautiful Mermaid" : "official Mermaid"}.`;
+    desc.textContent = authoredDescription
+      || `Mermaid diagram rendered by ${engine === "beautiful" ? "Beautiful Mermaid" : "official Mermaid"}.`;
     svg.prepend(desc);
     svg.prepend(title);
     svg.setAttribute("role", "img");
@@ -909,6 +1092,15 @@
     svg.removeAttribute("height");
     svg.removeAttribute("width");
     return new XMLSerializer().serializeToString(svg);
+  }
+
+  function hasUnsafeStyleURL(value) {
+    const source = String(value || "");
+    const urls = source.matchAll(/url\(\s*(['"]?)(.*?)\1\s*\)/gi);
+    for (const match of urls) {
+      if (!match[2].trim().startsWith("#")) return true;
+    }
+    return false;
   }
 
   function diagramTitle(source) {

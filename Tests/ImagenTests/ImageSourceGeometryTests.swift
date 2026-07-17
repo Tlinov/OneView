@@ -14,4 +14,12 @@ struct ImageSourceGeometryTests {
 
         #expect(geometry.naturalPointSize(backingScale: 2) == CGSize(width: 595, height: 842))
     }
+
+    @Test func inferredPointsKeepTheRendererOutputSizeOnRetina() {
+        let geometry = ImageSourceGeometry.inferredPoints(CGSize(width: 2048, height: 1024))
+
+        #expect(geometry.isResolutionIndependent)
+        #expect(geometry.isInferred)
+        #expect(geometry.naturalPointSize(backingScale: 2) == CGSize(width: 2048, height: 1024))
+    }
 }

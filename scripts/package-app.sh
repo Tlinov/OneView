@@ -36,6 +36,7 @@ cp "$ROOT/Resources/AppIcon.icns" "$RESOURCES/AppIcon.icns"
 
 SIGNING_IDENTITY="$(resolve_signing_identity)"
 codesign --force --deep --sign "$SIGNING_IDENTITY" "$APP"
+codesign --verify --deep --strict "$APP"
 if [[ "$SIGNING_IDENTITY" == "-" ]]; then
     print -u2 "warning: no persistent signing identity found; macOS privacy grants may reset after rebuilds"
 else

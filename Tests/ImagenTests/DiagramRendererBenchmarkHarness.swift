@@ -65,7 +65,12 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
     }
 
     func render(_ source: String, revision: Int) async throws -> DiagramRenderState {
-        let payload = try Self.json(["version": 1, "revision": revision, "source": source])
+        let payload = try Self.json([
+            "version": MarkdownDocumentBridgeUpdate.protocolVersion,
+            "revision": revision,
+            "source": source,
+            "editingProfile": MarkdownDocumentEditingProfile.markdown.bridgePayload,
+        ])
         let script = """
         const bridge = window.ImagenDocumentBridge;
         if (!bridge || typeof bridge.update !== 'function') {

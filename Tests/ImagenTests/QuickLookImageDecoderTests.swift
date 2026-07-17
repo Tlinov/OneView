@@ -24,4 +24,31 @@ struct QuickLookImageDecoderTests {
         }
         #expect(started.duration(to: clock.now) < .milliseconds(100))
     }
+
+    @Test func usesRendererOutputAsInferredPreviewGeometry() async throws {
+        let decoder = QuickLookImageDecoder(responseTimeout: .seconds(1)) { _, _ in
+            makeTestImage(width: 320, height: 180)
+        }
+
+        let decoded = try await decoder.decode(
+            URL(fileURLWithPath: "/tmp/vector.svg"),
+            frameIndex: 0,
+            maxPixelSize: 2048
+        )
+
+        #expect(decoded.sourceGeometry == .inferredPoints(CGSize(width: 320, height: 180)))
+    }
+}
+
+private func makeTestImage(width: Int, height: Int) -> CGImage {
+    let context = CGContext(
+        data: nil,
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    )!
+    return context.makeImage()!
 }

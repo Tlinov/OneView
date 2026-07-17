@@ -20,7 +20,19 @@ struct DecodeBenchmarkMeasurement: Codable {
     let rasterBytes: Int
     let pipelineColdMilliseconds: Double
     let cacheHitMilliseconds: Double
+    let coldResidentMemory: BenchmarkResidentMemory
+}
+
+struct BenchmarkResidentMemory: Codable, Equatable {
+    let baselineResidentBytes: UInt64
     let peakResidentBytes: UInt64
+    let peakIncreaseBytes: UInt64
+
+    init(baselineResidentBytes: UInt64, observedPeakResidentBytes: UInt64) {
+        self.baselineResidentBytes = baselineResidentBytes
+        peakResidentBytes = max(baselineResidentBytes, observedPeakResidentBytes)
+        peakIncreaseBytes = peakResidentBytes - baselineResidentBytes
+    }
 }
 
 struct FolderBenchmarkMeasurement: Codable {
@@ -84,9 +96,74 @@ struct BenchmarkReceipt: Codable {
 }
 
 enum BenchmarkProcessMemory {
-    static var peakResidentBytes: UInt64 {
-        var usage = rusage()
-        guard getrusage(RUSAGE_SELF, &usage) == 0 else { return 0 }
-        return UInt64(max(usage.ru_maxrss, 0))
+    static var currentResidentBytes: UInt64 {
+        var info = proc_taskinfo()
+        let expectedSize = Int32(MemoryLayout<proc_taskinfo>.size)
+        let actualSize = proc_pidinfo(
+            getpid(),
+            PROC_PIDTASKINFO,
+            0,
+            &info,
+            expectedSize
+        )
+        return actualSize == expectedSize ? info.pti_resident_size : 0
+    }
+
+    static func measurePeak<Value>(
+        samplingInterval: Duration = .milliseconds(1),
+        operation: () async throws -> Value
+    ) async throws -> (value: Value, memory: BenchmarkResidentMemory) {
+        let sampler = BenchmarkResidentMemorySampler(baseline: currentResidentBytes)
+        let samplingTask = Task.detached(priority: .userInitiated) {
+            while sampler.sample() {
+                try? await Task.sleep(for: samplingInterval)
+            }
+        }
+
+        do {
+            let value = try await operation()
+            let memory = sampler.stop()
+            samplingTask.cancel()
+            _ = await samplingTask.value
+            return (value, memory)
+        } catch {
+            _ = sampler.stop()
+            samplingTask.cancel()
+            _ = await samplingTask.value
+            throw error
+        }
+    }
+}
+
+private final class BenchmarkResidentMemorySampler: @unchecked Sendable {
+    private let lock = NSLock()
+    private let baseline: UInt64
+    private var peak: UInt64
+    private var isSampling = true
+
+    init(baseline: UInt64) {
+        self.baseline = baseline
+        peak = baseline
+    }
+
+    func sample() -> Bool {
+        let residentBytes = BenchmarkProcessMemory.currentResidentBytes
+        return lock.withLock {
+            guard isSampling else { return false }
+            peak = max(peak, residentBytes)
+            return true
+        }
+    }
+
+    func stop() -> BenchmarkResidentMemory {
+        let residentBytes = BenchmarkProcessMemory.currentResidentBytes
+        return lock.withLock {
+            peak = max(peak, residentBytes)
+            isSampling = false
+            return BenchmarkResidentMemory(
+                baselineResidentBytes: baseline,
+                observedPeakResidentBytes: peak
+            )
+        }
     }
 }

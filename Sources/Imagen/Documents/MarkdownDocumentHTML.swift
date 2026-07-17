@@ -2,6 +2,20 @@ import Foundation
 
 enum MarkdownDocumentHTML {
     static func shell() throws -> String {
+        try cachedShell.get()
+    }
+
+    static func failurePage(message: String) -> String {
+        let escaped = message
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+        return "<body style='font:14px -apple-system;padding:72px'>\(escaped)</body>"
+    }
+
+    private static let cachedShell = Result { try buildShell() }
+
+    private static func buildShell() throws -> String {
         let marked = try rendererResource("marked.min")
         let diagramRenderer = try rendererResource("mermaid-diagram-renderer.min")
         let documentBridge = try rendererResource("markdown-document-bridge.min")
@@ -76,12 +90,13 @@ enum MarkdownDocumentHTML {
         "script-src 'unsafe-inline' imagen-renderer: blob:",
         "worker-src blob:",
         "style-src 'unsafe-inline'",
-        "img-src data: blob: file:",
-        "media-src data: blob: file:",
+        "img-src data: blob: imagen-document:",
+        "media-src data: blob: imagen-document:",
         "font-src data:",
         "connect-src 'none'",
         "object-src 'none'",
         "frame-src 'none'",
+        "form-action 'none'",
         "base-uri 'none'",
     ].joined(separator: "; ")
 

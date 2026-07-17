@@ -2,6 +2,8 @@ import Foundation
 
 @MainActor
 final class EditableTextDocument: ObservableObject {
+    typealias AsyncWriter = @Sendable (_ snapshot: String, _ url: URL) async throws -> Void
+
     enum SaveState: Equatable {
         case saved
         case modified
@@ -9,20 +11,40 @@ final class EditableTextDocument: ObservableObject {
         case failed(String)
     }
 
+    private struct SaveResult {
+        let sequence: Int
+        let sourceRevision: Int
+        let errorDescription: String?
+
+        var succeeded: Bool {
+            errorDescription == nil
+        }
+    }
+
     let url: URL
     let format: TextDocumentFormat
     @Published private(set) var source: String
     @Published private(set) var saveState: SaveState = .saved
-    private var saveTask: Task<Void, Never>?
+    @Published private(set) var acceptsEdits = true
+    private let writer: AsyncWriter
+    private var sourceRevision = 0
+    private var saveSequence = 0
+    private var saveTask: Task<SaveResult, Never>?
+    private var writeTail: Task<SaveResult, Never>?
 
-    init(url: URL, format: TextDocumentFormat, source: String) {
+    init(url: URL, format: TextDocumentFormat, source: String, writer: AsyncWriter? = nil) {
         self.url = url
         self.format = format
         self.source = source
+        self.writer = writer ?? Self.atomicWriter
     }
 
     var documentSource: String? {
         format.documentSource(source)
+    }
+
+    var markdownPresentation: MarkdownDocumentPresentation? {
+        format.markdownPresentation(source)
     }
 
     var isModified: Bool {
@@ -31,55 +53,103 @@ final class EditableTextDocument: ObservableObject {
         return false
     }
 
-    func replaceSource(_ source: String) {
-        guard self.source != source else { return }
+    @discardableResult
+    func replaceSource(_ source: String) -> Bool {
+        guard acceptsEdits else { return false }
+        guard self.source != source else { return true }
         self.source = source
+        sourceRevision += 1
         saveState = .modified
+        return true
     }
 
-    func replaceDocumentSource(_ documentSource: String) {
-        guard let source = format.source(fromDocumentSource: documentSource) else { return }
-        replaceSource(source)
+    @discardableResult
+    func replaceDocumentSource(_ documentSource: String) -> Bool {
+        guard let source = format.source(fromDocumentSource: documentSource) else { return false }
+        return replaceSource(source)
     }
 
     func save() {
-        saveTask?.cancel()
+        guard acceptsEdits else { return }
+        enqueueSave()
+    }
+
+    @discardableResult
+    func freezeForTransition() -> Bool {
+        guard saveState == .saved else { return false }
+        acceptsEdits = false
+        return true
+    }
+
+    func flush() async -> Bool {
+        let expectedRevision = sourceRevision
+
+        while true {
+            let task: Task<SaveResult, Never>
+            switch saveState {
+            case .saved:
+                return sourceRevision == expectedRevision
+            case .modified, .failed:
+                task = enqueueSave()
+            case .saving:
+                guard let currentTask = saveTask else { return false }
+                task = currentTask
+            }
+
+            let result = await task.value
+            finishSave(result)
+
+            guard sourceRevision == expectedRevision else { return false }
+            guard result.succeeded else { return false }
+        }
+    }
+
+    @discardableResult
+    private func enqueueSave() -> Task<SaveResult, Never> {
         let snapshot = source
+        let snapshotRevision = sourceRevision
         let url = url
+        let writer = writer
+        let previous = writeTail
+        saveSequence += 1
+        let sequence = saveSequence
         saveState = .saving
-        saveTask = Task { [weak self] in
+        let task = Task.detached(priority: .userInitiated) {
+            _ = await previous?.value
             do {
-                try await Task.detached(priority: .userInitiated) {
-                    try Data(snapshot.utf8).write(to: url, options: .atomic)
-                }.value
-                guard let self, !Task.isCancelled else { return }
-                saveState = source == snapshot ? .saved : .modified
+                try await writer(snapshot, url)
+                return SaveResult(
+                    sequence: sequence, sourceRevision: snapshotRevision, errorDescription: nil
+                )
             } catch {
-                guard let self, !Task.isCancelled else { return }
-                saveState = .failed(error.localizedDescription)
+                return SaveResult(
+                    sequence: sequence,
+                    sourceRevision: snapshotRevision,
+                    errorDescription: error.localizedDescription
+                )
             }
         }
-    }
-}
-
-enum TextDocumentLoader {
-    static func load(_ url: URL) async throws -> (TextDocumentFormat, String) {
-        guard let format = TextDocumentFormat.detect(url) else {
-            throw CocoaError(.fileReadUnsupportedScheme)
+        writeTail = task
+        saveTask = task
+        Task { [weak self, task] in
+            let result = await task.value
+            self?.finishSave(result)
         }
-        let source = try await Task.detached(priority: .userInitiated) {
-            let data = try Data(contentsOf: url, options: [.mappedIfSafe])
-            return try decode(data)
-        }.value
-        return (format, source)
+        return task
     }
 
-    private static func decode(_ data: Data) throws -> String {
-        for encoding in [String.Encoding.utf8, .utf16, .utf16LittleEndian, .utf16BigEndian] {
-            if let source = String(data: data, encoding: encoding) {
-                return source
-            }
+    private func finishSave(_ result: SaveResult) {
+        guard result.sequence == saveSequence else { return }
+        saveTask = nil
+        writeTail = nil
+        if let errorDescription = result.errorDescription {
+            saveState = .failed(errorDescription)
+        } else {
+            saveState = sourceRevision == result.sourceRevision ? .saved : .modified
         }
-        throw CocoaError(.fileReadInapplicableStringEncoding)
+    }
+
+    private nonisolated static func atomicWriter(_ snapshot: String, _ url: URL) async throws {
+        try await TextDocumentLoader.save(snapshot, to: url)
     }
 }

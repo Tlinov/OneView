@@ -30,15 +30,19 @@ enum TextDocumentFormat: Equatable {
         }
     }
 
-    func documentSource(_ source: String) -> String? {
+    func markdownPresentation(_ source: String) -> MarkdownDocumentPresentation? {
         switch self {
         case .markdown:
-            source
+            MarkdownDocumentPresentation(source: source, editingProfile: .markdown)
         case .mermaid:
-            "```mermaid\n\(source)\n```"
+            Self.mermaidPresentation(source)
         case .plainText:
             nil
         }
+    }
+
+    func documentSource(_ source: String) -> String? {
+        markdownPresentation(source)?.source
     }
 
     func source(fromDocumentSource documentSource: String) -> String? {
@@ -53,16 +57,42 @@ enum TextDocumentFormat: Equatable {
     }
 
     private static func unwrapMermaidDocument(_ documentSource: String) -> String? {
-        let opening = "```mermaid\n"
-        guard documentSource.hasPrefix(opening),
-              let closing = documentSource.range(of: "\n```", options: .backwards),
+        guard let openingEnd = documentSource.firstIndex(of: "\n") else { return nil }
+        let opening = documentSource[..<openingEnd]
+        guard opening.hasSuffix("mermaid") else { return nil }
+        let fence = opening.dropLast("mermaid".count)
+        guard fence.count >= 3, fence.allSatisfy({ $0 == "`" }) else { return nil }
+        let contentStart = documentSource.index(after: openingEnd)
+        let closingMarker = "\n\(fence)"
+        guard let closing = documentSource.range(of: closingMarker, options: .backwards),
               documentSource[closing.upperBound...].allSatisfy(\.isWhitespace)
         else { return nil }
-        let contentStart = documentSource.index(
-            documentSource.startIndex,
-            offsetBy: opening.count
-        )
         return String(documentSource[contentStart ..< closing.lowerBound])
+    }
+
+    private static func mermaidPresentation(_ source: String) -> MarkdownDocumentPresentation {
+        let longestRun = source.split(separator: "`", omittingEmptySubsequences: false)
+            .dropLast()
+            .reduce(into: (current: 0, longest: 0)) { state, segment in
+                if segment.isEmpty {
+                    state.current += 1
+                    state.longest = max(state.longest, state.current)
+                } else {
+                    state.current = 1
+                    state.longest = max(state.longest, 1)
+                }
+            }
+            .longest
+        let fence = String(repeating: "`", count: max(3, longestRun + 1))
+        let prefix = "\(fence)mermaid\n"
+        let suffix = "\n\(fence)"
+        return MarkdownDocumentPresentation(
+            source: prefix + source + suffix,
+            editingProfile: .standaloneMermaid(
+                documentPrefix: prefix,
+                documentSuffix: suffix
+            )
+        )
     }
 
     private static let sourceLanguages: [String: String] = [

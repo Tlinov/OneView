@@ -4,11 +4,11 @@ import Foundation
 import PDFKit
 
 struct PDFImageDecoder: ImageDecoder {
-    func canDecode(_ url: URL) -> Bool {
-        url.pathExtension.caseInsensitiveCompare("pdf") == .orderedSame
-    }
-
     func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+        guard url.pathExtension.caseInsensitiveCompare("pdf") == .orderedSame else {
+            throw ImageDecodingError.unsupported
+        }
+
         guard let document = PDFDocument(url: url),
               frameIndex >= 0,
               let page = document.page(at: frameIndex)

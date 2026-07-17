@@ -1,0 +1,33 @@
+import Foundation
+
+@MainActor
+final class TextDocumentTransitionGate {
+    private var task: Task<Void, Never>?
+
+    func perform(
+        afterSaving document: EditableTextDocument?,
+        transition: @escaping @MainActor () -> Void
+    ) {
+        task?.cancel()
+        task = nil
+        guard let document, document.saveState != .saved else {
+            transition()
+            return
+        }
+
+        task = Task { [weak self, weak document] in
+            guard let document else { return }
+            let saved = await document.flush()
+            guard let self, !Task.isCancelled, saved else { return }
+            task = nil
+            transition()
+        }
+    }
+
+    func prepareForTermination(_ document: EditableTextDocument?) async -> Bool {
+        task?.cancel()
+        task = nil
+        guard let document else { return true }
+        return await document.flush()
+    }
+}

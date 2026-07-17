@@ -67,7 +67,12 @@ enum MermaidDiagramIntegrationHarness {
         revision: Int,
         source: String
     ) async throws -> MermaidSameTurnState {
-        let payload = try json(["version": 1, "revision": revision, "source": source])
+        let payload = try json([
+            "version": MarkdownDocumentBridgeUpdate.protocolVersion,
+            "revision": revision,
+            "source": source,
+            "editingProfile": MarkdownDocumentEditingProfile.markdown.bridgePayload,
+        ])
         let script = """
         JSON.stringify((() => {
           const bridge = window.ImagenDocumentBridge;
@@ -94,7 +99,12 @@ enum MermaidDiagramIntegrationHarness {
         revision: Int,
         source: String
     ) async throws {
-        let payload = try json(["version": 1, "revision": revision, "source": source])
+        let payload = try json([
+            "version": MarkdownDocumentBridgeUpdate.protocolVersion,
+            "revision": revision,
+            "source": source,
+            "editingProfile": MarkdownDocumentEditingProfile.markdown.bridgePayload,
+        ])
         let script = """
         (() => {
           window.__imagenRejectedUpdate = window.ImagenDocumentBridge.update(\(payload)).catch(() => null);
@@ -112,8 +122,18 @@ enum MermaidDiagramIntegrationHarness {
         newRevision: Int,
         newSource: String
     ) async throws {
-        let oldPayload = try json(["version": 1, "revision": oldRevision, "source": oldSource])
-        let newPayload = try json(["version": 1, "revision": newRevision, "source": newSource])
+        let oldPayload = try json([
+            "version": MarkdownDocumentBridgeUpdate.protocolVersion,
+            "revision": oldRevision,
+            "source": oldSource,
+            "editingProfile": MarkdownDocumentEditingProfile.markdown.bridgePayload,
+        ])
+        let newPayload = try json([
+            "version": MarkdownDocumentBridgeUpdate.protocolVersion,
+            "revision": newRevision,
+            "source": newSource,
+            "editingProfile": MarkdownDocumentEditingProfile.markdown.bridgePayload,
+        ])
         let script = """
         (() => {
           const bridge = window.ImagenDocumentBridge;
@@ -158,6 +178,7 @@ struct MermaidIntegrationState: CustomStringConvertible {
     let committedRevision: Int
     let commitCount: Int
     let source: String
+    let pending: Bool
     let engines: [String]
     let officialLoaded: Bool
     let officialBundleLoads: Int
@@ -176,6 +197,7 @@ struct MermaidIntegrationState: CustomStringConvertible {
         committedRevision = payload["committedRevision"] as? Int ?? 0
         commitCount = payload["commitCount"] as? Int ?? 0
         source = payload["source"] as? String ?? ""
+        pending = payload["pending"] as? Bool ?? false
         engines = payload["engines"] as? [String] ?? []
         officialLoaded = payload["officialLoaded"] as? Bool ?? false
         let renderer = payload["renderer"] as? [String: Any] ?? [:]

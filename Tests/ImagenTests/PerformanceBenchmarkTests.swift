@@ -86,7 +86,7 @@ struct PerformanceBenchmarkTests {
             rasterBytes: decoded.image.bytesPerRow * decoded.image.height,
             pipelineColdMilliseconds: cold.milliseconds,
             cacheHitMilliseconds: cacheHitMilliseconds,
-            peakResidentBytes: BenchmarkProcessMemory.peakResidentBytes
+            coldResidentMemory: cold.memory
         )
     }
 
@@ -94,19 +94,26 @@ struct PerformanceBenchmarkTests {
         _ media: BenchmarkMedia,
         frameIndex: Int,
         maxPixelSize: Int
-    ) async throws -> (decoded: DecodedImage, milliseconds: Double) {
+    ) async throws -> ColdDecodeMeasurement {
         var coldSamples: [Double] = []
+        var memorySamples: [BenchmarkResidentMemory] = []
         var representative: DecodedImage?
         for _ in 0 ..< 3 {
+            representative = nil
             let pipeline = ImagePipeline()
-            let measured: (value: DecodedImage, milliseconds: Double)
+            let measured: (
+                value: (value: DecodedImage, milliseconds: Double),
+                memory: BenchmarkResidentMemory
+            )
             do {
-                measured = try await measure {
-                    try await pipeline.decode(
-                        ImageAsset(url: media.url),
-                        frameIndex: frameIndex,
-                        maxPixelSize: maxPixelSize
-                    )
+                measured = try await BenchmarkProcessMemory.measurePeak {
+                    try await measure {
+                        try await pipeline.decode(
+                            ImageAsset(url: media.url),
+                            frameIndex: frameIndex,
+                            maxPixelSize: maxPixelSize
+                        )
+                    }
                 }
             } catch {
                 throw BenchmarkError.decodeFailed(
@@ -116,11 +123,20 @@ struct PerformanceBenchmarkTests {
                     cause: String(describing: error)
                 )
             }
-            representative = measured.value
-            coldSamples.append(measured.milliseconds)
+            representative = measured.value.value
+            coldSamples.append(measured.value.milliseconds)
+            memorySamples.append(measured.memory)
         }
-        guard let decoded = representative else { throw BenchmarkError.missingDecode }
-        return (decoded, median(coldSamples))
+        guard let decoded = representative,
+              let memory = memorySamples.max(by: {
+                  $0.peakIncreaseBytes < $1.peakIncreaseBytes
+              })
+        else { throw BenchmarkError.missingDecode }
+        return ColdDecodeMeasurement(
+            decoded: decoded,
+            milliseconds: median(coldSamples),
+            memory: memory
+        )
     }
 
     private func measureCacheHits(
@@ -152,8 +168,8 @@ struct PerformanceBenchmarkTests {
         var samples: [Double] = []
         var discoveredFiles = 0
         for _ in 0 ..< 5 {
-            let measured = await measure {
-                await FolderCatalogDiscovery().discover(containing: corpus.folderSelection)
+            let measured = try await measure {
+                try await FolderCatalogDiscovery().discover(containing: corpus.folderSelection)
             }
             discoveredFiles = measured.value.assets.count
             samples.append(measured.milliseconds)
@@ -178,6 +194,12 @@ struct PerformanceBenchmarkTests {
         let sorted = samples.sorted()
         return sorted[sorted.count / 2]
     }
+}
+
+private struct ColdDecodeMeasurement {
+    let decoded: DecodedImage
+    let milliseconds: Double
+    let memory: BenchmarkResidentMemory
 }
 
 private enum BenchmarkError: LocalizedError {

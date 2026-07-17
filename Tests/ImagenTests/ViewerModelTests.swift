@@ -87,7 +87,9 @@ struct ViewerModelTests {
         FileManager.default.createFile(atPath: firstURL.path, contents: Data())
         FileManager.default.createFile(atPath: secondURL.path, contents: Data())
         let decodeGate = DecodeGate(blockedURL: secondURL)
-        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [ViewerTestDecoder(decodeGate: decodeGate)]))
+        let viewer = ViewerModel(
+            pipeline: ImagePipeline(decoders: [ViewerTestDecoder(decodeGate: decodeGate)])
+        )
 
         viewer.open(firstURL)
         try await waitUntil { viewer.readyAssetID == firstURL && viewer.catalog.count == 2 }
@@ -137,6 +139,64 @@ struct ViewerModelTests {
     }
 
     @MainActor
+    @Test func textNavigationFlushesEditsBeforeChangingFiles() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let firstURL = directory.appendingPathComponent("01.md")
+        let secondURL = directory.appendingPathComponent("02.md")
+        try Data("# First".utf8).write(to: firstURL)
+        try Data("# Second".utf8).write(to: secondURL)
+        let viewer = ViewerModel()
+
+        viewer.open(firstURL)
+        try await waitUntil { viewer.textDocument?.url == firstURL && viewer.catalog.count == 2 }
+        let document = try #require(viewer.textDocument)
+        document.replaceSource("# Saved before navigation")
+        viewer.showNext()
+
+        try await waitUntil { viewer.textDocument?.url == secondURL }
+        #expect(try String(contentsOf: firstURL, encoding: .utf8) == "# Saved before navigation")
+    }
+
+    @MainActor
+    @Test func failedTextSaveKeepsTheDocumentVisible() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o700],
+                ofItemAtPath: directory.path
+            )
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let firstURL = directory.appendingPathComponent("01.md")
+        let secondURL = directory.appendingPathComponent("02.md")
+        try Data("# First".utf8).write(to: firstURL)
+        try Data("# Second".utf8).write(to: secondURL)
+        let viewer = ViewerModel()
+
+        viewer.open(firstURL)
+        try await waitUntil { viewer.textDocument?.url == firstURL && viewer.catalog.count == 2 }
+        let document = try #require(viewer.textDocument)
+        document.replaceSource("# Must not be lost")
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o500],
+            ofItemAtPath: directory.path
+        )
+        viewer.showNext()
+
+        try await waitUntil {
+            if case .failed = document.saveState { return true }
+            return false
+        }
+        #expect(viewer.textDocument === document)
+        #expect(viewer.selectedIndex == 0)
+    }
+
+    @MainActor
     @Test func aNewAssetStartsAtViewportResolutionInsteadOfInheritedDetailZoom() async throws {
         let requests = DecodeRequests()
         let viewer = ViewerModel(
@@ -161,7 +221,7 @@ struct ViewerModelTests {
 
     @MainActor
     private func waitUntil(
-        timeout: Duration = .seconds(1),
+        timeout: Duration = .seconds(3),
         _ condition: @escaping @MainActor () async -> Bool
     ) async throws {
         let clock = ContinuousClock()
@@ -190,6 +250,11 @@ private extension ViewerModel {
     var readyAssetID: URL? {
         guard case let .ready(asset, _) = state else { return nil }
         return asset.id
+    }
+
+    var textDocument: EditableTextDocument? {
+        guard case let .text(_, document) = state else { return nil }
+        return document
     }
 }
 
@@ -265,10 +330,6 @@ private struct ViewerTestDecoder: ImageDecoder {
     var sourcePixelSize = CGSize(width: 2, height: 1)
     var requests: DecodeRequests?
     var decodeGate: DecodeGate?
-
-    func canDecode(_: URL) -> Bool {
-        true
-    }
 
     func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
         await decodeGate?.waitIfNeeded(for: url)

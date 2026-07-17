@@ -72,18 +72,54 @@ struct ImageIOImageDecoderTests {
         #expect(abs((decoded.frameDuration ?? 0) - 0.12) < 0.001)
     }
 
+    @Test func usesEachPageGeometryForDifferentlyShapedMultipageImages() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-pages-\(UUID().uuidString).tiff")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let destination = try #require(CGImageDestinationCreateWithURL(
+            url as CFURL,
+            UTType.tiff.identifier as CFString,
+            2,
+            nil
+        ))
+        try CGImageDestinationAddImage(
+            destination,
+            sizedImage(width: 400, height: 300, color: .systemRed),
+            nil
+        )
+        try CGImageDestinationAddImage(
+            destination,
+            sizedImage(width: 180, height: 540, color: .systemBlue),
+            nil
+        )
+        #expect(CGImageDestinationFinalize(destination))
+
+        let first = try await ImageIOImageDecoder().decode(url, frameIndex: 0, maxPixelSize: 800)
+        let second = try await ImageIOImageDecoder().decode(url, frameIndex: 1, maxPixelSize: 800)
+
+        #expect(first.sourceGeometry == .pixels(CGSize(width: 400, height: 300)))
+        #expect(second.sourceGeometry == .pixels(CGSize(width: 180, height: 540)))
+        #expect(second.frameCount == 2)
+        #expect(second.isPaginated)
+    }
+
     private func solidImage(color: NSColor) throws -> CGImage {
+        try sizedImage(width: 40, height: 24, color: color)
+    }
+
+    private func sizedImage(width: Int, height: Int, color: NSColor) throws -> CGImage {
         let context = try #require(CGContext(
             data: nil,
-            width: 40,
-            height: 24,
+            width: width,
+            height: height,
             bitsPerComponent: 8,
             bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
         context.setFillColor(color.cgColor)
-        context.fill(CGRect(x: 0, y: 0, width: 40, height: 24))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         return try #require(context.makeImage())
     }
 }

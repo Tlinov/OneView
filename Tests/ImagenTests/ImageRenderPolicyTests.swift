@@ -31,10 +31,31 @@ struct ImageRenderPolicyTests {
     @Test func resolutionIndependentDocumentsRenderForTheActualZoom() {
         let budget = ImageRenderPolicy.decodeBudget(
             sourceGeometry: .points(CGSize(width: 400, height: 300)),
-            magnification: 2
+            magnification: 2,
+            backingScale: 1
         )
 
         #expect(budget == 1024)
+    }
+
+    @Test func resolutionIndependentDocumentsIncludeRetinaPixels() {
+        let budget = ImageRenderPolicy.decodeBudget(
+            sourceGeometry: .points(CGSize(width: 400, height: 300)),
+            magnification: 2,
+            backingScale: 2
+        )
+
+        #expect(budget == 2048)
+    }
+
+    @Test func inferredPreviewGeometryCanRequestBeyondTheFirstRaster() {
+        let budget = ImageRenderPolicy.decodeBudget(
+            sourceGeometry: .inferredPoints(CGSize(width: 2048, height: 1024)),
+            magnification: 2,
+            backingScale: 1
+        )
+
+        #expect(budget == 4096)
     }
 
     @Test func leavesSmallImagesAtNativeResolution() {

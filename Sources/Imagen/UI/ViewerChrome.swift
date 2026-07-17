@@ -75,19 +75,30 @@ struct ViewerChrome: View {
     @ViewBuilder
     private var documentPageRail: some View {
         if case let .image(decoded) = content, decoded.isPaginated {
-            HStack {
-                DocumentPageRail(
-                    asset: asset,
-                    selection: viewer.frameIndex,
-                    count: decoded.frameCount,
-                    previews: viewer.documentPagePreviews
-                )
-                Spacer()
+            GeometryReader { geometry in
+                if let layout = DocumentPageRailLayout(
+                    containerSize: geometry.size,
+                    pageCount: decoded.frameCount
+                ) {
+                    HStack(alignment: .top) {
+                        DocumentPageRail(
+                            asset: asset,
+                            selection: viewer.frameIndex,
+                            count: decoded.frameCount,
+                            previews: viewer.documentPagePreviews,
+                            layout: layout
+                        )
+                        Spacer()
+                    }
+                    .padding(.leading, 12)
+                    .padding(.top, DocumentPageRailLayout.topClearance)
+                    .frame(
+                        width: geometry.size.width,
+                        height: geometry.size.height,
+                        alignment: .topLeading
+                    )
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .padding(.leading, 12)
-            .padding(.top, 52)
-            .padding(.bottom, 58)
             .transition(.move(edge: .leading).combined(with: .opacity))
         }
     }

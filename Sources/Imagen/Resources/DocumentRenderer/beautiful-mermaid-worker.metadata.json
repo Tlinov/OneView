@@ -1,0 +1,114 @@
+{
+  "artifact": "beautiful-mermaid-worker.min.js",
+  "upstream": {
+    "repository": "https://github.com/lukilabs/beautiful-mermaid",
+    "version": "1.1.3",
+    "commit": "65f4e0ab8c289e9691a9e5bc4f9eac7108cf449b",
+    "resolved": "https://github.com/lukilabs/beautiful-mermaid/archive/65f4e0ab8c289e9691a9e5bc4f9eac7108cf449b.tar.gz",
+    "integrity": "sha512-jD25TqZzM1nkD0/JIhgLpkVjh6EYuTIBaFdXUvrjf/OFNZRzICkvnJeFTHVMnzWQ1oHbjg9Z4XZFcJgTorY+yQ=="
+  },
+  "packageVersions": {
+    "beautiful-mermaid": "1.1.3",
+    "elkjs": "0.11.1",
+    "entities": "7.0.1",
+    "esbuild": "0.28.1"
+  },
+  "build": {
+    "entry": "scripts/diagram-renderer/src/BeautifulMermaidWorker.js",
+    "command": "npm ci && npm run build",
+    "format": "iife",
+    "platform": "browser",
+    "target": "es2022",
+    "minify": true,
+    "legalComments": "none"
+  },
+  "workerProtocol": {
+    "input": {
+      "requestID": "string | number",
+      "revision": "string | number",
+      "source": "string",
+      "options": "RenderOptions"
+    },
+    "outputSuccess": {
+      "requestID": "string | number",
+      "revision": "string | number",
+      "ok": true,
+      "svg": "string"
+    },
+    "outputFailure": {
+      "requestID": "string | number | null",
+      "revision": "string | number | null",
+      "ok": false,
+      "error": "string"
+    }
+  },
+  "renderOptions": {
+    "bg": "string?",
+    "fg": "string?",
+    "line": "string?",
+    "accent": "string?",
+    "muted": "string?",
+    "surface": "string?",
+    "border": "string?",
+    "font": "string?",
+    "padding": "number?",
+    "nodeSpacing": "number?",
+    "layerSpacing": "number?",
+    "componentSpacing": "number?",
+    "transparent": "boolean?",
+    "interactive": "boolean?"
+  },
+  "bytes": 1559363,
+  "sha256": "bfcb2fece951a92549e48107384891ec1e59be986300e43895f084836eea50be",
+  "shellArtifacts": [
+    {
+      "artifact": "mermaid-diagram-renderer.min.js",
+      "entry": "scripts/diagram-renderer/src/MermaidDiagramRenderer.js",
+      "bytes": 23172,
+      "sha256": "b9a1878b4b33b1a2f588940dda813d2c69add7b52651817fecd85d01f3eece39"
+    },
+    {
+      "artifact": "markdown-document-bridge.min.js",
+      "entry": "scripts/diagram-renderer/src/MarkdownDocumentBridge.js",
+      "bytes": 4587,
+      "sha256": "a7fdc5e4aab15c3708b091f82b9489cbc296dc7db8a6265c9b6ed45dbc03f3fe"
+    }
+  ],
+  "sourceArtifacts": [
+    {
+      "artifact": "scripts/diagram-renderer/build.mjs",
+      "bytes": 6220,
+      "sha256": "050108e44805cbf8b733a7a13c272854406340130c5af09801e97452816215cb"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/verify.mjs",
+      "bytes": 6825,
+      "sha256": "f2c855fcd862955ff44bd87674838835d0d49690ed78b53ca57c2fecd9c7a4fc"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/package.json",
+      "bytes": 372,
+      "sha256": "33392447114e1ba9e7e6bcf7520254ab3451c1040fb819606efbd994568f15a6"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/package-lock.json",
+      "bytes": 15242,
+      "sha256": "b2b91cd593ff47db3fda38bd073c21a5b19edf0ba4344a83e66ff4c3b3174716"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/BeautifulMermaidWorker.js",
+      "bytes": 1534,
+      "sha256": "4cb63293880020332dd3be352c2c148ea785157ed1cdd49b6031f8be1a1c5a0b"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/MarkdownDocumentBridge.js",
+      "bytes": 8146,
+      "sha256": "fed249d557314d37c4da4dd703427b22d7c9bcb257f8bf35265635e37cb5338f"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/MermaidDiagramRenderer.js",
+      "bytes": 37699,
+      "sha256": "503d62e11fc899c98fa8e92de51871882a3935f340717b2aff7ce7c30b9db00d"
+    }
+  ]
+}

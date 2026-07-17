@@ -20,7 +20,8 @@ struct TextDocumentCanvas: View {
             if let source = document.previewSource {
                 MarkdownDocumentPreview(
                     source: source,
-                    baseURL: document.url.deletingLastPathComponent()
+                    baseURL: document.url.deletingLastPathComponent(),
+                    openSource: { document.presentation = .source }
                 )
             } else {
                 editor

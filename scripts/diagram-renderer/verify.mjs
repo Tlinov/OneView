@@ -1,0 +1,152 @@
+import { readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { resolve, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const repoRoot = resolve(here, '../..')
+const outDir = resolve(repoRoot, 'Sources/Imagen/Resources/DocumentRenderer')
+const outFile = resolve(outDir, 'beautiful-mermaid-worker.min.js')
+const metadataFile = resolve(outDir, 'beautiful-mermaid-worker.metadata.json')
+const checksumFile = resolve(outDir, 'beautiful-mermaid-worker.min.js.sha256')
+
+const bytes = await readFile(outFile)
+const metadata = JSON.parse(await readFile(metadataFile, 'utf8'))
+const checksum = await readFile(checksumFile, 'utf8')
+const sha256 = createHash('sha256').update(bytes).digest('hex')
+const expectedUpstream = {
+  version: '1.1.3',
+  commit: '65f4e0ab8c289e9691a9e5bc4f9eac7108cf449b',
+}
+
+if (metadata.sha256 !== sha256) throw new Error('metadata sha256 mismatch: ' + metadata.sha256 + ' != ' + sha256)
+if (metadata.bytes !== bytes.length) throw new Error('metadata bytes mismatch: ' + metadata.bytes + ' != ' + bytes.length)
+if (!checksum.startsWith(sha256 + '  beautiful-mermaid-worker.min.js')) throw new Error('checksum file mismatch')
+if (metadata.upstream?.version !== expectedUpstream.version) throw new Error('upstream version mismatch')
+if (metadata.upstream?.commit !== expectedUpstream.commit) throw new Error('upstream commit mismatch')
+if (!metadata.upstream?.resolved?.includes(expectedUpstream.commit)) throw new Error('upstream resolved URL mismatch')
+if (!metadata.upstream?.integrity) throw new Error('upstream lockfile integrity is missing')
+
+for (const artifact of metadata.shellArtifacts ?? []) {
+  const artifactBytes = await readFile(resolve(outDir, artifact.artifact))
+  const artifactHash = createHash('sha256').update(artifactBytes).digest('hex')
+  if (artifact.bytes !== artifactBytes.length) throw new Error(`${artifact.artifact} byte count mismatch`)
+  if (artifact.sha256 !== artifactHash) throw new Error(`${artifact.artifact} checksum mismatch`)
+}
+for (const artifact of metadata.sourceArtifacts ?? []) {
+  const artifactBytes = await readFile(resolve(repoRoot, artifact.artifact))
+  const artifactHash = createHash('sha256').update(artifactBytes).digest('hex')
+  if (artifact.bytes !== artifactBytes.length) throw new Error(`${artifact.artifact} source byte count mismatch`)
+  if (artifact.sha256 !== artifactHash) throw new Error(`${artifact.artifact} source checksum mismatch`)
+}
+for (const license of ['BeautifulMermaid-LICENSE', 'ELK-LICENSE.md', 'Entities-LICENSE']) {
+  const licenseText = await readFile(resolve(outDir, 'Licenses', license), 'utf8')
+  if (licenseText.trim().length === 0) throw new Error(`empty license: ${license}`)
+}
+
+const controllerText = await readFile(resolve(outDir, 'mermaid-diagram-renderer.min.js'), 'utf8')
+;(0, eval)(controllerText)
+const analyzer = new globalThis.MermaidDiagramRenderer({
+  beautifulWorkerSource: '',
+  officialMermaidURL: 'imagen-renderer://assets/mermaid.min.js',
+})
+const compatible = [
+  'flowchart LR\n A[Start] --> B[Done]',
+  'stateDiagram-v2\n [*] --> Ready\n Ready --> [*]',
+  'sequenceDiagram\n participant A as Alice\n A->>B: Hello',
+  'classDiagram\n class Animal\n Animal <|-- Dog',
+  'erDiagram\n CUSTOMER ||--o{ ORDER : places',
+  'xychart-beta\n x-axis [A, B]\n bar [1, 2]',
+]
+for (const source of compatible) {
+  const analysis = analyzer.analyze(source)
+  if (!analysis.supported || !analysis.fullyConsumed || analysis.consumedTokens.length < 2) {
+    throw new Error(`compatibility analyzer rejected supported source: ${source}`)
+  }
+}
+const unknown = analyzer.analyze('flowchart LR\n A --> B\n click A callback')
+if (unknown.fullyConsumed || !unknown.diagnostics.some(item => item.code === 'unconsumed_syntax')) {
+  throw new Error('unknown supported-type construction did not select fallback')
+}
+const directive = analyzer.analyze('%%{init: {"flowchart": {"curve": "basis"}}}%%\nflowchart LR\n A --> B')
+if (directive.fullyConsumed || !directive.diagnostics.some(item => item.code === 'unsupported_directive')) {
+  throw new Error('Mermaid directive did not select official fallback')
+}
+for (const source of [
+  'sequenceDiagram\n rect rgb(240, 240, 240)\n A->>B: shaded\n end',
+  'classDiagram\n class A {\n A --> B\n }',
+  'classDiagram\n A <. B',
+  'erDiagram\n A oo--|| B : invalid',
+  'erDiagram\n A {\n string name UNKNOWN\n }',
+  'flowchart LR\n A:::hot --> B\n classDef hot invalid-style-token',
+  'stateDiagram-v2\n Idle : silently dropped description',
+  'stateDiagram-v2\n [*] --> Ready\n state "Ready label" as Ready',
+  'stateDiagram-v2\n state Parent {\n [*] --> Ready\n state "Nested label" as Ready\n }',
+]) {
+  const analysis = analyzer.analyze(source)
+  if (analysis.fullyConsumed || !analysis.diagnostics.some(item => item.code === 'unconsumed_syntax')) {
+    throw new Error(`silently lossy syntax did not select fallback: ${source}`)
+  }
+}
+if (analyzer.analyze('gantt\n title Fallback').supported) {
+  throw new Error('unsupported diagram type did not select official fallback')
+}
+
+const text = bytes.toString('utf8')
+const banned = [
+  'renderMermaidASCII',
+  'renderMermaidAscii',
+  'diagramColorsToAsciiTheme',
+  'createHighlighter',
+  'samples-data',
+  'editor.ts',
+  'editor.html',
+  'shiki',
+]
+for (const token of banned) {
+  if (text.includes(token)) throw new Error('unexpected token in worker bundle: ' + token)
+}
+
+
+const messages = []
+const previousOnMessage = globalThis.onmessage
+const previousPostMessage = globalThis.postMessage
+const previousAtob = globalThis.atob
+globalThis.postMessage = (message) => messages.push(message)
+globalThis.atob = previousAtob ?? ((value) => Buffer.from(value, 'base64').toString('binary'))
+
+;(0, eval)(text)
+await globalThis.onmessage({
+  data: {
+    requestID: 'verify',
+    revision: 1,
+    source: 'graph LR\n A --> B',
+    options: { transparent: true },
+  },
+})
+
+if (previousOnMessage === undefined) {
+  delete globalThis.onmessage
+} else {
+  globalThis.onmessage = previousOnMessage
+}
+if (previousPostMessage === undefined) {
+  delete globalThis.postMessage
+} else {
+  globalThis.postMessage = previousPostMessage
+}
+if (previousAtob === undefined) {
+  delete globalThis.atob
+} else {
+  globalThis.atob = previousAtob
+}
+
+const message = messages[0]
+if (!message || message.ok !== true || typeof message.svg !== 'string' || !message.svg.startsWith('<svg')) {
+  throw new Error('worker smoke test failed: ' + JSON.stringify(message))
+}
+if (/@import|fonts\.googleapis\.com/i.test(message.svg)) {
+  throw new Error('worker SVG contains an external stylesheet')
+}
+
+console.log(JSON.stringify({ ok: true, bytes: bytes.length, sha256, smoke: { requestID: message.requestID, revision: message.revision, svgBytes: message.svg.length } }, null, 2))

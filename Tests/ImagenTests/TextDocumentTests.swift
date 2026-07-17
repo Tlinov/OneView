@@ -22,11 +22,14 @@ struct TextDocumentTests {
         #expect(try #require(document.previewSource).contains("```mermaid"))
     }
 
-    @Test func renderedMarkdownCannotTerminateItsPayloadScript() throws {
-        let html = try MarkdownDocumentHTML.render("</script><script>window.injected=true</script>")
+    @Test func documentShellOwnsNoMarkdownPayloadOrEagerOfficialRenderer() throws {
+        let html = try MarkdownDocumentHTML.shell()
 
-        #expect(!html.contains("</script><script>window.injected=true"))
-        #expect(html.contains("mermaid.run"))
+        #expect(html.contains("ImagenDocumentBridge"))
+        #expect(html.contains("MermaidDiagramRenderer"))
+        #expect(html.contains("imagen-renderer://assets/mermaid.min.js"))
+        #expect(!html.contains("mermaid.run"))
+        #expect(!html.contains("window.injected=true"))
     }
 
     @MainActor

@@ -46,9 +46,16 @@ open Build/Imagen.app
 
 ```bash
 make benchmark
+make diagram-benchmark
 ```
 
 Benchmark работает в release-конфигурации и не замедляет обычный `swift test`. Он воспроизводимо создаёт 96 МП TIFF, 70 МП PSD, GIF, двухстраничный PDF и папку из 5000 изображений, а также загружает checksum-зафиксированный CC0 RAW. Для экранного и detail-разрешений измеряются median cold pipeline decode, exact cache hit, размер raster и process peak RSS; отдельно измеряется реальный `FolderCatalogDiscovery`. Полный corpus manifest, среда и результаты сохраняются в `Build/Benchmarks/latest.json`.
+
+`make diagram-benchmark` отдельно сравнивает официальный Mermaid fallback и
+hybrid-путь Beautiful Mermaid в настоящем `WKWebView`: cold render, warm
+render, cache hit, p95, peak RSS и размеры всех renderer bundles. Полные
+samples, среда, фактически выбранные engines и локальные resource URLs
+сохраняются атомарно в `Build/Benchmarks/diagram-renderer-latest.json`.
 
 Дополнительный личный корпус можно измерить без изменения кода:
 
@@ -65,7 +72,7 @@ swift test -c release --filter PerformanceBenchmarkTests
 
 `ViewerModel` владеет сессией выбранного файла: загрузкой, отменой устаревшей работы, навигацией и render demand. `NeighborPrefetchController` параллельно подготавливает соседние изображения, `FramePlaybackController` владеет временем жизни растровой анимации, а `VideoPlaybackController` — нативной AVPlayer-сессией и точной временной позицией. `FolderCatalogDiscovery` достраивает каталог вне main thread. `ImagePipeline` выбирает декодер, объединяет одинаковую параллельную работу и применяет bounded cache; каждый image decoder переводит свой формат, кадр или страницу в единый `DecodedImage`.
 
-`EditableTextDocument` отдельно владеет исходным текстом, режимом «Документ / Исходник» и атомарным сохранением. `TextDocumentFormat` структурно определяет Markdown, Mermaid и распространённые текстовые форматы. Markdown-preview собирается локально из bundled `marked` и `mermaid`, изолирован в non-persistent WebKit без внешнего CDN; нативный TextKit-editor остаётся прямым владельцем редактируемого source. Лицензии встроенных MIT-компонентов лежат рядом с renderer resources.
+`EditableTextDocument` отдельно владеет исходным текстом, режимом «Документ / Исходник» и атомарным сохранением. `TextDocumentFormat` структурно определяет Markdown, Mermaid и распространённые текстовые форматы. `MarkdownDocumentHTML` один раз собирает локальный renderer shell, а `MarkdownDocumentPreview` владеет единственным non-persistent `WKWebView` и передаёт изменения через versioned bridge без перезагрузки страницы. Внутри shell `MermaidDiagramRenderer` по каждому блоку выбирает Beautiful Mermaid или полный официальный fallback, держит Beautiful + ELK в постоянном worker, диагностирует полный разбор и кэширует готовые SVG с byte-bound. Документ строится вне видимого DOM и заменяется атомарно; каждая SVG живёт в отдельном Shadow Root. Нативный TextKit-editor остаётся прямым владельцем редактируемого source, а лицензии всех встроенных компонентов лежат рядом с renderer resources.
 
 `ZoomableImageCanvas` — только мост SwiftUI/AppKit. `ImageCanvasScrollView` владеет fitted/detail zoom и границами прокрутки одного изображения, а нативные `CanvasImageView` и `VideoCanvas` — отрисовкой, панорамированием и кликом по самому медиа, поэтому элементы chrome не активируют canvas под собой. Единый `MediaNavigationGesture` классифицирует доминирующую ось свайпа: горизонталь меняет файл, вертикаль — страницу документа, но detail zoom всегда оставляет жест панорамированию текущей страницы. Разрешение растров ограничивается исходными пикселями, а resolution-independent документы заново рендерятся под фактический viewport и zoom, поэтому перелистывание не деградирует страницу до её координатного размера. `DocumentPageRail` лениво запрашивает миниатюры видимых страниц через тот же `ImagePipeline`, уменьшается вместе с окном, исчезает в тесном режиме и не растёт ниже фактического списка страниц; длинный документ ограничивается доступной высотой и прокручивается. `ViewerBottomBar` оставляет только навигацию по папке и временные шкалы анимации/видео. `MediaDetailsPanel` показывает формат, разрешение, размер и временные характеристики в нативном popover по кнопке `i`. `ViewerChrome` оставляет за собой внешний chrome; имя файла по клику открывает Finder, а перетягиванием двигает окно системным `WindowDragGesture`.
 

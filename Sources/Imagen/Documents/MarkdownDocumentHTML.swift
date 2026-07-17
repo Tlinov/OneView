@@ -1,56 +1,45 @@
 import Foundation
 
 enum MarkdownDocumentHTML {
-    static func render(_ markdown: String) throws -> String {
-        let payloadData = try JSONSerialization.data(withJSONObject: ["source": markdown])
-        guard let serializedPayload = String(data: payloadData, encoding: .utf8) else {
-            throw CocoaError(.formatting)
-        }
-        let payload = serializedPayload.replacingOccurrences(of: "</", with: "<\\/")
-        return try """
+    static func shell() throws -> String {
+        let marked = try rendererResource("marked.min")
+        let diagramRenderer = try rendererResource("mermaid-diagram-renderer.min")
+        let documentBridge = try rendererResource("markdown-document-bridge.min")
+        let beautifulWorker = try rendererResource("beautiful-mermaid-worker.min")
+        let assets = try """
+        Object.defineProperty(globalThis, "__ImagenRendererAssets", {
+          value: Object.freeze({
+            beautifulWorkerSource: \(javaScriptString(beautifulWorker)),
+            officialMermaidURL: "imagen-renderer://assets/mermaid.min.js"
+          }),
+          configurable: false,
+          enumerable: false,
+          writable: false
+        });
+        """
+
+        return """
         <!doctype html>
         <html lang="ru">
         <head>
           <meta charset="utf-8">
           <meta name="viewport" content="width=device-width, initial-scale=1">
+          <meta http-equiv="Content-Security-Policy" content="\(contentSecurityPolicy)">
           <style>\(style)</style>
-          <script>\(rendererScript("marked.min"))</script>
-          <script>\(rendererScript("mermaid.min"))</script>
+          <script>\(safeInlineScript(marked))</script>
+          <script>\(safeInlineScript(assets))</script>
+          <script>\(safeInlineScript(diagramRenderer))</script>
         </head>
-        <body><article id="document"></article>
-          <script>
-            const payload = \(payload);
-            const root = document.getElementById('document');
-            root.innerHTML = marked.parse(payload.source, {gfm: true, breaks: false});
-            root.querySelectorAll('script,iframe,object,embed,link').forEach(node => node.remove());
-            root.querySelectorAll('*').forEach(node => {
-              [...node.attributes].forEach(attribute => {
-                const name = attribute.name.toLowerCase();
-                const value = attribute.value.trim().toLowerCase();
-                if (name.startsWith('on') || value.startsWith('javascript:')) {
-                  node.removeAttribute(attribute.name);
-                }
-              });
-            });
-            root.querySelectorAll('pre code.language-mermaid').forEach(code => {
-              const diagram = document.createElement('div');
-              diagram.className = 'mermaid';
-              diagram.textContent = code.textContent;
-              code.parentElement.replaceWith(diagram);
-            });
-            mermaid.initialize({
-              startOnLoad: false,
-              securityLevel: 'strict',
-              theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'neutral',
-              fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif'
-            });
-            mermaid.run({nodes: root.querySelectorAll('.mermaid')});
-          </script>
-        </body></html>
+        <body>
+          <div id="document-error" role="alert" aria-live="assertive" hidden></div>
+          <article id="document" aria-live="polite"></article>
+          <script>\(safeInlineScript(documentBridge))</script>
+        </body>
+        </html>
         """
     }
 
-    private static func rendererScript(_ name: String) throws -> String {
+    private static func rendererResource(_ name: String) throws -> String {
         let bundledURL = Bundle.main.resourceURL?
             .appendingPathComponent("DocumentRenderer/\(name).js")
         let packageURL = Bundle.module.url(
@@ -66,33 +55,76 @@ enum MarkdownDocumentHTML {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
+    private static func javaScriptString(_ value: String) throws -> String {
+        let data = try JSONEncoder().encode(value)
+        guard let encoded = String(data: data, encoding: .utf8) else {
+            throw CocoaError(.formatting)
+        }
+        return safeInlineScript(encoded)
+    }
+
+    private static func safeInlineScript(_ source: String) -> String {
+        source.replacingOccurrences(
+            of: "</script",
+            with: "<\\/script",
+            options: [.caseInsensitive]
+        )
+    }
+
+    private static let contentSecurityPolicy = [
+        "default-src 'none'",
+        "script-src 'unsafe-inline' imagen-renderer: blob:",
+        "worker-src blob:",
+        "style-src 'unsafe-inline'",
+        "img-src data: blob: file:",
+        "media-src data: blob: file:",
+        "font-src data:",
+        "connect-src 'none'",
+        "object-src 'none'",
+        "frame-src 'none'",
+        "base-uri 'none'",
+    ].joined(separator: "; ")
+
     private static let style = """
-    :root { color-scheme: light dark; --paper:#f7f7f5; --ink:#202124; --muted:#6c7076;
+    :root { color-scheme:light dark; --paper:#f7f7f5; --ink:#202124; --muted:#6c7076;
       --line:rgba(30,32,36,.12); --soft:rgba(30,32,36,.055); --accent:#317d98; }
     * { box-sizing:border-box; }
-    html { background:var(--paper); }
-    body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.65 -apple-system,
-      BlinkMacSystemFont,"SF Pro Text",sans-serif; text-rendering:optimizeLegibility; }
-    article { width:min(100%, 940px); margin:0 auto; padding:118px 72px 112px; }
+    html,body { min-height:100%; background:var(--paper); }
+    body { margin:0; color:var(--ink); font:16px/1.65 -apple-system,BlinkMacSystemFont,
+      "SF Pro Text",sans-serif; text-rendering:optimizeLegibility; }
+    article { width:min(100%,940px); margin:0 auto; padding:118px 72px 112px; }
     h1,h2,h3,h4 { color:var(--ink); line-height:1.15; letter-spacing:-.025em; margin:1.7em 0 .65em; }
-    h1 { font-size:2.55rem; margin-top:.25em; } h2 { font-size:1.75rem; padding-bottom:.38em;
-      border-bottom:1px solid var(--line); } h3 { font-size:1.3rem; }
-    p,ul,ol,blockquote,table,pre,.mermaid { margin:1.05em 0; }
+    h1 { font-size:2.55rem; margin-top:.25em; }
+    h2 { font-size:1.75rem; padding-bottom:.38em; border-bottom:1px solid var(--line); }
+    h3 { font-size:1.3rem; }
+    p,ul,ol,blockquote,table,pre,.imagen-diagram { margin:1.05em 0; }
     a { color:var(--accent); text-decoration-thickness:1px; text-underline-offset:3px; }
-    strong { font-weight:680; } hr { border:0; border-top:1px solid var(--line); margin:2.5em 0; }
+    strong { font-weight:680; }
+    hr { border:0; border-top:1px solid var(--line); margin:2.5em 0; }
     blockquote { border-left:3px solid color-mix(in srgb,var(--accent),transparent 35%); margin-left:0;
       padding:.35em 1.2em; color:var(--muted); background:var(--soft); border-radius:0 10px 10px 0; }
-    code { font: .9em/1.5 "SFMono-Regular",Menlo,monospace; background:var(--soft); border:1px solid var(--line);
+    code { font:.9em/1.5 "SFMono-Regular",Menlo,monospace; background:var(--soft); border:1px solid var(--line);
       padding:.12em .36em; border-radius:5px; }
     pre { overflow:auto; padding:18px 20px; border:1px solid var(--line); background:var(--soft); border-radius:12px; }
     pre code { padding:0; border:0; background:transparent; }
     table { width:100%; border-collapse:separate; border-spacing:0; overflow:hidden; border:1px solid var(--line);
-      border-radius:12px; } th,td { padding:10px 13px; text-align:left; border-bottom:1px solid var(--line); }
-    th { background:var(--soft); font-weight:650; } tr:last-child td { border-bottom:0; }
+      border-radius:12px; }
+    th,td { padding:10px 13px; text-align:left; border-bottom:1px solid var(--line); }
+    th { background:var(--soft); font-weight:650; }
+    tr:last-child td { border-bottom:0; }
     img,video { display:block; max-width:100%; height:auto; margin:1.5em auto; border-radius:12px; }
-    .mermaid { overflow:auto; padding:24px; border:1px solid var(--line); background:var(--soft); border-radius:14px; }
-    .mermaid svg { display:block; max-width:100%; height:auto; margin:auto; }
-    @media (max-width:620px) { article { padding:106px 26px 96px; } h1 { font-size:2rem; } body { font-size:15px; } }
+    .imagen-diagram { overflow:auto; padding:20px; border:1px solid var(--line); background:var(--soft);
+      border-radius:14px; contain:content; }
+    #document-error { position:fixed; z-index:10; left:50%; bottom:24px; translate:-50% 0;
+      display:flex; align-items:center; gap:12px; max-width:min(720px,calc(100% - 32px)); padding:11px 14px;
+      border:1px solid var(--line); border-radius:999px; background:color-mix(in srgb,var(--paper) 88%,transparent);
+      color:var(--ink); box-shadow:0 10px 35px rgba(0,0,0,.12); backdrop-filter:blur(18px);
+      font-size:13px; }
+    #document-error[hidden] { display:none; }
+    #document-error button { flex:none; border:1px solid var(--line); border-radius:999px; padding:6px 10px;
+      color:var(--ink); background:var(--soft); font:inherit; cursor:pointer; }
+    @media (max-width:620px) { article { padding:106px 26px 96px; } h1 { font-size:2rem; }
+      body { font-size:15px; } .imagen-diagram { padding:12px; } }
     @media (prefers-color-scheme:dark) { :root { --paper:#202124; --ink:#f1f1ef; --muted:#aaadb2;
       --line:rgba(255,255,255,.12); --soft:rgba(255,255,255,.055); --accent:#79bdd4; } }
     """

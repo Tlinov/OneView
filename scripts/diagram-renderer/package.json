@@ -1,0 +1,14 @@
+{
+  "name": "imagen-diagram-renderer-build",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "verify": "node verify.mjs"
+  },
+  "dependencies": {
+    "beautiful-mermaid": "https://github.com/lukilabs/beautiful-mermaid/archive/65f4e0ab8c289e9691a9e5bc4f9eac7108cf449b.tar.gz",
+    "esbuild": "0.28.1"
+  },
+  "devDependencies": {}
+}

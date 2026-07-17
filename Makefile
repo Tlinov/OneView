@@ -1,4 +1,4 @@
-.PHONY: format lint test build app benchmark verify
+.PHONY: format lint test build app benchmark diagram-benchmark diagram-renderer-build diagram-renderer-verify verify
 
 format:
 	swiftformat --swift-version 6.0 Sources Tests scripts/generate-app-icon.swift Package.swift
@@ -24,6 +24,29 @@ benchmark:
 	IMAGEN_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
 	swift test -c release --filter PerformanceBenchmarkTests
 
-verify: lint test app
+
+diagram-benchmark:
+	@set -eu; \
+	partial="$(CURDIR)/Build/Benchmarks/diagram-renderer-official.json"; \
+	trap 'rm -f "$$partial"' EXIT; \
+	IMAGEN_DIAGRAM_BENCHMARK=1 \
+	IMAGEN_DIAGRAM_BENCHMARK_LANE=official \
+	IMAGEN_DIAGRAM_BENCHMARK_LANE_OUTPUT="$$partial" \
+	IMAGEN_DIAGRAM_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
+	swift test -c release --filter DiagramRendererBenchmarkTests; \
+	IMAGEN_DIAGRAM_BENCHMARK=1 \
+	IMAGEN_DIAGRAM_BENCHMARK_LANE=hybrid \
+	IMAGEN_DIAGRAM_BENCHMARK_OFFICIAL_INPUT="$$partial" \
+	IMAGEN_DIAGRAM_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/diagram-renderer-latest.json" \
+	IMAGEN_DIAGRAM_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
+	swift test -c release --filter DiagramRendererBenchmarkTests
+
+diagram-renderer-build:
+	cd scripts/diagram-renderer && npm ci && npm run build && npm run verify
+
+diagram-renderer-verify:
+	cd scripts/diagram-renderer && npm run verify
+
+verify: lint test app diagram-renderer-verify
 	plutil -lint Build/Imagen.app/Contents/Info.plist
 	codesign --verify --deep --strict Build/Imagen.app

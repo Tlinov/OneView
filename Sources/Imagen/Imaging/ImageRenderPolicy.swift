@@ -11,13 +11,18 @@ enum ImageRenderPolicy {
         return steppedBudget(required)
     }
 
-    static func decodeBudget(sourcePixelSize: CGSize, magnification: CGFloat) -> Int {
+    static func decodeBudget(
+        sourcePixelSize: CGSize,
+        magnification: CGFloat,
+        isResolutionIndependent: Bool = false
+    ) -> Int {
         let sourceMaximum = Int(ceil(max(sourcePixelSize.width, sourcePixelSize.height)))
         guard sourceMaximum > 0, magnification.isFinite, magnification > 0 else {
             return prefetchMaxPixelSize
         }
         let required = Int(ceil(CGFloat(sourceMaximum) * magnification))
-        return min(sourceMaximum, steppedBudget(required))
+        let budget = steppedBudget(required)
+        return isResolutionIndependent ? budget : min(sourceMaximum, budget)
     }
 
     static func constrainedSize(source: CGSize, maxPixelSize: Int) -> CGSize {

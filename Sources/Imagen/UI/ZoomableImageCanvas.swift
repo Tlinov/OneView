@@ -4,6 +4,7 @@ import SwiftUI
 struct ZoomableImageCanvas: NSViewRepresentable {
     let image: CGImage
     let sourcePixelSize: CGSize
+    let isResolutionIndependent: Bool
     let command: ViewerControls.Event?
     let resizeWindow: (CGFloat) -> Bool
     let navigateHorizontally: (NavigationDirection) -> Void
@@ -36,7 +37,8 @@ struct ZoomableImageCanvas: NSViewRepresentable {
         scrollView.magnificationChanged = { magnification in
             requestRender(ImageRenderPolicy.decodeBudget(
                 sourcePixelSize: sourcePixelSize,
-                magnification: magnification
+                magnification: magnification,
+                isResolutionIndependent: isResolutionIndependent
             ))
         }
         guard let imageView = scrollView.documentView as? CanvasImageView else { return }

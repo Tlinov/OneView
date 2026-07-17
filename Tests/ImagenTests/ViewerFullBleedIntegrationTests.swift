@@ -9,6 +9,7 @@ struct ViewerFullBleedIntegrationTests {
         let canvas = try ZoomableImageCanvas(
             image: #require(makeImage()),
             sourcePixelSize: CGSize(width: 800, height: 500),
+            isResolutionIndependent: false,
             command: nil,
             resizeWindow: { _ in false },
             navigateHorizontally: { _ in },

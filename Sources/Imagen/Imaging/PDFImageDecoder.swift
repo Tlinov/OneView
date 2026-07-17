@@ -40,7 +40,8 @@ struct PDFImageDecoder: ImageDecoder {
             formatName: "PDF",
             frameIndex: frameIndex,
             frameCount: document.pageCount,
-            frameDuration: nil
+            frameDuration: nil,
+            isResolutionIndependent: true
         )
     }
 }

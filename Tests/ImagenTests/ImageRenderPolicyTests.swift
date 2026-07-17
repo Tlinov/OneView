@@ -28,6 +28,16 @@ struct ImageRenderPolicyTests {
         #expect(budget == 1800)
     }
 
+    @Test func resolutionIndependentDocumentsRenderForTheActualZoom() {
+        let budget = ImageRenderPolicy.decodeBudget(
+            sourcePixelSize: CGSize(width: 400, height: 300),
+            magnification: 2,
+            isResolutionIndependent: true
+        )
+
+        #expect(budget == 1024)
+    }
+
     @Test func leavesSmallImagesAtNativeResolution() {
         let result = ImageRenderPolicy.constrainedSize(
             source: CGSize(width: 1200, height: 800),

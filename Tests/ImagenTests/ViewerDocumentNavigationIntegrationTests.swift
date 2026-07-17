@@ -17,15 +17,7 @@ struct ViewerDocumentNavigationIntegrationTests {
             guard case let .ready(_, decoded) = viewer.state else { return false }
             return decoded.isPaginated
         }
-        let asset = try #require(viewer.readyAsset)
-        let preview = await viewer.documentPagePreviews.image(
-            for: asset,
-            at: 1,
-            maxPixelSize: 160
-        )
-        let previewImage = try #require(preview)
-        #expect(max(previewImage.width, previewImage.height) <= 160)
-
+        let initialRenderSize = try #require(viewer.readyImageMaximumPixelSize)
         let rootView = ViewerScreen(
             viewer: viewer,
             controls: ViewerControls(),
@@ -55,11 +47,38 @@ struct ViewerDocumentNavigationIntegrationTests {
         }
 
         #expect(viewer.frameIndex == 1)
-        guard case let .ready(asset, _) = viewer.state else {
+        guard case let .ready(asset, decoded) = viewer.state else {
             Issue.record("Viewer did not keep the PDF ready after page navigation")
             return
         }
         #expect(asset.url == url)
+        #expect(initialRenderSize == ImageRenderPolicy.prefetchMaxPixelSize)
+        #expect(max(decoded.image.width, decoded.image.height) >= 1024)
+
+        viewer.showPreviousFrame()
+        try await waitUntil { viewer.readyFrameIndex == 0 }
+        #expect(try #require(viewer.readyImageMaximumPixelSize) >= 1024)
+    }
+
+    @MainActor
+    @Test func documentPagePreviewsStayThumbnailSized() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-page-previews-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try makePDF(at: url)
+
+        let viewer = ViewerModel()
+        viewer.open(url)
+        try await waitUntil { viewer.readyAsset != nil }
+
+        let asset = try #require(viewer.readyAsset)
+        let preview = await viewer.documentPagePreviews.image(
+            for: asset,
+            at: 1,
+            maxPixelSize: 160
+        )
+        let image = try #require(preview)
+        #expect(max(image.width, image.height) <= 160)
     }
 
     @MainActor
@@ -111,5 +130,15 @@ private extension ViewerModel {
     var readyAsset: ImageAsset? {
         guard case let .ready(asset, _) = state else { return nil }
         return asset
+    }
+
+    var readyImageMaximumPixelSize: Int? {
+        guard case let .ready(_, decoded) = state else { return nil }
+        return max(decoded.image.width, decoded.image.height)
+    }
+
+    var readyFrameIndex: Int? {
+        guard case let .ready(_, decoded) = state else { return nil }
+        return decoded.frameIndex
     }
 }

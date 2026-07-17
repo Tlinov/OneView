@@ -123,13 +123,13 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
             case let .ready(asset, decoded):
                 self?.windowSizer.fit(
                     window: window,
-                    assetID: asset.id,
+                    presentationID: MediaPresentationID(asset: asset, decoded: decoded),
                     imagePixelSize: decoded.sourcePixelSize
                 )
             case let .video(asset, playback):
                 self?.windowSizer.fit(
                     window: window,
-                    assetID: asset.id,
+                    presentationID: MediaPresentationID(asset: asset),
                     imagePixelSize: playback.pixelSize
                 )
             case let .text(asset, _):
@@ -158,14 +158,14 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         case let .ready(asset, decoded):
             windowSizer.fit(
                 window: window,
-                assetID: asset.id,
+                presentationID: MediaPresentationID(asset: asset, decoded: decoded),
                 imagePixelSize: decoded.sourcePixelSize,
                 display: display
             )
         case let .video(asset, playback):
             windowSizer.fit(
                 window: window,
-                assetID: asset.id,
+                presentationID: MediaPresentationID(asset: asset),
                 imagePixelSize: playback.pixelSize,
                 display: display
             )

@@ -70,6 +70,7 @@ struct ViewerScreen: View {
         case let .ready(asset, decoded):
             ZoomableImageCanvas(
                 image: decoded.image,
+                presentationID: MediaPresentationID(asset: asset, decoded: decoded),
                 sourcePixelSize: decoded.sourcePixelSize,
                 isResolutionIndependent: decoded.isResolutionIndependent,
                 command: controls.command,

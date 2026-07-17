@@ -14,7 +14,7 @@ struct ViewerWindowSizerIntegrationTests {
 
         sizer.fit(
             window: window,
-            assetID: URL(fileURLWithPath: "/tmp/image.tiff"),
+            presentationID: .asset(URL(fileURLWithPath: "/tmp/image.tiff")),
             imagePixelSize: CGSize(width: 1920, height: 1080),
             display: retinaDisplay
         )
@@ -29,7 +29,7 @@ struct ViewerWindowSizerIntegrationTests {
         )
         sizer.fit(
             window: window,
-            assetID: URL(fileURLWithPath: "/tmp/image.tiff"),
+            presentationID: .asset(URL(fileURLWithPath: "/tmp/image.tiff")),
             imagePixelSize: CGSize(width: 1920, height: 1080),
             display: standardDisplay
         )
@@ -49,7 +49,7 @@ struct ViewerWindowSizerIntegrationTests {
         )
         sizer.fit(
             window: window,
-            assetID: URL(fileURLWithPath: "/tmp/image.png"),
+            presentationID: .asset(URL(fileURLWithPath: "/tmp/image.png")),
             imagePixelSize: CGSize(width: 800, height: 500),
             display: display
         )
@@ -69,13 +69,13 @@ struct ViewerWindowSizerIntegrationTests {
 
         sizer.fit(
             window: window,
-            assetID: URL(fileURLWithPath: "/tmp/landscape.png"),
+            presentationID: .asset(URL(fileURLWithPath: "/tmp/landscape.png")),
             imagePixelSize: CGSize(width: 1200, height: 800),
             display: display
         )
         sizer.fit(
             window: window,
-            assetID: URL(fileURLWithPath: "/tmp/wide.png"),
+            presentationID: .asset(URL(fileURLWithPath: "/tmp/wide.png")),
             imagePixelSize: CGSize(width: 2290, height: 120),
             display: display
         )
@@ -84,6 +84,48 @@ struct ViewerWindowSizerIntegrationTests {
         #expect(abs(contentSize.width / contentSize.height - 2290.0 / 120.0) < 0.05)
         #expect(contentSize.width == display.visibleFrame.width)
         #expect(contentSize.height < ViewerWindowSizingPolicy.minimumViewport.height)
+    }
+
+    @MainActor
+    @Test func documentPageIdentityRestoresTheWindowWithoutResettingRefinement() {
+        let window = makeWindow()
+        let sizer = ViewerWindowSizer()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
+            backingScale: 1
+        )
+        let assetID = URL(fileURLWithPath: "/tmp/document.pdf")
+        let pageSize = CGSize(width: 595, height: 842)
+
+        sizer.fit(
+            window: window,
+            presentationID: .page(assetID: assetID, index: 0),
+            imagePixelSize: pageSize,
+            display: display
+        )
+        let fittedFrame = window.frame
+
+        #expect(sizer.zoom(window: window, factor: 2, display: display))
+        let zoomedFrame = window.frame
+        #expect(zoomedFrame != fittedFrame)
+
+        sizer.fit(
+            window: window,
+            presentationID: .page(assetID: assetID, index: 0),
+            imagePixelSize: pageSize,
+            display: display
+        )
+        #expect(window.frame == zoomedFrame)
+
+        sizer.fit(
+            window: window,
+            presentationID: .page(assetID: assetID, index: 1),
+            imagePixelSize: pageSize,
+            display: display
+        )
+
+        #expect(window.frame.size == fittedFrame.size)
+        #expect(display.visibleFrame.contains(window.frame))
     }
 
     @MainActor
@@ -96,7 +138,7 @@ struct ViewerWindowSizerIntegrationTests {
         )
         sizer.fit(
             window: window,
-            assetID: URL(fileURLWithPath: "/tmp/extreme.png"),
+            presentationID: .asset(URL(fileURLWithPath: "/tmp/extreme.png")),
             imagePixelSize: CGSize(width: 100, height: 2000),
             display: display
         )

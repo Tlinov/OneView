@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ZoomableImageCanvas: NSViewRepresentable {
     let image: CGImage
+    let presentationID: MediaPresentationID
     let sourcePixelSize: CGSize
     let isResolutionIndependent: Bool
     let command: ViewerControls.Event?
@@ -54,9 +55,14 @@ struct ZoomableImageCanvas: NSViewRepresentable {
             width: max(pointSize.width, 1),
             height: max(pointSize.height, 1)
         )
-        if imageView.frame.size != safeSize {
+        let presentationChanged = context.coordinator.lastPresentationID != presentationID
+        context.coordinator.lastPresentationID = presentationID
+        let sizeChanged = imageView.frame.size != safeSize
+        if sizeChanged {
             imageView.frame = CGRect(origin: .zero, size: safeSize)
             scrollView.imagePointSize = safeSize
+        }
+        if sizeChanged || presentationChanged {
             DispatchQueue.main.async { [weak scrollView] in scrollView?.fitImage() }
         }
 
@@ -76,5 +82,6 @@ struct ZoomableImageCanvas: NSViewRepresentable {
 
     final class Coordinator {
         var lastCommandID: UUID?
+        var lastPresentationID: MediaPresentationID?
     }
 }

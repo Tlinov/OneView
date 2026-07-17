@@ -8,6 +8,7 @@ struct ViewerFullBleedIntegrationTests {
     @Test func imageCanvasCoversTheTitlebarSafeArea() async throws {
         let canvas = try ZoomableImageCanvas(
             image: #require(makeImage()),
+            presentationID: .asset(URL(fileURLWithPath: "/tmp/full-bleed.png")),
             sourcePixelSize: CGSize(width: 800, height: 500),
             isResolutionIndependent: false,
             command: nil,

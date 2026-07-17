@@ -18,32 +18,18 @@ struct ViewerDocumentNavigationIntegrationTests {
             return decoded.isPaginated
         }
         let initialRenderSize = try #require(viewer.readyImageMaximumPixelSize)
-        let rootView = ViewerScreen(
-            viewer: viewer,
-            controls: ViewerControls(),
-            resizeWindow: { _ in false },
-            didAppear: {}
-        )
-        .environmentObject(viewer)
-        let hostingController = NSHostingController(rootView: rootView)
-        let window = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 400, height: 300),
-            styleMask: [.titled, .resizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        window.contentViewController = hostingController
-        window.orderFrontRegardless()
+        let (window, scrollView) = try await makeViewerWindow(for: viewer)
         defer { window.orderOut(nil) }
-        try await Task.sleep(for: .milliseconds(30))
-        window.contentView?.layoutSubtreeIfNeeded()
-
-        let contentView = try #require(window.contentView)
-        let scrollView = try #require(findScrollView(in: contentView))
+        let fittedMagnification = scrollView.magnification
+        scrollView.changeMagnification(by: 0.25)
+        #expect(scrollView.magnification < fittedMagnification)
         try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
         try await waitUntil {
             guard case let .ready(_, decoded) = viewer.state else { return false }
             return decoded.frameIndex == 1
+        }
+        try await waitUntil {
+            abs(scrollView.magnification - fittedMagnification) < 0.001
         }
 
         #expect(viewer.frameIndex == 1)
@@ -85,6 +71,33 @@ struct ViewerDocumentNavigationIntegrationTests {
     private func findScrollView(in view: NSView) -> ImageCanvasScrollView? {
         if let scrollView = view as? ImageCanvasScrollView { return scrollView }
         return view.subviews.lazy.compactMap(findScrollView).first
+    }
+
+    @MainActor
+    private func makeViewerWindow(
+        for viewer: ViewerModel
+    ) async throws -> (NSWindow, ImageCanvasScrollView) {
+        let rootView = ViewerScreen(
+            viewer: viewer,
+            controls: ViewerControls(),
+            resizeWindow: { _ in false },
+            didAppear: {}
+        )
+        .environmentObject(viewer)
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = NSHostingController(rootView: rootView)
+        window.orderFrontRegardless()
+        try await Task.sleep(for: .milliseconds(30))
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        let contentView = try #require(window.contentView)
+        let scrollView = try #require(findScrollView(in: contentView))
+        return (window, scrollView)
     }
 
     private func makePDF(at url: URL) throws {

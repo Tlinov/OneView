@@ -20,12 +20,11 @@ struct ViewerDisplayContext: Equatable {
 @MainActor
 final class ViewerWindowSizer {
     private enum FitSubject: Equatable {
-        case media(CGSize)
-        case textDocument
+        case media(MediaPresentationID, CGSize)
+        case textDocument(URL)
     }
 
     private struct FitRequest: Equatable {
-        let assetID: URL
         let subject: FitSubject
         let backingScale: CGFloat
         let availableContentSize: CGSize
@@ -42,14 +41,13 @@ final class ViewerWindowSizer {
 
     func fit(
         window: NSWindow,
-        assetID: URL,
+        presentationID: MediaPresentationID,
         imagePixelSize: CGSize,
         display: ViewerDisplayContext? = nil
     ) {
         guard let display = display ?? ViewerDisplayContext(window: window) else { return }
         let request = FitRequest(
-            assetID: assetID,
-            subject: .media(imagePixelSize),
+            subject: .media(presentationID, imagePixelSize),
             backingScale: display.backingScale,
             availableContentSize: window.contentRect(forFrameRect: display.visibleFrame).size
         )
@@ -75,8 +73,7 @@ final class ViewerWindowSizer {
         guard let display = display ?? ViewerDisplayContext(window: window) else { return }
         let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
         let request = FitRequest(
-            assetID: assetID,
-            subject: .textDocument,
+            subject: .textDocument(assetID),
             backingScale: display.backingScale,
             availableContentSize: availableContentSize
         )

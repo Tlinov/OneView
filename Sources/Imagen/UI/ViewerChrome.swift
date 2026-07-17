@@ -26,21 +26,25 @@ struct ViewerChrome: View {
 
     private var topBar: some View {
         HStack {
-            Button {
-                viewer.revealInFinder(asset)
-            } label: {
-                Text(asset.name)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: Capsule())
-            .help("Показать в Finder")
-            .padding(.leading, 70)
+            Text(asset.name)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .contentShape(Capsule())
+                .onTapGesture {
+                    viewer.revealInFinder(asset)
+                }
+                .gesture(WindowDragGesture())
+                .allowsWindowActivationEvents()
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction {
+                    viewer.revealInFinder(asset)
+                }
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .help("Показать в Finder")
+                .padding(.leading, 70)
             Spacer()
         }
     }

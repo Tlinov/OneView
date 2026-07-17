@@ -33,6 +33,6 @@ open Build/Imagen.app
 
 `ViewerModel` владеет сессией выбранного файла: загрузкой, отменой устаревшей работы, навигацией и prefetch соседей. `FolderCatalogDiscovery` достраивает каталог вне main thread. `ImagePipeline` выбирает декодер, применяет bounded cache и fallback; каждый decoder переводит свой формат в единый `DecodedImage`.
 
-`ZoomableImageCanvas` — только мост SwiftUI/AppKit. `ImageCanvasScrollView` владеет fitted/detail zoom и границами прокрутки одного медиа, а `CanvasImageView` — отрисовкой и прямым панорамированием. `ViewerChrome` нативно сокращает панель по ширине, скрывается одиночным кликом и открывает текущий файл в Finder через интерактивное имя.
+`ZoomableImageCanvas` — только мост SwiftUI/AppKit. `ImageCanvasScrollView` владеет fitted/detail zoom и границами прокрутки одного медиа, а `CanvasImageView` — отрисовкой и прямым панорамированием. `ViewerChrome` нативно сокращает панель по ширине и скрывается одиночным кликом; имя файла по клику открывает Finder, а перетягиванием двигает окно системным `WindowDragGesture`.
 
 Критический путь не содержит Electron, WebView, собственной базы, сети или телеметрии.

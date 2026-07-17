@@ -1,0 +1,78 @@
+import Foundation
+import SwiftUI
+
+struct MediaDetailsPanel: View {
+    let asset: ImageAsset
+    let content: ViewerChromeContent
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Сведения")
+                .font(.headline)
+
+            Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 9) {
+                ForEach(details, id: \.label) { detail in
+                    GridRow {
+                        Text(detail.label)
+                            .foregroundStyle(.secondary)
+                        Text(detail.value)
+                            .monospacedDigit()
+                            .gridColumnAlignment(.trailing)
+                    }
+                }
+            }
+            .font(.system(size: 12, weight: .medium))
+        }
+        .padding(16)
+        .frame(minWidth: 250)
+    }
+
+    private var details: [Detail] {
+        var details: [Detail]
+        switch content {
+        case let .image(decoded):
+            details = [
+                Detail(label: "Формат", value: decoded.formatName),
+                Detail(label: "Разрешение", value: sizeLabel(decoded.sourcePixelSize)),
+            ]
+            if decoded.frameCount > 1 {
+                details.append(Detail(
+                    label: decoded.isAnimated ? "Кадры" : "Страницы",
+                    value: "\(decoded.frameCount)"
+                ))
+            }
+        case let .video(playback):
+            details = [
+                Detail(label: "Формат", value: asset.url.pathExtension.uppercased()),
+                Detail(label: "Разрешение", value: sizeLabel(playback.pixelSize)),
+                Detail(label: "Длительность", value: durationLabel(playback.duration)),
+            ]
+        }
+        if let size = asset.fileSize {
+            details.append(Detail(
+                label: "Размер",
+                value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+            ))
+        }
+        return details
+    }
+
+    private func sizeLabel(_ size: CGSize) -> String {
+        "\(Int(size.width)) × \(Int(size.height))"
+    }
+
+    private func durationLabel(_ duration: TimeInterval) -> String {
+        let seconds = max(Int(duration.rounded()), 0)
+        let hours = seconds / 3600
+        let minutes = seconds % 3600 / 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, seconds % 60)
+        }
+        return String(format: "%d:%02d", minutes, seconds % 60)
+    }
+}
+
+private struct Detail {
+    let label: String
+    let value: String
+}

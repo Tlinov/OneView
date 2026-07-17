@@ -71,24 +71,18 @@ struct ViewerScreen: View {
                 command: controls.command,
                 resizeWindow: resizeWindow,
                 navigateHorizontally: navigateHorizontally,
+                singleClick: viewer.toggleChrome,
                 requestRender: viewer.requestRender,
                 accessibilityName: asset.name
             )
             .id(asset.id)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                viewer.toggleChrome()
-            }
         case let .video(asset, playback):
             VideoCanvas(
                 player: playback.player,
-                navigateHorizontally: navigateHorizontally
+                navigateHorizontally: navigateHorizontally,
+                singleClick: viewer.toggleChrome
             )
             .id(asset.id)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                viewer.toggleChrome()
-            }
         case let .failed(asset, message):
             ViewerFailureState(assetName: asset.name, message: message) {
                 viewer.presentOpenPanel()

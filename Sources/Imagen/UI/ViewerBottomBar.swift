@@ -1,9 +1,7 @@
-import Foundation
 import SwiftUI
 
 struct ViewerBottomBar: View {
     @EnvironmentObject private var viewer: ViewerModel
-    let asset: ImageAsset
     let content: ViewerChromeContent
 
     var body: some View {
@@ -27,9 +25,6 @@ struct ViewerBottomBar: View {
                 separator
                 innerMediaNavigation(compact: false)
             }
-
-            separator
-            metadata
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -42,11 +37,6 @@ struct ViewerBottomBar: View {
                 separator
                 innerMediaNavigation(compact: true)
             }
-
-            separator
-            Text(formatName)
-                .font(.system(size: 11, weight: .medium, design: .rounded))
-                .foregroundStyle(.secondary)
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -122,30 +112,6 @@ struct ViewerBottomBar: View {
             .padding(.horizontal, 3)
     }
 
-    private var metadata: some View {
-        HStack(spacing: 8) {
-            switch content {
-            case let .image(decoded):
-                Text(decoded.formatName)
-                Text("\(Int(decoded.sourcePixelSize.width)) × \(Int(decoded.sourcePixelSize.height))")
-                if decoded.frameCount > 1 {
-                    Text(decoded.isAnimated ? "Кадров: \(decoded.frameCount)" : "Страниц: \(decoded.frameCount)")
-                }
-            case let .video(playback):
-                Text(formatName)
-                Text("\(Int(playback.pixelSize.width)) × \(Int(playback.pixelSize.height))")
-                Text(durationLabel(playback.duration))
-            }
-
-            if let size = asset.fileSize {
-                Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
-            }
-        }
-        .font(.system(size: 11, weight: .medium, design: .rounded))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 4)
-    }
-
     private var positionLabel: String {
         guard let index = viewer.selectedIndex else { return "—" }
         return "\(index + 1)/\(viewer.catalog.count)"
@@ -156,19 +122,6 @@ struct ViewerBottomBar: View {
         case let .image(decoded): decoded.frameCount > 1
         case .video: true
         }
-    }
-
-    private var formatName: String {
-        switch content {
-        case let .image(decoded): decoded.formatName
-        case .video: asset.url.pathExtension.uppercased()
-        }
-    }
-
-    private func durationLabel(_ duration: TimeInterval) -> String {
-        let seconds = max(Int(duration.rounded()), 0)
-        let minutes = seconds / 60
-        return String(format: "%d:%02d", minutes, seconds % 60)
     }
 }
 

@@ -7,6 +7,7 @@ enum ViewerChromeContent {
 
 struct ViewerChrome: View {
     @EnvironmentObject private var viewer: ViewerModel
+    @State private var showsDetails = false
     let asset: ImageAsset
     let content: ViewerChromeContent
 
@@ -16,7 +17,7 @@ struct ViewerChrome: View {
                 VStack {
                     fileTitle
                     Spacer()
-                    ViewerBottomBar(asset: asset, content: content)
+                    ViewerBottomBar(content: content)
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 11)
@@ -29,27 +30,50 @@ struct ViewerChrome: View {
     }
 
     private var fileTitle: some View {
-        HStack {
-            Text(asset.name)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .contentShape(Capsule())
-                .onTapGesture {
-                    viewer.revealInFinder(asset)
-                }
-                .gesture(WindowDragGesture())
-                .allowsWindowActivationEvents()
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction {
-                    viewer.revealInFinder(asset)
-                }
-                .glassEffect(.regular.interactive(), in: Capsule())
-                .help("Показать в Finder")
+        HStack(spacing: 8) {
+            fileName
                 .padding(.leading, 70)
+            detailsButton
             Spacer()
         }
+    }
+
+    private var fileName: some View {
+        Text(asset.name)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .contentShape(Capsule())
+            .onTapGesture {
+                viewer.revealInFinder(asset)
+            }
+            .gesture(WindowDragGesture())
+            .allowsWindowActivationEvents()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction {
+                viewer.revealInFinder(asset)
+            }
+            .glassEffect(.regular.interactive(), in: Capsule())
+            .help("Показать в Finder")
+    }
+
+    private var detailsButton: some View {
+        Button {
+            showsDetails.toggle()
+        } label: {
+            Image(systemName: "info")
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 28, height: 28)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: Circle())
+        .popover(isPresented: $showsDetails, arrowEdge: .bottom) {
+            MediaDetailsPanel(asset: asset, content: content)
+        }
+        .allowsWindowActivationEvents()
+        .accessibilityLabel("Сведения о файле")
+        .help("Сведения о файле")
     }
 }

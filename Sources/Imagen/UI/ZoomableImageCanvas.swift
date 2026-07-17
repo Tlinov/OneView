@@ -7,6 +7,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     let command: ViewerControls.Event?
     let resizeWindow: (CGFloat) -> Bool
     let navigateHorizontally: (HorizontalNavigationDirection) -> Void
+    let singleClick: () -> Void
     let requestRender: (Int) -> Void
     let accessibilityName: String
 
@@ -20,6 +21,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
         scrollView.navigateHorizontally = navigateHorizontally
 
         let imageView = CanvasImageView()
+        imageView.singleClick = singleClick
         imageView.setAccessibilityRole(.image)
         scrollView.documentView = imageView
         return scrollView
@@ -35,6 +37,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
             ))
         }
         guard let imageView = scrollView.documentView as? CanvasImageView else { return }
+        imageView.singleClick = singleClick
         imageView.displayedImage = image
         imageView.setAccessibilityLabel(accessibilityName)
 

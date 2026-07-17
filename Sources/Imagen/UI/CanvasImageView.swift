@@ -3,6 +3,9 @@ import AppKit
 final class CanvasImageView: NSView {
     private var dragStart: NSPoint?
     private var scrollStart: NSPoint?
+    private var didDrag = false
+
+    var singleClick: () -> Void = {}
 
     var displayedImage: CGImage? {
         didSet {
@@ -30,16 +33,23 @@ final class CanvasImageView: NSView {
     override func mouseDown(with event: NSEvent) {
         guard let scrollView = enclosingScrollView as? ImageCanvasScrollView else { return }
         if event.clickCount == 2 {
+            resetPointerInteraction()
             scrollView.toggleActualSize()
             return
         }
+        guard event.clickCount == 1 else {
+            resetPointerInteraction()
+            return
+        }
 
+        didDrag = false
         dragStart = event.locationInWindow
         scrollStart = scrollView.contentView.bounds.origin
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let scrollView = enclosingScrollView, let dragStart, let scrollStart else { return }
+        didDrag = true
         let delta = NSPoint(
             x: event.locationInWindow.x - dragStart.x,
             y: event.locationInWindow.y - dragStart.y
@@ -51,8 +61,17 @@ final class CanvasImageView: NSView {
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
-    override func mouseUp(with _: NSEvent) {
+    override func mouseUp(with event: NSEvent) {
+        let isSingleClick = dragStart != nil && !didDrag && event.clickCount == 1
+        resetPointerInteraction()
+        if isSingleClick {
+            singleClick()
+        }
+    }
+
+    private func resetPointerInteraction() {
         dragStart = nil
         scrollStart = nil
+        didDrag = false
     }
 }

@@ -12,6 +12,7 @@ struct ViewerFullBleedIntegrationTests {
             command: nil,
             resizeWindow: { _ in false },
             navigateHorizontally: { _ in },
+            singleClick: {},
             requestRender: { _ in },
             accessibilityName: "Full bleed"
         )

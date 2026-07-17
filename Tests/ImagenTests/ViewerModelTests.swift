@@ -5,6 +5,17 @@ import Testing
 
 struct ViewerModelTests {
     @MainActor
+    @Test func singleToggleHidesAndRestoresChrome() {
+        let viewer = ViewerModel()
+
+        viewer.toggleChromeVisibility()
+        #expect(!viewer.showsDetails)
+
+        viewer.toggleChromeVisibility()
+        #expect(viewer.showsDetails)
+    }
+
+    @MainActor
     @Test func selectedImageLoadsWithoutWaitingForFolderDiscovery() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

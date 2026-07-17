@@ -49,6 +49,10 @@ struct ViewerScreen: View {
                 accessibilityName: asset.name
             )
             .id(asset.id)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                viewer.toggleChromeVisibility()
+            }
         case let .failed(asset, message):
             FailureView(assetName: asset.name, message: message) {
                 viewer.presentOpenPanel()

@@ -14,7 +14,7 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var state: State = .empty
     @Published private(set) var catalog: [ImageAsset] = []
     @Published private(set) var selectedIndex: Int?
-    @Published var showsDetails = true
+    @Published private(set) var showsDetails = true
     @Published var isDropTargeted = false
 
     private let pipeline: ImagePipeline
@@ -81,6 +81,10 @@ final class ViewerModel: ObservableObject {
 
     func revealInFinder(_ asset: ImageAsset) {
         NSWorkspace.shared.activateFileViewerSelecting([asset.url])
+    }
+
+    func toggleChromeVisibility() {
+        showsDetails.toggle()
     }
 
     func acceptDrop(_ providers: [NSItemProvider]) -> Bool {

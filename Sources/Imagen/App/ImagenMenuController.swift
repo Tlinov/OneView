@@ -158,7 +158,7 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
     }
 
     @objc private func toggleDetails() {
-        viewer.showsDetails.toggle()
+        viewer.toggleChromeVisibility()
     }
 
     @objc private func toggleFullScreen() {

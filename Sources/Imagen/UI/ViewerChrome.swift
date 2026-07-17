@@ -7,18 +7,21 @@ struct ViewerChrome: View {
     let decoded: DecodedImage
 
     var body: some View {
-        VStack {
-            topBar
-            Spacer()
+        Group {
             if viewer.showsDetails {
-                bottomBar
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                VStack {
+                    topBar
+                    Spacer()
+                    bottomBar
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 11)
+                .padding(.bottom, 14)
+                .allowsHitTesting(true)
+                .transition(.opacity)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 11)
-        .padding(.bottom, 14)
-        .allowsHitTesting(true)
+        .animation(.easeOut(duration: 0.16), value: viewer.showsDetails)
     }
 
     private var topBar: some View {
@@ -39,14 +42,6 @@ struct ViewerChrome: View {
             .help("Показать в Finder")
             .padding(.leading, 70)
             Spacer()
-            Button {
-                withAnimation(.easeOut(duration: 0.18)) {
-                    viewer.showsDetails.toggle()
-                }
-            } label: {
-                Image(systemName: "info.circle")
-            }
-            .buttonStyle(ChromeIconButtonStyle())
         }
     }
 

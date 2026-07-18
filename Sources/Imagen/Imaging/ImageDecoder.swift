@@ -9,6 +9,7 @@ enum ImageDecodingError: LocalizedError, Equatable {
     case unsupported
     case renderingFailed
     case timedOut
+    case passwordProtected
 
     var errorDescription: String? {
         switch self {
@@ -16,6 +17,7 @@ enum ImageDecodingError: LocalizedError, Equatable {
         case .unsupported: "Формат не поддерживается системными декодерами macOS."
         case .renderingFailed: "Не удалось подготовить изображение к показу."
         case .timedOut: "Системный декодер не ответил вовремя."
+        case .passwordProtected: "PDF защищён паролем."
         }
     }
 }

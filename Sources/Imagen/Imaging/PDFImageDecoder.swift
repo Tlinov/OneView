@@ -4,43 +4,51 @@ import Foundation
 import PDFKit
 
 struct PDFImageDecoder: ImageDecoder {
+    private let store: PDFDocumentStore
+
+    init(store: PDFDocumentStore = PDFDocumentStore()) {
+        self.store = store
+    }
+
     func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
         guard url.pathExtension.caseInsensitiveCompare("pdf") == .orderedSame else {
             throw ImageDecodingError.unsupported
         }
 
-        guard let document = PDFDocument(url: url),
-              frameIndex >= 0,
-              let page = document.page(at: frameIndex)
-        else {
-            throw ImageDecodingError.unreadable
+        return try store.render(url) { document in
+            guard !document.isLocked else {
+                throw ImageDecodingError.passwordProtected
+            }
+            guard frameIndex >= 0, let page = document.page(at: frameIndex) else {
+                throw ImageDecodingError.unreadable
+            }
+
+            let bounds = page.bounds(for: .mediaBox)
+            let target = ImageRenderPolicy.constrainedSize(
+                source: bounds.size,
+                maxPixelSize: maxPixelSize
+            )
+            let scale = min(
+                CGFloat(maxPixelSize) / max(bounds.width, 1),
+                CGFloat(maxPixelSize) / max(bounds.height, 1)
+            )
+            let renderedSize = scale > 1
+                ? CGSize(width: bounds.width * scale, height: bounds.height * scale)
+                : target
+            let thumbnail = page.thumbnail(of: renderedSize, for: .mediaBox)
+
+            guard let image = thumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                throw ImageDecodingError.renderingFailed
+            }
+
+            return DecodedImage(
+                image: image,
+                sourceGeometry: .points(bounds.size),
+                formatName: "PDF",
+                frameIndex: frameIndex,
+                frameCount: document.pageCount,
+                frameDuration: nil
+            )
         }
-
-        let bounds = page.bounds(for: .mediaBox)
-        let target = ImageRenderPolicy.constrainedSize(
-            source: bounds.size,
-            maxPixelSize: maxPixelSize
-        )
-        let scale = min(
-            CGFloat(maxPixelSize) / max(bounds.width, 1),
-            CGFloat(maxPixelSize) / max(bounds.height, 1)
-        )
-        let renderedSize = scale > 1
-            ? CGSize(width: bounds.width * scale, height: bounds.height * scale)
-            : target
-        let thumbnail = page.thumbnail(of: renderedSize, for: .mediaBox)
-
-        guard let image = thumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            throw ImageDecodingError.renderingFailed
-        }
-
-        return DecodedImage(
-            image: image,
-            sourceGeometry: .points(bounds.size),
-            formatName: "PDF",
-            frameIndex: frameIndex,
-            frameCount: document.pageCount,
-            frameDuration: nil
-        )
     }
 }

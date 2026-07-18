@@ -22,4 +22,11 @@ enum DefaultFileAssociationPolicy {
         .union(textContentTypeIdentifiers)
 
     static let allExtensions = mediaExtensions.union(textExtensions)
+
+    /// macOS couples the default handler for HTML files to the system web-browser role.
+    /// Imagen still declares and opens HTML, but must never claim that role.
+    static let defaultContentTypeIdentifiers = mediaContentTypeIdentifiers
+        .union(["com.imagen.mermaid"])
+
+    static let defaultExtensions = allExtensions.subtracting(["html"])
 }

@@ -3,12 +3,61 @@ import Foundation
 import WebKit
 
 @MainActor
+protocol DocumentReferenceWorkspace {
+    func defaultApplicationURL(for referenceURL: URL) -> URL?
+    func applicationURLs(for referenceURL: URL) -> [URL]
+    func openReference(_ referenceURL: URL)
+    func openReference(_ referenceURL: URL, withApplicationAt applicationURL: URL)
+    func revealReference(_ referenceURL: URL)
+}
+
+extension NSWorkspace: DocumentReferenceWorkspace {
+    func defaultApplicationURL(for referenceURL: URL) -> URL? {
+        urlForApplication(toOpen: referenceURL)
+    }
+
+    func applicationURLs(for referenceURL: URL) -> [URL] {
+        urlsForApplications(toOpen: referenceURL)
+    }
+
+    func openReference(_ referenceURL: URL) {
+        open(referenceURL)
+    }
+
+    func openReference(_ referenceURL: URL, withApplicationAt applicationURL: URL) {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        open(
+            [referenceURL],
+            withApplicationAt: applicationURL,
+            configuration: configuration,
+            completionHandler: nil
+        )
+    }
+
+    func revealReference(_ referenceURL: URL) {
+        activateFileViewerSelecting([referenceURL])
+    }
+}
+
+@MainActor
 final class DocumentReferenceNavigator {
     private let perform: @MainActor (DocumentLinkAction) -> Void
 
     init(
-        perform: @escaping @MainActor (DocumentLinkAction) -> Void = performDefaultDocumentLinkAction
+        workspace: any DocumentReferenceWorkspace = NSWorkspace.shared
     ) {
+        perform = { action in
+            switch action {
+            case let .openExternal(url):
+                Self.openExternally(url, workspace: workspace)
+            case let .revealInFinder(url):
+                workspace.revealReference(url)
+            }
+        }
+    }
+
+    init(perform: @escaping @MainActor (DocumentLinkAction) -> Void) {
         self.perform = perform
     }
 
@@ -49,14 +98,26 @@ final class DocumentReferenceNavigator {
         }
         if let action { perform(action) }
     }
-}
 
-@MainActor
-private func performDefaultDocumentLinkAction(_ action: DocumentLinkAction) {
-    switch action {
-    case let .openExternal(url):
-        NSWorkspace.shared.open(url)
-    case let .revealInFinder(url):
-        NSWorkspace.shared.activateFileViewerSelecting([url])
+    private static func openExternally(
+        _ url: URL,
+        workspace: any DocumentReferenceWorkspace
+    ) {
+        guard let defaultApplication = workspace.defaultApplicationURL(for: url),
+              isImagen(defaultApplication)
+        else {
+            workspace.openReference(url)
+            return
+        }
+
+        guard let externalApplication = workspace.applicationURLs(for: url)
+            .first(where: { !isImagen($0) })
+        else { return }
+
+        workspace.openReference(url, withApplicationAt: externalApplication)
+    }
+
+    private static func isImagen(_ applicationURL: URL) -> Bool {
+        Bundle(url: applicationURL)?.bundleIdentifier == "com.imagen.viewer"
     }
 }

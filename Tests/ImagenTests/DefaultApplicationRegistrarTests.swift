@@ -13,12 +13,28 @@ struct DefaultApplicationRegistrarTests {
 
         let receipt = try await registrar.makeDefault(applicationURL: applicationURL)
 
-        #expect(workspace.contentTypeIdentifiers == DefaultFileAssociationPolicy.allContentTypeIdentifiers)
-        #expect(workspace.filenameExtensions == DefaultFileAssociationPolicy.allExtensions)
+        #expect(
+            workspace.contentTypeIdentifiers
+                == DefaultFileAssociationPolicy.defaultContentTypeIdentifiers
+        )
+        #expect(workspace.filenameExtensions == DefaultFileAssociationPolicy.defaultExtensions)
         #expect(receipt == DefaultApplicationRegistrationReceipt(
-            contentTypeCount: DefaultFileAssociationPolicy.allContentTypeIdentifiers.count,
-            filenameExtensionCount: DefaultFileAssociationPolicy.allExtensions.count
+            contentTypeCount: DefaultFileAssociationPolicy.defaultContentTypeIdentifiers.count,
+            filenameExtensionCount: DefaultFileAssociationPolicy.defaultExtensions.count
         ))
+    }
+
+    @Test func keepsHTMLSupportedWithoutClaimingTheWebBrowserRole() {
+        #expect(DefaultFileAssociationPolicy.allExtensions.contains("html"))
+        #expect(DefaultFileAssociationPolicy.textContentTypeIdentifiers.contains("public.text"))
+        #expect(
+            DefaultFileAssociationPolicy.defaultExtensions
+                == DefaultFileAssociationPolicy.allExtensions.subtracting(["html"])
+        )
+        #expect(
+            DefaultFileAssociationPolicy.defaultContentTypeIdentifiers
+                == DefaultFileAssociationPolicy.allContentTypeIdentifiers.subtracting(["public.text"])
+        )
     }
 
     @Test func rejectsAnUnrelatedApplicationBundle() async throws {

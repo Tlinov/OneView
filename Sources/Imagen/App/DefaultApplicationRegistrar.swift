@@ -38,7 +38,7 @@ struct DefaultApplicationRegistrar {
             throw RegistrationError.invalidApplication(applicationURL)
         }
 
-        for identifier in DefaultFileAssociationPolicy.allContentTypeIdentifiers.sorted() {
+        for identifier in DefaultFileAssociationPolicy.defaultContentTypeIdentifiers.sorted() {
             let contentType = UTType(identifier) ?? UTType(importedAs: identifier)
             try await workspace.setDefaultApplication(at: applicationURL, toOpen: contentType)
             try requireImagen(
@@ -53,7 +53,7 @@ struct DefaultApplicationRegistrar {
         try fileManager.createDirectory(at: probeDirectory, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: probeDirectory) }
 
-        for ext in DefaultFileAssociationPolicy.allExtensions.sorted() {
+        for ext in DefaultFileAssociationPolicy.defaultExtensions.sorted() {
             let probeURL = probeDirectory
                 .appendingPathComponent("document")
                 .appendingPathExtension(ext)
@@ -72,8 +72,8 @@ struct DefaultApplicationRegistrar {
         }
 
         return DefaultApplicationRegistrationReceipt(
-            contentTypeCount: DefaultFileAssociationPolicy.allContentTypeIdentifiers.count,
-            filenameExtensionCount: DefaultFileAssociationPolicy.allExtensions.count
+            contentTypeCount: DefaultFileAssociationPolicy.defaultContentTypeIdentifiers.count,
+            filenameExtensionCount: DefaultFileAssociationPolicy.defaultExtensions.count
         )
     }
 

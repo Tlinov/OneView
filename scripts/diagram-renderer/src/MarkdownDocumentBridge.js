@@ -15,7 +15,6 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
   let visibleGeneration = 0;
   let committedContext = defaultDocumentContext();
   let editorContext = committedContext;
-  let buildContext = committedContext;
   let commitCount = 0;
   let committedSource = "";
   let committedBlocks = [];
@@ -145,7 +144,14 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
       rejectedSource = null;
       rejectedContext = null;
       lastError = renderErrors.length > 0 ? errorText(renderErrors[0].error) : null;
-      blockEditor.acceptDocument(payload.source, documentBuild.blocks, payload.editingProfile);
+      blockEditor.acceptDocument(
+        payload.source,
+        documentBuild.blocks,
+        payload.editingProfile,
+        documentBuild.referenceSource,
+        documentBuild.lineSeparator,
+        documentBuild.renderContext
+      );
       return {
         status: "committed",
         committedRevision,
@@ -165,15 +171,10 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
   }
 
   function buildDetachedDocument(source, context) {
-    buildContext = context;
-    try {
-      return blockEditor.buildDocument(source);
-    } finally {
-      buildContext = committedContext;
-    }
+    return blockEditor.buildDocument(source, context);
   }
 
-  function sanitize(fragment) {
+  function sanitize(fragment, context = committedContext) {
     fragment.querySelectorAll("script,iframe,object,embed,link,base,meta,form").forEach((node) => node.remove());
     fragment.querySelectorAll("*").forEach((node) => {
       for (const attribute of [...node.attributes]) {
@@ -183,15 +184,15 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
         if (name.startsWith("on") || name === "style" || name === "ping" || lower.startsWith("javascript:")) {
           node.removeAttribute(attribute.name);
         } else if (name === "srcset") {
-          const rewritten = rewriteSourceSet(value);
+          const rewritten = rewriteSourceSet(value, context);
           if (rewritten) node.setAttribute(attribute.name, rewritten);
           else node.removeAttribute(attribute.name);
         } else if (["src", "poster", "data"].includes(name)) {
-          const rewritten = rewriteFetchURL(value);
+          const rewritten = rewriteFetchURL(value, context);
           if (rewritten) node.setAttribute(attribute.name, rewritten);
           else node.removeAttribute(attribute.name);
         } else if (name === "href") {
-          const rewritten = rewriteLinkURL(value);
+          const rewritten = rewriteLinkURL(value, context);
           if (rewritten) node.setAttribute(attribute.name, rewritten);
           else node.removeAttribute(attribute.name);
         }
@@ -199,16 +200,16 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
     });
   }
 
-  function rewriteFetchURL(value) {
+  function rewriteFetchURL(value, context) {
     if (!value || value.startsWith("#") || /^(?:data|blob):/i.test(value)) return value;
     try {
-      const resolved = new URL(value, buildContext.documentBaseURL);
+      const resolved = new URL(value, context.documentBaseURL);
       if (resolved.protocol === "file:") {
-        const resource = new URL(buildContext.resourceBaseURL);
+        const resource = new URL(context.resourceBaseURL);
         resource.searchParams.set("url", resolved.href);
         return resource.href;
       }
-      if (resolved.protocol === "imagen-document:" && resolved.href.startsWith(buildContext.resourceBaseURL)) {
+      if (resolved.protocol === "imagen-document:" && resolved.href.startsWith(context.resourceBaseURL)) {
         return resolved.href;
       }
     } catch {
@@ -217,21 +218,21 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
     return null;
   }
 
-  function rewriteSourceSet(value) {
+  function rewriteSourceSet(value, context) {
     if (/^data:/i.test(value)) return value;
     const candidates = value.split(",").map((candidate) => {
       const match = candidate.trim().match(/^(\S+)(?:\s+(.+))?$/);
       if (!match) return null;
-      const url = rewriteFetchURL(match[1]);
+      const url = rewriteFetchURL(match[1], context);
       return url ? `${url}${match[2] ? ` ${match[2]}` : ""}` : null;
     });
     return candidates.every(Boolean) ? candidates.join(", ") : null;
   }
 
-  function rewriteLinkURL(value) {
+  function rewriteLinkURL(value, context) {
     if (!value || value.startsWith("#")) return value;
     try {
-      const resolved = new URL(value, buildContext.documentBaseURL);
+      const resolved = new URL(value, context.documentBaseURL);
       return ["file:", "http:", "https:", "mailto:"].includes(resolved.protocol)
         ? resolved.href
         : null;
@@ -297,17 +298,18 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
     if (typeof payload.source !== "string") {
       throw new TypeError("Document source must be a string");
     }
+    const fallback = committedContext || defaultDocumentContext();
     const context = {
       ...payload,
       documentID: typeof payload.documentID === "string" && payload.documentID
         ? payload.documentID
-        : "test-document",
+        : fallback.documentID,
       documentBaseURL: typeof payload.documentBaseURL === "string"
         ? payload.documentBaseURL
-        : "file:///tmp/",
+        : fallback.documentBaseURL,
       resourceBaseURL: typeof payload.resourceBaseURL === "string"
         ? payload.resourceBaseURL
-        : "imagen-document://resource/test-document/",
+        : fallback.resourceBaseURL,
       editingProfile: validateEditingProfile(payload.editingProfile),
     };
     let documentBase;
@@ -351,22 +353,17 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
       ? rejectedContext
       : committedContext;
     editorContext = context;
-    const previousBuildContext = buildContext;
-    buildContext = context;
-    try {
-      const editorState = blockEditor.revealDiagramSource(
-        blockIndex,
-        source,
-        context.editingProfile
-      );
-      pendingEditorRequest = editorState.status === "disabled"
-        ? { documentID: context.documentID, blockIndex: editorState.blockIndex }
-        : null;
-      if (typeof source === "string" && rejectedContext) {
-        setVisibleDocument(rejectedContext, true);
-      }
-    } finally {
-      buildContext = previousBuildContext;
+    const editorState = blockEditor.revealDiagramSource(
+      blockIndex,
+      source,
+      context.editingProfile,
+      context
+    );
+    pendingEditorRequest = editorState.status === "disabled"
+      ? { documentID: context.documentID, blockIndex: editorState.blockIndex }
+      : null;
+    if (typeof source === "string" && rejectedContext) {
+      setVisibleDocument(rejectedContext, true);
     }
   }
 

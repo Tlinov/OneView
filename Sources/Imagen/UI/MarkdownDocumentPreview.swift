@@ -6,7 +6,24 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
     let editingProfile: MarkdownDocumentEditingProfile
     let documentURL: URL
     let isEditable: Bool
+    let navigateHorizontally: (NavigationDirection) -> Void
     let replaceSource: (String) -> Bool
+
+    init(
+        source: String,
+        editingProfile: MarkdownDocumentEditingProfile,
+        documentURL: URL,
+        isEditable: Bool,
+        navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in },
+        replaceSource: @escaping (String) -> Bool
+    ) {
+        self.source = source
+        self.editingProfile = editingProfile
+        self.documentURL = documentURL
+        self.isEditable = isEditable
+        self.navigateHorizontally = navigateHorizontally
+        self.replaceSource = replaceSource
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(replaceSource: replaceSource)
@@ -28,14 +45,23 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
             context.coordinator,
             name: Coordinator.messageHandlerName
         )
-        let view = WKWebView(frame: .zero, configuration: configuration)
+        let view = NavigationAwareMarkdownWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
         view.allowsMagnification = true
         view.setValue(false, forKey: "drawsBackground")
+        view.updateRepresentation(
+            documentURL: documentURL,
+            navigateHorizontally: navigateHorizontally
+        )
         return view
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
+        guard let webView = webView as? NavigationAwareMarkdownWebView else { return }
+        webView.updateRepresentation(
+            documentURL: documentURL,
+            navigateHorizontally: navigateHorizontally
+        )
         context.coordinator.replaceSource = replaceSource
         context.coordinator.update(
             webView,

@@ -21,6 +21,7 @@ struct MarkdownRejectedNavigationTests {
         harness.navigate(to: fixture.secondDocument)
         try await harness.waitForRejectedDocument()
         try await harness.editRejectedDiagram(as: "```mermaid\nflowchart LR\n  Q --> Fixed\n```")
+        try await harness.rerenderRejectedImageLocally()
 
         let resolvedImageURL = try await harness.localImageURL()
         try await harness.finishEditing()
@@ -104,17 +105,33 @@ private final class MarkdownRejectedNavigationHarness {
         try await waitUntil("incoming local image") { [webView] in
             let width = try? await MermaidDiagramIntegrationHarness.evaluate(
                 webView,
-                "String(document.querySelector('#document img')?.naturalWidth || 0)"
+                "String(document.querySelector('#document img[alt=\"Local pixel\"]')?.naturalWidth || 0)"
             )
             return width == "1"
         }
-        let source = try await evaluate("document.querySelector('#document img')?.src || ''")
+        let source = try await evaluate(
+            "document.querySelector('#document img[alt=\"Local pixel\"]')?.src || ''"
+        )
         let resourceURL = try #require(URL(string: source))
         let localURLString = try #require(
             URLComponents(url: resourceURL, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "url" })?.value
         )
         return try #require(URL(string: localURLString))
+    }
+
+    func rerenderRejectedImageLocally() async throws {
+        _ = try await evaluate("window.ImagenDocumentBridge.setEditingEnabled(false); 'disabled'")
+        _ = try await evaluate("window.ImagenDocumentBridge.setEditingEnabled(true); 'enabled'")
+        _ = try await evaluate("window.ImagenDocumentBridge.beginEditing(1, 0); 'image-editing'")
+        let source = "![Local pixel](pixel.png \"Local\")"
+        _ = try await evaluate(
+            "window.ImagenDocumentBridge.replaceActiveSource(\(Self.javaScriptString(source))); 'changed'"
+        )
+        try await waitUntil("incoming image edit reaches the model") { [input] in
+            input.document.source.contains("pixel.png \"Local\"")
+        }
+        _ = try await evaluate("window.ImagenDocumentBridge.beginEditing(0, 0); 'locally-rendered'")
     }
 
     func finishEditing() async throws {
@@ -125,7 +142,7 @@ private final class MarkdownRejectedNavigationHarness {
         _ = try await evaluate(
             """
             (() => {
-              const source = document.querySelector('#document img')?.src;
+              const source = document.querySelector('#document img[alt="Local pixel"]')?.src;
               if (!source) return 'missing';
               const url = new URL(source);
               url.searchParams.set('probe', String(Date.now()));

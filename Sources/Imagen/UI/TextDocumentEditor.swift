@@ -4,6 +4,17 @@ import SwiftUI
 struct TextDocumentEditor: NSViewRepresentable {
     @Binding var source: String
     let isEditable: Bool
+    let navigateHorizontally: (NavigationDirection) -> Void
+
+    init(
+        source: Binding<String>,
+        isEditable: Bool,
+        navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in }
+    ) {
+        _source = source
+        self.isEditable = isEditable
+        self.navigateHorizontally = navigateHorizontally
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(source: $source, acceptsEdits: isEditable)
@@ -40,6 +51,7 @@ struct TextDocumentEditor: NSViewRepresentable {
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.lineFragmentPadding = 0
         textView.allowsUndo = true
+        textView.navigateHorizontally = navigateHorizontally
         scrollView.documentView = textView
         return scrollView
     }
@@ -48,6 +60,9 @@ struct TextDocumentEditor: NSViewRepresentable {
         guard let textView = scrollView.documentView as? NSTextView else { return }
         context.coordinator.acceptsEdits = isEditable
         textView.isEditable = isEditable
+        if let textView = textView as? DocumentTextView {
+            textView.navigateHorizontally = navigateHorizontally
+        }
         if !isEditable, textView.window?.firstResponder === textView {
             textView.window?.makeFirstResponder(nil)
         }
@@ -76,6 +91,8 @@ struct TextDocumentEditor: NSViewRepresentable {
 }
 
 private final class DocumentTextView: NSTextView {
+    var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
+    private var mediaNavigationGesture = MediaNavigationGesture()
     private var didScheduleInitialUndoReset = false
 
     override func viewDidMoveToWindow() {
@@ -84,6 +101,14 @@ private final class DocumentTextView: NSTextView {
         didScheduleInitialUndoReset = true
         DispatchQueue.main.async { [weak self] in
             self?.undoManager?.removeAllActions()
+        }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if case let .horizontal(direction) = mediaNavigationGesture.consume(event) {
+            navigateHorizontally(direction)
+        } else {
+            super.scrollWheel(with: event)
         }
     }
 }

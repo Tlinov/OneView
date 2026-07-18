@@ -2,6 +2,12 @@ import SwiftUI
 
 struct TextDocumentCanvas: View {
     @ObservedObject var document: EditableTextDocument
+    let navigateHorizontally: (NavigationDirection) -> Void
+
+    init(document: EditableTextDocument, navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in }) {
+        self.document = document
+        self.navigateHorizontally = navigateHorizontally
+    }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -21,6 +27,7 @@ struct TextDocumentCanvas: View {
                 editingProfile: presentation.editingProfile,
                 documentURL: document.url,
                 isEditable: document.acceptsEdits,
+                navigateHorizontally: navigateHorizontally,
                 replaceSource: document.replaceDocumentSource
             )
         } else {
@@ -32,7 +39,7 @@ struct TextDocumentCanvas: View {
         TextDocumentEditor(source: Binding(
             get: { document.source },
             set: { value in document.replaceSource(value) }
-        ), isEditable: document.acceptsEdits)
+        ), isEditable: document.acceptsEdits, navigateHorizontally: navigateHorizontally)
             .id(document.url.standardizedFileURL)
     }
 

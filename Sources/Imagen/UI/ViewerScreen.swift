@@ -64,9 +64,11 @@ struct ViewerScreen: View {
         case .empty:
             ViewerEmptyState { viewer.presentOpenPanel() }
         case .loading:
-            ProgressView()
-                .controlSize(.small)
-                .tint(.white.opacity(0.72))
+            HorizontalMediaNavigationSurface(navigate: navigateHorizontally) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(.white.opacity(0.72))
+            }
         case let .ready(asset, decoded):
             let presentationID = MediaPresentationID(asset: asset, decoded: decoded)
             ZoomableImageCanvas(
@@ -92,10 +94,12 @@ struct ViewerScreen: View {
             )
             .id(asset.id)
         case let .text(_, document):
-            TextDocumentCanvas(document: document)
+            TextDocumentCanvas(document: document, navigateHorizontally: navigateHorizontally)
         case let .failed(asset, message):
-            ViewerFailureState(assetName: asset.name, message: message) {
-                viewer.presentOpenPanel()
+            HorizontalMediaNavigationSurface(navigate: navigateHorizontally) {
+                ViewerFailureState(assetName: asset.name, message: message) {
+                    viewer.presentOpenPanel()
+                }
             }
         }
     }

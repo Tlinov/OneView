@@ -39,7 +39,12 @@ for (const artifact of metadata.sourceArtifacts ?? []) {
   if (artifact.bytes !== artifactBytes.length) throw new Error(`${artifact.artifact} source byte count mismatch`)
   if (artifact.sha256 !== artifactHash) throw new Error(`${artifact.artifact} source checksum mismatch`)
 }
-for (const license of ['BeautifulMermaid-LICENSE', 'ELK-LICENSE.md', 'Entities-LICENSE']) {
+for (const license of [
+  'BeautifulMermaid-LICENSE',
+  'CodeMirror-LICENSES.md',
+  'ELK-LICENSE.md',
+  'Entities-LICENSE',
+]) {
   const licenseText = await readFile(resolve(outDir, 'Licenses', license), 'utf8')
   if (licenseText.trim().length === 0) throw new Error(`empty license: ${license}`)
 }

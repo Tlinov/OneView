@@ -7,8 +7,13 @@
     "verify": "node verify.mjs"
   },
   "dependencies": {
+    "@codemirror/commands": "6.10.4",
+    "@codemirror/lang-markdown": "6.5.1",
+    "@codemirror/language": "6.12.4",
+    "@codemirror/state": "6.7.1",
+    "@codemirror/view": "6.43.6",
+    "@lezer/markdown": "1.7.2",
     "beautiful-mermaid": "https://github.com/lukilabs/beautiful-mermaid/archive/65f4e0ab8c289e9691a9e5bc4f9eac7108cf449b.tar.gz",
     "esbuild": "0.28.1"
-  },
-  "devDependencies": {}
+  }
 }

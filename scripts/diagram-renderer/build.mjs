@@ -13,6 +13,31 @@ const bridgeFile = resolve(outDir, 'markdown-document-bridge.min.js')
 const metadataFile = resolve(outDir, 'beautiful-mermaid-worker.metadata.json')
 const checksumFile = resolve(outDir, 'beautiful-mermaid-worker.min.js.sha256')
 const licenseFile = resolve(outDir, 'Licenses/BeautifulMermaid-LICENSE')
+const editorLicenseFile = resolve(outDir, 'Licenses/CodeMirror-LICENSES.md')
+
+const editorPackageNames = [
+  '@codemirror/autocomplete',
+  '@codemirror/commands',
+  '@codemirror/lang-css',
+  '@codemirror/lang-html',
+  '@codemirror/lang-javascript',
+  '@codemirror/lang-markdown',
+  '@codemirror/language',
+  '@codemirror/lint',
+  '@codemirror/state',
+  '@codemirror/view',
+  '@lezer/common',
+  '@lezer/css',
+  '@lezer/highlight',
+  '@lezer/html',
+  '@lezer/javascript',
+  '@lezer/lr',
+  '@lezer/markdown',
+  '@marijn/find-cluster-break',
+  'crelt',
+  'style-mod',
+  'w3c-keyname',
+]
 
 const esbuildPkg = JSON.parse(await readFile(resolve(here, 'node_modules/esbuild/package.json'), 'utf8'))
 const beautifulPkg = JSON.parse(await readFile(resolve(here, 'node_modules/beautiful-mermaid/package.json'), 'utf8'))
@@ -20,6 +45,12 @@ const elkPkg = JSON.parse(await readFile(resolve(here, 'node_modules/elkjs/packa
 const entitiesPkg = JSON.parse(await readFile(resolve(here, 'node_modules/entities/package.json'), 'utf8'))
 const packageLock = JSON.parse(await readFile(resolve(here, 'package-lock.json'), 'utf8'))
 const beautifulLock = packageLock.packages?.['node_modules/beautiful-mermaid']
+const editorPackages = await Promise.all(editorPackageNames.map(async name => {
+  const packageRoot = resolve(here, 'node_modules', name)
+  const manifest = JSON.parse(await readFile(resolve(packageRoot, 'package.json'), 'utf8'))
+  const license = await readFile(resolve(packageRoot, 'LICENSE'), 'utf8')
+  return { name, version: manifest.version, license }
+}))
 const sourceArtifacts = await Promise.all([
   'build.mjs',
   'verify.mjs',
@@ -27,6 +58,7 @@ const sourceArtifacts = await Promise.all([
   'package-lock.json',
   'src/BeautifulMermaidWorker.js',
   'src/MarkdownBlockEditor.js',
+  'src/MarkdownLiveEditor.js',
   'src/MarkdownDocumentBridge.js',
   'src/MermaidDiagramRenderer.js',
 ].map(async artifact => {
@@ -105,6 +137,7 @@ const metadata = {
     elkjs: elkPkg.version,
     entities: entitiesPkg.version,
     esbuild: esbuildPkg.version,
+    ...Object.fromEntries(editorPackages.map(pkg => [pkg.name, pkg.version])),
   },
   build: {
     entry: 'scripts/diagram-renderer/src/BeautifulMermaidWorker.js',
@@ -180,6 +213,10 @@ await copyFile(
 await copyFile(
   resolve(here, 'node_modules/entities/LICENSE'),
   resolve(outDir, 'Licenses/Entities-LICENSE')
+)
+await writeFile(
+  editorLicenseFile,
+  editorPackages.map(pkg => `# ${pkg.name} ${pkg.version}\n\n${pkg.license.trim()}\n`).join('\n')
 )
 
 console.log(JSON.stringify({ outFile, bytes: bytesBuffer.length, sha256 }, null, 2))

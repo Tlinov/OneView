@@ -31,6 +31,11 @@ rm -rf "$APP"
 mkdir -p "$MACOS" "$RESOURCES"
 cp "$BIN_PATH/Imagen" "$MACOS/Imagen"
 cp -R "$BIN_PATH/Imagen_Imagen.bundle/Resources/DocumentRenderer" "$RESOURCES/DocumentRenderer"
+# Build-контракт целостности бандла живёт в репозитории и verify.mjs,
+# в поставку идут только исполняемые ресурсы и лицензии.
+rm -f "$RESOURCES/DocumentRenderer"/*.metadata.json \
+    "$RESOURCES/DocumentRenderer"/*.sha256 \
+    "$RESOURCES/DocumentRenderer/README.md"
 cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
 cp "$ROOT/Resources/AppIcon.icns" "$RESOURCES/AppIcon.icns"
 

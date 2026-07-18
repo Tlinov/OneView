@@ -117,9 +117,12 @@ enum SyntheticBenchmarkCorpus {
         rows.reserveCapacity(3 * height)
         for channel in 0 ..< 3 {
             var noise = DeterministicNoise(seed: 0x1A6E_5EED_0020 &+ UInt64(channel))
-            for y in 0 ..< height {
+            for rowIndex in 0 ..< height {
                 rows.append(packBitsLiteralRow(
-                    patternRow(y: y, width: width, height: height, channelShift: channel * 24, noise: &noise)
+                    patternRow(
+                        rowIndex: rowIndex, width: width, height: height,
+                        channelShift: channel * 24, noise: &noise
+                    )
                 ))
             }
         }
@@ -182,23 +185,23 @@ enum SyntheticBenchmarkCorpus {
     }
 
     private static func patternRow(
-        y: Int,
+        rowIndex: Int,
         width: Int,
         height: Int,
         channelShift: Int,
         noise: inout DeterministicNoise
     ) -> [UInt8] {
-        let fy = Double(y) / Double(max(height - 1, 1))
+        let verticalFraction = Double(rowIndex) / Double(max(height - 1, 1))
         var row = [UInt8](repeating: 0, count: width)
-        for x in 0 ..< width {
-            let fx = Double(x) / Double(max(width - 1, 1))
+        for columnIndex in 0 ..< width {
+            let horizontalFraction = Double(columnIndex) / Double(max(width - 1, 1))
             let base = 58.0
-                + 118.0 * fx
-                + 34.0 * sin(fy * 21.0 + fx * 6.0)
-                + 18.0 * sin(fx * 131.0 + fy * 47.0)
+                + 118.0 * horizontalFraction
+                + 34.0 * sin(verticalFraction * 21.0 + horizontalFraction * 6.0)
+                + 18.0 * sin(horizontalFraction * 131.0 + verticalFraction * 47.0)
                 + Double(channelShift)
             let grain = Double(noise.nextByte() % 41) - 20.0
-            row[x] = UInt8(min(max(base + grain, 0), 255))
+            row[columnIndex] = UInt8(min(max(base + grain, 0), 255))
         }
         return row
     }
@@ -206,9 +209,9 @@ enum SyntheticBenchmarkCorpus {
     static func grayscaleImage(width: Int, height: Int, seed: UInt64) throws -> CGImage {
         var noise = DeterministicNoise(seed: seed)
         var pixels = Data(capacity: width * height)
-        for y in 0 ..< height {
+        for rowIndex in 0 ..< height {
             pixels.append(contentsOf: patternRow(
-                y: y,
+                rowIndex: rowIndex,
                 width: width,
                 height: height,
                 channelShift: 0,
@@ -236,10 +239,13 @@ enum SyntheticBenchmarkCorpus {
     static func rgbImage(width: Int, height: Int, seed: UInt64) throws -> CGImage {
         var noise = DeterministicNoise(seed: seed)
         var pixels = Data(capacity: width * height * 4)
-        for y in 0 ..< height {
-            let red = patternRow(y: y, width: width, height: height, channelShift: 0, noise: &noise)
-            for x in 0 ..< width {
-                let value = red[x]
+        for rowIndex in 0 ..< height {
+            let red = patternRow(
+                rowIndex: rowIndex, width: width, height: height,
+                channelShift: 0, noise: &noise
+            )
+            for columnIndex in 0 ..< width {
+                let value = red[columnIndex]
                 pixels.append(value)
                 pixels.append(value &+ (value / 5))
                 pixels.append(255 &- value / 2)

@@ -11,9 +11,9 @@ enum HDRSampleImage {
             .appendingPathComponent("imagen-hdr-\(UUID().uuidString).heic")
         var pixels = [UInt16]()
         pixels.reserveCapacity(width * height * 3)
-        for y in 0 ..< height {
-            for x in 0 ..< width {
-                let value = UInt16((Double(x + y) / Double(width + height)) * 65535)
+        for rowIndex in 0 ..< height {
+            for columnIndex in 0 ..< width {
+                let value = UInt16((Double(columnIndex + rowIndex) / Double(width + height)) * 65535)
                 pixels.append(value)
                 pixels.append(value)
                 pixels.append(value)

@@ -186,6 +186,7 @@ struct MarkdownReferencePresentationTests {
               const bounds = compact.getBoundingClientRect();
               compact.dispatchEvent(new PointerEvent('pointerdown', {
                 bubbles: true,
+                metaKey: true,
                 clientX: bounds.left + bounds.width * 0.7,
                 clientY: bounds.top + bounds.height / 2
               }));

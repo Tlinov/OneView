@@ -17,11 +17,13 @@ struct MarkdownReferenceNavigationTests {
         try await harness.load(fixture)
 
         let hrefs = try await harness.referenceHrefs()
-        #expect(hrefs.count == 3)
+        #expect(hrefs.count == 4)
         #expect(hrefs[0] == "https://example.com/")
-        #expect(hrefs[1] == fixture.linkedFile.absoluteString)
-        #expect(hrefs[2].hasPrefix("imagen-reference://reveal?"))
+        #expect(hrefs[1] == "https://example.com/")
+        #expect(hrefs[2] == fixture.linkedFile.absoluteString)
+        #expect(hrefs[3].hasPrefix("imagen-reference://reveal?"))
         let expectedActions: [DocumentLinkAction] = try [
+            .openExternal(#require(URL(string: "https://example.com/"))),
             .openExternal(#require(URL(string: "https://example.com/"))),
             .revealInFinder(fixture.linkedFile),
             .revealInFinder(fixture.linkedFile),
@@ -33,11 +35,25 @@ struct MarkdownReferenceNavigationTests {
         }
         #expect(recorder.actions == expectedActions)
 
-        let commandEditState = try await harness.commandEditFirstReference()
+        let commandEditState = try await harness.commandEditFirstRenderedReference()
         #expect(commandEditState["source"] == "[Browser](https://example.com)")
         #expect(commandEditState["visible"]?.contains("Browser") == true)
         try await Task.sleep(for: .milliseconds(100))
         #expect(recorder.actions == expectedActions)
+
+        try await harness.activateFirstReferenceInsideLiveEditor()
+        try await waitForActionCount(expectedActions.count + 1, recorder: recorder)
+        #expect(try recorder.actions.last == .openExternal(#require(URL(string: "https://example.com/"))))
+
+        let liveCommandEditState = try await harness.commandEditFirstReferenceInsideLiveEditor()
+        #expect(liveCommandEditState["source"] == "[Browser](https://example.com)")
+        #expect(liveCommandEditState["visible"]?.contains("https://example.com") == true)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(recorder.actions.count == expectedActions.count + 1)
+
+        try await harness.activateDefinedReferenceInsideLiveEditor()
+        try await waitForActionCount(expectedActions.count + 2, recorder: recorder)
+        #expect(try recorder.actions.last == .openExternal(#require(URL(string: "https://example.com/"))))
     }
 
     private func waitForActionCount(
@@ -127,7 +143,7 @@ private final class ReferenceNavigationHarness {
         )
     }
 
-    func commandEditFirstReference() async throws -> [String: String] {
+    func commandEditFirstRenderedReference() async throws -> [String: String] {
         let json = try await MermaidDiagramIntegrationHarness.evaluate(
             webView,
             """
@@ -149,6 +165,68 @@ private final class ReferenceNavigationHarness {
         )
         let data = try #require(json.data(using: .utf8))
         return try #require(try JSONSerialization.jsonObject(with: data) as? [String: String])
+    }
+
+    func activateFirstReferenceInsideLiveEditor() async throws {
+        _ = try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            """
+            (() => {
+              const reference = document.querySelector('.cm-content .imagen-live-link');
+              const bounds = reference.getBoundingClientRect();
+              reference.dispatchEvent(new PointerEvent('pointerdown', {
+                bubbles: true,
+                button: 0,
+                clientX: bounds.left + bounds.width / 2,
+                clientY: bounds.top + bounds.height / 2
+              }));
+              return 'clicked';
+            })()
+            """
+        )
+    }
+
+    func commandEditFirstReferenceInsideLiveEditor() async throws -> [String: String] {
+        let json = try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            """
+            JSON.stringify((() => {
+              const reference = document.querySelector('.cm-content .imagen-live-link');
+              const bounds = reference.getBoundingClientRect();
+              reference.dispatchEvent(new PointerEvent('pointerdown', {
+                bubbles: true,
+                button: 0,
+                metaKey: true,
+                clientX: bounds.left + bounds.width / 2,
+                clientY: bounds.top + bounds.height / 2
+              }));
+              const editor = document.querySelector('.imagen-block-editor');
+              return { source: editor?.value || '', visible: editor?.textContent || '' };
+            })())
+            """
+        )
+        let data = try #require(json.data(using: .utf8))
+        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: String])
+    }
+
+    func activateDefinedReferenceInsideLiveEditor() async throws {
+        _ = try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            """
+            (() => {
+              window.ImagenDocumentBridge.beginEditing(1, 0);
+              const reference = document.querySelector('.cm-content .imagen-live-link');
+              const bounds = reference.getBoundingClientRect();
+              reference.dispatchEvent(new PointerEvent('pointerdown', {
+                bubbles: true,
+                button: 0,
+                clientX: bounds.left + bounds.width / 2,
+                clientY: bounds.top + bounds.height / 2
+              }));
+              return 'clicked';
+            })()
+            """
+        )
     }
 
     func close() {
@@ -175,9 +253,13 @@ private final class ReferenceNavigationFixture {
         """
         [Browser](https://example.com)
 
+        [Defined browser][browser]
+
         [File](linked.md)
 
         \(linkedFile.path)
+
+        [browser]: https://example.com
         """
     }
 

@@ -59,6 +59,7 @@ const sourceArtifacts = await Promise.all([
   'src/BeautifulMermaidWorker.js',
   'src/MarkdownBlockEditor.js',
   'src/MarkdownReferencePresentation.js',
+  'src/MarkdownReferenceResolver.js',
   'src/MarkdownLiveEditor.js',
   'src/MarkdownDocumentBridge.js',
   'src/MermaidDiagramRenderer.js',

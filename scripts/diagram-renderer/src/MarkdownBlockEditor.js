@@ -87,6 +87,7 @@ export class MarkdownBlockEditor {
       blockType,
       headingLevel,
       lineSeparator: this.lineSeparator,
+      referenceSource: this.referenceSource,
       selectionOffset,
       point,
       onChange: (source) => {
@@ -95,6 +96,7 @@ export class MarkdownBlockEditor {
       onBlur: () => {
         if (this.active?.editor === editor) this.finish().catch(() => {});
       },
+      onReferenceAction: this.onReferenceAction,
     });
     block.classList.add("is-editing");
     this.active = { blockIndex, block, editor, envelope: editableBlock.envelope, finishPromise: null };

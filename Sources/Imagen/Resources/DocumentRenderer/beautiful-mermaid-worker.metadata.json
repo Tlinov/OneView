@@ -91,15 +91,15 @@
     {
       "artifact": "markdown-document-bridge.min.js",
       "entry": "scripts/diagram-renderer/src/MarkdownDocumentBridge.js",
-      "bytes": 523087,
-      "sha256": "61b8b548d7dd22d644bb55b94937eda9a726319eb53fa0d1322a1251b9c6dd0e"
+      "bytes": 526436,
+      "sha256": "5c675c9dce6dff80c5f3f0321ec9146048fd0afdb0a1ffa49819586180fb0096"
     }
   ],
   "sourceArtifacts": [
     {
       "artifact": "scripts/diagram-renderer/build.mjs",
-      "bytes": 7487,
-      "sha256": "82c84826cf9c7e768099a95ba161ef2a722cc4c62ca52c8d7f126f83f14c3832"
+      "bytes": 7525,
+      "sha256": "0e3f4adf3fcd798f09ed4bb283ed395a03ddf72208f840391ddd61e975cfa48d"
     },
     {
       "artifact": "scripts/diagram-renderer/verify.mjs",
@@ -123,8 +123,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/MarkdownBlockEditor.js",
-      "bytes": 13085,
-      "sha256": "def62f0088710405892de11adedbbccebe881452a15b7731781db16d7b2b7fa5"
+      "bytes": 13179,
+      "sha256": "ecd99c5f14427de50743acfa94a00982b2d3dc558481b3aadd136dd9fc94f4fb"
     },
     {
       "artifact": "scripts/diagram-renderer/src/MarkdownReferencePresentation.js",
@@ -132,9 +132,14 @@
       "sha256": "bc53981ca6a36b67af0d3205d7418853fe62cb2ca800e36ae7de72e416765858"
     },
     {
+      "artifact": "scripts/diagram-renderer/src/MarkdownReferenceResolver.js",
+      "bytes": 5322,
+      "sha256": "c200c9f2944fa1071700a49ebf4a30c5a7830428c7e0b854572262de57330ce5"
+    },
+    {
       "artifact": "scripts/diagram-renderer/src/MarkdownLiveEditor.js",
-      "bytes": 13984,
-      "sha256": "f988c99665830376ce145f560a74a6b111a2f8334173a3134ccc89dbdaf11657"
+      "bytes": 15878,
+      "sha256": "abcfd56c9445435373e7179161760773bab735c85090057013d4ca82134b2219"
     },
     {
       "artifact": "scripts/diagram-renderer/src/MarkdownDocumentBridge.js",

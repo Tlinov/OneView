@@ -4,7 +4,15 @@ import { markdown, markdownKeymap } from "@codemirror/lang-markdown";
 import { Compartment, EditorSelection, EditorState, Prec, StateField } from "@codemirror/state";
 import { Decoration, EditorView, keymap, WidgetType } from "@codemirror/view";
 import { GFM } from "@lezer/markdown";
-import { compactReferenceLabel, referenceRanges } from "./MarkdownReferencePresentation.js";
+import {
+  compactReferenceLabel,
+  referenceRanges,
+} from "./MarkdownReferencePresentation.js";
+import {
+  activeMarkdownLinkRange,
+  markdownReferenceAtPosition,
+  markdownReferenceDefinitions,
+} from "./MarkdownReferenceResolver.js";
 
 const projectedBlockTypes = new Set(["paragraph", "heading", "list", "blockquote"]);
 
@@ -42,23 +50,18 @@ class CompactReferenceWidget extends WidgetType {
     return other.source === this.source && other.from === this.from && other.to === this.to;
   }
 
-  toDOM(view) {
+  toDOM() {
     const link = document.createElement("span");
     link.className = "imagen-live-link imagen-live-reference-compact";
     link.title = this.source;
     link.textContent = this.label;
-    link.addEventListener("pointerdown", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const bounds = link.getBoundingClientRect();
-      const ratio = bounds.width > 0
-        ? Math.min(Math.max((event.clientX - bounds.left) / bounds.width, 0), 1)
-        : 0;
-      const offset = Math.round(ratio * this.source.length);
-      view.dispatch({ selection: EditorSelection.cursor(Math.min(this.from + offset, this.to)) });
-      view.focus();
-    });
+    link.dataset.referenceFrom = String(this.from);
+    link.dataset.referenceTo = String(this.to);
     return link;
+  }
+
+  ignoreEvent(event) {
+    return event.type !== "pointerdown";
   }
 }
 
@@ -83,6 +86,7 @@ function buildProjection(state) {
     decorations.push(range);
     atomic.push(range);
   };
+  const activeLink = activeMarkdownLinkRange(state);
   const presentReference = (from, to, source) => {
     const label = compactReferenceLabel(source);
     if (!label || label === source) return false;
@@ -101,6 +105,13 @@ function buildProjection(state) {
       if (["InlineCode", "FencedCode", "CodeBlock", "HTMLBlock"].includes(name)) {
         referenceExclusions.push({ from: node.from, to: node.to });
       }
+      if (
+        activeLink
+        && contains(activeLink, node)
+        && (node.from !== activeLink.from || node.to !== activeLink.to)
+      ) {
+        if (["LinkMark", "LinkLabel", "LinkTitle", "URL"].includes(name)) return;
+      }
       if (name === "HeaderMark" || name === "EmphasisMark" || name === "CodeMark") {
         let to = node.to;
         if (name === "HeaderMark" && state.sliceDoc(to, to + 1) === " ") to += 1;
@@ -113,9 +124,10 @@ function buildProjection(state) {
         decorations.push(Decoration.mark({ class: "imagen-live-strike" }).range(node.from, node.to));
       } else if (name === "InlineCode") {
         decorations.push(Decoration.mark({ class: "imagen-live-code" }).range(node.from, node.to));
-      } else if (name === "Link") {
+      } else if (name === "Link" || name === "Autolink") {
         decorations.push(Decoration.mark({ class: "imagen-live-link" }).range(node.from, node.to));
         referenceExclusions.push({ from: node.from, to: node.to });
+        if (activeLink && node.from === activeLink.from && node.to === activeLink.to) return;
         const label = linkLabelRange(state, node.node);
         if (label) presentReference(label.from, label.to, state.sliceDoc(label.from, label.to));
       } else if (name === "URL") {
@@ -147,6 +159,25 @@ function buildProjection(state) {
   return {
     decorations: Decoration.set(decorations, true),
     atomic: Decoration.set(atomic, true),
+  };
+}
+
+function compactReferenceFromEvent(event) {
+  const target = event.target instanceof Element
+    ? event.target.closest(".imagen-live-reference-compact")
+    : null;
+  if (!target) return null;
+  const from = Number(target.dataset.referenceFrom);
+  const to = Number(target.dataset.referenceTo);
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to)) return null;
+  const bounds = target.getBoundingClientRect();
+  const ratio = bounds.width > 0
+    ? Math.min(Math.max((event.clientX - bounds.left) / bounds.width, 0), 1)
+    : 0;
+  return {
+    from,
+    to,
+    position: Math.min(from + Math.round(ratio * (to - from)), to),
   };
 }
 
@@ -213,7 +244,7 @@ const editorTheme = EditorView.theme({
     textDecorationThickness: "1px",
     textUnderlineOffset: "3px",
   },
-  ".imagen-live-reference-compact": { cursor: "text" },
+  ".imagen-live-reference-compact": { cursor: "pointer" },
   ".imagen-live-code": {
     fontFamily: '"SFMono-Regular",Menlo,monospace',
     fontSize: ".9em",
@@ -241,10 +272,12 @@ export class MarkdownLiveEditor {
     blockType,
     headingLevel,
     lineSeparator,
+    referenceSource,
     selectionOffset,
     point,
     onChange,
     onBlur,
+    onReferenceAction,
   }) {
     this.block = block;
     this.source = source;
@@ -253,6 +286,8 @@ export class MarkdownLiveEditor {
     this.projectionCompartment = new Compartment();
     this.onChange = onChange;
     this.onBlur = onBlur;
+    this.onReferenceAction = onReferenceAction;
+    this.referenceDefinitions = markdownReferenceDefinitions(referenceSource);
     this.hasChanges = false;
     this.originalBlockStyle = block.getAttribute("style");
     const rendered = block.firstElementChild;
@@ -295,6 +330,9 @@ export class MarkdownLiveEditor {
       editorTheme,
       EditorView.lineWrapping,
       this.projectionCompartment.of(this.projected ? projectionField : []),
+      EditorView.domEventHandlers({
+        pointerdown: (event, view) => this.handleReferencePointerDown(event, view),
+      }),
       EditorView.updateListener.of((update) => this.receiveUpdate(update)),
     ];
     this.view = new EditorView({
@@ -318,6 +356,29 @@ export class MarkdownLiveEditor {
     this.source = update.state.sliceDoc(0);
     this.hasChanges = true;
     this.onChange(this.source);
+  }
+
+  handleReferencePointerDown(event, view) {
+    if (event.button !== 0) return false;
+    const compact = compactReferenceFromEvent(event);
+    const position = compact?.position ?? view.posAtCoords({ x: event.clientX, y: event.clientY });
+    if (position === null) return false;
+    const reference = markdownReferenceAtPosition(
+      view.state,
+      position,
+      this.referenceDefinitions
+    );
+    if (!reference?.action) return false;
+
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.metaKey) {
+      view.dispatch({ selection: EditorSelection.cursor(position) });
+      view.focus();
+    } else {
+      this.onReferenceAction(reference.action);
+    }
+    return true;
   }
 
   replaceSource(source) {

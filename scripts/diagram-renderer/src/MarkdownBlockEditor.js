@@ -1,4 +1,5 @@
 import { MarkdownLiveEditor } from "./MarkdownLiveEditor.js";
+import { compactRenderedLinks } from "./MarkdownLinkPresentation.js";
 
 export class MarkdownBlockEditor {
   constructor({ root, marked, sanitize, onSourceChange, onFinish }) {
@@ -33,6 +34,7 @@ export class MarkdownBlockEditor {
       template.content.append(section);
     }
     this.sanitize(template.content, renderContext);
+    compactRenderedLinks(template.content);
     return { template, blocks, referenceSource, lineSeparator, renderContext };
   }
 
@@ -333,6 +335,7 @@ export class MarkdownBlockEditor {
       { gfm: true, breaks: false }
     );
     this.sanitize(template.content, this.renderContext);
+    compactRenderedLinks(template.content);
     block.dataset.blockType = this.blockType(source);
     block.replaceChildren(template.content);
   }

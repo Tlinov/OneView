@@ -4,6 +4,7 @@ import { markdown, markdownKeymap } from "@codemirror/lang-markdown";
 import { Compartment, EditorSelection, EditorState, Prec, StateField } from "@codemirror/state";
 import { Decoration, EditorView, keymap, WidgetType } from "@codemirror/view";
 import { GFM } from "@lezer/markdown";
+import { compactLinkLabel } from "./MarkdownLinkPresentation.js";
 
 const projectedBlockTypes = new Set(["paragraph", "heading", "list", "blockquote"]);
 
@@ -28,10 +29,43 @@ class ListMarkerWidget extends WidgetType {
   }
 }
 
+class CompactLinkWidget extends WidgetType {
+  constructor(source, from, to) {
+    super();
+    this.source = source;
+    this.from = from;
+    this.to = to;
+    this.label = compactLinkLabel(source) ?? source;
+  }
+
+  eq(other) {
+    return other.source === this.source && other.from === this.from && other.to === this.to;
+  }
+
+  toDOM(view) {
+    const link = document.createElement("span");
+    link.className = "imagen-live-link imagen-live-link-compact";
+    link.title = this.source;
+    link.textContent = this.label;
+    link.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const bounds = link.getBoundingClientRect();
+      const ratio = bounds.width > 0
+        ? Math.min(Math.max((event.clientX - bounds.left) / bounds.width, 0), 1)
+        : 0;
+      const offset = Math.round(ratio * this.source.length);
+      view.dispatch({ selection: EditorSelection.cursor(Math.min(this.from + offset, this.to)) });
+      view.focus();
+    });
+    return link;
+  }
+}
+
 const projectionField = StateField.define({
   create: buildProjection,
   update(value, transaction) {
-    return transaction.docChanged ? buildProjection(transaction.state) : value;
+    return transaction.docChanged || transaction.selection ? buildProjection(transaction.state) : value;
   },
   provide: (field) => [
     EditorView.decorations.from(field, (value) => value.decorations),
@@ -64,6 +98,14 @@ function buildProjection(state) {
         decorations.push(Decoration.mark({ class: "imagen-live-code" }).range(node.from, node.to));
       } else if (name === "Link") {
         decorations.push(Decoration.mark({ class: "imagen-live-link" }).range(node.from, node.to));
+      } else if (name === "URL" && node.node.parent?.name !== "Link") {
+        const source = state.sliceDoc(node.from, node.to);
+        const caret = state.selection.main;
+        if (caret.empty && caret.head >= node.from && caret.head <= node.to) {
+          decorations.push(Decoration.mark({ class: "imagen-live-link" }).range(node.from, node.to));
+        } else {
+          replace(node.from, node.to, { widget: new CompactLinkWidget(source, node.from, node.to) });
+        }
       } else if (name === "LinkMark" || name === "LinkLabel" || name === "URL") {
         replace(node.from, node.to);
       } else if (name === "ListMark") {
@@ -120,6 +162,7 @@ const editorTheme = EditorView.theme({
     textDecorationThickness: "1px",
     textUnderlineOffset: "3px",
   },
+  ".imagen-live-link-compact": { cursor: "text" },
   ".imagen-live-code": {
     fontFamily: '"SFMono-Regular",Menlo,monospace',
     fontSize: ".9em",

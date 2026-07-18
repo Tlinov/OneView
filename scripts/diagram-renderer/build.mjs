@@ -58,6 +58,7 @@ const sourceArtifacts = await Promise.all([
   'package-lock.json',
   'src/BeautifulMermaidWorker.js',
   'src/MarkdownBlockEditor.js',
+  'src/MarkdownLinkPresentation.js',
   'src/MarkdownLiveEditor.js',
   'src/MarkdownDocumentBridge.js',
   'src/MermaidDiagramRenderer.js',

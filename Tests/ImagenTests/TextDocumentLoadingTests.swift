@@ -46,6 +46,33 @@ struct TextDocumentLoadingTests {
         #expect(decoded.encoding == .utf8(hasBOM: false))
     }
 
+    @Test func cp1251TextRoundTripsThroughItsNativeEncoding() throws {
+        let source = "Привет, мир — текст из девяностых\nВторая строка про архив"
+        let data = try #require(source.data(using: .windowsCP1251))
+
+        let decoded = try TextDocumentLoader.decodedText(from: data)
+
+        #expect(decoded.source == source)
+        #expect(decoded.encoding == .other(.windowsCP1251))
+        #expect(try decoded.encoding.encode(decoded.source) == data)
+    }
+
+    @Test func westernLegacyTextIsAcceptedWhenItRestoresByteForByte() throws {
+        let source = "café — résumé naïve, déjà vu\n"
+        let data = try #require(source.data(using: .windowsCP1252))
+
+        let decoded = try TextDocumentLoader.decodedText(from: data)
+
+        #expect(decoded.source == source)
+        #expect(try decoded.encoding.encode(decoded.source) == data)
+    }
+
+    @Test func printableBytesOutsideEveryCandidateEncodingStayRejected() {
+        #expect(throws: CocoaError.self) {
+            _ = try TextDocumentLoader.decodedText(from: Data([0x74, 0x65, 0x98, 0x81, 0x0A]))
+        }
+    }
+
     private func waitUntil(
         timeout: Duration = .seconds(1),
         _ condition: @escaping @Sendable () async -> Bool

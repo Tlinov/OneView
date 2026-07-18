@@ -14,6 +14,7 @@ enum TextDocumentLoader {
         case utf8(hasBOM: Bool)
         case utf16LittleEndian(hasBOM: Bool)
         case utf16BigEndian(hasBOM: Bool)
+        case other(String.Encoding)
 
         func encode(_ source: String) throws -> Data {
             switch self {
@@ -44,6 +45,11 @@ enum TextDocumentLoader {
                 }
                 data.append(encoded)
                 return data
+            case let .other(encoding):
+                guard let encoded = source.data(using: encoding) else {
+                    throw CocoaError(.fileWriteInapplicableStringEncoding)
+                }
+                return encoded
             }
         }
     }
@@ -126,7 +132,44 @@ enum TextDocumentLoader {
             }
         }
 
+        if let legacy = legacyDecodedText(from: data) {
+            return legacy
+        }
+
         throw CocoaError(.fileReadInapplicableStringEncoding)
+    }
+
+    /// Однобайтовые кодировки принимаются по тому же инварианту, что и UTF:
+    /// только когда байты восстановимы один в один. Управляющие байты, кроме
+    /// табуляции и переводов строки, оставляют файл бинарным, а кандидаты
+    /// ограничены кодировками с незанятыми байтами — покрывающие все 256
+    /// значений (latin1, macOSRoman) превращали бы любой мусор в «текст».
+    private static let legacyEncodingCandidates: [String.Encoding] = [
+        .windowsCP1251,
+        .windowsCP1252,
+    ]
+
+    private static func legacyDecodedText(from data: Data) -> DecodedText? {
+        let isControlByte: (UInt8) -> Bool = { byte in
+            (byte < 0x20 && byte != 0x09 && byte != 0x0A && byte != 0x0D) || byte == 0x7F
+        }
+        guard !data.isEmpty, !data.contains(where: isControlByte) else { return nil }
+
+        var converted: NSString?
+        var usedLossyConversion: ObjCBool = false
+        let rawEncoding = NSString.stringEncoding(
+            for: data,
+            encodingOptions: [
+                .suggestedEncodingsKey: legacyEncodingCandidates.map(\.rawValue),
+                .useOnlySuggestedEncodingsKey: true,
+                .allowLossyKey: false,
+            ],
+            convertedString: &converted,
+            usedLossyConversion: &usedLossyConversion
+        )
+        guard rawEncoding != 0, !usedLossyConversion.boolValue else { return nil }
+        let encoding = String.Encoding(rawValue: rawEncoding)
+        return try? decode(data, as: .other(encoding), stringEncoding: encoding)
     }
 
     static func save(_ source: String, to url: URL) async throws {

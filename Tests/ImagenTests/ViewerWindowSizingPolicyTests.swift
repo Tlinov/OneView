@@ -57,7 +57,7 @@ struct ViewerWindowSizingPolicyTests {
     @Test func continuesGrowingTheFreeAxisAfterTheOtherAxisHitsTheScreen() {
         let currentFrame = CGRect(x: 0, y: 175, width: 1600, height: 600)
         let zoomed = policy.zoomedFrame(
-            currentFrame: currentFrame,
+            around: CGPoint(x: currentFrame.midX, y: currentFrame.midY),
             fittedFrameSize: CGSize(width: 1280, height: 480),
             visibleFrame: visibleFrame,
             minimumFrameSize: CGSize(width: 580, height: 360),
@@ -71,7 +71,7 @@ struct ViewerWindowSizingPolicyTests {
 
     @Test func fillsTheVisibleFrameExactlyWhenBothAxesAreExhausted() {
         let zoomed = policy.zoomedFrame(
-            currentFrame: CGRect(x: 100, y: 62.5, width: 1400, height: 900),
+            around: CGPoint(x: 800, y: 512.5),
             fittedFrameSize: CGSize(width: 1120, height: 720),
             visibleFrame: visibleFrame,
             minimumFrameSize: CGSize(width: 580, height: 360),
@@ -83,27 +83,29 @@ struct ViewerWindowSizingPolicyTests {
 
     @Test func zoomRoundTripReturnsToTheSameFrameWithoutDrift() {
         let initial = CGRect(x: 300, y: 200, width: 800, height: 500)
+        let anchor = CGPoint(x: initial.midX, y: initial.midY)
         let zoomedIn = policy.zoomedFrame(
-            currentFrame: initial,
+            around: anchor,
             fittedFrameSize: initial.size,
             visibleFrame: visibleFrame,
             minimumFrameSize: CGSize(width: 580, height: 360),
             magnification: 1.25
         )
         let zoomedOut = policy.zoomedFrame(
-            currentFrame: zoomedIn,
+            around: anchor,
             fittedFrameSize: initial.size,
             visibleFrame: visibleFrame,
             minimumFrameSize: CGSize(width: 580, height: 360),
             magnification: 1
         )
 
+        #expect(zoomedIn != initial)
         #expect(zoomedOut == initial)
     }
 
     @Test func growingAnOffsetWindowKeepsItsFrameInsideTheScreen() {
         let zoomed = policy.zoomedFrame(
-            currentFrame: CGRect(x: 780, y: 480, width: 800, height: 500),
+            around: CGPoint(x: 1180, y: 730),
             fittedFrameSize: CGSize(width: 800, height: 500),
             visibleFrame: visibleFrame,
             minimumFrameSize: CGSize(width: 580, height: 360),
@@ -117,7 +119,7 @@ struct ViewerWindowSizingPolicyTests {
 
     @Test func maximumWindowHasNoSyntheticScreenGap() {
         let zoomed = policy.zoomedFrame(
-            currentFrame: visibleFrame,
+            around: CGPoint(x: visibleFrame.midX, y: visibleFrame.midY),
             fittedFrameSize: CGSize(width: 800, height: 500),
             visibleFrame: visibleFrame,
             minimumFrameSize: CGSize(width: 580, height: 360),
@@ -132,8 +134,9 @@ struct ViewerWindowSizingPolicyTests {
 
     @Test func shrinkingAFullScreenPortraitRestoresItsWindowShape() {
         let fittedFrameSize = CGSize(width: 600, height: 900)
+        let anchor = CGPoint(x: visibleFrame.midX, y: visibleFrame.midY)
         let zoomed = policy.zoomedFrame(
-            currentFrame: visibleFrame,
+            around: anchor,
             fittedFrameSize: fittedFrameSize,
             visibleFrame: visibleFrame,
             minimumFrameSize: CGSize(width: 580, height: 360),
@@ -144,7 +147,7 @@ struct ViewerWindowSizingPolicyTests {
         #expect(zoomed.height == visibleFrame.height)
 
         let restored = policy.zoomedFrame(
-            currentFrame: zoomed,
+            around: anchor,
             fittedFrameSize: fittedFrameSize,
             visibleFrame: visibleFrame,
             minimumFrameSize: CGSize(width: 580, height: 360),
@@ -158,7 +161,7 @@ struct ViewerWindowSizingPolicyTests {
     @Test func minimumWindowKeepsTheFittedShapeInsteadOfCollapsingOneAxis() {
         let fittedFrameSize = CGSize(width: 600, height: 900)
         let zoomed = policy.zoomedFrame(
-            currentFrame: CGRect(origin: .zero, size: fittedFrameSize),
+            around: CGPoint(x: fittedFrameSize.width / 2, y: fittedFrameSize.height / 2),
             fittedFrameSize: fittedFrameSize,
             visibleFrame: visibleFrame,
             minimumFrameSize: CGSize(width: 360, height: 240),

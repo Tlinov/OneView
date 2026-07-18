@@ -32,9 +32,23 @@ final class ViewerWindowSizer {
         let availableContentSize: CGSize
     }
 
+    private struct WindowZoomState {
+        let magnification: CGFloat
+        let frame: CGRect
+        let anchor: CGPoint
+    }
+
+    private struct WindowZoomBounds {
+        let minimumFrameSize: CGSize
+        let minimumMagnification: CGFloat
+        let maximumMagnification: CGFloat
+    }
+
     private let policy: ViewerWindowSizingPolicy
     private var fittedRequest: FitRequest?
     private var fittedFrameSize: CGSize = .zero
+    private var minimumContentSize: CGSize = .zero
+    private var zoomState: WindowZoomState?
 
     init(policy: ViewerWindowSizingPolicy = ViewerWindowSizingPolicy()) {
         self.policy = policy
@@ -117,10 +131,12 @@ final class ViewerWindowSizer {
     ) {
         guard request != fittedRequest else { return }
         fittedRequest = request
-        window.contentMinSize = CGSize(
+        let minimumContentSize = CGSize(
             width: min(minimumContentSize.width, contentSize.width),
             height: min(minimumContentSize.height, contentSize.height)
         )
+        self.minimumContentSize = minimumContentSize
+        window.contentMinSize = minimumContentSize
 
         let fittedFrameSize = window.frameRect(
             forContentRect: CGRect(origin: .zero, size: contentSize)
@@ -128,59 +144,110 @@ final class ViewerWindowSizer {
         self.fittedFrameSize = fittedFrameSize
         let fittedFrame = policy.constrainedFrame(
             size: fittedFrameSize,
-            around: window.frame,
+            around: CGPoint(x: window.frame.midX, y: window.frame.midY),
             visibleFrame: visibleFrame
         )
         window.setFrame(fittedFrame, display: true)
+        zoomState = WindowZoomState(
+            magnification: 1,
+            frame: window.frame,
+            anchor: CGPoint(x: window.frame.midX, y: window.frame.midY)
+        )
     }
 
     func zoom(
         window: NSWindow,
         factor: CGFloat,
         display: ViewerDisplayContext? = nil
-    ) -> Bool {
+    ) -> CGSize? {
         guard fittedRequest != nil,
               !window.styleMask.contains(.fullScreen),
               factor.isFinite, factor > 0,
               let display = display ?? ViewerDisplayContext(window: window)
-        else { return false }
+        else { return nil }
 
+        let bounds = zoomBounds(window: window, display: display)
+        let pixelTolerance = 0.5 / max(display.backingScale, 1)
+        let currentFrame = window.frame
+        let trackedState = trackedZoomState(
+            frame: currentFrame,
+            pixelTolerance: pixelTolerance
+        )
+        let currentMagnification = constrainedMagnification(
+            trackedState?.magnification ?? currentFrameMagnification(currentFrame),
+            bounds: bounds
+        )
+        let anchor = trackedState?.anchor
+            ?? CGPoint(x: currentFrame.midX, y: currentFrame.midY)
+        let nextMagnification = snappedMagnification(
+            min(max(currentMagnification * factor, bounds.minimumMagnification), bounds.maximumMagnification),
+            minimum: bounds.minimumMagnification,
+            maximum: bounds.maximumMagnification,
+            backingScale: display.backingScale
+        )
+        guard nextMagnification != currentMagnification else { return nil }
+        let targetFrame = policy.zoomedFrame(
+            around: anchor,
+            fittedFrameSize: fittedFrameSize,
+            visibleFrame: display.visibleFrame,
+            minimumFrameSize: bounds.minimumFrameSize,
+            magnification: nextMagnification
+        )
+
+        window.setFrame(targetFrame, display: false)
+        zoomState = WindowZoomState(
+            magnification: nextMagnification,
+            frame: window.frame,
+            anchor: anchor
+        )
+        return window.contentRect(forFrameRect: window.frame).size
+    }
+
+    private func zoomBounds(
+        window: NSWindow,
+        display: ViewerDisplayContext
+    ) -> WindowZoomBounds {
         let minimumFrameSize = window.frameRect(
-            forContentRect: CGRect(origin: .zero, size: window.contentMinSize)
+            forContentRect: CGRect(origin: .zero, size: minimumContentSize)
         ).size
         let minimumMagnification = policy.minimumMagnification(
             fittedFrameSize: fittedFrameSize,
             minimumFrameSize: minimumFrameSize
         )
-        let maximumMagnification = max(
-            minimumMagnification,
-            policy.maximumMagnification(
-                fittedFrameSize: fittedFrameSize,
-                maximumFrameSize: display.visibleFrame.size
+        return WindowZoomBounds(
+            minimumFrameSize: minimumFrameSize,
+            minimumMagnification: minimumMagnification,
+            maximumMagnification: max(
+                minimumMagnification,
+                policy.maximumMagnification(
+                    fittedFrameSize: fittedFrameSize,
+                    maximumFrameSize: display.visibleFrame.size
+                )
             )
         )
-        let currentMagnification = min(
-            max(currentFrameMagnification(window.frame), minimumMagnification),
-            maximumMagnification
-        )
-        let nextMagnification = min(
-            max(currentMagnification * factor, minimumMagnification),
-            maximumMagnification
-        )
-        let targetFrame = policy.zoomedFrame(
-            currentFrame: window.frame,
-            fittedFrameSize: fittedFrameSize,
-            visibleFrame: display.visibleFrame,
-            minimumFrameSize: minimumFrameSize,
-            magnification: nextMagnification
-        )
-        let pixelTolerance = 0.5 / max(display.backingScale, 1)
-        guard abs(targetFrame.width - window.frame.width) > pixelTolerance
-            || abs(targetFrame.height - window.frame.height) > pixelTolerance
-        else { return false }
+    }
 
-        window.setFrame(targetFrame, display: true)
-        return true
+    private func constrainedMagnification(
+        _ magnification: CGFloat,
+        bounds: WindowZoomBounds
+    ) -> CGFloat {
+        min(
+            max(magnification, bounds.minimumMagnification),
+            bounds.maximumMagnification
+        )
+    }
+
+    private func trackedZoomState(
+        frame: CGRect,
+        pixelTolerance: CGFloat
+    ) -> WindowZoomState? {
+        guard let zoomState,
+              abs(zoomState.frame.minX - frame.minX) <= pixelTolerance,
+              abs(zoomState.frame.minY - frame.minY) <= pixelTolerance,
+              abs(zoomState.frame.width - frame.width) <= pixelTolerance,
+              abs(zoomState.frame.height - frame.height) <= pixelTolerance
+        else { return nil }
+        return zoomState
     }
 
     private func currentFrameMagnification(_ frame: CGRect) -> CGFloat {
@@ -192,5 +259,22 @@ final class ViewerWindowSizer {
             frame.width / fittedFrameSize.width,
             frame.height / fittedFrameSize.height
         )
+    }
+
+    private func snappedMagnification(
+        _ magnification: CGFloat,
+        minimum: CGFloat,
+        maximum: CGFloat,
+        backingScale: CGFloat
+    ) -> CGFloat {
+        let referenceLength = max(
+            min(fittedFrameSize.width, fittedFrameSize.height) * max(backingScale, 1),
+            1
+        )
+        let tolerance = 1 / referenceLength
+        if abs(magnification - minimum) <= tolerance { return minimum }
+        if abs(magnification - 1) <= tolerance { return 1 }
+        if abs(magnification - maximum) <= tolerance { return maximum }
+        return magnification
     }
 }

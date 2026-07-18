@@ -79,7 +79,7 @@ struct ViewerPlainTextNavigationTests {
         let rootView = ViewerScreen(
             viewer: viewer,
             controls: ViewerControls(),
-            resizeWindow: { _ in false },
+            resizeWindow: { _ in nil },
             didAppear: {}
         )
         .environmentObject(viewer)

@@ -11,7 +11,7 @@ struct ViewerFullBleedIntegrationTests {
             presentationID: .asset(URL(fileURLWithPath: "/tmp/full-bleed.png")),
             sourceGeometry: .pixels(CGSize(width: 800, height: 500)),
             command: nil,
-            resizeWindow: { _ in false },
+            resizeWindow: { _ in nil },
             navigateHorizontally: { _ in },
             navigatePagesVertically: nil,
             singleClick: {},

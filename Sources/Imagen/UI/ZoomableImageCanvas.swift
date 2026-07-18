@@ -6,7 +6,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     let presentationID: MediaPresentationID
     let sourceGeometry: ImageSourceGeometry
     let command: ViewerControls.Event?
-    let resizeWindow: (CGFloat) -> Bool
+    let resizeWindow: (CGFloat) -> CGSize?
     let navigateHorizontally: (NavigationDirection) -> Void
     let navigatePagesVertically: ((NavigationDirection) -> Void)?
     let singleClick: () -> Void
@@ -67,7 +67,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
         let sizeChanged = imageView.frame.size != pointSize
         scrollView.updateImagePointSize(pointSize)
         if sizeChanged || presentationChanged {
-            DispatchQueue.main.async { [weak scrollView] in scrollView?.fitImage() }
+            scrollView.fitImage()
         }
 
         if let command, context.coordinator.lastCommandID != command.id {

@@ -105,7 +105,7 @@ struct ImageCanvasScrollViewTests {
         scrollView.resizeWindow = { factor in
             resizeFactors.append(factor)
             magnificationWhenResizing = scrollView.magnification
-            return true
+            return CGSize(width: 750, height: 500)
         }
 
         scrollView.zoom(by: 1.25)
@@ -122,19 +122,19 @@ struct ImageCanvasScrollViewTests {
         scrollView.zoom(by: 1.25)
 
         #expect(resizeFactors == [1.25])
-        #expect(abs((magnificationWhenResizing ?? 0) - fittedMagnification * 1.25) < 0.001)
+        #expect(abs((magnificationWhenResizing ?? 0) - fittedMagnification) < 0.001)
         #expect(abs(scrollView.magnification - fittedMagnification * 1.25) < 0.001)
     }
 
     @MainActor
-    @Test func zoomOutRestoresAnEnlargedCanvasBeforeShrinkingTheWindow() {
+    @Test func zoomOutReversesDetailBeforeShrinkingTheWindow() {
         let scrollView = makeScrollView()
         let fittedMagnification = scrollView.magnification
         scrollView.changeMagnification(by: 1.25)
         var resizeFactors: [CGFloat] = []
         scrollView.resizeWindow = { factor in
             resizeFactors.append(factor)
-            return true
+            return CGSize(width: 480, height: 320)
         }
 
         scrollView.zoom(by: 0.8)
@@ -145,18 +145,61 @@ struct ImageCanvasScrollViewTests {
         scrollView.zoom(by: 0.8)
 
         #expect(resizeFactors == [0.8])
+        #expect(abs(scrollView.magnification - fittedMagnification * 0.8) < 0.001)
     }
 
     @MainActor
     @Test func zoomOutStopsAtTheMinimumWindowInsteadOfDetachingTheCanvas() {
         let scrollView = makeScrollView()
         let fittedMagnification = scrollView.magnification
-        scrollView.resizeWindow = { _ in false }
+        scrollView.resizeWindow = { _ in nil }
 
         scrollView.zoom(by: 0.8)
 
         #expect(abs(scrollView.magnification - fittedMagnification) < 0.001)
         #expect(!scrollView.allowsScrollPanning)
+    }
+
+    @MainActor
+    @Test func rapidZoomRoundTripUsesTheAchievedViewportBeforeLayoutCatchesUp() {
+        let imageSize = CGSize(width: 595, height: 842)
+        let scrollView = makeScrollView(imageSize: imageSize, viewportSize: imageSize)
+        var resizeFactors: [CGFloat] = []
+        scrollView.resizeWindow = { factor in
+            resizeFactors.append(factor)
+            return factor > 1
+                ? CGSize(width: 744, height: 1000)
+                : imageSize
+        }
+
+        scrollView.zoom(by: 1.25)
+        scrollView.zoom(by: 0.8)
+
+        #expect(resizeFactors == [1.25, 0.8])
+        #expect(abs(scrollView.magnification - 1) < 0.001)
+    }
+
+    @MainActor
+    @Test func zoomRoundTripRestoresFittedLayoutTracking() {
+        let imageSize = CGSize(width: 600, height: 400)
+        let scrollView = makeScrollView(imageSize: imageSize, viewportSize: imageSize)
+        scrollView.resizeWindow = { factor in
+            factor > 1
+                ? CGSize(width: 750, height: 500)
+                : imageSize
+        }
+
+        scrollView.zoom(by: 1.25)
+        scrollView.layout()
+        #expect(abs(scrollView.magnification - 1.25) < 0.001)
+
+        scrollView.zoom(by: 0.8)
+        scrollView.layout()
+        scrollView.frame.size = CGSize(width: 300, height: 200)
+        scrollView.contentView.frame = scrollView.bounds
+        scrollView.layout()
+
+        #expect(abs(scrollView.magnification - 0.5) < 0.001)
     }
 
     @MainActor
@@ -172,6 +215,20 @@ struct ImageCanvasScrollViewTests {
     }
 
     @MainActor
+    @Test func fitRemovesVisibleDriftFromStronglyUpscaledImages() {
+        let scrollView = makeScrollView(
+            imageSize: CGSize(width: 10, height: 10),
+            viewportSize: CGSize(width: 360, height: 360)
+        )
+        let fittedMagnification = scrollView.magnification
+        scrollView.changeMagnification(by: 1.002)
+
+        scrollView.fitImage()
+
+        #expect(abs(scrollView.magnification - fittedMagnification) < 0.001)
+    }
+
+    @MainActor
     @Test func backingPropertyChangesRepublishTheCurrentMagnification() {
         let scrollView = makeScrollView()
         scrollView.changeMagnification(by: 1.5)
@@ -184,8 +241,11 @@ struct ImageCanvasScrollViewTests {
     }
 
     @MainActor
-    private func makeScrollView(imageSize: CGSize = CGSize(width: 600, height: 400)) -> ImageCanvasScrollView {
-        let scrollView = ImageCanvasScrollView(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
+    private func makeScrollView(
+        imageSize: CGSize = CGSize(width: 600, height: 400),
+        viewportSize: CGSize = CGSize(width: 600, height: 400)
+    ) -> ImageCanvasScrollView {
+        let scrollView = ImageCanvasScrollView(frame: CGRect(origin: .zero, size: viewportSize))
         scrollView.documentView = NSView(frame: CGRect(origin: .zero, size: imageSize))
         scrollView.imagePointSize = imageSize
         scrollView.layoutSubtreeIfNeeded()

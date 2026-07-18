@@ -5,13 +5,13 @@ struct ViewerScreen: View {
     @ObservedObject var controls: ViewerControls
     @State private var isDropTargeted = false
     @State private var presentedState: ViewerModel.State
-    let resizeWindow: (CGFloat) -> Bool
+    let resizeWindow: (CGFloat) -> CGSize?
     let didAppear: () -> Void
 
     init(
         viewer: ViewerModel,
         controls: ViewerControls,
-        resizeWindow: @escaping (CGFloat) -> Bool,
+        resizeWindow: @escaping (CGFloat) -> CGSize?,
         didAppear: @escaping () -> Void
     ) {
         self.viewer = viewer

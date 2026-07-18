@@ -117,7 +117,7 @@ extension ViewerWindowSizerIntegrationTests {
             display: display
         )
 
-        #expect(sizer.zoom(window: window, factor: 2, display: display))
+        #expect(sizer.zoom(window: window, factor: 2, display: display) != nil)
         #expect(window.frame == display.visibleFrame)
     }
 
@@ -142,7 +142,7 @@ extension ViewerWindowSizerIntegrationTests {
         )
         let frame = window.frame
 
-        #expect(!sizer.zoom(window: window, factor: 1.25, display: display))
+        #expect(sizer.zoom(window: window, factor: 1.25, display: display) == nil)
         #expect(window.frame == frame)
     }
 
@@ -161,9 +161,9 @@ extension ViewerWindowSizerIntegrationTests {
             display: display
         )
 
-        #expect(sizer.zoom(window: window, factor: 10, display: display))
+        #expect(sizer.zoom(window: window, factor: 10, display: display) != nil)
         #expect(window.frame == display.visibleFrame)
-        #expect(sizer.zoom(window: window, factor: 0.8, display: display))
+        #expect(sizer.zoom(window: window, factor: 0.8, display: display) != nil)
         #expect(window.frame.width < display.visibleFrame.width)
         #expect(window.frame.height < display.visibleFrame.height)
     }
@@ -204,7 +204,7 @@ extension ViewerWindowSizerIntegrationTests {
 
         #expect(window.frame.width > initialFrame.width)
         #expect(window.frame.height == display.visibleFrame.height)
-        #expect(abs((magnificationWhenWindowResizes ?? 0) - initialMagnification * 1.25) < 0.001)
+        #expect(abs((magnificationWhenWindowResizes ?? 0) - initialMagnification) < 0.001)
         #expect(abs(scrollView.magnification - initialMagnification * 1.25) < 0.001)
         #expect(scrollView.allowsScrollPanning)
     }
@@ -256,7 +256,7 @@ extension ViewerWindowSizerIntegrationTests {
         )
         let fittedFrame = window.frame
 
-        #expect(sizer.zoom(window: window, factor: 2, display: display))
+        #expect(sizer.zoom(window: window, factor: 2, display: display) != nil)
         let zoomedFrame = window.frame
         #expect(zoomedFrame != fittedFrame)
 
@@ -353,7 +353,7 @@ private extension ViewerWindowSizerIntegrationTests {
             display: false
         )
 
-        #expect(sizer.zoom(window: window, factor: 1.25, display: display))
+        #expect(sizer.zoom(window: window, factor: 1.25, display: display) != nil)
 
         #expect(abs(window.frame.width - manuallyResizedFrameSize.width * 1.25) < 1)
         #expect(abs(window.frame.height - manuallyResizedFrameSize.height * 1.25) < 1)
@@ -381,7 +381,7 @@ private extension ViewerWindowSizerIntegrationTests {
             display: retinaDisplay
         )
         #expect(window.contentRect(forFrameRect: window.frame).size == CGSize(width: 1200, height: 600))
-        #expect(sizer.zoom(window: window, factor: 1.25, display: retinaDisplay))
+        #expect(sizer.zoom(window: window, factor: 1.25, display: retinaDisplay) != nil)
 
         sizer.fit(
             window: window,
@@ -391,7 +391,7 @@ private extension ViewerWindowSizerIntegrationTests {
         )
         #expect(window.contentRect(forFrameRect: window.frame).size == CGSize(width: 2400, height: 1200))
 
-        #expect(sizer.zoom(window: window, factor: 1.25, display: standardDisplay))
+        #expect(sizer.zoom(window: window, factor: 1.25, display: standardDisplay) != nil)
         #expect(window.contentRect(forFrameRect: window.frame).size == CGSize(width: 3000, height: 1500))
     }
 }

@@ -71,7 +71,7 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
             viewer: viewer,
             controls: controls,
             resizeWindow: { [weak self] factor in
-                guard let self, let window = self.window else { return false }
+                guard let self, let window = self.window else { return nil }
                 return windowSizer.zoom(window: window, factor: factor)
             },
             didAppear: { [weak self] in

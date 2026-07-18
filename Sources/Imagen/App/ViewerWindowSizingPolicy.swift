@@ -35,7 +35,7 @@ struct ViewerWindowSizingPolicy {
     }
 
     func zoomedFrame(
-        currentFrame: CGRect,
+        around anchor: CGPoint,
         fittedFrameSize: CGSize,
         visibleFrame: CGRect,
         minimumFrameSize: CGSize,
@@ -44,7 +44,7 @@ struct ViewerWindowSizingPolicy {
         guard magnification.isFinite, magnification > 0,
               fittedFrameSize.width > 0, fittedFrameSize.height > 0,
               visibleFrame.width > 0, visibleFrame.height > 0
-        else { return currentFrame }
+        else { return .zero }
 
         let minimumWidth = min(max(1, minimumFrameSize.width), visibleFrame.width)
         let minimumHeight = min(max(1, minimumFrameSize.height), visibleFrame.height)
@@ -60,7 +60,7 @@ struct ViewerWindowSizingPolicy {
                 width: fittedFrameSize.width * effectiveMagnification,
                 height: fittedFrameSize.height * effectiveMagnification
             ),
-            around: currentFrame,
+            around: anchor,
             visibleFrame: visibleFrame
         )
     }
@@ -85,7 +85,7 @@ struct ViewerWindowSizingPolicy {
 
     func constrainedFrame(
         size: CGSize,
-        around currentFrame: CGRect,
+        around anchor: CGPoint,
         visibleFrame: CGRect
     ) -> CGRect {
         let targetSize = CGSize(
@@ -94,11 +94,11 @@ struct ViewerWindowSizingPolicy {
         )
         let origin = CGPoint(
             x: min(
-                max(currentFrame.midX - targetSize.width / 2, visibleFrame.minX),
+                max(anchor.x - targetSize.width / 2, visibleFrame.minX),
                 visibleFrame.maxX - targetSize.width
             ),
             y: min(
-                max(currentFrame.midY - targetSize.height / 2, visibleFrame.minY),
+                max(anchor.y - targetSize.height / 2, visibleFrame.minY),
                 visibleFrame.maxY - targetSize.height
             )
         )

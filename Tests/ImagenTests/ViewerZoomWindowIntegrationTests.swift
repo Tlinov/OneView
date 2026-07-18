@@ -20,12 +20,12 @@ struct ViewerZoomWindowIntegrationTests {
         let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [ZoomNavigationDecoder()]))
         let controls = ViewerControls()
         viewer.open(firstURL)
-        try await waitUntil { viewer.zoomTestAssetID == firstURL && viewer.catalog.count == 2 }
+        try await waitForZoomCondition { viewer.zoomTestAssetID == firstURL && viewer.catalog.count == 2 }
 
         let rootView = ViewerScreen(
             viewer: viewer,
             controls: controls,
-            resizeWindow: { _ in false },
+            resizeWindow: { _ in nil },
             didAppear: {}
         )
         .environmentObject(viewer)
@@ -39,27 +39,27 @@ struct ViewerZoomWindowIntegrationTests {
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }
 
-        let firstCanvas = try await waitForCanvas(in: #require(window.contentView))
+        let firstCanvas = try await waitForZoomCanvas(in: #require(window.contentView))
         let fittedMagnification = ImageDisplayGeometry.fittedMagnification(
             imageSize: firstCanvas.imagePointSize,
             viewport: firstCanvas.contentSize
         )
         controls.perform(.zoomIn)
-        try await waitUntil { firstCanvas.magnification > fittedMagnification + 0.01 }
+        try await waitForZoomCondition { firstCanvas.magnification > fittedMagnification + 0.01 }
 
         viewer.showNext()
-        try await waitUntil { viewer.zoomTestAssetID == secondURL }
-        let secondCanvas = try await waitForCanvas(
+        try await waitForZoomCondition { viewer.zoomTestAssetID == secondURL }
+        let secondCanvas = try await waitForZoomCanvas(
             in: #require(window.contentView),
             excluding: firstCanvas
         )
-        try await Task.sleep(for: .milliseconds(30))
-        let secondFittedMagnification = ImageDisplayGeometry.fittedMagnification(
-            imageSize: secondCanvas.imagePointSize,
-            viewport: secondCanvas.contentSize
-        )
-
-        #expect(abs(secondCanvas.magnification - secondFittedMagnification) < 0.001)
+        try await waitForZoomCondition {
+            let fittedMagnification = ImageDisplayGeometry.fittedMagnification(
+                imageSize: secondCanvas.imagePointSize,
+                viewport: secondCanvas.contentSize
+            )
+            return abs(secondCanvas.magnification - fittedMagnification) < 0.001
+        }
     }
 
     @MainActor
@@ -106,50 +106,53 @@ struct ViewerZoomWindowIntegrationTests {
     }
 
     @MainActor
-    private func waitForCanvas(
-        in view: NSView,
-        excluding excludedCanvas: ImageCanvasScrollView? = nil,
-        timeout: Duration = .seconds(2)
-    ) async throws -> ImageCanvasScrollView {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while clock.now < deadline {
-            view.layoutSubtreeIfNeeded()
-            let matchingCanvas = findCanvas(in: view)
-            let isDifferentCanvas = matchingCanvas !== excludedCanvas
-            let hasImagePointSize = matchingCanvas?.imagePointSize != .zero
-            if isDifferentCanvas, hasImagePointSize {
-                return try #require(matchingCanvas)
-            }
-            try await Task.sleep(for: .milliseconds(10))
+    @Test func zoomRoundTripKeepsAPortraitFullBleedWithoutWindowLag() {
+        let window = NSWindow(
+            contentRect: CGRect(x: 200, y: 200, width: 800, height: 500),
+            styleMask: [.titled, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        let scrollView = ImageCanvasScrollView(frame: window.contentView?.bounds ?? .zero)
+        let imageSize = CGSize(width: 595, height: 842)
+        scrollView.documentView = NSView(frame: CGRect(origin: .zero, size: imageSize))
+        scrollView.imagePointSize = imageSize
+        window.contentView = scrollView
+
+        let sizer = ViewerWindowSizer()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
+            backingScale: 1
+        )
+        sizer.fit(
+            window: window,
+            presentationID: .asset(URL(fileURLWithPath: "/tmp/portrait-round-trip.png")),
+            sourceGeometry: .pixels(imageSize),
+            display: display
+        )
+        scrollView.layoutSubtreeIfNeeded()
+        scrollView.fitImage()
+        let fittedFrame = window.frame
+        let fittedMagnification = scrollView.magnification
+        scrollView.resizeWindow = { factor in
+            sizer.zoom(window: window, factor: factor, display: display)
         }
-        return try #require(findCanvas(in: view))
-    }
 
-    @MainActor
-    private func findCanvas(in view: NSView) -> ImageCanvasScrollView? {
-        if let canvas = view as? ImageCanvasScrollView { return canvas }
-        return view.subviews.lazy.compactMap(findCanvas).first
-    }
+        for _ in 0 ..< 8 {
+            scrollView.zoom(by: 1.25)
+            scrollView.layoutSubtreeIfNeeded()
 
-    @MainActor
-    private func waitUntil(
-        timeout: Duration = .seconds(2),
-        _ condition: @escaping @MainActor () -> Bool
-    ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while !condition(), clock.now < deadline {
-            try await Task.sleep(for: .milliseconds(5))
+            #expect(window.frame.height == display.visibleFrame.height)
+            #expect(window.frame.width > fittedFrame.width)
+            expectZoomFullBleed(scrollView, imagePointSize: imageSize)
+
+            scrollView.zoom(by: 0.8)
+            scrollView.layoutSubtreeIfNeeded()
+
+            #expect(zoomSizesAreClose(window.frame.size, fittedFrame.size))
+            #expect(abs(scrollView.magnification - fittedMagnification) < 0.001)
+            expectZoomFullBleed(scrollView, imagePointSize: imageSize)
         }
-        #expect(condition())
-    }
-}
-
-private extension ViewerModel {
-    var zoomTestAssetID: URL? {
-        guard case let .ready(asset, _) = state else { return nil }
-        return asset.id
     }
 }
 

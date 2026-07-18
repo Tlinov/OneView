@@ -54,6 +54,25 @@ final class VideoSurfaceView: NSView {
         true
     }
 
+    override var acceptsFirstResponder: Bool {
+        true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.makeFirstResponder(self)
+    }
+
+    @objc func copy(_: Any?) {
+        copyContent(to: .general)
+    }
+
+    func copyContent(to pasteboard: NSPasteboard) {
+        guard let url = (player?.currentItem?.asset as? AVURLAsset)?.url else { return }
+        pasteboard.clearContents()
+        pasteboard.writeObjects([url as NSURL])
+    }
+
     override func mouseUp(with event: NSEvent) {
         guard event.clickCount == 1 else { return }
         singleClick()

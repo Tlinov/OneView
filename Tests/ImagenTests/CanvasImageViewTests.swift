@@ -72,6 +72,21 @@ struct CanvasImageViewTests {
         #expect(imageView.layer?.preferredDynamicRange == .standard)
     }
 
+    @MainActor
+    @Test func copyPutsTheVisibleFrameAndItsFileOnThePasteboard() throws {
+        let (_, imageView) = makeCanvas()
+        imageView.displayedImage = try sdrImage()
+        imageView.assetURL = URL(fileURLWithPath: "/tmp/imagen-copy-source.png")
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("imagen-copy-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+
+        imageView.copyContent(to: pasteboard)
+
+        #expect(pasteboard.canReadObject(forClasses: [NSImage.self], options: [:]))
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [:]) as? [URL]
+        #expect(urls == [URL(fileURLWithPath: "/tmp/imagen-copy-source.png")])
+    }
+
     private func sdrImage() throws -> CGImage {
         let context = try #require(CGContext(
             data: nil,

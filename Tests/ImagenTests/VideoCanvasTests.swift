@@ -27,6 +27,20 @@ struct VideoCanvasTests {
         #expect(directions == [.next])
     }
 
+    @MainActor
+    @Test func copyPutsTheVideoFileOnThePasteboard() {
+        let surface = VideoSurfaceView()
+        let url = URL(fileURLWithPath: "/tmp/imagen-copy-video.mov")
+        surface.player = AVPlayer(playerItem: AVPlayerItem(asset: AVURLAsset(url: url)))
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("imagen-video-copy-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+
+        surface.copyContent(to: pasteboard)
+
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [:]) as? [URL]
+        #expect(urls == [url])
+    }
+
     private func horizontalScrollEvent(delta: Int32) -> NSEvent? {
         guard let event = CGEvent(
             scrollWheelEvent2Source: nil,

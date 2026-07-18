@@ -56,6 +56,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
         guard let imageView = scrollView.documentView as? CanvasImageView else { return }
         imageView.singleClick = singleClick
         imageView.displayedImage = image
+        imageView.assetURL = presentationID.assetID
         imageView.setAccessibilityLabel(accessibilityName)
 
         let pointSize = sourceGeometry.naturalPointSize(

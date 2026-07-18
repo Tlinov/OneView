@@ -67,15 +67,21 @@ struct ImageIOImageDecoder: ImageDecoder {
     }
 
     private static func frameDuration(_ properties: [CFString: Any]?) -> TimeInterval? {
-        let animationProperties = [
-            (kCGImagePropertyGIFDictionary, kCGImagePropertyGIFUnclampedDelayTime, kCGImagePropertyGIFDelayTime),
-            (kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGUnclampedDelayTime, kCGImagePropertyAPNGDelayTime),
-            (kCGImagePropertyWebPDictionary, kCGImagePropertyWebPUnclampedDelayTime, kCGImagePropertyWebPDelayTime),
-            (kCGImagePropertyHEICSDictionary, kCGImagePropertyHEICSUnclampedDelayTime, kCGImagePropertyHEICSDelayTime),
+        // ImageIO кладёт тайминг всех анимируемых контейнеров под одинаковыми
+        // ключами UnclampedDelayTime/DelayTime; форматы различаются только словарём.
+        let animationDictionaries = [
+            kCGImagePropertyGIFDictionary,
+            kCGImagePropertyPNGDictionary,
+            kCGImagePropertyWebPDictionary,
+            kCGImagePropertyHEICSDictionary,
+            kCGImagePropertyAVISDictionary,
         ]
-        for (dictionaryKey, unclampedKey, clampedKey) in animationProperties {
+        for dictionaryKey in animationDictionaries {
             guard let dictionary = properties?[dictionaryKey] as? [CFString: Any] else { continue }
-            let duration = Self.number(dictionary[unclampedKey] ?? dictionary[clampedKey])
+            let duration = Self.number(
+                dictionary[kCGImagePropertyGIFUnclampedDelayTime]
+                    ?? dictionary[kCGImagePropertyGIFDelayTime]
+            )
             return max(TimeInterval(duration), 0.02)
         }
         return nil

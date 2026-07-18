@@ -125,6 +125,44 @@ struct ImageIOImageDecoderTests {
         #expect(sdr.image.contentHeadroom <= 1)
     }
 
+    @Test func animatedAVIFPlaysWithItsAuthoredTiming() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-avis-\(UUID().uuidString).avif")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let bytes = try #require(Data(
+            base64Encoded: Self.animatedAVIFFixture.replacingOccurrences(of: "\n", with: "")
+        ))
+        try bytes.write(to: url)
+
+        let decoded = try await ImageIOImageDecoder().decode(url, frameIndex: 1, maxPixelSize: 64)
+
+        #expect(decoded.frameCount == 2)
+        #expect(decoded.isAnimated)
+        #expect(!decoded.isPaginated)
+        #expect(abs((decoded.frameDuration ?? 0) - 0.1) < 0.001)
+    }
+
+    /// Двухкадровый 16×16 AVIF-sequence (avifenc, 10 fps) — герметичная фикстура:
+    /// ImageIO не умеет записывать public.avis самостоятельно.
+    private static let animatedAVIFFixture = """
+    AAAALGZ0eXBhdmlzAAAAAGF2aWZhdmlzbXNmMWlzbzhtaWYxbWlhZk1BMUEAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAA
+    cGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAPlAAAAKQAAAChpaW5mAAAA
+    AAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAEAAAABAAAAAQcGl4
+    aQAAAAADCAgIAAAADGF2MUOBIAAAAAAAE2NvbHJuY2x4AAEAAgAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAACxm1vb3YA
+    AAB4bXZoZAEAAAAAAAAA5oCUOwAAAADmgJQ7AAAACv//////////AAEAAAEAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAA
+    AQAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAJGdHJhawAAAGh0a2hkAQAAAQAAAADm
+    gJQ7AAAAAOaAlDsAAAABAAAAAP//////////AAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAA
+    AAAAQAAAAAAQAAAAEAAAAAAALGVkdHMAAAAkZWxzdAEAAAEAAAABAAAAAAAAAAIAAAAAAAAAAAABAAAAAAGqbWRpYQAAACxt
+    ZGhkAQAAAAAAAADmgJQ7AAAAAOaAlDsAAAAKAAAAAAAAAAJVxAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAA
+    AAABVW1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAARVzdGJs
+    AAAAlXN0c2QAAAAAAAAAAQAAAIVhdjAxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAAAAABCkFPTSBD
+    b2RpbmcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGP//AAAADGF2MUOBIAAAAAAAE2NvbHJuY2x4AAEAAgAGgAAAABBjY3N0AAAA
+    AHwAAAAAAAAYc3R0cwAAAAAAAAABAAAAAgAAAAEAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAIAAAABAAAAHHN0c3oAAAAAAAAA
+    AAAAAAIAAAApAAAAPgAAABRzdGNvAAAAAAAAAAEAAAPlAAAAFHN0c3MAAAAAAAAAAQAAAAEAAABvbWRhdBIACgwgAAABn/m1
+    8kBAgaQyFxAAqgAggggkEEg5UJ82XrDPzEqslZnAEgAyOjADgID9+HqoAOOOOJBAKAACEpyIwNx1hs+4HiMF5//HhMnix2OM
+    9n8goTgdedXYvswdGMQpsBmHfho=
+    """
+
     private func solidImage(color: NSColor) throws -> CGImage {
         try sizedImage(width: 40, height: 24, color: color)
     }

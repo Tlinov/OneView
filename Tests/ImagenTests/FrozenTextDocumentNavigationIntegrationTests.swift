@@ -74,10 +74,7 @@ struct FrozenTextNavigationTests {
             webView,
             description: "first editable Markdown document"
         ) { $0.source == fixture.firstSource }
-        _ = try await MermaidDiagramIntegrationHarness.evaluate(
-            webView,
-            "window.ImagenDocumentBridge.beginEditing(0); 'editing'"
-        )
+        _ = try await MermaidDiagramIntegrationHarness.beginEditing(webView, blockIndex: 0)
 
         viewer.showNext()
         try await waitUntil("frozen Markdown editor") {
@@ -116,15 +113,13 @@ struct FrozenTextNavigationTests {
     }
 
     private func attemptLateMarkdownInput(in webView: WKWebView) async throws -> String {
-        try await MermaidDiagramIntegrationHarness.evaluate(
+        try await MermaidDiagramIntegrationHarness.callAsync(
             webView,
             """
-            (() => {
-              const bridge = window.ImagenDocumentBridge;
-              const attempt = bridge.beginEditing(0);
-              bridge.replaceActiveSource('# Late input');
-              return `${attempt.status}|${bridge.inspect().source}`;
-            })()
+            const bridge = window.ImagenDocumentBridge;
+            const attempt = await bridge.beginEditing(0);
+            bridge.replaceActiveSource('# Late input');
+            return `${attempt.status}|${bridge.inspect().source}`;
             """
         )
     }

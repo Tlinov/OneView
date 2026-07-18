@@ -8,8 +8,11 @@ struct DefaultApplicationRegistrationReceipt: Equatable {
 
 @MainActor
 protocol DefaultApplicationWorkspace {
-    func setDefaultApplication(at applicationURL: URL, toOpen contentType: UTType) async throws
-    func setDefaultApplication(
+    func requestDefaultApplication(
+        at applicationURL: URL,
+        toOpen contentType: UTType
+    ) async throws
+    func requestDefaultApplication(
         at applicationURL: URL,
         toOpenContentTypeOfFileAt fileURL: URL
     ) async throws
@@ -17,19 +20,44 @@ protocol DefaultApplicationWorkspace {
     func urlForApplication(toOpen url: URL) -> URL?
 }
 
-extension NSWorkspace: DefaultApplicationWorkspace {}
+extension NSWorkspace: DefaultApplicationWorkspace {
+    func requestDefaultApplication(
+        at applicationURL: URL,
+        toOpen contentType: UTType
+    ) async throws {
+        try await setDefaultApplication(at: applicationURL, toOpen: contentType)
+    }
+
+    func requestDefaultApplication(
+        at applicationURL: URL,
+        toOpenContentTypeOfFileAt fileURL: URL
+    ) async throws {
+        try await setDefaultApplication(
+            at: applicationURL,
+            toOpenContentTypeOfFileAt: fileURL
+        )
+    }
+}
 
 @MainActor
 struct DefaultApplicationRegistrar {
     private let workspace: any DefaultApplicationWorkspace
     private let fileManager: FileManager
+    private let confirmationTimeout: Duration
+    private let confirmationPollInterval: Duration
 
     init(
         workspace: any DefaultApplicationWorkspace = NSWorkspace.shared,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        confirmationTimeout: Duration = .seconds(2),
+        confirmationPollInterval: Duration = .milliseconds(50)
     ) {
+        precondition(confirmationTimeout >= .zero)
+        precondition(confirmationPollInterval >= .zero)
         self.workspace = workspace
         self.fileManager = fileManager
+        self.confirmationTimeout = confirmationTimeout
+        self.confirmationPollInterval = confirmationPollInterval
     }
 
     func makeDefault(applicationURL: URL) async throws -> DefaultApplicationRegistrationReceipt {
@@ -40,11 +68,14 @@ struct DefaultApplicationRegistrar {
 
         for identifier in DefaultFileAssociationPolicy.defaultContentTypeIdentifiers.sorted() {
             let contentType = UTType(identifier) ?? UTType(importedAs: identifier)
-            try await workspace.setDefaultApplication(at: applicationURL, toOpen: contentType)
-            try requireImagen(
-                workspace.urlForApplication(toOpen: contentType),
+            try await workspace.requestDefaultApplication(
+                at: applicationURL,
+                toOpen: contentType
+            )
+            try await waitForExpectedHandler(
                 expected: applicationURL,
-                association: identifier
+                association: identifier,
+                lookup: { workspace.urlForApplication(toOpen: contentType) }
             )
         }
 
@@ -60,14 +91,14 @@ struct DefaultApplicationRegistrar {
             guard fileManager.createFile(atPath: probeURL.path, contents: Data()) else {
                 throw RegistrationError.cannotCreateProbe(probeURL)
             }
-            try await workspace.setDefaultApplication(
+            try await workspace.requestDefaultApplication(
                 at: applicationURL,
                 toOpenContentTypeOfFileAt: probeURL
             )
-            try requireImagen(
-                workspace.urlForApplication(toOpen: probeURL),
+            try await waitForExpectedHandler(
                 expected: applicationURL,
-                association: ".\(ext)"
+                association: ".\(ext)",
+                lookup: { workspace.urlForApplication(toOpen: probeURL) }
             )
         }
 
@@ -77,19 +108,37 @@ struct DefaultApplicationRegistrar {
         )
     }
 
-    private func requireImagen(
-        _ actualURL: URL?,
+    private func waitForExpectedHandler(
         expected expectedURL: URL,
-        association: String
-    ) throws {
-        guard let actualURL else {
-            throw RegistrationError.missingDefaultHandler(association)
+        association: String,
+        lookup: () -> URL?
+    ) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: confirmationTimeout)
+        var actualURL: URL?
+
+        while true {
+            try Task.checkCancellation()
+            actualURL = lookup()
+            if applicationURLsMatch(actualURL, expectedURL) {
+                return
+            }
+
+            let now = clock.now
+            guard now < deadline else { break }
+            let nextPoll = min(now.advanced(by: confirmationPollInterval), deadline)
+            try await clock.sleep(until: nextPoll)
         }
-        let actual = actualURL.standardizedFileURL.resolvingSymlinksInPath()
-        let expected = expectedURL.standardizedFileURL.resolvingSymlinksInPath()
-        guard actual == expected else {
+
+        if let actualURL {
             throw RegistrationError.unexpectedDefaultHandler(association, actualURL)
         }
+        throw RegistrationError.missingDefaultHandler(association)
+    }
+
+    private func applicationURLsMatch(_ actualURL: URL?, _ expectedURL: URL) -> Bool {
+        actualURL?.standardizedFileURL.resolvingSymlinksInPath()
+            == expectedURL.standardizedFileURL.resolvingSymlinksInPath()
     }
 }
 

@@ -27,6 +27,7 @@ final class MarkdownDocumentPreviewCoordinator: NSObject {
     private var revisionHighWatermark = 0
     private var pendingUpdate: MarkdownDocumentBridgeUpdate?
     private var inFlightUpdates: [Int: MarkdownDocumentBridgeUpdate] = [:]
+    private var evaluationRetryRevision: Int?
     private let editingGate = MarkdownDocumentEditingGate()
     private let diagramActions = DiagramSVGActionController()
     private let referenceNavigator: DocumentReferenceNavigator
@@ -57,12 +58,10 @@ final class MarkdownDocumentPreviewCoordinator: NSObject {
             loadedDocumentURL = documentURL
             loadedBaseURL = baseURL
             documentID = UUID().uuidString
-            documentResourceBaseURL = resourceSchemeHandler.register(
-                documentID: documentID,
-                root: baseURL
-            )
+            documentResourceBaseURL = resourceSchemeHandler.register(documentID: documentID, root: baseURL)
             lastAcceptedSource = nil
             pendingUpdate = nil
+            evaluationRetryRevision = nil
             webView.setMagnification(1, centeredAt: .zero)
             webView.evaluateJavaScript("window.scrollTo(0, 0)", completionHandler: nil)
         }
@@ -94,37 +93,19 @@ extension MarkdownDocumentPreviewCoordinator: WKNavigationDelegate {
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
-        let url = navigationAction.request.url
-        let scheme = url?.scheme?.lowercased()
-        let isMainFrame = navigationAction.targetFrame?.isMainFrame != false
-        let isRendererAssetNavigation = scheme == DocumentRendererAssetSchemeHandler.scheme
-        let isBlankNavigation = scheme == "about"
-        let isShellFragmentNavigation = navigationAction.navigationType == .linkActivated
-            && isMainFrame
-            && isRendererAssetNavigation
-            && url?.host == "shell"
-            && url?.path == "/"
-            && url?.fragment?.isEmpty == false
-        if isShellFragmentNavigation {
+        switch MarkdownWebNavigationPolicy.decision(
+            for: navigationAction,
+            isLoadingShell: isLoadingShell,
+            isLoadingFailurePage: isLoadingFailurePage
+        ) {
+        case .allow:
             decisionHandler(.allow)
-            return
+        case .activateReference:
+            referenceNavigator.activate(navigationAction, documentRoot: loadedBaseURL)
+            decisionHandler(.cancel)
+        case .cancel:
+            decisionHandler(.cancel)
         }
-        if isMainFrame {
-            if isLoadingShell, isBlankNavigation || isRendererAssetNavigation {
-                decisionHandler(.allow)
-                return
-            }
-            if isLoadingFailurePage, isBlankNavigation {
-                decisionHandler(.allow)
-                return
-            }
-        }
-        if isRendererAssetNavigation {
-            decisionHandler(isMainFrame ? .cancel : .allow)
-            return
-        }
-        referenceNavigator.activate(navigationAction, documentRoot: loadedBaseURL)
-        decisionHandler(.cancel)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -174,6 +155,7 @@ extension MarkdownDocumentPreviewCoordinator: WKNavigationDelegate {
         isLoadingFailurePage = false
         hasLoadedShell = false
         inFlightUpdates.removeAll()
+        evaluationRetryRevision = nil
         transitionDocumentIDs.removeAll()
         lastCommittedRevision = 0
         editingGate.bridgeDidReset()
@@ -286,34 +268,52 @@ private extension MarkdownDocumentPreviewCoordinator {
             baseURL: nil
         )
     }
-}
 
-private extension MarkdownDocumentPreviewCoordinator {
     func postPendingUpdate(to webView: WKWebView) {
         guard hasLoadedShell, let update = pendingUpdate else { return }
-        do {
-            let script = try update.bridgeScript()
-            pendingUpdate = nil
-            inFlightUpdates[update.revision] = update
-            webView.evaluateJavaScript(script) { [weak self] _, error in
-                self?.receiveBridgeEvaluation(error, for: update)
+        pendingUpdate = nil
+        inFlightUpdates[update.revision] = update
+        Task { [weak self, weak webView] in
+            guard let self, let webView else { return }
+            do {
+                _ = try await webView.callAsyncJavaScript(
+                    MarkdownDocumentBridgeUpdate.invocationScript,
+                    arguments: ["payload": update.bridgePayload],
+                    in: nil,
+                    contentWorld: .page
+                )
+                receiveBridgeEvaluation(nil, for: update, in: webView)
+            } catch {
+                receiveBridgeEvaluation(error, for: update, in: webView)
             }
-        } catch {
-            pendingUpdate = update
         }
     }
 
-    func receiveBridgeEvaluation(_ error: (any Error)?, for update: MarkdownDocumentBridgeUpdate) {
+    func receiveBridgeEvaluation(
+        _ error: (any Error)?,
+        for update: MarkdownDocumentBridgeUpdate,
+        in webView: WKWebView
+    ) {
         if error != nil {
             inFlightUpdates.removeValue(forKey: update.revision)
+        } else if evaluationRetryRevision == update.revision {
+            evaluationRetryRevision = nil
         }
-        let shouldRetry = error != nil
-            && update.documentID == documentID
-            && pendingUpdate == nil
-        if shouldRetry {
+        let shouldRetry = error != nil && update.shouldRetryEvaluation(
+            currentDocumentID: documentID,
+            revisionHighWatermark: revisionHighWatermark,
+            lastCompletedRevision: lastCompletedRevision,
+            hasLoadedShell: hasLoadedShell,
+            hasPendingUpdate: pendingUpdate != nil
+        )
+        if shouldRetry, evaluationRetryRevision != update.revision {
+            evaluationRetryRevision = update.revision
             pendingUpdate = update
         }
         retainDocumentResources()
+        if pendingUpdate?.revision == update.revision {
+            postPendingUpdate(to: webView)
+        }
     }
 
     func receiveUpdateResult(_ body: [String: Any], succeeded: Bool) {

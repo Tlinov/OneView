@@ -53,6 +53,56 @@ struct ImagePipelineTests {
         #expect(await counter.value == 1)
     }
 
+    @Test func reusesALargerCachedDecodeForSmallerRenderBudgets() async throws {
+        let counter = DecodeCounter()
+        let pipeline = ImagePipeline(decoders: [CountingDecoder(counter: counter)])
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/dominating-cache.tiff"))
+
+        _ = try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 4096)
+        _ = try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 160)
+
+        #expect(await counter.value == 1)
+    }
+
+    @Test func coalescesASmallerRequestIntoALargerInFlightDecode() async throws {
+        let probe = CancellableDecodeProbe()
+        let pipeline = ImagePipeline(decoders: [CancellableDecoder(probe: probe)])
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/dominating-flight.raw"))
+
+        let large = Task {
+            try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 4096)
+        }
+        await probe.waitUntilStarted()
+        let small = Task {
+            try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 160)
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await probe.startCount == 1)
+        await probe.release()
+
+        _ = try await (large.value, small.value)
+        #expect(await probe.startCount == 1)
+    }
+
+    @Test func startsANewDecodeWhenTheInFlightRasterCannotMeetHigherDemand() async throws {
+        let probe = CancellableDecodeProbe()
+        let pipeline = ImagePipeline(decoders: [CancellableDecoder(probe: probe)])
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/non-dominating-flight.raw"))
+
+        let small = Task {
+            try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 160)
+        }
+        await probe.waitUntilStarted()
+        let large = Task {
+            try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 4096)
+        }
+        try await waitUntil { await probe.startCount == 2 }
+        await probe.release()
+
+        _ = try await (small.value, large.value)
+        #expect(await probe.startCount == 2)
+    }
+
     @Test func keepsFramesAsDistinctCacheEntries() async throws {
         let pipeline = ImagePipeline(decoders: [SuccessfulDecoder()])
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/pages.tiff"))
@@ -62,6 +112,28 @@ struct ImagePipelineTests {
 
         #expect(first.frameIndex == 0)
         #expect(second.frameIndex == 1)
+    }
+
+    @Test func boundsTheDominanceIndexAcrossLargeFolders() async throws {
+        let probe = DecodeSequenceProbe()
+        let pipeline = ImagePipeline(decoders: [
+            SequencedDecoder(name: "decode", outcome: .success, probe: probe),
+        ])
+        var newestAsset: ImageAsset?
+
+        for index in 0 ... 256 {
+            let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/indexed-\(index).tiff"))
+            newestAsset = asset
+            _ = try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 4096)
+        }
+        _ = try await pipeline.decode(
+            #require(newestAsset),
+            frameIndex: 0,
+            maxPixelSize: 160
+        )
+
+        #expect(await pipeline.indexedSourceFrameCount <= ImagePipeline.maximumIndexedSourceFrames)
+        #expect(await probe.calls.count == 257)
     }
 
     @Test func externalFileChangeInvalidatesAnAssetCreatedBeforeTheChange() async throws {

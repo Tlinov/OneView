@@ -74,10 +74,7 @@ struct ViewerMermaidEditingIntegrationTests {
             description: "initial standalone Mermaid document"
         ) { $0.source == document.documentSource && !$0.pending }
 
-        let editorJSON = try await MermaidDiagramIntegrationHarness.evaluate(
-            webView,
-            "JSON.stringify(window.ImagenDocumentBridge.beginEditing(0))"
-        )
+        let editorJSON = try await MermaidDiagramIntegrationHarness.beginEditing(webView, blockIndex: 0)
         let editor = try #require(
             try JSONSerialization.jsonObject(with: Data(editorJSON.utf8)) as? [String: Any]
         )

@@ -15,7 +15,7 @@ struct PDFImageDecoder: ImageDecoder {
             throw ImageDecodingError.unsupported
         }
 
-        return try store.render(url) { document in
+        return try await store.render(url) { document in
             guard !document.isLocked else {
                 throw ImageDecodingError.passwordProtected
             }
@@ -35,6 +35,7 @@ struct PDFImageDecoder: ImageDecoder {
             let renderedSize = scale > 1
                 ? CGSize(width: bounds.width * scale, height: bounds.height * scale)
                 : target
+            try Task.checkCancellation()
             let thumbnail = page.thumbnail(of: renderedSize, for: .mediaBox)
 
             guard let image = thumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil) else {

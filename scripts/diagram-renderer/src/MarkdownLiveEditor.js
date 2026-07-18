@@ -10,6 +10,7 @@ import {
 } from "./MarkdownReferencePresentation.js";
 import {
   activeMarkdownLinkRange,
+  linkLabelRange,
   markdownReferenceAtPosition,
   markdownReferenceDefinitions,
 } from "./MarkdownReferenceResolver.js";
@@ -179,17 +180,6 @@ function compactReferenceFromEvent(event) {
     to,
     position: Math.min(from + Math.round(ratio * (to - from)), to),
   };
-}
-
-function linkLabelRange(state, link) {
-  let labelStart = null;
-  for (let child = link.firstChild; child; child = child.nextSibling) {
-    if (child.name !== "LinkMark") continue;
-    const mark = state.sliceDoc(child.from, child.to);
-    if (mark === "[" && labelStart === null) labelStart = child.to;
-    else if (mark === "]" && labelStart !== null) return { from: labelStart, to: child.from };
-  }
-  return null;
 }
 
 function isLinkDestinationURL(state, url) {

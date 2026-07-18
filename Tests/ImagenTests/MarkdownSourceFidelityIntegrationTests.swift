@@ -39,17 +39,11 @@ struct MarkdownSourceFidelityIntegrationTests {
             webView,
             description: "source-fidelity document"
         ) { $0.source == source }
-        _ = try await MermaidDiagramIntegrationHarness.evaluate(
-            webView,
-            "window.ImagenDocumentBridge.beginEditing(0, 5); 'editing'"
-        )
+        _ = try await MermaidDiagramIntegrationHarness.beginEditing(webView, blockIndex: 0, selectionOffset: 5)
         let inputClient = try #require(window.firstResponder as? NSTextInputClient)
         inputClient.insertText("!", replacementRange: NSRange(location: NSNotFound, length: 0))
         try await waitUntil { document.source == punctuated }
-        _ = try await MermaidDiagramIntegrationHarness.evaluate(
-            webView,
-            "window.ImagenDocumentBridge.beginEditing(0, 13); 'end-of-line'"
-        )
+        _ = try await MermaidDiagramIntegrationHarness.beginEditing(webView, blockIndex: 0, selectionOffset: 13)
         let insertNewline = try keyEvent("\r", keyCode: 36, in: webView)
         #expect(webView.performKeyEquivalent(with: insertNewline))
         try await waitUntil { document.source == lineBroken }
@@ -120,10 +114,12 @@ private extension MarkdownSourceFidelityIntegrationTests {
                   ?.dataset.blockIndex ?? -1)
                 """
             )
-            #expect(blockIndex != "-1")
-            _ = try await MermaidDiagramIntegrationHarness.evaluate(
+            let index = try #require(Int(blockIndex))
+            #expect(index >= 0)
+            _ = try await MermaidDiagramIntegrationHarness.beginEditing(
                 webView,
-                "window.ImagenDocumentBridge.beginEditing(\(blockIndex), 0); 'editing'"
+                blockIndex: index,
+                selectionOffset: 0
             )
             snapshots[type] = try await MermaidDiagramIntegrationHarness.evaluate(
                 webView,

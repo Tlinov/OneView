@@ -8,6 +8,7 @@
   const LAYOUT_PROFILE = "imagen-document-v1";
   const CACHE_LIMIT_BYTES = 16 * 1024 * 1024;
   const WORKER_TIMEOUT_MS = 8_000;
+  const BEAUTIFUL_WORKER_SOURCE_GLOBAL = "__ImagenBeautifulMermaidWorkerSource";
 
   class MermaidRenderError extends Error {
     constructor(message, diagnostics = []) {
@@ -68,9 +69,12 @@
   }
 
   class BeautifulMermaidWorkerHost {
-    constructor(source, timeoutMS) {
+    constructor(source, sourceURL, timeoutMS) {
       this.source = source;
+      this.sourceURL = sourceURL;
       this.timeoutMS = timeoutMS;
+      this.sourcePromise = null;
+      this.assetLoads = 0;
       this.worker = null;
       this.workerURL = null;
       this.generation = 0;
@@ -99,7 +103,7 @@
       for (const [requestID, pending] of this.pending) {
         clearTimeout(pending.timer);
         pending.timer = this.watchdog(requestID);
-        this.ensureWorker();
+        this.startWorker();
         this.worker.postMessage({
           requestID,
           revision: pending.revision,
@@ -109,9 +113,10 @@
       }
     }
 
-    render(source, options, revision) {
+    async render(source, options, revision) {
       if (revision !== this.activeRevision) return Promise.reject(staleRevisionError());
-      this.ensureWorker();
+      await this.ensureWorker();
+      if (revision !== this.activeRevision) throw staleRevisionError();
       const requestID = this.nextRequestID++;
       return new Promise((resolve, reject) => {
         const timer = this.watchdog(requestID);
@@ -127,7 +132,15 @@
       }, this.timeoutMS);
     }
 
-    ensureWorker() {
+    async ensureWorker() {
+      if (this.worker) return;
+      if (typeof this.source !== "string" || this.source.length === 0) {
+        await this.loadSource();
+      }
+      if (!this.worker) this.startWorker();
+    }
+
+    startWorker() {
       if (this.worker) return;
       if (typeof this.source !== "string" || this.source.length === 0) {
         throw new MermaidRenderError("Beautiful Mermaid worker resource is unavailable", [
@@ -142,6 +155,44 @@
       this.worker.addEventListener("error", (event) => {
         this.restart(event.message || "Beautiful Mermaid worker failed");
       });
+    }
+
+    loadSource() {
+      if (typeof globalThis[BEAUTIFUL_WORKER_SOURCE_GLOBAL] === "string") {
+        this.source = globalThis[BEAUTIFUL_WORKER_SOURCE_GLOBAL];
+        return Promise.resolve();
+      }
+      if (this.sourcePromise) return this.sourcePromise;
+      if (typeof this.sourceURL !== "string" || this.sourceURL.length === 0) {
+        return Promise.reject(new MermaidRenderError(
+          "Beautiful Mermaid worker resource is unavailable",
+          [diagnostic("worker_unavailable", "Beautiful Mermaid worker resource is unavailable")]
+        ));
+      }
+
+      this.assetLoads += 1;
+      this.sourcePromise = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = this.sourceURL;
+        script.async = true;
+        script.onload = () => {
+          const source = globalThis[BEAUTIFUL_WORKER_SOURCE_GLOBAL];
+          if (typeof source !== "string" || source.length === 0) {
+            reject(new Error("Local Beautiful Mermaid worker bundle exposed no source"));
+            return;
+          }
+          this.source = source;
+          resolve();
+        };
+        script.onerror = () => reject(new Error("Could not load the local Beautiful Mermaid worker bundle"));
+        document.head.append(script);
+      }).catch((error) => {
+        this.sourcePromise = null;
+        throw new MermaidRenderError(errorMessage(error), [
+          diagnostic("worker_bundle_failed", errorMessage(error)),
+        ]);
+      });
+      return this.sourcePromise;
     }
 
     receive(message) {
@@ -187,6 +238,8 @@
         restarts: this.restartCount,
         pending: this.pending.size,
         activeRevision: this.activeRevision,
+        sourceLoaded: typeof this.source === "string" && this.source.length > 0,
+        assetLoads: this.assetLoads,
       };
     }
   }
@@ -201,7 +254,11 @@
       const workerTimeout = Number.isFinite(assets.workerTimeoutMS) && assets.workerTimeoutMS > 0
         ? assets.workerTimeoutMS
         : WORKER_TIMEOUT_MS;
-      this.worker = new BeautifulMermaidWorkerHost(assets.beautifulWorkerSource, workerTimeout);
+      this.worker = new BeautifulMermaidWorkerHost(
+        assets.beautifulWorkerSource,
+        assets.beautifulWorkerURL,
+        workerTimeout
+      );
       this.officialPromise = null;
       this.inflight = new Map();
       this.coalescedRenders = 0;

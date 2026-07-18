@@ -32,6 +32,12 @@ struct VideoPlaybackControllerTests {
         #expect(abs(playback.currentTime - playback.duration) < 0.001)
         playback.play()
         #expect(playback.isPlaying)
+        NotificationCenter.default.post(
+            name: .AVPlayerItemDidPlayToEndTime,
+            object: playback.player.currentItem
+        )
+        #expect(!playback.isPlaying)
+        #expect(abs(playback.currentTime - playback.duration) < 0.001)
         playback.pause()
         #expect(!playback.isPlaying)
         playback.invalidate()

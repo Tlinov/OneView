@@ -1,9 +1,8 @@
 import AppKit
 
-@main
-enum ImagenLauncher {
+package enum ImagenApplication {
     @MainActor
-    static func main() async {
+    package static func run() async {
         if CommandLine.arguments.dropFirst() == ["--make-default"] {
             await makeDefault()
             return

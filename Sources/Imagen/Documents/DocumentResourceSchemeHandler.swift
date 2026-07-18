@@ -9,7 +9,7 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     private let queue: DispatchQueue
     private let chunkSize: Int
     private nonisolated(unsafe) var roots: [String: URL] = [:]
-    private nonisolated(unsafe) var activeLoads: [ObjectIdentifier: ResourceLoad] = [:]
+    private nonisolated(unsafe) var activeLoads: [ObjectIdentifier: URLSchemeLoad] = [:]
 
     init(
         chunkSize: Int = 256 * 1024,
@@ -38,9 +38,9 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
 
     func webView(_: WKWebView, start task: WKURLSchemeTask) {
         let taskID = ObjectIdentifier(task as AnyObject)
-        let load = ResourceLoad(
+        let load = URLSchemeLoad(
             request: task.request,
-            consumer: WebKitResourceConsumer(task: task)
+            consumer: WebKitURLSchemeLoadConsumer(task: task)
         )
         lock.lock()
         activeLoads[taskID] = load
@@ -49,8 +49,8 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     @discardableResult
-    func startLoad(request: URLRequest, consumer: DocumentResourceLoadConsumer) -> ResourceLoad {
-        let load = ResourceLoad(request: request, consumer: consumer)
+    func startLoad(request: URLRequest, consumer: URLSchemeLoadConsumer) -> URLSchemeLoad {
+        let load = URLSchemeLoad(request: request, consumer: consumer)
         enqueue(load, taskID: nil)
         return load
     }
@@ -63,7 +63,7 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         load?.cancel()
     }
 
-    private nonisolated func enqueue(_ load: ResourceLoad, taskID: ObjectIdentifier?) {
+    private nonisolated func enqueue(_ load: URLSchemeLoad, taskID: ObjectIdentifier?) {
         queue.async { [weak self] in
             guard let self else { return }
             do {
@@ -80,7 +80,7 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     private nonisolated func stream(
         _ resource: Resource,
         range: ResourceRange,
-        load: ResourceLoad
+        load: URLSchemeLoad
     ) throws {
         guard !load.isCancelled else { return }
         guard load.receive(
@@ -102,7 +102,7 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         guard remaining == 0 else { throw URLError(.cannotDecodeRawData) }
     }
 
-    private nonisolated func finish(taskID: ObjectIdentifier?, load: ResourceLoad) {
+    private nonisolated func finish(taskID: ObjectIdentifier?, load: URLSchemeLoad) {
         guard taskID.map({ isActiveLoad($0, load: load) }) ?? true else { return }
         load.finish()
         if let taskID {
@@ -110,7 +110,7 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         }
     }
 
-    private nonisolated func fail(taskID: ObjectIdentifier?, load: ResourceLoad, error: Error) {
+    private nonisolated func fail(taskID: ObjectIdentifier?, load: URLSchemeLoad, error: Error) {
         guard taskID.map({ isActiveLoad($0, load: load) }) ?? true else { return }
         load.fail(with: error)
         if let taskID {
@@ -118,7 +118,7 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         }
     }
 
-    private nonisolated func isActiveLoad(_ taskID: ObjectIdentifier, load: ResourceLoad) -> Bool {
+    private nonisolated func isActiveLoad(_ taskID: ObjectIdentifier, load: URLSchemeLoad) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         return activeLoads[taskID] === load
@@ -126,8 +126,8 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
 
     private nonisolated func removeActiveLoad(
         _ taskID: ObjectIdentifier,
-        matching load: ResourceLoad
-    ) -> ResourceLoad? {
+        matching load: URLSchemeLoad
+    ) -> URLSchemeLoad? {
         lock.lock()
         defer { lock.unlock() }
         guard activeLoads[taskID] === load else { return nil }
@@ -221,106 +221,6 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         let url: URL
         let contentType: UTType
         let fileSize: Int
-    }
-}
-
-protocol DocumentResourceLoadConsumer: AnyObject, Sendable {
-    func didReceive(_ response: URLResponse)
-    func didReceive(_ data: Data)
-    func didFinish()
-    func didFailWithError(_ error: Error)
-}
-
-private final class WebKitResourceConsumer: DocumentResourceLoadConsumer, @unchecked Sendable {
-    weak var task: WKURLSchemeTask?
-
-    init(task: WKURLSchemeTask) {
-        self.task = task
-    }
-
-    func didReceive(_ response: URLResponse) {
-        task?.didReceive(response)
-    }
-
-    func didReceive(_ data: Data) {
-        task?.didReceive(data)
-    }
-
-    func didFinish() {
-        task?.didFinish()
-    }
-
-    func didFailWithError(_ error: Error) {
-        task?.didFailWithError(error)
-    }
-}
-
-final class ResourceLoad: @unchecked Sendable {
-    private enum State {
-        case active
-        case cancelled
-        case completed
-    }
-
-    let request: URLRequest
-    private let consumer: DocumentResourceLoadConsumer
-    private let lock = NSRecursiveLock()
-    private var state = State.active
-
-    init(request: URLRequest, consumer: DocumentResourceLoadConsumer) {
-        self.request = request
-        self.consumer = consumer
-    }
-
-    var isCancelled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return state != .active
-    }
-
-    func cancel() {
-        lock.lock()
-        if state == .active {
-            state = .cancelled
-        }
-        lock.unlock()
-    }
-
-    @discardableResult
-    func receive(_ response: URLResponse) -> Bool {
-        deliver { $0.didReceive(response) }
-    }
-
-    @discardableResult
-    func receive(_ data: Data) -> Bool {
-        deliver { $0.didReceive(data) }
-    }
-
-    @discardableResult
-    func finish() -> Bool {
-        complete { $0.didFinish() }
-    }
-
-    @discardableResult
-    func fail(with error: Error) -> Bool {
-        complete { $0.didFailWithError(error) }
-    }
-
-    private func deliver(_ callback: (DocumentResourceLoadConsumer) -> Void) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard state == .active else { return false }
-        callback(consumer)
-        return true
-    }
-
-    private func complete(_ callback: (DocumentResourceLoadConsumer) -> Void) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard state == .active else { return false }
-        state = .completed
-        callback(consumer)
-        return true
     }
 }
 

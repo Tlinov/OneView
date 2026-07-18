@@ -23,10 +23,7 @@ struct MarkdownEditingInteractionTests {
             webView,
             description: "Markdown caret interaction"
         ) { $0.source == source }
-        _ = try await MermaidDiagramIntegrationHarness.evaluate(
-            webView,
-            "window.ImagenDocumentBridge.beginEditing(0, 0); 'editing'"
-        )
+        _ = try await MermaidDiagramIntegrationHarness.beginEditing(webView, blockIndex: 0, selectionOffset: 0)
         let editorRect = try await elementRect(".imagen-block-editor", in: webView)
 
         let firstPosition = try await clickEditor(
@@ -66,10 +63,7 @@ struct MarkdownEditingInteractionTests {
             webView,
             description: "atomic Markdown markers"
         ) { $0.source == source }
-        _ = try await MermaidDiagramIntegrationHarness.evaluate(
-            webView,
-            "window.ImagenDocumentBridge.beginEditing(0, 6); 'editing'"
-        )
+        _ = try await MermaidDiagramIntegrationHarness.beginEditing(webView, blockIndex: 0, selectionOffset: 6)
         let inputClient = try #require(window.firstResponder as? NSTextInputClient)
         inputClient.insertText(
             "X",
@@ -103,10 +97,7 @@ struct MarkdownEditingInteractionTests {
             webView,
             description: "native Markdown marker commands"
         ) { $0.source == source }
-        _ = try await MermaidDiagramIntegrationHarness.evaluate(
-            webView,
-            "window.ImagenDocumentBridge.beginEditing(0, 8); 'editing'"
-        )
+        _ = try await MermaidDiagramIntegrationHarness.beginEditing(webView, blockIndex: 0, selectionOffset: 8)
 
         let left = try keyEvent("\u{F702}", keyCode: 123, in: webView)
         #expect(webView.performKeyEquivalent(with: left))
@@ -138,10 +129,7 @@ struct MarkdownEditingInteractionTests {
             webView,
             description: "cross-block Markdown editing"
         ) { $0.source == source }
-        _ = try await MermaidDiagramIntegrationHarness.evaluate(
-            webView,
-            "window.ImagenDocumentBridge.beginEditing(0, 5); 'editing'"
-        )
+        _ = try await MermaidDiagramIntegrationHarness.beginEditing(webView, blockIndex: 0, selectionOffset: 5)
         let inputClient = try #require(window.firstResponder as? NSTextInputClient)
         inputClient.insertText("!", replacementRange: NSRange(location: NSNotFound, length: 0))
         try await waitUntil { document.source == expected }
@@ -187,10 +175,7 @@ struct MarkdownEditingInteractionTests {
             webView,
             description: "native Markdown input"
         ) { $0.source == source }
-        _ = try await MermaidDiagramIntegrationHarness.evaluate(
-            webView,
-            "window.ImagenDocumentBridge.beginEditing(0, 6); 'editing'"
-        )
+        _ = try await MermaidDiagramIntegrationHarness.beginEditing(webView, blockIndex: 0, selectionOffset: 6)
 
         let pasteboard = NSPasteboard.general
         let pasteboardSnapshot = PasteboardSnapshot(pasteboard)
@@ -204,10 +189,7 @@ struct MarkdownEditingInteractionTests {
         #expect(webView.performKeyEquivalent(with: undoEvent))
         try await waitUntil { document.source == source }
 
-        _ = try await MermaidDiagramIntegrationHarness.evaluate(
-            webView,
-            "window.ImagenDocumentBridge.beginEditing(0, 6); 'editing'"
-        )
+        _ = try await MermaidDiagramIntegrationHarness.beginEditing(webView, blockIndex: 0, selectionOffset: 6)
         let inputClient = try #require(window.firstResponder as? NSTextInputClient)
         let replacement = NSRange(location: NSNotFound, length: 0)
         inputClient.setMarkedText("世", selectedRange: NSRange(location: 1, length: 0), replacementRange: replacement)

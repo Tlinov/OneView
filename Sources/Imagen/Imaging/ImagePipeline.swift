@@ -1,15 +1,48 @@
 import Foundation
 
 actor ImagePipeline {
+    static let maximumIndexedSourceFrames = 128
+
+    private struct SourceFrameKey: Hashable {
+        let source: String
+        let frameIndex: Int
+
+        var cacheKeyPrefix: String {
+            "\(source)|\(frameIndex)"
+        }
+    }
+
+    private struct DecodeKey: Hashable {
+        let sourceFrame: SourceFrameKey
+        let maxPixelSize: Int
+
+        var cacheKey: NSString {
+            "\(sourceFrame.cacheKeyPrefix)|\(maxPixelSize)" as NSString
+        }
+    }
+
+    private struct AcquiredDecode {
+        let key: DecodeKey
+        let decode: InFlightDecode
+    }
+
+    private struct DecodeOutcome {
+        let decoded: DecodedImage
+        let dominanceSafe: Bool
+    }
+
     private struct InFlightDecode {
         let id: UUID
-        let task: Task<DecodedImage, Error>
+        let task: Task<DecodeOutcome, Error>
         var consumers: Set<UUID>
     }
 
     private let decoders: [any ImageDecoder]
     private let cache = NSCache<NSString, DecodedImageBox>()
-    private var inFlight: [String: InFlightDecode] = [:]
+    private var cachedTiers: [SourceFrameKey: Set<Int>] = [:]
+    private var cacheIndexSequenceBySource: [SourceFrameKey: UInt64] = [:]
+    private var cacheIndexSequence: UInt64 = 0
+    private var inFlight: [DecodeKey: InFlightDecode] = [:]
 
     init(decoders: [any ImageDecoder] = [
         PDFImageDecoder(),
@@ -22,51 +55,15 @@ actor ImagePipeline {
     }
 
     func decode(_ asset: ImageAsset, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
-        let key = cacheKey(asset: asset, frameIndex: frameIndex, maxPixelSize: maxPixelSize)
-        if let cached = cache.object(forKey: key as NSString) {
-            return cached.value
-        }
+        let key = decodeKey(asset: asset, frameIndex: frameIndex, maxPixelSize: maxPixelSize)
+        if let cached = cachedDecode(satisfying: key) { return cached }
 
-        let consumerID = UUID()
-        let decode = acquireDecode(
+        return try await resolveDecode(
             url: asset.url,
-            frameIndex: frameIndex,
-            maxPixelSize: maxPixelSize,
-            key: key,
-            consumerID: consumerID
+            requestedKey: key,
+            consumerID: UUID(),
+            allowsDominatingFlight: true
         )
-        return try await withTaskCancellationHandler {
-            do {
-                let decoded = try await decode.task.value
-                try Task.checkCancellation()
-                completeDecode(
-                    decoded,
-                    key: key,
-                    decodeID: decode.id,
-                    consumerID: consumerID
-                )
-                return decoded
-            } catch {
-                if Task.isCancelled {
-                    releaseConsumer(
-                        key: key,
-                        decodeID: decode.id,
-                        consumerID: consumerID
-                    )
-                } else {
-                    failDecode(key: key, decodeID: decode.id)
-                }
-                throw error
-            }
-        } onCancel: {
-            Task {
-                await self.releaseConsumer(
-                    key: key,
-                    decodeID: decode.id,
-                    consumerID: consumerID
-                )
-            }
-        }
     }
 
     func prefetch(
@@ -78,58 +75,165 @@ actor ImagePipeline {
     }
 
     func cachedPreview(_ asset: ImageAsset, frameIndex: Int = 0) -> DecodedImage? {
-        let key = cacheKey(
+        let key = decodeKey(
             asset: asset,
             frameIndex: frameIndex,
             maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize
         )
-        return cache.object(forKey: key as NSString)?.value
+        return cachedDecode(satisfying: key)
+    }
+
+    var indexedSourceFrameCount: Int {
+        cachedTiers.count
+    }
+}
+
+private extension ImagePipeline {
+    private func resolveDecode(
+        url: URL,
+        requestedKey: DecodeKey,
+        consumerID: UUID,
+        allowsDominatingFlight: Bool
+    ) async throws -> DecodedImage {
+        if let cached = cachedDecode(satisfying: requestedKey) { return cached }
+        let acquired = acquireDecode(
+            url: url,
+            requestedKey: requestedKey,
+            consumerID: consumerID,
+            allowsDominatingFlight: allowsDominatingFlight
+        )
+        return try await withTaskCancellationHandler {
+            let outcome: DecodeOutcome
+            do {
+                outcome = try await acquired.decode.task.value
+                try Task.checkCancellation()
+            } catch {
+                return try await resolveDecodeFailure(
+                    error,
+                    acquired: acquired,
+                    url: url,
+                    requestedKey: requestedKey,
+                    consumerID: consumerID
+                )
+            }
+            completeDecode(
+                outcome,
+                key: acquired.key,
+                decodeID: acquired.decode.id,
+                consumerID: consumerID
+            )
+            if acquired.key != requestedKey, !outcome.dominanceSafe {
+                return try await resolveDecode(
+                    url: url,
+                    requestedKey: requestedKey,
+                    consumerID: consumerID,
+                    allowsDominatingFlight: false
+                )
+            }
+            return outcome.decoded
+        } onCancel: {
+            Task {
+                await self.releaseConsumer(
+                    key: acquired.key,
+                    decodeID: acquired.decode.id,
+                    consumerID: consumerID
+                )
+            }
+        }
+    }
+
+    private func resolveDecodeFailure(
+        _ error: Error,
+        acquired: AcquiredDecode,
+        url: URL,
+        requestedKey: DecodeKey,
+        consumerID: UUID
+    ) async throws -> DecodedImage {
+        let wasCancelled = Task.isCancelled || error is CancellationError
+        if wasCancelled {
+            releaseConsumer(
+                key: acquired.key,
+                decodeID: acquired.decode.id,
+                consumerID: consumerID
+            )
+        } else {
+            failDecode(key: acquired.key, decodeID: acquired.decode.id)
+        }
+        guard !wasCancelled,
+              acquired.key != requestedKey
+        else { throw error }
+
+        // A failed larger decode proves nothing about the requested smaller budget.
+        return try await resolveDecode(
+            url: url,
+            requestedKey: requestedKey,
+            consumerID: consumerID,
+            allowsDominatingFlight: false
+        )
     }
 
     private func acquireDecode(
         url: URL,
-        frameIndex: Int,
-        maxPixelSize: Int,
-        key: String,
-        consumerID: UUID
-    ) -> InFlightDecode {
-        if var decode = inFlight[key] {
+        requestedKey: DecodeKey,
+        consumerID: UUID,
+        allowsDominatingFlight: Bool
+    ) -> AcquiredDecode {
+        if allowsDominatingFlight {
+            let dominatingKey = inFlight.keys
+                .filter {
+                    $0.sourceFrame == requestedKey.sourceFrame
+                        && $0.maxPixelSize >= requestedKey.maxPixelSize
+                }
+                .min { $0.maxPixelSize < $1.maxPixelSize }
+            if let dominatingKey, var decode = inFlight[dominatingKey] {
+                decode.consumers.insert(consumerID)
+                inFlight[dominatingKey] = decode
+                return AcquiredDecode(key: dominatingKey, decode: decode)
+            }
+        } else if var decode = inFlight[requestedKey] {
             decode.consumers.insert(consumerID)
-            inFlight[key] = decode
-            return decode
+            inFlight[requestedKey] = decode
+            return AcquiredDecode(key: requestedKey, decode: decode)
         }
 
         let decode = InFlightDecode(
             id: UUID(),
             task: Task.detached { [decoders] in
                 var lastError: Error = ImageDecodingError.unsupported
+                var dominanceSafe = true
                 for decoder in decoders {
                     try Task.checkCancellation()
                     do {
                         let decoded = try await decoder.decode(
                             url,
-                            frameIndex: frameIndex,
-                            maxPixelSize: maxPixelSize
+                            frameIndex: requestedKey.sourceFrame.frameIndex,
+                            maxPixelSize: requestedKey.maxPixelSize
                         )
                         try Task.checkCancellation()
-                        return decoded
+                        return DecodeOutcome(
+                            decoded: decoded,
+                            dominanceSafe: dominanceSafe
+                        )
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {
                         lastError = error
+                        if error as? ImageDecodingError != .unsupported {
+                            dominanceSafe = false
+                        }
                     }
                 }
                 throw lastError
             },
             consumers: [consumerID]
         )
-        inFlight[key] = decode
-        return decode
+        inFlight[requestedKey] = decode
+        return AcquiredDecode(key: requestedKey, decode: decode)
     }
 
     private func completeDecode(
-        _ decoded: DecodedImage,
-        key: String,
+        _ outcome: DecodeOutcome,
+        key: DecodeKey,
         decodeID: UUID,
         consumerID: UUID
     ) {
@@ -137,16 +241,25 @@ actor ImagePipeline {
               decode.consumers.contains(consumerID)
         else { return }
         inFlight[key] = nil
+        let decoded = outcome.decoded
         let cost = decoded.image.bytesPerRow * decoded.image.height
-        cache.setObject(DecodedImageBox(decoded), forKey: key as NSString, cost: cost)
+        cache.setObject(DecodedImageBox(decoded), forKey: key.cacheKey, cost: cost)
+        if outcome.dominanceSafe {
+            if cachedTiers[key.sourceFrame] == nil {
+                cacheIndexSequence &+= 1
+                cacheIndexSequenceBySource[key.sourceFrame] = cacheIndexSequence
+            }
+            cachedTiers[key.sourceFrame, default: []].insert(key.maxPixelSize)
+            pruneCacheIndexIfNeeded(for: key.sourceFrame)
+        }
     }
 
-    private func failDecode(key: String, decodeID: UUID) {
+    private func failDecode(key: DecodeKey, decodeID: UUID) {
         guard inFlight[key]?.id == decodeID else { return }
         inFlight[key] = nil
     }
 
-    private func releaseConsumer(key: String, decodeID: UUID, consumerID: UUID) {
+    private func releaseConsumer(key: DecodeKey, decodeID: UUID, consumerID: UUID) {
         guard var decode = inFlight[key], decode.id == decodeID,
               decode.consumers.remove(consumerID) != nil
         else { return }
@@ -158,8 +271,67 @@ actor ImagePipeline {
         }
     }
 
-    private func cacheKey(asset: ImageAsset, frameIndex: Int, maxPixelSize: Int) -> String {
-        "\(asset.url.path)|\(FileContentFingerprint.make(for: asset.url))|\(frameIndex)|\(maxPixelSize)"
+    private func cachedDecode(satisfying requestedKey: DecodeKey) -> DecodedImage? {
+        if let exact = cache.object(forKey: requestedKey.cacheKey)?.value {
+            return exact
+        }
+        guard var tiers = cachedTiers[requestedKey.sourceFrame] else { return nil }
+        for tier in tiers.filter({ $0 > requestedKey.maxPixelSize }).sorted() {
+            let key = DecodeKey(sourceFrame: requestedKey.sourceFrame, maxPixelSize: tier)
+            if let decoded = cache.object(forKey: key.cacheKey)?.value {
+                return decoded
+            }
+            tiers.remove(tier)
+        }
+        if tiers.isEmpty {
+            removeCacheIndex(for: requestedKey.sourceFrame)
+        } else {
+            cachedTiers[requestedKey.sourceFrame] = tiers
+        }
+        return nil
+    }
+
+    private func pruneCacheIndexIfNeeded(for sourceFrame: SourceFrameKey) {
+        if var tiers = cachedTiers[sourceFrame], tiers.count > 16 {
+            tiers = tiers.filter { tier in
+                let key = DecodeKey(sourceFrame: sourceFrame, maxPixelSize: tier)
+                return cache.object(forKey: key.cacheKey) != nil
+            }
+            if tiers.count > 16 {
+                tiers = Set(tiers.sorted(by: >).prefix(16))
+            }
+            if tiers.isEmpty {
+                removeCacheIndex(for: sourceFrame)
+            } else {
+                cachedTiers[sourceFrame] = tiers
+            }
+        }
+
+        guard cachedTiers.count > Self.maximumIndexedSourceFrames else { return }
+        let targetCount = cache.countLimit
+        let removalCount = cachedTiers.count - targetCount
+        let oldestSources = cacheIndexSequenceBySource
+            .sorted { $0.value < $1.value }
+            .prefix(removalCount)
+            .map(\.key)
+        for sourceFrame in oldestSources {
+            removeCacheIndex(for: sourceFrame)
+        }
+    }
+
+    private func removeCacheIndex(for sourceFrame: SourceFrameKey) {
+        cachedTiers[sourceFrame] = nil
+        cacheIndexSequenceBySource[sourceFrame] = nil
+    }
+
+    private func decodeKey(asset: ImageAsset, frameIndex: Int, maxPixelSize: Int) -> DecodeKey {
+        DecodeKey(
+            sourceFrame: SourceFrameKey(
+                source: "\(asset.url.path)|\(FileContentFingerprint.make(for: asset.url))",
+                frameIndex: frameIndex
+            ),
+            maxPixelSize: maxPixelSize
+        )
     }
 }
 

@@ -145,7 +145,7 @@ struct DocumentResourceSchemeHandlerTests {
     }
 }
 
-private final class BlockingResourceConsumer: DocumentResourceLoadConsumer, @unchecked Sendable {
+private final class BlockingResourceConsumer: URLSchemeLoadConsumer, @unchecked Sendable {
     private let releaseGate = DispatchSemaphore(value: 0)
     private let lock = NSLock()
     private var storedIsBlocked = false
@@ -184,7 +184,7 @@ private final class BlockingResourceConsumer: DocumentResourceLoadConsumer, @unc
     }
 }
 
-private final class MockResourceConsumer: DocumentResourceLoadConsumer, @unchecked Sendable {
+private final class MockResourceConsumer: URLSchemeLoadConsumer, @unchecked Sendable {
     var onData: ((Data, Int) -> Void)?
 
     private let stateQueue = DispatchQueue(label: "imagen.mock-url-scheme-task")

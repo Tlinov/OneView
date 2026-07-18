@@ -85,6 +85,10 @@ struct MarkdownLiveEditingIntegrationTests {
             webView,
             "document.querySelector('#document-error:not([hidden]) button')?.click(); 'editing'"
         )
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "lazy editor for the rejected diagram"
+        ) { $0.editorBlockIndex != nil }
 
         let fixedBlock = "```mermaid\nflowchart LR\n  A --> B\n```\n"
         let fixedDocument = "# Stable\n\n\(fixedBlock)"
@@ -127,6 +131,10 @@ struct MarkdownLiveEditingIntegrationTests {
             })()
             """
         )
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "lazy Markdown editor"
+        ) { $0.editorBlockIndex == 0 }
     }
 
     @MainActor

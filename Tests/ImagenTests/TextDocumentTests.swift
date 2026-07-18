@@ -63,7 +63,9 @@ struct TextDocumentTests {
 
         #expect(html.contains("ImagenDocumentBridge"))
         #expect(html.contains("MermaidDiagramRenderer"))
+        #expect(html.contains("imagen-renderer://assets/beautiful-mermaid-worker.min.js"))
         #expect(html.contains("imagen-renderer://assets/mermaid.min.js"))
+        #expect(html.utf8.count < 800_000)
         #expect(!html.contains("mermaid.run"))
         #expect(!html.contains("window.injected=true"))
     }

@@ -195,6 +195,7 @@ struct DiagramRendererBenchmarkTests {
             beautifulWorkerBytes: fileSize(rendererRoot.appendingPathComponent("beautiful-mermaid-worker.min.js")),
             controllerBytes: fileSize(rendererRoot.appendingPathComponent("mermaid-diagram-renderer.min.js")),
             bridgeBytes: fileSize(rendererRoot.appendingPathComponent("markdown-document-bridge.min.js")),
+            liveEditorBytes: fileSize(rendererRoot.appendingPathComponent("markdown-live-editor.min.js")),
             hybridShellBytes: Int64(shell.utf8.count)
         )
     }

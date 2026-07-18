@@ -10,14 +10,45 @@ const outDir = resolve(repoRoot, 'Sources/Imagen/Resources/DocumentRenderer')
 const outFile = resolve(outDir, 'beautiful-mermaid-worker.min.js')
 const metadataFile = resolve(outDir, 'beautiful-mermaid-worker.metadata.json')
 const checksumFile = resolve(outDir, 'beautiful-mermaid-worker.min.js.sha256')
+const editorChecksumFile = resolve(outDir, 'markdown-live-editor.min.js.sha256')
 
 const bytes = await readFile(outFile)
 const metadata = JSON.parse(await readFile(metadataFile, 'utf8'))
 const checksum = await readFile(checksumFile, 'utf8')
+const editorChecksum = await readFile(editorChecksumFile, 'utf8')
 const sha256 = createHash('sha256').update(bytes).digest('hex')
 const expectedUpstream = {
   version: '1.1.3',
   commit: '65f4e0ab8c289e9691a9e5bc4f9eac7108cf449b',
+}
+const expectedShellArtifacts = [
+  'markdown-document-bridge.min.js',
+  'mermaid-diagram-renderer.min.js',
+]
+const expectedLazyArtifacts = ['markdown-live-editor.min.js']
+const expectedSourceArtifacts = [
+  'scripts/diagram-renderer/build.mjs',
+  'scripts/diagram-renderer/package-lock.json',
+  'scripts/diagram-renderer/package.json',
+  'scripts/diagram-renderer/src/BeautifulMermaidWorker.js',
+  'scripts/diagram-renderer/src/MarkdownBlockEditor.js',
+  'scripts/diagram-renderer/src/MarkdownDocumentBridge.js',
+  'scripts/diagram-renderer/src/MarkdownLiveEditor.js',
+  'scripts/diagram-renderer/src/MarkdownLiveEditorAsset.js',
+  'scripts/diagram-renderer/src/MarkdownLiveEditorLoader.js',
+  'scripts/diagram-renderer/src/MarkdownReferencePresentation.js',
+  'scripts/diagram-renderer/src/MarkdownReferenceResolver.js',
+  'scripts/diagram-renderer/src/MermaidDiagramRenderer.js',
+  'scripts/diagram-renderer/verify.mjs',
+]
+
+function requireExactArtifacts(actual, expected, label) {
+  const names = (actual ?? []).map((item) => item.artifact)
+  const uniqueNames = [...new Set(names)].sort()
+  const expectedNames = [...expected].sort()
+  if (names.length !== uniqueNames.length || JSON.stringify(uniqueNames) !== JSON.stringify(expectedNames)) {
+    throw new Error(`${label} artifact set mismatch: ${names.join(', ')}`)
+  }
 }
 
 const longLink = 'https://myaccount.google.com/google-account-email?pli=1&rapt=opaque-token'
@@ -39,11 +70,25 @@ if (metadata.upstream?.commit !== expectedUpstream.commit) throw new Error('upst
 if (!metadata.upstream?.resolved?.includes(expectedUpstream.commit)) throw new Error('upstream resolved URL mismatch')
 if (!metadata.upstream?.integrity) throw new Error('upstream lockfile integrity is missing')
 
+requireExactArtifacts(metadata.shellArtifacts, expectedShellArtifacts, 'shell')
+requireExactArtifacts(metadata.lazyArtifacts, expectedLazyArtifacts, 'lazy')
+requireExactArtifacts(metadata.sourceArtifacts, expectedSourceArtifacts, 'source')
+
 for (const artifact of metadata.shellArtifacts ?? []) {
   const artifactBytes = await readFile(resolve(outDir, artifact.artifact))
   const artifactHash = createHash('sha256').update(artifactBytes).digest('hex')
   if (artifact.bytes !== artifactBytes.length) throw new Error(`${artifact.artifact} byte count mismatch`)
   if (artifact.sha256 !== artifactHash) throw new Error(`${artifact.artifact} checksum mismatch`)
+}
+for (const artifact of metadata.lazyArtifacts ?? []) {
+  const artifactBytes = await readFile(resolve(outDir, artifact.artifact))
+  const artifactHash = createHash('sha256').update(artifactBytes).digest('hex')
+  if (artifact.bytes !== artifactBytes.length) throw new Error(`${artifact.artifact} byte count mismatch`)
+  if (artifact.sha256 !== artifactHash) throw new Error(`${artifact.artifact} checksum mismatch`)
+  if (artifact.artifact === 'markdown-live-editor.min.js'
+      && !editorChecksum.startsWith(`${artifactHash}  ${artifact.artifact}`)) {
+    throw new Error('Markdown live editor checksum file mismatch')
+  }
 }
 for (const artifact of metadata.sourceArtifacts ?? []) {
   const artifactBytes = await readFile(resolve(repoRoot, artifact.artifact))
@@ -125,7 +170,15 @@ for (const [source, code] of [
   }
 }
 
-const text = bytes.toString('utf8')
+const workerGlobal = '__ImagenBeautifulMermaidWorkerSource'
+;(0, eval)(bytes.toString('utf8'))
+const text = globalThis[workerGlobal]
+if (typeof text !== 'string' || text.length === 0) {
+  throw new Error('worker loader did not expose its bundled source')
+}
+if (metadata.workerPayloadBytes !== new TextEncoder().encode(text).length) {
+  throw new Error('worker payload byte count mismatch')
+}
 const banned = [
   'renderMermaidASCII',
   'renderMermaidAscii',
@@ -173,6 +226,7 @@ if (previousAtob === undefined) {
 } else {
   globalThis.atob = previousAtob
 }
+delete globalThis[workerGlobal]
 
 const message = messages[0]
 if (!message || message.ok !== true || typeof message.svg !== 'string' || !message.svg.startsWith('<svg')) {

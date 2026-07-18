@@ -112,10 +112,7 @@ struct MarkdownEditingPresentationTests {
             webView,
             description: "wrapped Markdown paragraph"
         ) { $0.source == source }
-        _ = try await MermaidDiagramIntegrationHarness.evaluate(
-            webView,
-            "window.ImagenDocumentBridge.beginEditing(0, 0); 'editing'"
-        )
+        _ = try await MermaidDiagramIntegrationHarness.beginEditing(webView, blockIndex: 0, selectionOffset: 0)
         let wrapped = try await editorViewport(in: webView)
         #expect(wrapped.contentHeight > wrapped.lineHeight * 2)
         #expect(wrapped.scrollWidth <= wrapped.clientWidth + 1)
@@ -144,17 +141,46 @@ private extension MarkdownEditingPresentationTests {
         blockType: String,
         in webView: WKWebView
     ) async throws -> MarkdownProjectionSnapshot {
-        let json = try await MermaidDiagramIntegrationHarness.evaluate(
+        let json = try await MermaidDiagramIntegrationHarness.callAsync(
             webView,
             """
-            JSON.stringify((() => {
-              const block = [...document.querySelectorAll('.imagen-block')]
-                .find(candidate => candidate.dataset.blockType === '\(blockType)');
-              window.ImagenDocumentBridge.beginEditing(Number(block.dataset.blockIndex), 0);
+            const block = [...document.querySelectorAll('.imagen-block')]
+              .find(candidate => candidate.dataset.blockType === '\(blockType)');
+            await window.ImagenDocumentBridge.beginEditing(Number(block.dataset.blockIndex), 0);
+            const editor = document.querySelector('.imagen-block-editor');
+            const line = editor.querySelector('.cm-line');
+            const style = getComputedStyle(line);
+            return JSON.stringify({
+              visibleText: [...editor.querySelectorAll('.cm-line')]
+                .map(candidate => candidate.textContent.trim()).join('\\n'),
+              rawSource: editor.value,
+              strongCount: editor.querySelectorAll('.imagen-live-strong').length,
+              emphasisCount: editor.querySelectorAll('.imagen-live-emphasis').length,
+              linkCount: editor.querySelectorAll('.imagen-live-link').length,
+              codeCount: editor.querySelectorAll('.imagen-live-code').length,
+              markerCount: editor.querySelectorAll('.imagen-live-list-marker').length,
+              orderedMarkerCount: editor.querySelectorAll('.imagen-live-list-marker[data-ordered="true"]').length,
+              fontSize: parseFloat(style.fontSize),
+              fontWeight: parseFloat(style.fontWeight),
+              lineHeight: parseFloat(style.lineHeight)
+            });
+            """
+        )
+        return try MarkdownProjectionSnapshot(json: json)
+    }
+
+    @MainActor
+    func listProjectionSnapshots(in webView: WKWebView) async throws -> [MarkdownProjectionSnapshot] {
+        let json = try await MermaidDiagramIntegrationHarness.callAsync(
+            webView,
+            """
+            const snapshots = [];
+            for (const block of document.querySelectorAll('.imagen-block[data-block-type="list"]')) {
+              await window.ImagenDocumentBridge.beginEditing(Number(block.dataset.blockIndex), 0);
               const editor = document.querySelector('.imagen-block-editor');
               const line = editor.querySelector('.cm-line');
               const style = getComputedStyle(line);
-              return {
+              snapshots.push({
                 visibleText: [...editor.querySelectorAll('.cm-line')]
                   .map(candidate => candidate.textContent.trim()).join('\\n'),
                 rawSource: editor.value,
@@ -167,39 +193,9 @@ private extension MarkdownEditingPresentationTests {
                 fontSize: parseFloat(style.fontSize),
                 fontWeight: parseFloat(style.fontWeight),
                 lineHeight: parseFloat(style.lineHeight)
-              };
-            })())
-            """
-        )
-        return try MarkdownProjectionSnapshot(json: json)
-    }
-
-    @MainActor
-    func listProjectionSnapshots(in webView: WKWebView) async throws -> [MarkdownProjectionSnapshot] {
-        let json = try await MermaidDiagramIntegrationHarness.evaluate(
-            webView,
-            """
-            JSON.stringify([...document.querySelectorAll('.imagen-block[data-block-type="list"]')]
-              .map(block => {
-                window.ImagenDocumentBridge.beginEditing(Number(block.dataset.blockIndex), 0);
-                const editor = document.querySelector('.imagen-block-editor');
-                const line = editor.querySelector('.cm-line');
-                const style = getComputedStyle(line);
-                return {
-                  visibleText: [...editor.querySelectorAll('.cm-line')]
-                    .map(candidate => candidate.textContent.trim()).join('\\n'),
-                  rawSource: editor.value,
-                  strongCount: editor.querySelectorAll('.imagen-live-strong').length,
-                  emphasisCount: editor.querySelectorAll('.imagen-live-emphasis').length,
-                  linkCount: editor.querySelectorAll('.imagen-live-link').length,
-                  codeCount: editor.querySelectorAll('.imagen-live-code').length,
-                  markerCount: editor.querySelectorAll('.imagen-live-list-marker').length,
-                  orderedMarkerCount: editor.querySelectorAll('.imagen-live-list-marker[data-ordered="true"]').length,
-                  fontSize: parseFloat(style.fontSize),
-                  fontWeight: parseFloat(style.fontWeight),
-                  lineHeight: parseFloat(style.lineHeight)
-                };
-              }))
+              });
+            }
+            return JSON.stringify(snapshots);
             """
         )
         let objects = try #require(
@@ -235,33 +231,31 @@ private extension MarkdownEditingPresentationTests {
 
     @MainActor
     func editGeometry(in webView: WKWebView) async throws -> MarkdownEditGeometry {
-        let json = try await MermaidDiagramIntegrationHarness.evaluate(
+        let json = try await MermaidDiagramIntegrationHarness.callAsync(
             webView,
             """
-            JSON.stringify((() => {
-              const block = document.querySelector('.imagen-block');
-              const rendered = block.firstElementChild;
-              const before = block.getBoundingClientRect();
-              const beforePaddingLeft = parseFloat(getComputedStyle(rendered).paddingLeft);
-              const beforeScrollY = window.scrollY;
-              window.ImagenDocumentBridge.beginEditing(0, 0);
-              const editor = document.querySelector('.imagen-block-editor');
-              const after = block.getBoundingClientRect();
-              return {
-                beforeScrollY,
-                afterScrollY: window.scrollY,
-                beforeX: before.x,
-                beforeY: before.y,
-                beforeWidth: before.width,
-                beforeHeight: before.height,
-                afterX: after.x,
-                afterY: after.y,
-                afterWidth: after.width,
-                afterHeight: after.height,
-                beforePaddingLeft,
-                afterPaddingLeft: parseFloat(getComputedStyle(editor).paddingLeft)
-              };
-            })())
+            const block = document.querySelector('.imagen-block');
+            const rendered = block.firstElementChild;
+            const before = block.getBoundingClientRect();
+            const beforePaddingLeft = parseFloat(getComputedStyle(rendered).paddingLeft);
+            const beforeScrollY = window.scrollY;
+            await window.ImagenDocumentBridge.beginEditing(0, 0);
+            const editor = document.querySelector('.imagen-block-editor');
+            const after = block.getBoundingClientRect();
+            return JSON.stringify({
+              beforeScrollY,
+              afterScrollY: window.scrollY,
+              beforeX: before.x,
+              beforeY: before.y,
+              beforeWidth: before.width,
+              beforeHeight: before.height,
+              afterX: after.x,
+              afterY: after.y,
+              afterWidth: after.width,
+              afterHeight: after.height,
+              beforePaddingLeft,
+              afterPaddingLeft: parseFloat(getComputedStyle(editor).paddingLeft)
+            });
             """
         )
         let object = try #require(

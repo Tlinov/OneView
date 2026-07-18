@@ -158,6 +158,40 @@ enum MermaidDiagramIntegrationHarness {
         }
     }
 
+    @MainActor
+    static func callAsync(
+        _ webView: WKWebView,
+        _ body: String,
+        arguments: [String: Any] = [:]
+    ) async throws -> String {
+        let value = try await webView.callAsyncJavaScript(
+            body,
+            arguments: arguments,
+            in: nil,
+            contentWorld: .page
+        )
+        return value as? String ?? ""
+    }
+
+    @MainActor
+    static func beginEditing(
+        _ webView: WKWebView,
+        blockIndex: Int,
+        selectionOffset: Int? = nil
+    ) async throws -> String {
+        try await callAsync(
+            webView,
+            """
+            const result = await window.ImagenDocumentBridge.beginEditing(blockIndex, selectionOffset);
+            return JSON.stringify(result);
+            """,
+            arguments: [
+                "blockIndex": blockIndex,
+                "selectionOffset": selectionOffset ?? NSNull(),
+            ]
+        )
+    }
+
     private static func json(_ object: [String: Any]) throws -> String {
         let data = try JSONSerialization.data(withJSONObject: object)
         guard let value = String(data: data, encoding: .utf8) else {
@@ -184,6 +218,10 @@ struct MermaidIntegrationState: CustomStringConvertible {
     let officialBundleLoads: Int
     let workerGeneration: Int
     let workerRestarts: Int
+    let workerAssetLoads: Int
+    let editorAssetRequests: Int
+    let editorAssetLoads: Int
+    let editorBlockIndex: Int?
     let cacheHits: Int
     let cacheBytes: Int
     let cacheLimitBytes: Int
@@ -205,6 +243,12 @@ struct MermaidIntegrationState: CustomStringConvertible {
         let worker = renderer["worker"] as? [String: Any] ?? [:]
         workerGeneration = worker["generation"] as? Int ?? 0
         workerRestarts = worker["restarts"] as? Int ?? 0
+        workerAssetLoads = worker["assetLoads"] as? Int ?? 0
+        let editor = payload["editor"] as? [String: Any] ?? [:]
+        let editorAsset = editor["asset"] as? [String: Any] ?? [:]
+        editorAssetRequests = editorAsset["requests"] as? Int ?? 0
+        editorAssetLoads = editorAsset["loads"] as? Int ?? 0
+        editorBlockIndex = editor["blockIndex"] as? Int
         let cache = renderer["cache"] as? [String: Any] ?? [:]
         cacheHits = cache["hits"] as? Int ?? 0
         cacheBytes = cache["bytes"] as? Int ?? 0

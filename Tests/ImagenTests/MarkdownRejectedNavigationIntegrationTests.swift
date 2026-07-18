@@ -92,6 +92,10 @@ private final class MarkdownRejectedNavigationHarness {
         _ = try await evaluate(
             "document.querySelector('#document-error:not([hidden]) button')?.click(); 'editing'"
         )
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "lazy editor for the rejected diagram"
+        ) { $0.editorBlockIndex != nil }
         _ = try await evaluate(
             "window.ImagenDocumentBridge.replaceActiveSource(\(Self.javaScriptString(source))); 'fixed'"
         )
@@ -123,7 +127,7 @@ private final class MarkdownRejectedNavigationHarness {
     func rerenderRejectedImageLocally() async throws {
         _ = try await evaluate("window.ImagenDocumentBridge.setEditingEnabled(false); 'disabled'")
         _ = try await evaluate("window.ImagenDocumentBridge.setEditingEnabled(true); 'enabled'")
-        _ = try await evaluate("window.ImagenDocumentBridge.beginEditing(1, 0); 'image-editing'")
+        _ = try await MermaidDiagramIntegrationHarness.beginEditing(webView, blockIndex: 1, selectionOffset: 0)
         let source = "![Local pixel](pixel.png \"Local\")"
         _ = try await evaluate(
             "window.ImagenDocumentBridge.replaceActiveSource(\(Self.javaScriptString(source))); 'changed'"
@@ -131,7 +135,7 @@ private final class MarkdownRejectedNavigationHarness {
         try await waitUntil("incoming image edit reaches the model") { [input] in
             input.document.source.contains("pixel.png \"Local\"")
         }
-        _ = try await evaluate("window.ImagenDocumentBridge.beginEditing(0, 0); 'locally-rendered'")
+        _ = try await MermaidDiagramIntegrationHarness.beginEditing(webView, blockIndex: 0, selectionOffset: 0)
     }
 
     func finishEditing() async throws {

@@ -49,6 +49,8 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
         reference,
       });
     },
+    onEditorError: (error, blockIndex) => showEditorError(error, blockIndex),
+    liveEditorURL: globalThis.__ImagenRendererAssets.markdownLiveEditorURL,
   });
 
   function finishEditor(source) {
@@ -118,7 +120,7 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
           blockResults[index] = { ...result, source };
         } catch (error) {
           if (isStale(error) || isObsolete(payload)) return;
-          renderer.mountError(host, source, error, () => requestSource(index));
+          renderer.mountError(host, source, error, () => activateSource(index));
           host.removeAttribute("aria-busy");
           renderErrors.push({ index, source, error });
           blockResults[index] = {
@@ -354,24 +356,42 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
     throw new TypeError("Document editing profile is invalid");
   }
 
-  function requestSource(blockIndex) {
+  async function requestSource(blockIndex) {
     const source = rejectedSource;
     const context = typeof source === "string" && rejectedContext
       ? rejectedContext
       : committedContext;
+    const previousEditorContext = editorContext;
     editorContext = context;
-    const editorState = blockEditor.revealDiagramSource(
-      blockIndex,
-      source,
-      context.editingProfile,
-      context
-    );
+    let editorState;
+    try {
+      editorState = await blockEditor.revealDiagramSource(
+        blockIndex,
+        source,
+        context.editingProfile,
+        context
+      );
+    } catch (error) {
+      editorContext = previousEditorContext;
+      throw error;
+    }
+    if (!["editing", "disabled"].includes(editorState.status)) {
+      editorContext = previousEditorContext;
+    }
     pendingEditorRequest = editorState.status === "disabled"
       ? { documentID: context.documentID, blockIndex: editorState.blockIndex }
       : null;
     if (typeof source === "string" && rejectedContext) {
       setVisibleDocument(rejectedContext, true);
     }
+  }
+
+  function activateSource(blockIndex) {
+    requestSource(blockIndex).catch((error) => showEditorError(error, blockIndex));
+  }
+
+  function showEditorError(error, blockIndex) {
+    showError(error, blockIndex, "Редактор исходника недоступен");
   }
 
   function wireDiagramActions(host, blockIndex) {
@@ -428,7 +448,7 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
     });
   }
 
-  function setEditingEnabled(isEnabled) {
+  async function setEditingEnabled(isEnabled) {
     const state = blockEditor.setEditable(isEnabled);
     if (!isEnabled || !pendingEditorRequest) return state;
     const request = pendingEditorRequest;
@@ -437,14 +457,14 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
     return blockEditor.begin(request.blockIndex);
   }
 
-  function showError(error, blockIndex) {
+  function showError(error, blockIndex, prefix = "Новая версия документа не показана") {
     errorRegion.replaceChildren();
     const text = document.createElement("span");
-    text.textContent = `Новая версия документа не показана: ${errorText(error)}`;
+    text.textContent = `${prefix}: ${errorText(error)}`;
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = "Редактировать блок";
-    button.addEventListener("click", () => requestSource(blockIndex));
+    button.addEventListener("click", () => activateSource(blockIndex));
     errorRegion.append(text, button);
     errorRegion.hidden = false;
   }

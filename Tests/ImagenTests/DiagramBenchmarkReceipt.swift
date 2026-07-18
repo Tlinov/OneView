@@ -23,6 +23,7 @@ struct DiagramBenchmarkBundleSizes: Codable {
     let beautifulWorkerBytes: Int64
     let controllerBytes: Int64
     let bridgeBytes: Int64
+    let liveEditorBytes: Int64
     let hybridShellBytes: Int64
 
     var hybridControllerAndBridgeBytes: Int64 {

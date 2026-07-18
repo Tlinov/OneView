@@ -144,23 +144,25 @@ private final class ReferenceNavigationHarness {
     }
 
     func commandEditFirstRenderedReference() async throws -> [String: String] {
-        let json = try await MermaidDiagramIntegrationHarness.evaluate(
+        let json = try await MermaidDiagramIntegrationHarness.callAsync(
             webView,
             """
-            JSON.stringify((() => {
-              const link = document.querySelector('#document a');
-              const bounds = link.getBoundingClientRect();
-              link.dispatchEvent(new PointerEvent('pointerdown', {
-                bubbles: true,
-                button: 0,
-                metaKey: true,
-                clientX: bounds.left + bounds.width / 2,
-                clientY: bounds.top + bounds.height / 2
-              }));
-              link.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }));
-              const editor = document.querySelector('.imagen-block-editor');
-              return { source: editor?.value || '', visible: editor?.textContent || '' };
-            })())
+            const link = document.querySelector('#document a');
+            const bounds = link.getBoundingClientRect();
+            link.dispatchEvent(new PointerEvent('pointerdown', {
+              bubbles: true,
+              button: 0,
+              metaKey: true,
+              clientX: bounds.left + bounds.width / 2,
+              clientY: bounds.top + bounds.height / 2
+            }));
+            link.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }));
+            for (let attempt = 0; attempt < 200 && !document.querySelector('.imagen-block-editor'); attempt += 1) {
+              await new Promise(resolve => setTimeout(resolve, 5));
+            }
+            const editor = document.querySelector('.imagen-block-editor');
+            if (!editor) throw new Error('Command-click did not begin Markdown editing');
+            return JSON.stringify({ source: editor?.value || '', visible: editor?.textContent || '' });
             """
         )
         let data = try #require(json.data(using: .utf8))
@@ -210,21 +212,19 @@ private final class ReferenceNavigationHarness {
     }
 
     func activateDefinedReferenceInsideLiveEditor() async throws {
-        _ = try await MermaidDiagramIntegrationHarness.evaluate(
+        _ = try await MermaidDiagramIntegrationHarness.callAsync(
             webView,
             """
-            (() => {
-              window.ImagenDocumentBridge.beginEditing(1, 0);
-              const reference = document.querySelector('.cm-content .imagen-live-link');
-              const bounds = reference.getBoundingClientRect();
-              reference.dispatchEvent(new PointerEvent('pointerdown', {
-                bubbles: true,
-                button: 0,
-                clientX: bounds.left + bounds.width / 2,
-                clientY: bounds.top + bounds.height / 2
-              }));
-              return 'clicked';
-            })()
+            await window.ImagenDocumentBridge.beginEditing(1, 0);
+            const reference = document.querySelector('.cm-content .imagen-live-link');
+            const bounds = reference.getBoundingClientRect();
+            reference.dispatchEvent(new PointerEvent('pointerdown', {
+              bubbles: true,
+              button: 0,
+              clientX: bounds.left + bounds.width / 2,
+              clientY: bounds.top + bounds.height / 2
+            }));
+            return 'clicked';
             """
         )
     }

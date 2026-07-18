@@ -61,14 +61,13 @@ struct MarkdownRevisionIntegrationTests {
 
         harness.update(Self.delayedDiagramSource)
         try await harness.waitForDelayedRenderToStart()
-        _ = try await harness.evaluate(
+        _ = try await MermaidDiagramIntegrationHarness.callAsync(
+            harness.webView,
             """
-            (() => {
-              const bridge = window.ImagenDocumentBridge;
-              bridge.beginEditing(0);
-              bridge.replaceActiveSource('# Edited');
-              return 'edited';
-            })()
+            const bridge = window.ImagenDocumentBridge;
+            await bridge.beginEditing(0);
+            bridge.replaceActiveSource('# Edited');
+            return 'edited';
             """
         )
         try await harness.waitForSourceChange("# Edited")
@@ -95,14 +94,13 @@ struct MarkdownRevisionIntegrationTests {
 
         harness.update("# Before")
         let initial = try await harness.waitForSource("# Before", description: "initial document")
-        _ = try await harness.evaluate(
+        _ = try await MermaidDiagramIntegrationHarness.callAsync(
+            harness.webView,
             """
-            (() => {
-              const bridge = window.ImagenDocumentBridge;
-              bridge.beginEditing(0);
-              bridge.finishEditing();
-              return 'finishing';
-            })()
+            const bridge = window.ImagenDocumentBridge;
+            await bridge.beginEditing(0);
+            bridge.finishEditing();
+            return 'finishing';
             """
         )
         let editorCommit = try await harness.waitForCommit(after: initial.commitCount)
@@ -121,9 +119,7 @@ struct MarkdownRevisionIntegrationTests {
 
         harness.update("# Before")
         _ = try await harness.waitForSource("# Before", description: "initial frozen document")
-        _ = try await harness.evaluate(
-            "window.ImagenDocumentBridge.beginEditing(0); 'editing'"
-        )
+        _ = try await MermaidDiagramIntegrationHarness.beginEditing(harness.webView, blockIndex: 0)
 
         harness.queueLateEditorInputs()
         harness.update("# Before", isEditable: false)
@@ -156,11 +152,10 @@ struct MarkdownRevisionIntegrationTests {
 private final class MarkdownRevisionHarness {
     private let configuration: WKWebViewConfiguration
     private let coordinator: MarkdownDocumentPreviewCoordinator
-    private let webView: WKWebView
+    fileprivate let webView: WKWebView
     private let sourceChanges = MarkdownSourceChangeRecorder()
     private let documentURL = FileManager.default.temporaryDirectory
         .appendingPathComponent("imagen-markdown-revision-\(UUID().uuidString).md")
-
     var nextDocumentURL: URL {
         documentURL.deletingLastPathComponent()
             .appendingPathComponent("imagen-markdown-next-\(UUID().uuidString).md")

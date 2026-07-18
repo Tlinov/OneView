@@ -19,11 +19,11 @@ enum MarkdownDocumentHTML {
         let marked = try rendererResource("marked.min")
         let diagramRenderer = try rendererResource("mermaid-diagram-renderer.min")
         let documentBridge = try rendererResource("markdown-document-bridge.min")
-        let beautifulWorker = try rendererResource("beautiful-mermaid-worker.min")
-        let assets = try """
+        let assets = """
         Object.defineProperty(globalThis, "__ImagenRendererAssets", {
           value: Object.freeze({
-            beautifulWorkerSource: \(javaScriptString(beautifulWorker)),
+            beautifulWorkerURL: "imagen-renderer://assets/beautiful-mermaid-worker.min.js",
+            markdownLiveEditorURL: "imagen-renderer://assets/markdown-live-editor.min.js",
             officialMermaidURL: "imagen-renderer://assets/mermaid.min.js"
           }),
           configurable: false,
@@ -67,14 +67,6 @@ enum MarkdownDocumentHTML {
             throw CocoaError(.fileNoSuchFile)
         }
         return try String(contentsOf: url, encoding: .utf8)
-    }
-
-    private static func javaScriptString(_ value: String) throws -> String {
-        let data = try JSONEncoder().encode(value)
-        guard let encoded = String(data: data, encoding: .utf8) else {
-            throw CocoaError(.formatting)
-        }
-        return safeInlineScript(encoded)
     }
 
     private static func safeInlineScript(_ source: String) -> String {

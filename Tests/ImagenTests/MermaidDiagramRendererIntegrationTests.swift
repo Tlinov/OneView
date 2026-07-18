@@ -163,20 +163,19 @@ struct MermaidDiagramRendererIntegrationTests {
             "document.querySelector('#document-error:not([hidden]) button')?.textContent || ''"
         )
         #expect(errorAction == "Редактировать блок")
-        _ = try await MermaidDiagramIntegrationHarness.evaluate(
-            webView,
-            "document.querySelector('#document-error:not([hidden]) button')?.click(); 'clicked'"
-        )
-        let editor = try await MermaidDiagramIntegrationHarness.evaluate(
+        let editor = try await MermaidDiagramIntegrationHarness.callAsync(
             webView,
             """
-            JSON.stringify((() => {
-              const editor = document.querySelector('.imagen-block-editor');
-              return {
-                label: editor?.getAttribute('aria-label') || '',
-                source: editor?.value || ''
-              };
-            })())
+            document.querySelector('#document-error:not([hidden]) button')?.click();
+            for (let attempt = 0; attempt < 200 && !document.querySelector('.imagen-block-editor'); attempt += 1) {
+              await new Promise(resolve => setTimeout(resolve, 5));
+            }
+            const editor = document.querySelector('.imagen-block-editor');
+            if (!editor) throw new Error('Error action did not open the rejected Mermaid source');
+            return JSON.stringify({
+              label: editor?.getAttribute('aria-label') || '',
+              source: editor?.value || ''
+            });
             """
         )
         #expect(editor.contains("Редактирование блока Markdown"))

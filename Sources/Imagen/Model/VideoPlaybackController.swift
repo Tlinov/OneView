@@ -164,7 +164,7 @@ final class VideoPlaybackController: ObservableObject {
         let interval = CMTime(seconds: 1.0 / 30.0, preferredTimescale: 600)
         timeObserver = VideoObserverToken(
             player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
-                DispatchQueue.main.async {
+                MainActor.assumeIsolated {
                     self?.acceptObservedTime(time.seconds)
                 }
             }
@@ -174,7 +174,7 @@ final class VideoPlaybackController: ObservableObject {
             object: player.currentItem,
             queue: .main
         ) { [weak self] _ in
-            DispatchQueue.main.async {
+            MainActor.assumeIsolated {
                 self?.acceptPlaybackEnded()
             }
         })

@@ -127,19 +127,17 @@ struct MarkdownReferencePresentationTests {
 
     @MainActor
     private func editingSnapshot(in webView: WKWebView) async throws -> EditingLinkSnapshot {
-        let json = try await MermaidDiagramIntegrationHarness.evaluate(
+        let json = try await MermaidDiagramIntegrationHarness.callAsync(
             webView,
             """
-            JSON.stringify((() => {
-              window.ImagenDocumentBridge.beginEditing(0, 0);
-              const editor = document.querySelector('.imagen-block-editor');
-              return {
-                source: editor.value,
-                visibleText: editor.querySelector('.cm-line').textContent,
-                compactReferences: [...editor.querySelectorAll('.imagen-live-reference-compact')]
-                  .map(link => link.textContent)
-              };
-            })())
+            await window.ImagenDocumentBridge.beginEditing(0, 0);
+            const editor = document.querySelector('.imagen-block-editor');
+            return JSON.stringify({
+              source: editor.value,
+              visibleText: editor.querySelector('.cm-line').textContent,
+              compactReferences: [...editor.querySelectorAll('.imagen-live-reference-compact')]
+                .map(link => link.textContent)
+            });
             """
         )
         let object = try #require(
@@ -153,21 +151,14 @@ struct MarkdownReferencePresentationTests {
         _ selector: String,
         in webView: WKWebView
     ) async throws -> EditingReferenceSnapshot {
-        let json = try await MermaidDiagramIntegrationHarness.evaluate(
+        let json = try await MermaidDiagramIntegrationHarness.callAsync(
             webView,
             """
-            JSON.stringify((() => {
-              const reference = document.querySelector('\(selector)');
-              const bounds = reference.getBoundingClientRect();
-              reference.dispatchEvent(new PointerEvent('pointerdown', {
-                bubbles: true,
-                metaKey: true,
-                clientX: bounds.left + bounds.width / 2,
-                clientY: bounds.top + bounds.height / 2
-              }));
-              const editor = document.querySelector('.imagen-block-editor');
-              return { source: editor.value, visibleText: editor.querySelector('.cm-line').textContent };
-            })())
+            const reference = document.querySelector('\(selector)');
+            const block = reference.closest('.imagen-block');
+            await window.ImagenDocumentBridge.beginEditing(Number(block.dataset.blockIndex), 0);
+            const editor = document.querySelector('.imagen-block-editor');
+            return JSON.stringify({ source: editor.value, visibleText: editor.querySelector('.cm-line').textContent });
             """
         )
         let object = try #require(

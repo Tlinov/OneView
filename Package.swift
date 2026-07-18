@@ -6,13 +6,18 @@ let package = Package(
     name: "Imagen",
     platforms: [.macOS(.v26)],
     products: [
-        .executable(name: "Imagen", targets: ["Imagen"]),
+        .executable(name: "Imagen", targets: ["ImagenApp"]),
     ],
     targets: [
-        .executableTarget(
+        .target(
             name: "Imagen",
             path: "Sources/Imagen",
             resources: [.copy("Resources")]
+        ),
+        .executableTarget(
+            name: "ImagenApp",
+            dependencies: ["Imagen"],
+            path: "Sources/ImagenApp"
         ),
         .testTarget(
             name: "ImagenTests",

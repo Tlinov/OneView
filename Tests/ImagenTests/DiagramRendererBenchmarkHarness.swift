@@ -5,11 +5,13 @@ import WebKit
 
 @MainActor
 final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
+    private let messageSink: BenchmarkScriptMessageSink
     private let webView: WKWebView
     private let window: NSWindow
     private var shellContinuation: CheckedContinuation<Void, Error>?
 
     override init() {
+        let messageSink = BenchmarkScriptMessageSink()
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
@@ -17,10 +19,15 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
             DocumentRendererAssetSchemeHandler(),
             forURLScheme: DocumentRendererAssetSchemeHandler.scheme
         )
+        configuration.userContentController.add(
+            messageSink,
+            name: MarkdownDocumentPreviewCoordinator.messageHandlerName
+        )
 
         let frame = CGRect(x: 0, y: 0, width: 900, height: 640)
         let webView = WKWebView(frame: frame, configuration: configuration)
         webView.setValue(false, forKey: "drawsBackground")
+        self.messageSink = messageSink
         self.webView = webView
         window = NSWindow(
             contentRect: frame,
@@ -36,6 +43,9 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
 
     func close() {
         webView.navigationDelegate = nil
+        webView.configuration.userContentController.removeScriptMessageHandler(
+            forName: MarkdownDocumentPreviewCoordinator.messageHandlerName
+        )
         shellContinuation = nil
         window.orderOut(nil)
     }
@@ -59,30 +69,31 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
             shellContinuation = continuation
             webView.loadHTMLString(
                 shell,
-                baseURL: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+                baseURL: URL(string: "imagen-renderer://shell/")
             )
         }
     }
 
     func render(_ source: String, revision: Int) async throws -> DiagramRenderState {
-        let payload = try Self.json([
-            "version": MarkdownDocumentBridgeUpdate.protocolVersion,
-            "revision": revision,
-            "source": source,
-            "editingProfile": MarkdownDocumentEditingProfile.markdown.bridgePayload,
-        ])
-        let script = """
-        const bridge = window.ImagenDocumentBridge;
-        if (!bridge || typeof bridge.update !== 'function') {
-          throw new Error('ImagenDocumentBridge.update is unavailable');
-        }
-        const started = performance.now();
-        const result = await bridge.update(\(payload));
-        const elapsed = performance.now() - started;
-        return JSON.stringify({ elapsed, result, inspect: bridge.inspect() });
-        """
-        let value = try await callAsync(script)
-        return try DiagramRenderState(json: value)
+        let update = MarkdownDocumentBridgeUpdate(
+            documentID: "benchmark-document",
+            revision: revision,
+            source: source,
+            editingProfile: .markdown,
+            documentBaseURL: URL(fileURLWithPath: "/tmp/"),
+            resourceBaseURL: URL(string: "imagen-document://resource/benchmark-document/")!
+        )
+        let started = DispatchTime.now().uptimeNanoseconds
+        _ = try await webView.callAsyncJavaScript(
+            MarkdownDocumentBridgeUpdate.invocationScript,
+            arguments: ["payload": update.bridgePayload],
+            in: nil,
+            contentWorld: .page
+        )
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
+        var state = try await inspect()
+        state.elapsedMilliseconds = elapsed
+        return state
     }
 
     func inspect() async throws -> DiagramRenderState {
@@ -116,16 +127,6 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
         shellContinuation = nil
     }
 
-    private func callAsync(_ script: String) async throws -> String {
-        let value = try await webView.callAsyncJavaScript(
-            script,
-            arguments: [:],
-            in: nil,
-            contentWorld: .page
-        )
-        return value as? String ?? ""
-    }
-
     private func evaluate(_ script: String) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             webView.evaluateJavaScript(script) { value, error in
@@ -138,21 +139,13 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
         }
     }
 
-    private static func json(_ object: [String: Any]) throws -> String {
-        let data = try JSONSerialization.data(withJSONObject: object)
-        guard let value = String(data: data, encoding: .utf8) else {
-            throw DiagramBenchmarkError.invalidJSON
-        }
-        return value
-    }
-
     private var webProcessIdentifier: pid_t {
         (webView.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value ?? 0
     }
 }
 
 struct DiagramRenderState {
-    let elapsedMilliseconds: Double
+    var elapsedMilliseconds: Double
     let engines: [String]
     let shellLoadCount: Int
     let officialBundleLoads: Int
@@ -179,6 +172,11 @@ struct DiagramRenderState {
         cacheHits = cache["hits"] as? Int ?? 0
         cacheMisses = cache["misses"] as? Int ?? 0
     }
+}
+
+@MainActor
+private final class BenchmarkScriptMessageSink: NSObject, WKScriptMessageHandler {
+    func userContentController(_: WKUserContentController, didReceive _: WKScriptMessage) {}
 }
 
 enum DiagramBenchmarkError: LocalizedError {

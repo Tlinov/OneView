@@ -135,7 +135,7 @@ function referenceLabel(state, link) {
   return visible ? normalizeLabel(state.sliceDoc(visible.from, visible.to)) : null;
 }
 
-function linkLabelRange(state, link) {
+export function linkLabelRange(state, link) {
   let labelStart = null;
   for (let child = link.firstChild; child; child = child.nextSibling) {
     if (child.name !== "LinkMark") continue;

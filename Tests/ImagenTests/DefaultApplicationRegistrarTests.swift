@@ -24,6 +24,30 @@ struct DefaultApplicationRegistrarTests {
         ))
     }
 
+    @Test func waitsForLaunchServicesToPublishEveryRequestedHandler() async throws {
+        let applicationURL = try makeApplicationBundle()
+        let previousApplicationURL = try makeApplicationBundle(identifier: "com.example.previous")
+        defer {
+            try? FileManager.default.removeItem(at: applicationURL)
+            try? FileManager.default.removeItem(at: previousApplicationURL)
+        }
+        let workspace = RecordingDefaultApplicationWorkspace(
+            applicationURL: applicationURL,
+            confirmationDelayInLookups: 3,
+            pendingApplicationURL: previousApplicationURL
+        )
+        let registrar = DefaultApplicationRegistrar(
+            workspace: workspace,
+            confirmationTimeout: .seconds(1),
+            confirmationPollInterval: .zero
+        )
+
+        _ = try await registrar.makeDefault(applicationURL: applicationURL)
+
+        #expect(workspace.contentTypeLookupCounts.values.allSatisfy { $0 == 3 })
+        #expect(workspace.filenameExtensionLookupCounts.values.allSatisfy { $0 == 3 })
+    }
+
     @Test func keepsHTMLSupportedWithoutClaimingTheWebBrowserRole() {
         #expect(DefaultFileAssociationPolicy.allExtensions.contains("html"))
         #expect(DefaultFileAssociationPolicy.textContentTypeIdentifiers.contains("public.text"))
@@ -60,8 +84,11 @@ struct DefaultApplicationRegistrarTests {
         let workspace = RecordingDefaultApplicationWorkspace(applicationURL: otherApplicationURL)
 
         await #expect(throws: (any Error).self) {
-            try await DefaultApplicationRegistrar(workspace: workspace)
-                .makeDefault(applicationURL: expectedApplicationURL)
+            try await DefaultApplicationRegistrar(
+                workspace: workspace,
+                confirmationTimeout: .zero
+            )
+            .makeDefault(applicationURL: expectedApplicationURL)
         }
     }
 
@@ -91,28 +118,60 @@ struct DefaultApplicationRegistrarTests {
 private final class RecordingDefaultApplicationWorkspace: DefaultApplicationWorkspace {
     private(set) var contentTypeIdentifiers: Set<String> = []
     private(set) var filenameExtensions: Set<String> = []
+    private(set) var contentTypeLookupCounts: [String: Int] = [:]
+    private(set) var filenameExtensionLookupCounts: [String: Int] = [:]
     private let applicationURL: URL
+    private let confirmationDelayInLookups: Int
+    private let pendingApplicationURL: URL?
 
-    init(applicationURL: URL) {
+    init(
+        applicationURL: URL,
+        confirmationDelayInLookups: Int = 1,
+        pendingApplicationURL: URL? = nil
+    ) {
+        precondition(confirmationDelayInLookups > 0)
         self.applicationURL = applicationURL
+        self.confirmationDelayInLookups = confirmationDelayInLookups
+        self.pendingApplicationURL = pendingApplicationURL
     }
 
-    func setDefaultApplication(at _: URL, toOpen contentType: UTType) async throws {
+    func requestDefaultApplication(at _: URL, toOpen contentType: UTType) async throws {
         contentTypeIdentifiers.insert(contentType.identifier)
     }
 
-    func setDefaultApplication(
+    func requestDefaultApplication(
         at _: URL,
         toOpenContentTypeOfFileAt fileURL: URL
     ) async throws {
         filenameExtensions.insert(fileURL.pathExtension)
     }
 
-    func urlForApplication(toOpen _: UTType) -> URL? {
-        applicationURL
+    func urlForApplication(toOpen contentType: UTType) -> URL? {
+        delayedApplicationURL(
+            for: contentType.identifier,
+            requested: contentTypeIdentifiers,
+            lookupCounts: &contentTypeLookupCounts
+        )
     }
 
-    func urlForApplication(toOpen _: URL) -> URL? {
-        applicationURL
+    func urlForApplication(toOpen url: URL) -> URL? {
+        delayedApplicationURL(
+            for: url.pathExtension,
+            requested: filenameExtensions,
+            lookupCounts: &filenameExtensionLookupCounts
+        )
+    }
+
+    private func delayedApplicationURL(
+        for association: String,
+        requested: Set<String>,
+        lookupCounts: inout [String: Int]
+    ) -> URL? {
+        guard requested.contains(association) else { return nil }
+        lookupCounts[association, default: 0] += 1
+        guard lookupCounts[association, default: 0] >= confirmationDelayInLookups else {
+            return pendingApplicationURL
+        }
+        return applicationURL
     }
 }

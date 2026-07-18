@@ -10,21 +10,19 @@ struct FolderCatalog {
     ) {
         let selectedURL = selectedURL.standardizedFileURL
         let folder = selectedURL.deletingLastPathComponent()
-        let urls =
-            (try? fileManager.contentsOfDirectory(
-                at: folder,
-                includingPropertiesForKeys: nil,
-                options: [.skipsHiddenFiles, .skipsPackageDescendants]
-            )) ?? [selectedURL]
+        let enumerator = fileManager.enumerator(
+            at: folder,
+            includingPropertiesForKeys: nil,
+            options: [
+                .skipsHiddenFiles,
+                .skipsPackageDescendants,
+                .skipsSubdirectoryDescendants,
+            ]
+        )
+        var discovered: [ImageAsset] = []
+        var containsSelected = false
 
-        guard !isCancelled() else {
-            assets = []
-            return
-        }
-
-        var accepted: [URL] = []
-        accepted.reserveCapacity(urls.count)
-        for url in urls {
+        while let url = enumerator?.nextObject() as? URL {
             guard !isCancelled() else {
                 assets = []
                 return
@@ -33,7 +31,8 @@ struct FolderCatalog {
             guard !standardizedURL.hasDirectoryPath, MediaFormatPolicy.accepts(standardizedURL) else {
                 continue
             }
-            accepted.append(standardizedURL)
+            containsSelected = containsSelected || standardizedURL == selectedURL
+            discovered.append(ImageAsset(url: standardizedURL))
         }
 
         guard !isCancelled() else {
@@ -41,22 +40,13 @@ struct FolderCatalog {
             return
         }
         let acceptsSelected =
-            !accepted.contains(selectedURL)
+            !containsSelected
                 && !selectedURL.hasDirectoryPath
                 && MediaFormatPolicy.accepts(selectedURL)
         if acceptsSelected {
-            accepted.append(selectedURL)
+            discovered.append(ImageAsset(url: selectedURL))
         }
 
-        var discovered: [ImageAsset] = []
-        discovered.reserveCapacity(accepted.count)
-        for url in Set(accepted) {
-            guard !isCancelled() else {
-                assets = []
-                return
-            }
-            discovered.append(ImageAsset(url: url))
-        }
         assets = discovered.sorted {
             $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }

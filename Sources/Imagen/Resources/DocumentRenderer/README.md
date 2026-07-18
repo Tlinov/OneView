@@ -12,6 +12,8 @@ All renderer code is local; the document shell denies network connections.
   diagnostics, worker lifecycle and byte-bounded SVG cache.
 - `markdown-document-bridge.min.js`: versioned detached-document rendering and
   atomic DOM commit.
+- `markdown-live-editor.min.js`: versioned CodeMirror live editor, loaded once
+  from the local renderer scheme only when editing first begins.
 
 Rebuild and verify the pinned artifacts:
 
@@ -23,5 +25,6 @@ npm run verify
 ```
 
 The generated metadata records versions, byte sizes and SHA-256 checksums.
-Licenses for Beautiful Mermaid (MIT), ELK (EPL-2.0) and Entities (BSD-2-Clause)
-are preserved in `Licenses/` alongside the existing Marked and Mermaid texts.
+Licenses for Beautiful Mermaid (MIT), CodeMirror and Lezer (MIT), ELK
+(EPL-2.0), and Entities (BSD-2-Clause) are preserved in `Licenses/` alongside
+the existing Marked and Mermaid texts.

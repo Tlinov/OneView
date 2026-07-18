@@ -18,6 +18,7 @@ final class ViewerModel: ObservableObject {
     private let catalogDiscovery: any FolderCatalogDiscovering
     private let textDocumentLoader: TextDocumentLoading
     private let neighborPrefetch: NeighborPrefetchController
+    private let documentPagePrefetch: DocumentPagePrefetchController
     private var loadingTask: Task<Void, Never>?
     private var catalogTask: Task<Void, Never>?
     let textDocumentTransitions = TextDocumentTransitionGate()
@@ -39,6 +40,7 @@ final class ViewerModel: ObservableObject {
         self.catalogDiscovery = catalogDiscovery
         self.textDocumentLoader = textDocumentLoader
         neighborPrefetch = NeighborPrefetchController(pipeline: pipeline)
+        documentPagePrefetch = DocumentPagePrefetchController(pipeline: pipeline)
     }
 
     private var currentAsset: ImageAsset? {
@@ -195,7 +197,7 @@ extension ViewerModel {
             defer { self?.clearImageRequest(id: requestID) }
             do {
                 let preview =
-                    presentation != .refinement && requestedFrameIndex == 0
+                    presentation != .refinement
                         ? await pipeline.cachedPreview(asset, frameIndex: requestedFrameIndex)
                         : nil
                 if let preview {
@@ -267,6 +269,7 @@ extension ViewerModel {
         frameCount = visibleDecoded.frameCount
         isAnimated = visibleDecoded.isAnimated
         state = .ready(asset, visibleDecoded)
+        documentPagePrefetch.prefetchNeighbors(of: asset, visibleFrame: visibleDecoded)
         if isAnimationPlaying {
             schedulePlayback(asset: asset, frame: visibleDecoded)
         }
@@ -311,6 +314,7 @@ extension ViewerModel {
 
     private func selectFrame(_ index: Int, pausesAnimation: Bool) {
         guard index >= 0, index < frameCount else { return }
+        documentPagePrefetch.cancel()
         if pausesAnimation, isAnimated {
             isAnimationPlaying = false
         }
@@ -333,6 +337,7 @@ extension ViewerModel {
 
     private func resetFrames() {
         framePlayback.cancel()
+        documentPagePrefetch.cancel()
         frameIndex = 0
         frameCount = 1
         isAnimated = false

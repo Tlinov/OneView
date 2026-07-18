@@ -1,14 +1,25 @@
-import { MarkdownLiveEditor } from "./MarkdownLiveEditor.js";
 import { compactRenderedReferences } from "./MarkdownReferencePresentation.js";
+import { MarkdownLiveEditorLoader } from "./MarkdownLiveEditorLoader.js";
 
 export class MarkdownBlockEditor {
-  constructor({ root, marked, sanitize, onSourceChange, onFinish, onReferenceAction }) {
+  constructor({
+    root,
+    marked,
+    sanitize,
+    onSourceChange,
+    onFinish,
+    onReferenceAction,
+    onEditorError,
+    liveEditorURL,
+  }) {
     this.root = root;
     this.marked = marked;
     this.sanitize = sanitize;
     this.onSourceChange = onSourceChange;
     this.onFinish = onFinish;
     this.onReferenceAction = onReferenceAction;
+    this.onEditorError = onEditorError;
+    this.liveEditorLoader = new MarkdownLiveEditorLoader(liveEditorURL);
     this.blocks = [];
     this.source = "";
     this.active = null;
@@ -17,6 +28,7 @@ export class MarkdownBlockEditor {
     this.renderContext = null;
     this.isEditable = true;
     this.editingProfile = { kind: "markdown" };
+    this.beginRequest = 0;
   }
 
   buildDocument(source, renderContext = this.renderContext) {
@@ -47,6 +59,7 @@ export class MarkdownBlockEditor {
     lineSeparator = "\n",
     renderContext = null
   ) {
+    this.beginRequest += 1;
     this.destroyActive({ render: false });
     this.source = source;
     this.blocks = blocks;
@@ -57,7 +70,8 @@ export class MarkdownBlockEditor {
     this.wireBlocks();
   }
 
-  begin(blockIndex, selectionOffset = null, point = null) {
+  async begin(blockIndex, selectionOffset = null, point = null) {
+    const request = ++this.beginRequest;
     if (!this.isEditable) return { status: "disabled", blockIndex };
     if (!Number.isSafeInteger(blockIndex) || blockIndex < 0 || blockIndex >= this.blocks.length) {
       return { status: "missing", blockIndex };
@@ -67,10 +81,14 @@ export class MarkdownBlockEditor {
       return this.inspect();
     }
     if (this.active && this.requiresDetachedCommit(this.active.blockIndex)) {
-      return this.finish().then(() => {
-        if (this.active) return this.inspect();
-        return this.begin(blockIndex, selectionOffset, point);
-      });
+      await this.finish();
+      if (this.active) return this.inspect();
+      return this.begin(blockIndex, selectionOffset, point);
+    }
+
+    const MarkdownLiveEditor = await this.liveEditorLoader.load();
+    if (request !== this.beginRequest || !this.isEditable) {
+      return { status: "stale", blockIndex };
     }
     this.destroyActive({ render: true });
 
@@ -124,17 +142,28 @@ export class MarkdownBlockEditor {
     const nextValue = Boolean(isEditable);
     if (nextValue === this.isEditable) return this.inspect();
     this.isEditable = nextValue;
-    if (!nextValue) this.destroyActive({ render: true });
+    if (!nextValue) {
+      this.beginRequest += 1;
+      this.destroyActive({ render: true });
+    }
     return this.inspect();
   }
 
-  revealDiagramSource(
+  async revealDiagramSource(
     diagramIndex,
     rejectedSource,
     editingProfile = this.editingProfile,
     renderContext = this.renderContext
   ) {
     if (typeof rejectedSource === "string") {
+      if (this.isEditable) {
+        const request = ++this.beginRequest;
+        await this.liveEditorLoader.load();
+        if (request !== this.beginRequest || !this.isEditable) {
+          return { status: "stale", blockIndex: diagramIndex };
+        }
+      }
+
       const documentBuild = this.buildDocument(rejectedSource, renderContext);
       this.root.replaceChildren(documentBuild.template.content);
       this.acceptDocument(
@@ -179,7 +208,11 @@ export class MarkdownBlockEditor {
           blockType: null,
           headingLevel: null,
         };
-    return { ...state, isEditable: this.isEditable };
+    return {
+      ...state,
+      isEditable: this.isEditable,
+      asset: this.liveEditorLoader.inspect(),
+    };
   }
 
   markdownBlocks(source) {
@@ -262,8 +295,8 @@ export class MarkdownBlockEditor {
         if (this.active?.blockIndex === blockIndex) return;
         reference?.removeAttribute("href");
         event.preventDefault();
-        const result = this.begin(blockIndex, null, { x: event.clientX, y: event.clientY });
-        if (result instanceof Promise) result.catch(() => {});
+        this.begin(blockIndex, null, { x: event.clientX, y: event.clientY })
+          .catch((error) => this.onEditorError(error, blockIndex));
       };
       block.addEventListener("pointerdown", begin);
       block.addEventListener("click", (event) => {

@@ -51,6 +51,123 @@ struct PDFImageDecoderTests {
         #expect(store.documentLoads == 1)
     }
 
+    @Test func coalescesConcurrentColdDocumentLoads() async throws {
+        let url = try makePDF(pages: 2)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let loader = BlockingPDFDocumentLoader()
+        let store = PDFDocumentStore(documentLoader: loader.load)
+
+        let first = Task.detached {
+            try await store.render(url) { $0.pageCount }
+        }
+        #expect(loader.waitUntilFirstLoadStarts())
+
+        let second = Task.detached {
+            try await store.render(url) { $0.pageCount }
+        }
+        let duplicateLoadStarted = loader.waitForDuplicateLoad()
+        loader.releaseLoads()
+
+        #expect(try await first.value == 2)
+        #expect(try await second.value == 2)
+        #expect(!duplicateLoadStarted)
+        #expect(loader.loadCount == 1)
+        #expect(store.documentLoads == 1)
+    }
+
+    @Test func coalescesConcurrentColdDocumentFailures() async throws {
+        let url = try makePDF(pages: 1)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let loader = BlockingPDFDocumentLoader(returnsDocument: false)
+        let store = PDFDocumentStore(documentLoader: loader.load)
+
+        let first = Task.detached {
+            try await store.render(url) { $0.pageCount }
+        }
+        #expect(loader.waitUntilFirstLoadStarts())
+
+        let second = Task.detached {
+            try await store.render(url) { $0.pageCount }
+        }
+        let duplicateLoadStarted = loader.waitForDuplicateLoad()
+        loader.releaseLoads()
+
+        await #expect(throws: ImageDecodingError.unreadable) {
+            try await first.value
+        }
+        await #expect(throws: ImageDecodingError.unreadable) {
+            try await second.value
+        }
+        #expect(!duplicateLoadStarted)
+        #expect(loader.loadCount == 1)
+        #expect(store.documentLoads == 0)
+    }
+
+    @Test func cancelledColdLoadWaiterReturnsBeforeTheSharedParseCompletes() async throws {
+        let url = try makePDF(pages: 1)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let loader = BlockingPDFDocumentLoader()
+        let store = PDFDocumentStore(documentLoader: loader.load)
+        let leader = Task.detached {
+            try await store.render(url) { $0.pageCount }
+        }
+        #expect(loader.waitUntilFirstLoadStarts())
+
+        let started = PDFRenderStartProbe()
+        let completed = PDFTaskCompletionProbe()
+        let waiter = Task.detached {
+            started.recordStart()
+            defer { completed.recordCompletion() }
+            return try await store.render(url) { $0.pageCount }
+        }
+        #expect(started.waitUntilStarted())
+        try await Task.sleep(for: .milliseconds(20))
+
+        waiter.cancel()
+
+        let cancelledBeforeParseCompleted = completed.waitUntilCompleted()
+        #expect(cancelledBeforeParseCompleted)
+        loader.releaseLoads()
+        await #expect(throws: CancellationError.self) {
+            try await waiter.value
+        }
+        #expect(try await leader.value == 1)
+    }
+
+    @Test func cancelledRenderWaiterNeverEntersTheExpensiveRenderBody() async throws {
+        let url = try makePDF(pages: 1)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = PDFDocumentStore()
+        _ = try await store.render(url) { $0.pageCount }
+        let holder = BlockingPDFRender()
+        let cancelledBody = PDFRenderCallProbe()
+
+        let activeRender = Task.detached {
+            try await store.render(url) { _ in holder.hold() }
+        }
+        #expect(holder.waitUntilHeld())
+
+        let waiterStart = PDFRenderStartProbe()
+        let waiterCompletion = PDFTaskCompletionProbe()
+        let cancelledRender = Task.detached {
+            waiterStart.recordStart()
+            defer { waiterCompletion.recordCompletion() }
+            return try await store.render(url) { _ in cancelledBody.recordCall() }
+        }
+        #expect(waiterStart.waitUntilStarted())
+        try await Task.sleep(for: .milliseconds(20))
+        cancelledRender.cancel()
+
+        let cancelledBeforeActiveRenderCompleted = waiterCompletion.waitUntilCompleted()
+        #expect(cancelledBeforeActiveRenderCompleted)
+        holder.release()
+        await #expect(throws: CancellationError.self) {
+            try await cancelledRender.value
+        }
+        try await activeRender.value
+        #expect(cancelledBody.callCount == 0)
+    }
+
     @Test func contentChangeInvalidatesTheParsedDocument() async throws {
         let url = try makePDF(pages: 2)
         defer { try? FileManager.default.removeItem(at: url) }
@@ -101,5 +218,111 @@ struct PDFImageDecoderTests {
         }
         context.closePDF()
         return url
+    }
+}
+
+private final class BlockingPDFDocumentLoader: @unchecked Sendable {
+    private let lock = NSLock()
+    private let firstLoadStarted = DispatchSemaphore(value: 0)
+    private let duplicateLoadStarted = DispatchSemaphore(value: 0)
+    private let loadRelease = DispatchSemaphore(value: 0)
+    private let returnsDocument: Bool
+    private var calls = 0
+
+    init(returnsDocument: Bool = true) {
+        self.returnsDocument = returnsDocument
+    }
+
+    var loadCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return calls
+    }
+
+    func load(_ url: URL) -> PDFDocument? {
+        lock.lock()
+        calls += 1
+        let call = calls
+        lock.unlock()
+
+        if call == 1 {
+            firstLoadStarted.signal()
+        } else {
+            duplicateLoadStarted.signal()
+        }
+        loadRelease.wait()
+        return returnsDocument ? PDFDocument(url: url) : nil
+    }
+
+    func waitUntilFirstLoadStarts() -> Bool {
+        firstLoadStarted.wait(timeout: .now() + 1) == .success
+    }
+
+    func waitForDuplicateLoad() -> Bool {
+        duplicateLoadStarted.wait(timeout: .now() + 0.2) == .success
+    }
+
+    func releaseLoads() {
+        loadRelease.signal()
+        loadRelease.signal()
+    }
+}
+
+private final class BlockingPDFRender: @unchecked Sendable {
+    private let held = DispatchSemaphore(value: 0)
+    private let releaseSignal = DispatchSemaphore(value: 0)
+
+    func hold() {
+        held.signal()
+        releaseSignal.wait()
+    }
+
+    func waitUntilHeld() -> Bool {
+        held.wait(timeout: .now() + 1) == .success
+    }
+
+    func release() {
+        releaseSignal.signal()
+    }
+}
+
+private final class PDFRenderStartProbe: @unchecked Sendable {
+    private let started = DispatchSemaphore(value: 0)
+
+    func recordStart() {
+        started.signal()
+    }
+
+    func waitUntilStarted() -> Bool {
+        started.wait(timeout: .now() + 1) == .success
+    }
+}
+
+private final class PDFRenderCallProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+
+    var callCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return calls
+    }
+
+    func recordCall() {
+        lock.lock()
+        calls += 1
+        lock.unlock()
+    }
+}
+
+private final class PDFTaskCompletionProbe: @unchecked Sendable {
+    private let completed = DispatchSemaphore(value: 0)
+
+    func recordCompletion() {
+        completed.signal()
+    }
+
+    func waitUntilCompleted() -> Bool {
+        completed.wait(timeout: .now() + 1) == .success
     }
 }

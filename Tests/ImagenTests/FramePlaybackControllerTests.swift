@@ -1,0 +1,80 @@
+import CoreGraphics
+import Foundation
+@testable import Imagen
+import Testing
+
+struct FramePlaybackControllerTests {
+    @Test func freshPlaybackAnchorsTheChainToNow() {
+        let now = ContinuousClock().now
+        let deadline = FramePlaybackController.frameDeadline(
+            previous: nil,
+            now: now,
+            duration: .milliseconds(80)
+        )
+        #expect(deadline == now + .milliseconds(80))
+    }
+
+    @Test func onTimeFramesAdvanceByAuthoredDurationWithoutDecodeDrift() {
+        let now = ContinuousClock().now
+        let previous = now - .milliseconds(30)
+        let deadline = FramePlaybackController.frameDeadline(
+            previous: previous,
+            now: now,
+            duration: .milliseconds(80)
+        )
+        #expect(deadline == previous + .milliseconds(80))
+    }
+
+    @Test func lateFrameAdvancesImmediatelyWithoutAccumulatingDebt() {
+        let now = ContinuousClock().now
+        let previous = now - .milliseconds(500)
+        let deadline = FramePlaybackController.frameDeadline(
+            previous: previous,
+            now: now,
+            duration: .milliseconds(80)
+        )
+        #expect(deadline == now)
+    }
+
+    @MainActor
+    @Test func scheduledFrameDeliversTheNextIndex() async throws {
+        let controller = FramePlaybackController()
+        let frame = try DecodedImage(
+            image: makePixel(),
+            sourceGeometry: .pixels(CGSize(width: 1, height: 1)),
+            formatName: "GIF",
+            frameIndex: 0,
+            frameCount: 3,
+            frameDuration: 0.02
+        )
+        var advanced: [Int] = []
+        controller.schedule(
+            asset: ImageAsset(url: URL(fileURLWithPath: "/tmp/imagen-missing.gif")),
+            frame: frame,
+            maxPixelSize: 64,
+            pipeline: ImagePipeline(),
+            advance: { advanced.append($0) }
+        )
+
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(1))
+        while advanced.isEmpty, clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(advanced == [1])
+    }
+
+    private func makePixel() throws -> CGImage {
+        let context = try #require(CGContext(
+            data: nil,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+        return try #require(context.makeImage())
+    }
+}

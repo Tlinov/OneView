@@ -2,8 +2,21 @@ import Foundation
 
 @MainActor
 final class FramePlaybackController {
+    private let clock = ContinuousClock()
     private var advanceTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
+    private var nextDeadline: ContinuousClock.Instant?
+
+    /// Кадры анимации идут по цепочке дедлайнов, а не «длительность после
+    /// декода»: медленный кадр не сдвигает все последующие, а опоздание не
+    /// копит долг и не выливается в очередь догоняющих кадров.
+    nonisolated static func frameDeadline(
+        previous: ContinuousClock.Instant?,
+        now: ContinuousClock.Instant,
+        duration: Duration
+    ) -> ContinuousClock.Instant {
+        max((previous ?? now) + duration, now)
+    }
 
     func schedule(
         asset: ImageAsset,
@@ -12,8 +25,12 @@ final class FramePlaybackController {
         pipeline: ImagePipeline,
         advance: @escaping @MainActor (Int) -> Void
     ) {
-        cancel()
-        guard frame.isAnimated, let duration = frame.frameDuration else { return }
+        advanceTask?.cancel()
+        prefetchTask?.cancel()
+        guard frame.isAnimated, let duration = frame.frameDuration else {
+            nextDeadline = nil
+            return
+        }
 
         let nextFrameIndex = (frame.frameIndex + 1) % frame.frameCount
         prefetchTask = Task {
@@ -23,8 +40,14 @@ final class FramePlaybackController {
                 maxPixelSize: maxPixelSize
             )
         }
-        advanceTask = Task {
-            try? await Task.sleep(for: .seconds(duration))
+        let deadline = Self.frameDeadline(
+            previous: nextDeadline,
+            now: clock.now,
+            duration: .seconds(duration)
+        )
+        nextDeadline = deadline
+        advanceTask = Task { [clock] in
+            try? await clock.sleep(until: deadline)
             guard !Task.isCancelled else { return }
             advance(nextFrameIndex)
         }
@@ -35,5 +58,6 @@ final class FramePlaybackController {
         prefetchTask?.cancel()
         advanceTask = nil
         prefetchTask = nil
+        nextDeadline = nil
     }
 }

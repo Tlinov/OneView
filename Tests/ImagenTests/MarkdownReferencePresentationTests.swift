@@ -101,7 +101,7 @@ struct MarkdownReferencePresentationTests {
         let json = try await MermaidDiagramIntegrationHarness.evaluate(
             webView,
             """
-            JSON.stringify([...document.querySelectorAll('#document a')].map(link => ({
+            JSON.stringify([...document.querySelectorAll('#document a:not(.imagen-compact-reference)')].map(link => ({
               text: link.textContent,
               href: link.href,
               title: link.title
@@ -161,6 +161,7 @@ struct MarkdownReferencePresentationTests {
               const bounds = reference.getBoundingClientRect();
               reference.dispatchEvent(new PointerEvent('pointerdown', {
                 bubbles: true,
+                metaKey: true,
                 clientX: bounds.left + bounds.width / 2,
                 clientY: bounds.top + bounds.height / 2
               }));

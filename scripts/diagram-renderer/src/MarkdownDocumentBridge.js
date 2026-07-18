@@ -42,6 +42,13 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
       });
     },
     onFinish: finishEditor,
+    onReferenceAction: (reference) => {
+      globalThis.webkit?.messageHandlers?.imagenDocument?.postMessage({
+        kind: "referenceActivated",
+        documentID: editorContext.documentID,
+        reference,
+      });
+    },
   });
 
   function finishEditor(source) {

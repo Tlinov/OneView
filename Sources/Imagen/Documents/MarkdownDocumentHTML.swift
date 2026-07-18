@@ -146,9 +146,7 @@ enum MarkdownDocumentHTML {
     h2 { font-size:1.75rem; padding-bottom:.38em; border-bottom:1px solid var(--line); }
     h3 { font-size:1.3rem; }
     p,ul,ol,blockquote,table,pre,.imagen-diagram { margin:1.05em 0; }
-    a,.imagen-compact-reference { color:var(--accent); text-decoration:underline;
-      text-decoration-thickness:1px; text-underline-offset:3px; }
-    .imagen-compact-reference { cursor:text; }
+    a { color:var(--accent); text-decoration-thickness:1px; text-underline-offset:3px; }
     strong { font-weight:680; }
     hr { border:0; border-top:1px solid var(--line); margin:2.5em 0; }
     blockquote { border-left:3px solid color-mix(in srgb,var(--accent),transparent 35%); margin-left:0;

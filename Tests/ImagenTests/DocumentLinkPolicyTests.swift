@@ -3,32 +3,26 @@ import Foundation
 import Testing
 
 struct DocumentLinkPolicyTests {
-    @Test func opensWebMailAndLocalDocumentMediaLinks() throws {
+    @Test func routesWebMailAndLocalDocumentMediaLinks() throws {
         let fixture = try DocumentLinkPolicyFixture()
         let markdown = try fixture.write("chapter.md", contents: "# Chapter")
         let image = try fixture.write("photo.png", contents: "not really a png")
+        let https = try #require(URL(string: "https://example.com"))
+        let http = try #require(URL(string: "http://example.com"))
+        let mail = try #require(URL(string: "mailto:hello@example.com"))
 
-        #expect(try DocumentLinkPolicy.canOpen(
-            #require(URL(string: "https://example.com")),
-            documentRoot: fixture.root
-        ))
-        #expect(try DocumentLinkPolicy.canOpen(
-            #require(URL(string: "http://example.com")),
-            documentRoot: fixture.root
-        ))
-        #expect(try DocumentLinkPolicy.canOpen(
-            #require(URL(string: "mailto:hello@example.com")),
-            documentRoot: fixture.root
-        ))
-        #expect(DocumentLinkPolicy.canOpen(markdown, documentRoot: fixture.root))
-        #expect(DocumentLinkPolicy.canOpen(image, documentRoot: fixture.root))
+        #expect(DocumentLinkPolicy.action(for: https, documentRoot: fixture.root) == .openExternal(https))
+        #expect(DocumentLinkPolicy.action(for: http, documentRoot: fixture.root) == .openExternal(http))
+        #expect(DocumentLinkPolicy.action(for: mail, documentRoot: fixture.root) == .openExternal(mail))
+        #expect(DocumentLinkPolicy.action(for: markdown, documentRoot: fixture.root) == .revealInFinder(markdown))
+        #expect(DocumentLinkPolicy.action(for: image, documentRoot: fixture.root) == .revealInFinder(image))
     }
 
     @Test func opensFilesInDocumentSubdirectories() throws {
         let fixture = try DocumentLinkPolicyFixture()
         let nested = try fixture.write("notes/diagram.mmd", contents: "graph TD; A-->B")
 
-        #expect(DocumentLinkPolicy.canOpen(nested, documentRoot: fixture.root))
+        #expect(DocumentLinkPolicy.action(for: nested, documentRoot: fixture.root) == .revealInFinder(nested))
     }
 
     @Test func blocksEscapingAndSymlinkEscapingFileLinks() throws {
@@ -37,8 +31,8 @@ struct DocumentLinkPolicyTests {
         let symlink = fixture.root.appendingPathComponent("linked.md")
         try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: outside)
 
-        #expect(!DocumentLinkPolicy.canOpen(outside, documentRoot: fixture.root))
-        #expect(!DocumentLinkPolicy.canOpen(symlink, documentRoot: fixture.root))
+        #expect(DocumentLinkPolicy.action(for: outside, documentRoot: fixture.root) == nil)
+        #expect(DocumentLinkPolicy.action(for: symlink, documentRoot: fixture.root) == nil)
     }
 
     @Test func blocksPackagesUnacceptedExecutablesDirectoriesAndMissingFiles() throws {
@@ -52,26 +46,41 @@ struct DocumentLinkPolicyTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let missing = fixture.root.appendingPathComponent("missing.md")
 
-        #expect(!DocumentLinkPolicy.canOpen(app, documentRoot: fixture.root))
-        #expect(!DocumentLinkPolicy.canOpen(command, documentRoot: fixture.root))
-        #expect(!DocumentLinkPolicy.canOpen(executable, documentRoot: fixture.root))
-        #expect(!DocumentLinkPolicy.canOpen(directory, documentRoot: fixture.root))
-        #expect(!DocumentLinkPolicy.canOpen(missing, documentRoot: fixture.root))
+        #expect(DocumentLinkPolicy.action(for: app, documentRoot: fixture.root) == nil)
+        #expect(DocumentLinkPolicy.action(for: command, documentRoot: fixture.root) == nil)
+        #expect(DocumentLinkPolicy.action(for: executable, documentRoot: fixture.root) == nil)
+        #expect(DocumentLinkPolicy.action(for: directory, documentRoot: fixture.root) == nil)
+        #expect(DocumentLinkPolicy.action(for: missing, documentRoot: fixture.root) == nil)
     }
 
     @Test func blocksUnsupportedSchemesAndFileLinksWithoutDocumentRoot() throws {
         let fixture = try DocumentLinkPolicyFixture()
         let markdown = try fixture.write("chapter.md", contents: "# Chapter")
+        let data = try #require(URL(string: "data:text/html,payload"))
+        let custom = try #require(URL(string: "custom-app://payload"))
 
-        #expect(try !DocumentLinkPolicy.canOpen(
-            #require(URL(string: "data:text/html,payload")),
-            documentRoot: fixture.root
-        ))
-        #expect(try !DocumentLinkPolicy.canOpen(
-            #require(URL(string: "custom-app://payload")),
-            documentRoot: fixture.root
-        ))
-        #expect(!DocumentLinkPolicy.canOpen(markdown, documentRoot: nil))
+        #expect(DocumentLinkPolicy.action(for: data, documentRoot: fixture.root) == nil)
+        #expect(DocumentLinkPolicy.action(for: custom, documentRoot: fixture.root) == nil)
+        #expect(DocumentLinkPolicy.action(for: markdown, documentRoot: nil) == nil)
+    }
+
+    @Test func resolvesRenderedPathsForFinderWithoutWeakeningFileLinkPolicy() throws {
+        let fixture = try DocumentLinkPolicyFixture()
+        let relative = try fixture.write("notes/chapter.md", contents: "# Chapter")
+        let outside = try fixture.writeOutside("outside.txt", contents: "Outside")
+
+        #expect(DocumentLinkPolicy.action(
+            forPath: "notes/chapter.md",
+            relativeTo: fixture.root
+        ) == .revealInFinder(relative))
+        #expect(DocumentLinkPolicy.action(
+            forPath: outside.path,
+            relativeTo: fixture.root
+        ) == .revealInFinder(outside))
+        #expect(DocumentLinkPolicy.action(
+            forPath: "missing.txt",
+            relativeTo: fixture.root
+        ) == nil)
     }
 }
 

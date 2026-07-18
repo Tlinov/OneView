@@ -2,12 +2,13 @@ import { MarkdownLiveEditor } from "./MarkdownLiveEditor.js";
 import { compactRenderedReferences } from "./MarkdownReferencePresentation.js";
 
 export class MarkdownBlockEditor {
-  constructor({ root, marked, sanitize, onSourceChange, onFinish }) {
+  constructor({ root, marked, sanitize, onSourceChange, onFinish, onReferenceAction }) {
     this.root = root;
     this.marked = marked;
     this.sanitize = sanitize;
     this.onSourceChange = onSourceChange;
     this.onFinish = onFinish;
+    this.onReferenceAction = onReferenceAction;
     this.blocks = [];
     this.source = "";
     this.active = null;
@@ -253,14 +254,27 @@ export class MarkdownBlockEditor {
         if (!this.isEditable || event.button !== 0 || event.defaultPrevented || event.target.closest("button")) {
           return;
         }
+        const reference = event.target.closest("a");
+        if (reference && !event.metaKey) return;
         const blockIndex = Number(block.dataset.blockIndex);
         if (this.active?.blockIndex === blockIndex) return;
-        if (event.metaKey && event.target.closest("a")) return;
+        reference?.removeAttribute("href");
         event.preventDefault();
         const result = this.begin(blockIndex, null, { x: event.clientX, y: event.clientY });
         if (result instanceof Promise) result.catch(() => {});
       };
       block.addEventListener("pointerdown", begin);
+      block.addEventListener("click", (event) => {
+        const reference = event.target.closest("a");
+        const href = reference?.getAttribute("href") ?? "";
+        if (!reference || !href || href.startsWith("#")) return;
+        event.preventDefault();
+        if (event.metaKey) return;
+        const path = reference.dataset.imagenPath;
+        this.onReferenceAction(path
+          ? { kind: "path", value: path }
+          : { kind: "url", value: reference.href });
+      });
     }
   }
 

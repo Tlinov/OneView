@@ -29,13 +29,16 @@ final class MarkdownDocumentPreviewCoordinator: NSObject {
     private var inFlightUpdates: [Int: MarkdownDocumentBridgeUpdate] = [:]
     private let editingGate = MarkdownDocumentEditingGate()
     private let diagramActions = DiagramSVGActionController()
+    private let referenceNavigator: DocumentReferenceNavigator
 
     init(
         replaceSource: @escaping (String) -> Bool,
-        shellProvider: @escaping () throws -> String = MarkdownDocumentHTML.shell
+        shellProvider: @escaping () throws -> String = MarkdownDocumentHTML.shell,
+        referenceNavigator: DocumentReferenceNavigator = DocumentReferenceNavigator()
     ) {
         self.replaceSource = replaceSource
         self.shellProvider = shellProvider
+        self.referenceNavigator = referenceNavigator
     }
 
     func update(
@@ -120,11 +123,7 @@ extension MarkdownDocumentPreviewCoordinator: WKNavigationDelegate {
             decisionHandler(isMainFrame ? .cancel : .allow)
             return
         }
-        if navigationAction.navigationType == .linkActivated, let url {
-            if DocumentLinkPolicy.canOpen(url, documentRoot: loadedBaseURL) {
-                NSWorkspace.shared.open(url)
-            }
-        }
+        referenceNavigator.activate(navigationAction, documentRoot: loadedBaseURL)
         decisionHandler(.cancel)
     }
 
@@ -213,6 +212,8 @@ extension MarkdownDocumentPreviewCoordinator: WKScriptMessageHandler {
                 expectedDocumentID: documentID,
                 in: message.webView
             )
+        case "referenceActivated":
+            referenceNavigator.activate(body, expectedDocumentID: documentID, documentRoot: loadedBaseURL)
         case "updateComplete", "updateFailed":
             receiveUpdateResult(body, succeeded: kind == "updateComplete")
         default:

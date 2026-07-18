@@ -1,6 +1,7 @@
 const compactOriginLength = 28;
 const compactDestinationLength = 24;
 const pathPrefixes = ["/", "~/", "./", "../"];
+const pathNavigationURL = "imagen-reference://reveal";
 const leadingBoundary = new Set(["(", "[", "{", "<", "\"", "'"]);
 const trailingBoundary = new Set([")", "]", "}", ">", "\"", "'", ".", ",", ";", ":", "!", "?"]);
 
@@ -107,8 +108,12 @@ function compactTextNodeReferences(textNode) {
   let cursor = 0;
   for (const path of paths) {
     fragment.append(source.slice(cursor, path.from));
-    const label = document.createElement("span");
+    const label = document.createElement("a");
     label.className = "imagen-compact-reference";
+    const navigation = new URL(pathNavigationURL);
+    navigation.searchParams.set("path", path.source);
+    label.href = navigation.href;
+    label.dataset.imagenPath = path.source;
     label.title = path.source;
     label.textContent = path.label;
     fragment.append(label);

@@ -15,6 +15,9 @@ final class CanvasImageView: NSView {
             layer?.magnificationFilter = .linear
             layer?.minificationFilter = .trilinear
             layer?.backgroundColor = NSColor.clear.cgColor
+            layer?.preferredDynamicRange = (displayedImage?.contentHeadroom ?? 1) > 1
+                ? .automatic
+                : .standard
         }
     }
 

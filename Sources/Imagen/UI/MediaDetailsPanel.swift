@@ -32,7 +32,12 @@ struct MediaDetailsPanel: View {
         switch content {
         case let .image(decoded):
             details = [
-                Detail(label: "Формат", value: decoded.formatName),
+                Detail(
+                    label: "Формат",
+                    value: decoded.image.contentHeadroom > 1
+                        ? "\(decoded.formatName) · HDR"
+                        : decoded.formatName
+                ),
                 Detail(
                     label: geometryLabel(decoded.sourceGeometry),
                     value: sizeLabel(decoded.sourceGeometry.size)

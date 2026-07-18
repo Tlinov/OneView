@@ -39,6 +39,7 @@ struct ImageIOImageDecoder: ImageDecoder {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: targetMaxPixelSize,
             kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceDecodeToHDR: true,
         ]
 
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, frameIndex, options as CFDictionary) else {

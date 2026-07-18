@@ -59,6 +59,35 @@ struct CanvasImageViewTests {
     }
 
     @MainActor
+    @Test func hdrFrameUnlocksTheLayerDynamicRange() async throws {
+        let hdrURL = try HDRSampleImage.makeTemporaryPQHEIC()
+        defer { try? FileManager.default.removeItem(at: hdrURL) }
+        let hdr = try await ImageIOImageDecoder().decode(hdrURL, frameIndex: 0, maxPixelSize: 96)
+        let (_, imageView) = makeCanvas()
+
+        imageView.displayedImage = hdr.image
+        #expect(imageView.layer?.preferredDynamicRange == .automatic)
+
+        imageView.displayedImage = try sdrImage()
+        #expect(imageView.layer?.preferredDynamicRange == .standard)
+    }
+
+    private func sdrImage() throws -> CGImage {
+        let context = try #require(CGContext(
+            data: nil,
+            width: 40,
+            height: 24,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(NSColor.systemBrown.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: 40, height: 24))
+        return try #require(context.makeImage())
+    }
+
+    @MainActor
     private func makeCanvas() -> (ImageCanvasScrollView, CanvasImageView) {
         let scrollView = ImageCanvasScrollView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
         let imageView = CanvasImageView(frame: CGRect(x: 0, y: 0, width: 400, height: 400))

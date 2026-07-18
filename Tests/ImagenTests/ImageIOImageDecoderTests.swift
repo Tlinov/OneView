@@ -104,6 +104,27 @@ struct ImageIOImageDecoderTests {
         #expect(second.isPaginated)
     }
 
+    @Test func preservesHDRHeadroomAndKeepsSDRUntouched() async throws {
+        let hdrURL = try HDRSampleImage.makeTemporaryPQHEIC()
+        defer { try? FileManager.default.removeItem(at: hdrURL) }
+        let hdr = try await ImageIOImageDecoder().decode(hdrURL, frameIndex: 0, maxPixelSize: 64)
+        #expect(hdr.image.contentHeadroom > 1)
+
+        let sdrURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-sdr-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: sdrURL) }
+        let destination = try #require(CGImageDestinationCreateWithURL(
+            sdrURL as CFURL,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ))
+        try CGImageDestinationAddImage(destination, sizedImage(width: 64, height: 40, color: .systemTeal), nil)
+        #expect(CGImageDestinationFinalize(destination))
+        let sdr = try await ImageIOImageDecoder().decode(sdrURL, frameIndex: 0, maxPixelSize: 64)
+        #expect(sdr.image.contentHeadroom <= 1)
+    }
+
     private func solidImage(color: NSColor) throws -> CGImage {
         try sizedImage(width: 40, height: 24, color: color)
     }

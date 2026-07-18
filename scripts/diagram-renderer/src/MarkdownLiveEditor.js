@@ -4,7 +4,7 @@ import { markdown, markdownKeymap } from "@codemirror/lang-markdown";
 import { Compartment, EditorSelection, EditorState, Prec, StateField } from "@codemirror/state";
 import { Decoration, EditorView, keymap, WidgetType } from "@codemirror/view";
 import { GFM } from "@lezer/markdown";
-import { compactLinkLabel } from "./MarkdownLinkPresentation.js";
+import { compactReferenceLabel, referenceRanges } from "./MarkdownReferencePresentation.js";
 
 const projectedBlockTypes = new Set(["paragraph", "heading", "list", "blockquote"]);
 
@@ -29,13 +29,13 @@ class ListMarkerWidget extends WidgetType {
   }
 }
 
-class CompactLinkWidget extends WidgetType {
+class CompactReferenceWidget extends WidgetType {
   constructor(source, from, to) {
     super();
     this.source = source;
     this.from = from;
     this.to = to;
-    this.label = compactLinkLabel(source) ?? source;
+    this.label = compactReferenceLabel(source) ?? source;
   }
 
   eq(other) {
@@ -44,7 +44,7 @@ class CompactLinkWidget extends WidgetType {
 
   toDOM(view) {
     const link = document.createElement("span");
-    link.className = "imagen-live-link imagen-live-link-compact";
+    link.className = "imagen-live-link imagen-live-reference-compact";
     link.title = this.source;
     link.textContent = this.label;
     link.addEventListener("pointerdown", (event) => {
@@ -76,14 +76,31 @@ const projectionField = StateField.define({
 function buildProjection(state) {
   const decorations = [];
   const atomic = [];
+  const referenceExclusions = [];
+  const presentedReferences = [];
   const replace = (from, to, spec = {}) => {
     const range = Decoration.replace(spec).range(from, to);
     decorations.push(range);
     atomic.push(range);
   };
+  const presentReference = (from, to, source) => {
+    const label = compactReferenceLabel(source);
+    if (!label || label === source) return false;
+    const caret = state.selection.main;
+    if (caret.empty && caret.head >= from && caret.head <= to) {
+      decorations.push(Decoration.mark({ class: "imagen-live-link" }).range(from, to));
+    } else {
+      replace(from, to, { widget: new CompactReferenceWidget(source, from, to) });
+    }
+    presentedReferences.push({ from, to });
+    return true;
+  };
   syntaxTree(state).iterate({
     enter(node) {
       const name = node.name;
+      if (["InlineCode", "FencedCode", "CodeBlock", "HTMLBlock"].includes(name)) {
+        referenceExclusions.push({ from: node.from, to: node.to });
+      }
       if (name === "HeaderMark" || name === "EmphasisMark" || name === "CodeMark") {
         let to = node.to;
         if (name === "HeaderMark" && state.sliceDoc(to, to + 1) === " ") to += 1;
@@ -98,15 +115,15 @@ function buildProjection(state) {
         decorations.push(Decoration.mark({ class: "imagen-live-code" }).range(node.from, node.to));
       } else if (name === "Link") {
         decorations.push(Decoration.mark({ class: "imagen-live-link" }).range(node.from, node.to));
-      } else if (name === "URL" && node.node.parent?.name !== "Link") {
-        const source = state.sliceDoc(node.from, node.to);
-        const caret = state.selection.main;
-        if (caret.empty && caret.head >= node.from && caret.head <= node.to) {
-          decorations.push(Decoration.mark({ class: "imagen-live-link" }).range(node.from, node.to));
-        } else {
-          replace(node.from, node.to, { widget: new CompactLinkWidget(source, node.from, node.to) });
-        }
-      } else if (name === "LinkMark" || name === "LinkLabel" || name === "URL") {
+        referenceExclusions.push({ from: node.from, to: node.to });
+        const label = linkLabelRange(state, node.node);
+        if (label) presentReference(label.from, label.to, state.sliceDoc(label.from, label.to));
+      } else if (name === "URL") {
+        if (presentedReferences.some((range) => contains(range, node))) return;
+        referenceExclusions.push({ from: node.from, to: node.to });
+        if (isLinkDestinationURL(state, node.node)) replace(node.from, node.to);
+        else presentReference(node.from, node.to, state.sliceDoc(node.from, node.to));
+      } else if (name === "LinkMark" || name === "LinkLabel") {
         replace(node.from, node.to);
       } else if (name === "ListMark") {
         let to = node.to;
@@ -123,10 +140,44 @@ function buildProjection(state) {
       }
     },
   });
+  for (const reference of referenceRanges(state.sliceDoc(0))) {
+    if (referenceExclusions.some((range) => overlaps(range, reference))) continue;
+    presentReference(reference.from, reference.to, reference.source);
+  }
   return {
     decorations: Decoration.set(decorations, true),
     atomic: Decoration.set(atomic, true),
   };
+}
+
+function linkLabelRange(state, link) {
+  let labelStart = null;
+  for (let child = link.firstChild; child; child = child.nextSibling) {
+    if (child.name !== "LinkMark") continue;
+    const mark = state.sliceDoc(child.from, child.to);
+    if (mark === "[" && labelStart === null) labelStart = child.to;
+    else if (mark === "]" && labelStart !== null) return { from: labelStart, to: child.from };
+  }
+  return null;
+}
+
+function isLinkDestinationURL(state, url) {
+  if (url.parent?.name !== "Link") return false;
+  for (let sibling = url.prevSibling; sibling; sibling = sibling.prevSibling) {
+    if (sibling.name !== "LinkMark") continue;
+    const mark = state.sliceDoc(sibling.from, sibling.to);
+    if (mark === "(") return true;
+    if (mark === "[") return false;
+  }
+  return false;
+}
+
+function contains(range, node) {
+  return range.from <= node.from && range.to >= node.to;
+}
+
+function overlaps(first, second) {
+  return first.from < second.to && second.from < first.to;
 }
 
 const editorTheme = EditorView.theme({
@@ -162,7 +213,7 @@ const editorTheme = EditorView.theme({
     textDecorationThickness: "1px",
     textUnderlineOffset: "3px",
   },
-  ".imagen-live-link-compact": { cursor: "text" },
+  ".imagen-live-reference-compact": { cursor: "text" },
   ".imagen-live-code": {
     fontFamily: '"SFMono-Regular",Menlo,monospace',
     fontSize: ".9em",

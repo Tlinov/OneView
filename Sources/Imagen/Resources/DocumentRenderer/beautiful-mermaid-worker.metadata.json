@@ -91,20 +91,20 @@
     {
       "artifact": "markdown-document-bridge.min.js",
       "entry": "scripts/diagram-renderer/src/MarkdownDocumentBridge.js",
-      "bytes": 520237,
-      "sha256": "fb500b4be591b0dc4f93d4c52e4592f0599c406eb5366d8dca1ae2f3d5081186"
+      "bytes": 522459,
+      "sha256": "d6d9fb9f2ea9efcaf50c2ed8ae4eecbf43b2ecaa2d022ac556cadfd82474f051"
     }
   ],
   "sourceArtifacts": [
     {
       "artifact": "scripts/diagram-renderer/build.mjs",
-      "bytes": 7482,
-      "sha256": "426c7ee8e445c7fc7a00d3ebab941fbdd699725bd82fe90d40a59b24f25e2bb5"
+      "bytes": 7487,
+      "sha256": "82c84826cf9c7e768099a95ba161ef2a722cc4c62ca52c8d7f126f83f14c3832"
     },
     {
       "artifact": "scripts/diagram-renderer/verify.mjs",
-      "bytes": 8241,
-      "sha256": "9925e492e74e4cac47c744f45c9ba6771482283c7881334b396ec3f99243a6a6"
+      "bytes": 8451,
+      "sha256": "70d2b745f7fece0dc799b636e2e514463ad25e7413332a94bb3512fd62185349"
     },
     {
       "artifact": "scripts/diagram-renderer/package.json",
@@ -123,18 +123,18 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/MarkdownBlockEditor.js",
-      "bytes": 12428,
-      "sha256": "671dffc1eb4675ce2b57c8bb6a8e65bd890a5bf054ff12558407a34748359776"
+      "bytes": 12448,
+      "sha256": "952b6abe76deb46f9d9eae6799dd22126f791a4bd5086534c1743fb96631580a"
     },
     {
-      "artifact": "scripts/diagram-renderer/src/MarkdownLinkPresentation.js",
-      "bytes": 2286,
-      "sha256": "088573789031c1537e0cfa6a24f6f6ed0cb57fd08e659ff49765b620e6a3eca5"
+      "artifact": "scripts/diagram-renderer/src/MarkdownReferencePresentation.js",
+      "bytes": 5037,
+      "sha256": "2cef5325836ebd1d61e9816d4811992c31226050bd18f85912cfff93c92c6f7e"
     },
     {
       "artifact": "scripts/diagram-renderer/src/MarkdownLiveEditor.js",
-      "bytes": 11925,
-      "sha256": "30704d45e64e15ae6c34d2e6a9edc37380e597afb72148d1303f03608b8a911a"
+      "bytes": 13984,
+      "sha256": "f988c99665830376ce145f560a74a6b111a2f8334173a3134ccc89dbdaf11657"
     },
     {
       "artifact": "scripts/diagram-renderer/src/MarkdownDocumentBridge.js",

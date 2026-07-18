@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { compactLinkLabel } from './src/MarkdownLinkPresentation.js'
+import { compactReferenceLabel } from './src/MarkdownReferencePresentation.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '../..')
@@ -21,11 +21,14 @@ const expectedUpstream = {
 }
 
 const longLink = 'https://myaccount.google.com/google-account-email?pli=1&rapt=opaque-token'
-if (compactLinkLabel(longLink) !== 'myaccount.google.com › google-account-email') {
+if (compactReferenceLabel(longLink) !== 'myaccount.google.com › google-account-email') {
   throw new Error('long Markdown link did not receive its compact destination label')
 }
-if (compactLinkLabel('https://example.com/') !== 'example.com') {
+if (compactReferenceLabel('https://example.com/') !== 'example.com') {
   throw new Error('root Markdown link did not receive its compact host label')
+}
+if (compactReferenceLabel('/Users/amir/Documents/projects/Imagen/README.md') !== 'Imagen › README.md') {
+  throw new Error('document path did not receive its compact destination label')
 }
 
 if (metadata.sha256 !== sha256) throw new Error('metadata sha256 mismatch: ' + metadata.sha256 + ' != ' + sha256)

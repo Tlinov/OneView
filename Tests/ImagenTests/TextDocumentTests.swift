@@ -10,6 +10,10 @@ struct TextDocumentTests {
             TextDocumentFormat.detect(URL(fileURLWithPath: "/tmp/data.json"))
                 == .plainText(language: "JSON")
         )
+        #expect(
+            MediaFormatPolicy.kind(for: URL(fileURLWithPath: "/tmp/source.ts"))
+                == .text(.plainText(language: "TypeScript"))
+        )
         #expect(MediaFormatPolicy.accepts(URL(fileURLWithPath: "/tmp/notes.txt")))
     }
 

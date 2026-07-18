@@ -7,20 +7,22 @@ enum TextDocumentFormat: Equatable {
 
     static func detect(_ url: URL) -> TextDocumentFormat? {
         let ext = url.pathExtension.lowercased()
-        if ["md", "markdown", "mdown", "mkd"].contains(ext) {
-            return .markdown
-        }
-        if ["mmd", "mermaid"].contains(ext) {
-            return .mermaid
-        }
-        if let language = sourceLanguages[ext] {
-            return .plainText(language: language)
-        }
+        if let explicitFormat = detectExplicit(filenameExtension: ext) { return explicitFormat }
         guard UTType(filenameExtension: ext)?.conforms(to: .text) == true else {
             return nil
         }
         return .plainText(language: nil)
     }
+
+    static func detectExplicit(filenameExtension ext: String) -> TextDocumentFormat? {
+        if markdownExtensions.contains(ext) { return .markdown }
+        if mermaidExtensions.contains(ext) { return .mermaid }
+        return sourceLanguages[ext].map { .plainText(language: $0) }
+    }
+
+    static let explicitFilenameExtensions = Set(sourceLanguages.keys)
+        .union(markdownExtensions)
+        .union(mermaidExtensions)
 
     var displayName: String {
         switch self {
@@ -95,6 +97,8 @@ enum TextDocumentFormat: Equatable {
         )
     }
 
+    private static let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd"]
+    private static let mermaidExtensions: Set<String> = ["mmd", "mermaid"]
     private static let sourceLanguages: [String: String] = [
         "c": "C", "cc": "C++", "conf": "Конфигурация", "cpp": "C++",
         "css": "CSS", "csv": "CSV", "go": "Go", "h": "C", "hpp": "C++",

@@ -1,4 +1,4 @@
-.PHONY: format lint test build app benchmark diagram-benchmark diagram-renderer-build diagram-renderer-verify verify
+.PHONY: format lint test build app install default benchmark diagram-benchmark diagram-renderer-build diagram-renderer-verify verify
 
 format:
 	swiftformat --swift-version 6.0 Sources Tests scripts/generate-app-icon.swift Package.swift
@@ -15,6 +15,12 @@ build:
 
 app:
 	./scripts/package-app.sh release
+
+install: app
+	./scripts/install-app.sh "$(CURDIR)/Build/Imagen.app" /Applications/Imagen.app
+
+default: install
+	./scripts/make-default-app.sh /Applications/Imagen.app "$(CURDIR)/Build/Imagen.app"
 
 benchmark:
 	./scripts/prepare-benchmark-corpus.sh

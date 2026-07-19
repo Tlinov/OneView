@@ -17,27 +17,6 @@ import {
 
 const projectedBlockTypes = new Set(["paragraph", "heading", "list", "blockquote"]);
 
-class ListMarkerWidget extends WidgetType {
-  constructor(text, ordered) {
-    super();
-    this.text = text;
-    this.ordered = ordered;
-  }
-
-  eq(other) {
-    return other.text === this.text && other.ordered === this.ordered;
-  }
-
-  toDOM() {
-    const marker = document.createElement("span");
-    marker.className = "imagen-live-list-marker";
-    marker.dataset.ordered = String(this.ordered);
-    marker.setAttribute("aria-hidden", "true");
-    marker.textContent = this.text;
-    return marker;
-  }
-}
-
 class CompactReferenceWidget extends WidgetType {
   constructor(source, from, to) {
     super();
@@ -82,12 +61,21 @@ function buildProjection(state) {
   const atomic = [];
   const referenceExclusions = [];
   const presentedReferences = [];
+  const authoredPrefixLines = new Set();
   const replace = (from, to, spec = {}) => {
     const range = Decoration.replace(spec).range(from, to);
     decorations.push(range);
     atomic.push(range);
   };
   const activeLink = activeMarkdownLinkRange(state);
+  const presentAuthoredPrefix = (node, to, prefixClass, lineClass, attributes = {}) => {
+    decorations.push(Decoration.mark({ class: prefixClass, attributes }).range(node.from, to));
+    const lineFrom = state.doc.lineAt(node.from).from;
+    const lineKey = `${lineFrom}:${lineClass}`;
+    if (authoredPrefixLines.has(lineKey)) return;
+    authoredPrefixLines.add(lineKey);
+    decorations.push(Decoration.line({ attributes: { class: lineClass } }).range(lineFrom));
+  };
   const presentReference = (from, to, source) => {
     const label = compactReferenceLabel(source);
     if (!label || label === source) return false;
@@ -141,15 +129,22 @@ function buildProjection(state) {
       } else if (name === "ListMark") {
         let to = node.to;
         if (state.sliceDoc(to, to + 1) === " ") to += 1;
-        const source = state.sliceDoc(node.from, node.to);
-        const ordered = /^\d/u.test(source);
-        replace(node.from, to, {
-          widget: new ListMarkerWidget(ordered ? source : "•", ordered),
-        });
+        presentAuthoredPrefix(
+          node,
+          to,
+          "imagen-live-list-prefix",
+          "imagen-live-authored-list-line",
+          { "data-ordered": String(/^\d/u.test(state.sliceDoc(node.from, node.to))) }
+        );
       } else if (name === "QuoteMark") {
         let to = node.to;
         if (state.sliceDoc(to, to + 1) === " ") to += 1;
-        replace(node.from, to);
+        presentAuthoredPrefix(
+          node,
+          to,
+          "imagen-live-quote-prefix",
+          "imagen-live-authored-quote-line"
+        );
       }
     },
   });
@@ -244,13 +239,18 @@ const editorTheme = EditorView.theme({
     borderRadius: "5px",
     padding: ".12em .36em",
   },
-  ".imagen-live-list-marker": {
+  ".imagen-live-list-prefix": {
     display: "inline-block",
     boxSizing: "border-box",
     width: "2em",
-    marginLeft: "-2em",
     paddingRight: ".55em",
     textAlign: "right",
+    color: "var(--muted)",
+  },
+  ".imagen-live-quote-prefix": {
+    display: "inline-block",
+    boxSizing: "border-box",
+    width: "1.2em",
     color: "var(--muted)",
   },
 });

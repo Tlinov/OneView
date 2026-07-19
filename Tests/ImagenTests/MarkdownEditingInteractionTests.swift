@@ -113,6 +113,43 @@ struct MarkdownEditingInteractionTests {
     }
 
     @MainActor
+    @Test("Leading indentation remains a real editable source range")
+    func leadingIndentationAcceptsTheCaretAndBackspace() async throws {
+        let source = "  - indented item"
+        let document = EditableTextDocument(
+            url: FileManager.default.temporaryDirectory
+                .appendingPathComponent("imagen-editable-indent-\(UUID().uuidString).md"),
+            format: .markdown,
+            source: source
+        )
+        let (window, webView) = try await MermaidDiagramIntegrationHarness.hostedWindow(for: document)
+        defer { window.orderOut(nil) }
+        resize(window, to: NSSize(width: 860, height: 620))
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "editable Markdown indentation"
+        ) { $0.source == source }
+        _ = try await MermaidDiagramIntegrationHarness.beginEditing(webView, blockIndex: 0, selectionOffset: 0)
+
+        let indentationRect = try await firstLineTextRect(from: 1, to: 2, in: webView)
+        try click(
+            at: CGPoint(x: indentationRect.maxX - 0.5, y: indentationRect.midY),
+            window: window,
+            webView: webView
+        )
+        try await Task.sleep(for: .milliseconds(30))
+
+        let caret = try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            "String(document.querySelector('.imagen-block-editor')?.selectionStart ?? -1)"
+        )
+        #expect(caret == "2")
+        let delete = try keyEvent("\u{7F}", keyCode: 51, in: webView)
+        #expect(webView.performKeyEquivalent(with: delete))
+        try await waitUntil { document.source == "- indented item" }
+    }
+
+    @MainActor
     @Test("Clicking another Markdown block transfers the live editor without Escape")
     func crossBlockClickTransfersCaretAndKeepsTheFirstEdit() async throws {
         let source = "First paragraph.\n\nSecond **paragraph**."
@@ -257,9 +294,35 @@ private extension MarkdownEditingInteractionTests {
             webView,
             "JSON.stringify(document.querySelector('\(selector)').getBoundingClientRect().toJSON())"
         )
-        let object = try #require(
-            try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Double]
+        return try rect(from: json)
+    }
+
+    @MainActor
+    func firstLineTextRect(
+        from startOffset: Int,
+        to endOffset: Int,
+        in webView: WKWebView
+    ) async throws -> CGRect {
+        let json = try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            """
+            (() => {
+              const line = document.querySelector('.cm-line');
+              const text = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode();
+              const range = document.createRange();
+              range.setStart(text, \(startOffset));
+              range.setEnd(text, \(endOffset));
+              return JSON.stringify(range.getBoundingClientRect().toJSON());
+            })()
+            """
         )
+        return try rect(from: json)
+    }
+
+    func rect(from json: String) throws -> CGRect {
+        let object = try #require(try JSONSerialization.jsonObject(
+            with: Data(json.utf8)
+        ) as? [String: Double])
         return try CGRect(
             x: #require(object["x"]),
             y: #require(object["y"]),

@@ -101,8 +101,8 @@
       "artifact": "markdown-live-editor.min.js",
       "entry": "scripts/diagram-renderer/src/MarkdownLiveEditorAsset.js",
       "protocolVersion": 1,
-      "bytes": 509009,
-      "sha256": "1b852764644260d0bbcd8b0d29522d07360aff3928f9be5c371d26cb05b5af70"
+      "bytes": 509071,
+      "sha256": "063e62e270fce38bbfde7f2ee2ffb51f5bd2567bdcd77ecc4c3df11aeb5e965f"
     }
   ],
   "sourceArtifacts": [
@@ -148,8 +148,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/MarkdownLiveEditor.js",
-      "bytes": 15475,
-      "sha256": "1ccfe47bb383788b37d09ca11159ee98f2dff331d27196272156548271079911"
+      "bytes": 15739,
+      "sha256": "22833e581e6c0099b0b286fda983d42374fa6873013b64c9d54a25e53658c47f"
     },
     {
       "artifact": "scripts/diagram-renderer/src/MarkdownLiveEditorAsset.js",

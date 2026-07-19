@@ -1,6 +1,11 @@
 import AppKit
 
 final class ImageCanvasScrollView: NSScrollView {
+    private enum ScrollAxis {
+        case horizontal
+        case vertical
+    }
+
     private enum MagnificationMode {
         case fitted
         case custom
@@ -30,7 +35,7 @@ final class ImageCanvasScrollView: NSScrollView {
     }
 
     var allowsScrollPanning: Bool {
-        magnification > fittedMagnification + magnificationTolerance
+        canPan(along: .horizontal) || canPan(along: .vertical)
     }
 
     override func layout() {
@@ -72,7 +77,7 @@ final class ImageCanvasScrollView: NSScrollView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        guard !allowsScrollPanning else {
+        if let axis = dominantScrollAxis(for: event), canPan(along: axis) {
             mediaNavigationGesture.reset()
             super.scrollWheel(with: event)
             return
@@ -207,6 +212,28 @@ final class ImageCanvasScrollView: NSScrollView {
         let tolerance = 0.5 / max(window?.backingScaleFactor ?? 1, 1)
         return abs(viewport.width - contentSize.width) <= tolerance
             && abs(viewport.height - contentSize.height) <= tolerance
+    }
+
+    private func dominantScrollAxis(for event: NSEvent) -> ScrollAxis? {
+        let horizontal = abs(event.scrollingDeltaX)
+        let vertical = abs(event.scrollingDeltaY)
+        guard horizontal > 0 || vertical > 0 else { return nil }
+        return horizontal > vertical ? .horizontal : .vertical
+    }
+
+    private func canPan(along axis: ScrollAxis) -> Bool {
+        guard imagePointSize.width > 0, imagePointSize.height > 0 else { return false }
+        let visibleSize = documentVisibleRect.size
+        let tolerance = 0.5 / max(
+            magnification * (window?.backingScaleFactor ?? 1),
+            0.01
+        )
+        switch axis {
+        case .horizontal:
+            return imagePointSize.width > visibleSize.width + tolerance
+        case .vertical:
+            return imagePointSize.height > visibleSize.height + tolerance
+        }
     }
 
     private func configureCanvas() {

@@ -123,10 +123,17 @@ enum MarkdownDocumentHTML {
       .imagen-live-editor-stage[data-block-type="heading"][data-heading-level="6"] .cm-content { font-size:1rem; }
     .imagen-live-editor-stage[data-block-type="heading"][data-heading-level="2"] .imagen-live-editor-host {
       padding-bottom:.38em; border-bottom:1px solid var(--line); }
-    .imagen-live-editor-stage[data-block-type="list"] .imagen-live-editor-host { padding-left:2.5em; }
-    .imagen-live-editor-stage[data-block-type="blockquote"] .imagen-live-editor-host { padding:.35em 1.2em;
+    .imagen-live-editor-stage[data-block-type="list"] .cm-line {
+      padding-left:2.5em!important; }
+    .imagen-live-editor-stage[data-block-type="list"] .cm-line.imagen-live-authored-list-line {
+      padding-left:.5em!important; }
+    .imagen-live-editor-stage[data-block-type="blockquote"] .imagen-live-editor-host { padding:.35em 0;
       border-left:3px solid color-mix(in srgb,var(--accent),transparent 35%); border-radius:0 10px 10px 0;
       background:var(--soft); color:var(--muted); }
+    .imagen-live-editor-stage[data-block-type="blockquote"] .cm-line {
+      padding-left:1.2em!important; padding-right:1.2em!important; }
+    .imagen-live-editor-stage[data-block-type="blockquote"] .cm-line.imagen-live-authored-quote-line {
+      padding-left:0!important; }
     .imagen-live-editor-stage[data-block-type="code"] .imagen-live-editor-host { padding:18px 20px;
       border:1px solid var(--line); border-radius:12px; background:var(--soft);
       font:.9em/1.5 "SFMono-Regular",Menlo,monospace; }

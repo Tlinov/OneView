@@ -5,7 +5,7 @@ import Testing
 
 struct ViewerDocumentNavigationIntegrationTests {
     @MainActor
-    @Test func verticalSwipeAdvancesARealPDFPage() async throws {
+    @Test func verticalSwipeAdvancesAZoomedRealPDFWhenItsVerticalAxisFits() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("imagen-vertical-pages-\(UUID().uuidString).pdf")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -21,8 +21,10 @@ struct ViewerDocumentNavigationIntegrationTests {
         let (window, scrollView) = try await makeViewerWindow(for: viewer)
         defer { window.orderOut(nil) }
         let fittedMagnification = scrollView.magnification
-        scrollView.changeMagnification(by: 0.25)
-        #expect(scrollView.magnification < fittedMagnification)
+        scrollView.changeMagnification(by: 1.25)
+        #expect(scrollView.magnification > fittedMagnification)
+        #expect(scrollView.allowsScrollPanning)
+        #expect(scrollView.documentVisibleRect.height >= scrollView.imagePointSize.height)
         try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
         try await waitUntil("the vertically selected PDF page") {
             guard case let .ready(_, decoded) = viewer.state else { return false }
@@ -102,7 +104,7 @@ struct ViewerDocumentNavigationIntegrationTests {
 
     private func makePDF(at url: URL) throws {
         let consumer = try #require(CGDataConsumer(url: url as CFURL))
-        var mediaBox = CGRect(x: 0, y: 0, width: 400, height: 300)
+        var mediaBox = CGRect(x: 0, y: 0, width: 400, height: 160)
         let context = try #require(CGContext(consumer: consumer, mediaBox: &mediaBox, nil))
         for gray in [0.2, 0.8] {
             context.beginPDFPage(nil)

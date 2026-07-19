@@ -94,6 +94,27 @@ struct ImageCanvasScrollViewTests {
     }
 
     @MainActor
+    @Test func zoomedDocumentStillPagesAlongAnAxisThatFitsTheViewport() throws {
+        let scrollView = makeScrollView(
+            imageSize: CGSize(width: 600, height: 300),
+            viewportSize: CGSize(width: 600, height: 400)
+        )
+        var pageDirections: [NavigationDirection] = []
+        var fileDirections: [NavigationDirection] = []
+        scrollView.navigatePagesVertically = { pageDirections.append($0) }
+        scrollView.navigateHorizontally = { fileDirections.append($0) }
+        scrollView.changeMagnification(by: 1.25)
+
+        #expect(scrollView.allowsScrollPanning)
+        #expect(scrollView.documentVisibleRect.height >= scrollView.imagePointSize.height)
+        try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
+        try scrollView.scrollWheel(with: #require(horizontalScrollEvent(delta: 1)))
+
+        #expect(pageDirections == [.next])
+        #expect(fileDirections.isEmpty)
+    }
+
+    @MainActor
     @Test func zoomInReversesCanvasZoomStepByStepBeforeGrowingTheWindow() {
         let scrollView = makeScrollView()
         let fittedMagnification = scrollView.magnification

@@ -43,7 +43,7 @@ struct MarkdownEditingPresentationTests {
     }
 
     @MainActor
-    @Test("Live projection keeps rich Markdown formatted without exposing its syntax")
+    @Test("Live projection keeps rich Markdown formatted with editable line structure")
     func richProjectionUsesRenderedTypographyAndSemanticMarkers() async throws {
         let source = """
         ## Rich **bold** *emphasis* [direct](https://example.com) [reference][ref] `code`
@@ -84,14 +84,14 @@ struct MarkdownEditingPresentationTests {
 
         let lists = try await listProjectionSnapshots(in: webView)
         try #require(lists.count == 2)
-        #expect(lists[0].visibleText == "•First\n•Second")
+        #expect(lists[0].visibleText == "- First\n- Second")
         #expect(lists[0].markerCount == 2)
-        #expect(lists[1].visibleText == "1.One\n2.Two")
+        #expect(lists[1].visibleText == "1. One\n2. Two")
         #expect(lists[1].markerCount == 2)
         #expect(lists[1].orderedMarkerCount == 2)
 
         let quote = try await projectionSnapshot(blockType: "blockquote", in: webView)
-        #expect(quote.visibleText == "Quotation")
+        #expect(quote.visibleText == "> Quotation")
         #expect(quote.rawSource == "> Quotation")
     }
 
@@ -158,8 +158,8 @@ private extension MarkdownEditingPresentationTests {
               emphasisCount: editor.querySelectorAll('.imagen-live-emphasis').length,
               linkCount: editor.querySelectorAll('.imagen-live-link').length,
               codeCount: editor.querySelectorAll('.imagen-live-code').length,
-              markerCount: editor.querySelectorAll('.imagen-live-list-marker').length,
-              orderedMarkerCount: editor.querySelectorAll('.imagen-live-list-marker[data-ordered="true"]').length,
+              markerCount: editor.querySelectorAll('.imagen-live-list-prefix').length,
+              orderedMarkerCount: editor.querySelectorAll('.imagen-live-list-prefix[data-ordered="true"]').length,
               fontSize: parseFloat(style.fontSize),
               fontWeight: parseFloat(style.fontWeight),
               lineHeight: parseFloat(style.lineHeight)
@@ -188,8 +188,8 @@ private extension MarkdownEditingPresentationTests {
                 emphasisCount: editor.querySelectorAll('.imagen-live-emphasis').length,
                 linkCount: editor.querySelectorAll('.imagen-live-link').length,
                 codeCount: editor.querySelectorAll('.imagen-live-code').length,
-                markerCount: editor.querySelectorAll('.imagen-live-list-marker').length,
-                orderedMarkerCount: editor.querySelectorAll('.imagen-live-list-marker[data-ordered="true"]').length,
+                markerCount: editor.querySelectorAll('.imagen-live-list-prefix').length,
+                orderedMarkerCount: editor.querySelectorAll('.imagen-live-list-prefix[data-ordered="true"]').length,
                 fontSize: parseFloat(style.fontSize),
                 fontWeight: parseFloat(style.fontWeight),
                 lineHeight: parseFloat(style.lineHeight)
@@ -241,6 +241,8 @@ private extension MarkdownEditingPresentationTests {
             const beforeScrollY = window.scrollY;
             await window.ImagenDocumentBridge.beginEditing(0, 0);
             const editor = document.querySelector('.imagen-block-editor');
+            const line = editor.querySelector('.cm-line');
+            const prefix = editor.querySelector('.imagen-live-list-prefix');
             const after = block.getBoundingClientRect();
             return JSON.stringify({
               beforeScrollY,
@@ -254,7 +256,8 @@ private extension MarkdownEditingPresentationTests {
               afterWidth: after.width,
               afterHeight: after.height,
               beforePaddingLeft,
-              afterPaddingLeft: parseFloat(getComputedStyle(editor).paddingLeft)
+              afterPaddingLeft: parseFloat(getComputedStyle(line).paddingLeft)
+                + (prefix?.getBoundingClientRect().width || 0)
             });
             """
         )

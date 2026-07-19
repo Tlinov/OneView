@@ -5,18 +5,15 @@ struct ViewerScreen: View {
     @ObservedObject var controls: ViewerControls
     @State private var isDropTargeted = false
     let resizeWindow: (CGFloat) -> CGSize?
-    let didAppear: () -> Void
 
     init(
         viewer: ViewerModel,
         controls: ViewerControls,
-        resizeWindow: @escaping (CGFloat) -> CGSize?,
-        didAppear: @escaping () -> Void
+        resizeWindow: @escaping (CGFloat) -> CGSize?
     ) {
         self.viewer = viewer
         self.controls = controls
         self.resizeWindow = resizeWindow
-        self.didAppear = didAppear
     }
 
     var body: some View {
@@ -45,7 +42,6 @@ struct ViewerScreen: View {
             }
         }
         .ignoresSafeArea()
-        .onAppear(perform: didAppear)
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first(where: \.isFileURL) else { return false }
             viewer.open(url)

@@ -4,17 +4,18 @@ import SwiftUI
 
 @MainActor
 final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
-    let viewer = ViewerModel()
+    let viewer: ViewerModel
     let controls = ViewerControls()
     private var window: NSWindow?
     private var menuController: ImagenMenuController?
     private var observations = Set<AnyCancellable>()
     private let windowSizer = ViewerWindowSizer()
-    private var hasFinishedLaunching = false
-    private var viewerSurfaceReady = false
     private var pendingOpenURL: URL?
-    private var pendingOpenScheduled = false
     private var terminationTask: Task<Void, Never>?
+
+    init(viewer: ViewerModel = ViewerModel()) {
+        self.viewer = viewer
+    }
 
     func applicationWillFinishLaunching(_: Notification) {
         let menuController = ImagenMenuController(viewer: viewer, controls: controls)
@@ -23,17 +24,17 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_: Notification) {
-        presentViewer()
-        hasFinishedLaunching = true
-        schedulePendingFileOpenIfReady()
+        let window = viewerWindow()
+        openPendingFile()
+        present(window)
     }
 
     func application(_: NSApplication, open urls: [URL]) {
         guard let url = urls.first else { return }
         pendingOpenURL = url
-        guard hasFinishedLaunching else { return }
-        presentViewer()
-        schedulePendingFileOpenIfReady()
+        guard let window else { return }
+        openPendingFile()
+        present(window)
     }
 
     func applicationShouldHandleReopen(
@@ -61,7 +62,14 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func presentViewer() {
-        let window = window ?? makeWindow()
+        present(viewerWindow())
+    }
+
+    private func viewerWindow() -> NSWindow {
+        window ?? makeWindow()
+    }
+
+    private func present(_ window: NSWindow) {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -73,11 +81,6 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
             resizeWindow: { [weak self] factor in
                 guard let self, let window = self.window else { return nil }
                 return windowSizer.zoom(window: window, factor: factor)
-            },
-            didAppear: { [weak self] in
-                guard let self else { return }
-                viewerSurfaceReady = true
-                schedulePendingFileOpenIfReady()
             }
         )
         .environmentObject(viewer)
@@ -95,21 +98,10 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         return window
     }
 
-    private func schedulePendingFileOpenIfReady() {
-        guard hasFinishedLaunching,
-              viewerSurfaceReady,
-              pendingOpenURL != nil,
-              !pendingOpenScheduled
-        else { return }
-
-        pendingOpenScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            pendingOpenScheduled = false
-            guard let url = pendingOpenURL else { return }
-            pendingOpenURL = nil
-            viewer.open(url)
-        }
+    private func openPendingFile() {
+        guard let url = pendingOpenURL else { return }
+        pendingOpenURL = nil
+        viewer.open(url)
     }
 
     private func configure(_ window: NSWindow, contentViewController: NSViewController) {

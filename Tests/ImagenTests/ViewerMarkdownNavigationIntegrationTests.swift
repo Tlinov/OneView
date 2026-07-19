@@ -203,8 +203,7 @@ struct ViewerMarkdownNavigationIntegrationTests {
         let rootView = ViewerScreen(
             viewer: viewer,
             controls: ViewerControls(),
-            resizeWindow: { _ in nil },
-            didAppear: {}
+            resizeWindow: { _ in nil }
         )
         .environmentObject(viewer)
         let window = NSWindow(

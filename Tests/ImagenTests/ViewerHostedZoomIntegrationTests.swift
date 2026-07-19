@@ -162,8 +162,7 @@ private final class ViewerHostedZoomHarness {
             resizeWindow: { [weak self] factor in
                 guard let self else { return nil }
                 return sizer.zoom(window: window, factor: factor, display: display)
-            },
-            didAppear: {}
+            }
         )
         .environmentObject(viewer)
 

@@ -11,6 +11,7 @@ struct MarkdownEditingPresentationTests {
     func editingDoesNotMoveTheDocument() async throws {
         let fixtures = [
             "## Stable heading",
+            "## Stable heading\nBody",
             "- First item\n- Second item",
             "> Stable quotation",
         ]
@@ -151,7 +152,9 @@ private extension MarkdownEditingPresentationTests {
             const line = editor.querySelector('.cm-line');
             const style = getComputedStyle(line);
             return JSON.stringify({
-              visibleText: [...editor.querySelectorAll('.cm-line')]
+              visibleText: [...editor.querySelectorAll(
+                '.cm-line:not(.imagen-live-separator-line):not(.imagen-live-boundary-line)'
+              )]
                 .map(candidate => candidate.textContent.trim()).join('\\n'),
               rawSource: editor.value,
               strongCount: editor.querySelectorAll('.imagen-live-strong').length,
@@ -181,7 +184,9 @@ private extension MarkdownEditingPresentationTests {
               const line = editor.querySelector('.cm-line');
               const style = getComputedStyle(line);
               snapshots.push({
-                visibleText: [...editor.querySelectorAll('.cm-line')]
+                visibleText: [...editor.querySelectorAll(
+                  '.cm-line:not(.imagen-live-separator-line):not(.imagen-live-boundary-line)'
+                )]
                   .map(candidate => candidate.textContent.trim()).join('\\n'),
                 rawSource: editor.value,
                 strongCount: editor.querySelectorAll('.imagen-live-strong').length,

@@ -29,6 +29,8 @@ export class MarkdownBlockEditor {
     this.isEditable = true;
     this.editingProfile = { kind: "markdown" };
     this.beginRequest = 0;
+    this.root.addEventListener("pointerdown", (event) => this.handlePointerDown(event));
+    this.root.addEventListener("click", (event) => this.handleClick(event));
   }
 
   buildDocument(source, renderContext = this.renderContext) {
@@ -67,7 +69,6 @@ export class MarkdownBlockEditor {
     this.lineSeparator = lineSeparator;
     this.renderContext = renderContext;
     this.editingProfile = editingProfile;
-    this.wireBlocks();
   }
 
   async begin(blockIndex, selectionOffset = null, point = null) {
@@ -98,12 +99,14 @@ export class MarkdownBlockEditor {
     const blockSource = this.blocks[blockIndex].source;
     const blockType = this.blockType(blockSource);
     const headingLevel = this.headingLevel(blockSource);
+    const followingBlock = this.followingVisibleBlock(block);
     let editor;
     editor = new MarkdownLiveEditor({
       block,
       source: editableBlock.source,
       blockType,
       headingLevel,
+      ownsBlankLine: editableBlock.ownsBlankLine,
       lineSeparator: this.lineSeparator,
       referenceSource: this.referenceSource,
       selectionOffset,
@@ -116,15 +119,25 @@ export class MarkdownBlockEditor {
       },
       onReferenceAction: this.onReferenceAction,
     });
+    if (editableBlock.ownsBlankLine) followingBlock?.classList.add("is-after-live-blank-line");
     block.classList.add("is-editing");
-    this.active = { blockIndex, block, editor, envelope: editableBlock.envelope, finishPromise: null };
+    this.active = {
+      blockIndex,
+      block,
+      editor,
+      envelope: editableBlock.envelope,
+      separatorRemainder: editableBlock.separatorRemainder,
+      followingBlock,
+      finishPromise: null,
+    };
     this.style(editor, blockSource);
     return this.inspect();
   }
 
   replaceActiveSource(source) {
     if (!this.active || typeof source !== "string") return this.inspect();
-    this.active.editor.replaceSource(source);
+    const separator = this.editableSeparator(this.blocks[this.active.blockIndex].separator).source;
+    this.active.editor.replaceSource(source + separator);
     return this.inspect();
   }
 
@@ -283,43 +296,72 @@ export class MarkdownBlockEditor {
     return { text, offsets };
   }
 
-  wireBlocks() {
-    for (const block of this.root.querySelectorAll(":scope > .imagen-block")) {
-      const begin = (event) => {
-        if (!this.isEditable || event.button !== 0 || event.defaultPrevented || event.target.closest("button")) {
-          return;
-        }
-        const reference = event.target.closest("a");
-        if (reference && !event.metaKey) return;
-        const blockIndex = Number(block.dataset.blockIndex);
-        if (this.active?.blockIndex === blockIndex) return;
-        reference?.removeAttribute("href");
-        event.preventDefault();
-        this.begin(blockIndex, null, { x: event.clientX, y: event.clientY })
-          .catch((error) => this.onEditorError(error, blockIndex));
-      };
-      block.addEventListener("pointerdown", begin);
-      block.addEventListener("click", (event) => {
-        const reference = event.target.closest("a");
-        const href = reference?.getAttribute("href") ?? "";
-        if (!reference || !href || href.startsWith("#")) return;
-        event.preventDefault();
-        if (event.metaKey) return;
-        const path = reference.dataset.imagenPath;
-        this.onReferenceAction(path
-          ? { kind: "path", value: path }
-          : { kind: "url", value: reference.href });
-      });
+  handlePointerDown(event) {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!this.isEditable || event.button !== 0 || event.defaultPrevented || target?.closest("button")) {
+      return;
     }
+    const reference = target?.closest("a");
+    if (reference && !event.metaKey) return;
+    const directBlock = target?.closest(".imagen-block");
+    const block = directBlock ?? this.separatorBlockAt(event.clientY);
+    if (!block) return;
+    const blockIndex = Number(block.dataset.blockIndex);
+    const point = { x: event.clientX, y: event.clientY };
+    if (this.active?.blockIndex === blockIndex) {
+      if (!directBlock) {
+        event.preventDefault();
+        this.active.editor.focus(null, point);
+      }
+      return;
+    }
+    reference?.removeAttribute("href");
+    event.preventDefault();
+    this.begin(blockIndex, null, point)
+      .catch((error) => this.onEditorError(error, blockIndex));
+  }
+
+  handleClick(event) {
+    const target = event.target instanceof Element ? event.target : null;
+    const reference = target?.closest("a");
+    const href = reference?.getAttribute("href") ?? "";
+    if (!reference || !href || href.startsWith("#")) return;
+    event.preventDefault();
+    if (event.metaKey) return;
+    const path = reference.dataset.imagenPath;
+    this.onReferenceAction(path
+      ? { kind: "path", value: path }
+      : { kind: "url", value: reference.href });
+  }
+
+  separatorBlockAt(clientY) {
+    const elements = [...this.root.querySelectorAll(":scope > .imagen-block:not([hidden])")];
+    for (let index = 0; index < elements.length - 1; index += 1) {
+      const blockIndex = Number(elements[index].dataset.blockIndex);
+      if (!this.editableSeparator(this.blocks[blockIndex]?.separator ?? "").hasBlankLine) continue;
+      const current = elements[index].getBoundingClientRect();
+      const next = elements[index + 1].getBoundingClientRect();
+      if (clientY >= current.bottom && clientY <= next.top) return elements[index];
+    }
+    return null;
+  }
+
+  followingVisibleBlock(block) {
+    for (let candidate = block.nextElementSibling; candidate; candidate = candidate.nextElementSibling) {
+      if (candidate.matches(".imagen-block:not([hidden])")) return candidate;
+    }
+    return null;
   }
 
   handleInput(editorSource) {
     if (!this.active) return;
-    const { blockIndex, editor, envelope } = this.active;
+    const { blockIndex, editor, envelope, separatorRemainder } = this.active;
+    const edited = this.splitTrailingSeparator(editorSource);
     const documentSource = envelope
-      ? envelope.prefix + editorSource + envelope.suffix
-      : editorSource;
+      ? envelope.prefix + edited.source + envelope.suffix
+      : edited.source;
     this.blocks[blockIndex].source = documentSource;
+    this.blocks[blockIndex].separator = edited.separator + separatorRemainder;
     this.blocks[blockIndex].type = this.blockType(documentSource);
     this.source = this.blocks.map((block) => block.source + block.separator).join("");
     this.style(editor, documentSource);
@@ -351,7 +393,9 @@ export class MarkdownBlockEditor {
   }
 
   editableBlock(blockIndex) {
-    const source = this.blocks[blockIndex].source;
+    const block = this.blocks[blockIndex];
+    const source = block.source;
+    const separator = this.editableSeparator(block.separator);
     const profile = this.editingProfile;
     if (
       this.blocks.length === 1
@@ -360,11 +404,36 @@ export class MarkdownBlockEditor {
       && source.endsWith(profile.documentSuffix)
     ) {
       return {
-        source: source.slice(profile.documentPrefix.length, -profile.documentSuffix.length),
+        source: source.slice(profile.documentPrefix.length, -profile.documentSuffix.length)
+          + separator.source,
         envelope: { prefix: profile.documentPrefix, suffix: profile.documentSuffix },
+        ownsBlankLine: separator.hasBlankLine,
+        separatorRemainder: separator.remainder,
       };
     }
-    return { source, envelope: null };
+    return {
+      source: source + separator.source,
+      envelope: null,
+      ownsBlankLine: separator.hasBlankLine,
+      separatorRemainder: separator.remainder,
+    };
+  }
+
+  editableSeparator(separator) {
+    const source = separator.match(/^(?:\r\n|\r|\n)+/u)?.[0] ?? "";
+    return {
+      source,
+      remainder: separator.slice(source.length),
+      hasBlankLine: /^(?:\r\n|\r|\n){2}/u.test(source),
+    };
+  }
+
+  splitTrailingSeparator(source) {
+    const separator = source.match(/(?:\r\n|\r|\n)+$/u)?.[0] ?? "";
+    return {
+      source: separator ? source.slice(0, -separator.length) : source,
+      separator,
+    };
   }
 
   destroyActive({ render }) {
@@ -372,6 +441,7 @@ export class MarkdownBlockEditor {
     const active = this.active;
     this.active = null;
     active.block.classList.remove("is-editing");
+    active.followingBlock?.classList.remove("is-after-live-blank-line");
     const restoreOriginal = render && !active.editor.hasChanges;
     active.editor.destroy({ restoreOriginal });
     if (render && !restoreOriginal) this.renderBlock(active.block, this.blocks[active.blockIndex].source);

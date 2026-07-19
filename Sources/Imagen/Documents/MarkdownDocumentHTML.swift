@@ -101,6 +101,7 @@ enum MarkdownDocumentHTML {
       "SF Pro Text",sans-serif; text-rendering:optimizeLegibility; }
     article { width:min(100%,940px); margin:0 auto; padding:118px 72px 112px; }
     .imagen-block { min-width:0; }
+    .imagen-block.is-after-live-blank-line > :first-child { margin-top:0!important; }
     .imagen-live-editor-stage { position:relative; min-width:0; }
     .imagen-live-editor-reserve { position:absolute; inset:0; visibility:hidden; pointer-events:none;
       user-select:none; }
@@ -112,6 +113,10 @@ enum MarkdownDocumentHTML {
     .imagen-live-editor-host .cm-scroller { display:block!important; }
     .imagen-live-editor-host .cm-content { width:100%!important; min-height:0!important; flex-grow:1!important; }
     .imagen-live-editor-host .cm-line { min-height:0!important; }
+    .imagen-live-editor-host .cm-line.imagen-live-separator-line { height:1.05em!important;
+      min-height:1.05em!important; font-size:1rem; line-height:1.05; }
+    .imagen-live-editor-host .cm-line.imagen-live-boundary-line { height:0!important;
+      min-height:0!important; overflow:hidden; font-size:0; line-height:0; }
     .imagen-live-editor-stage[data-block-type="heading"] .imagen-live-editor-host { min-height:1.15em; }
     .imagen-live-editor-stage[data-block-type="heading"] .cm-content { line-height:1.15; letter-spacing:-.025em;
       font-weight:700; }

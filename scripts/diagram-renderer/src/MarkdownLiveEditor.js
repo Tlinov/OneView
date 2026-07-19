@@ -56,6 +56,31 @@ const projectionField = StateField.define({
   ],
 });
 
+const separatorField = StateField.define({
+  create: buildSeparatorLines,
+  update(value, transaction) {
+    return transaction.docChanged ? buildSeparatorLines(transaction.state) : value;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+function buildSeparatorLines(state) {
+  const boundary = state.doc.line(state.doc.lines);
+  if (boundary.length > 0) return Decoration.none;
+  const decorations = [];
+  for (let lineNumber = state.doc.lines - 1; lineNumber > 0; lineNumber -= 1) {
+    const line = state.doc.line(lineNumber);
+    if (line.length > 0) break;
+    decorations.push(Decoration.line({
+      attributes: { class: "imagen-live-separator-line" },
+    }).range(line.from));
+  }
+  decorations.push(Decoration.line({
+    attributes: { class: "imagen-live-boundary-line" },
+  }).range(boundary.from));
+  return Decoration.set(decorations);
+}
+
 function buildProjection(state) {
   const decorations = [];
   const atomic = [];
@@ -196,6 +221,21 @@ function overlaps(first, second) {
   return first.from < second.to && second.from < first.to;
 }
 
+function sourceWithoutTrailingLineEndings(source) {
+  return source.replace(/(?:\r\n|\r|\n)+$/u, "");
+}
+
+function normalizeLineEndings(source, lineSeparator) {
+  return source.replace(/\r\n|\r|\n/gu, lineSeparator);
+}
+
+function trailingSeparatorStart(state) {
+  if (state.doc.lines < 2 || state.doc.line(state.doc.lines).length > 0) return null;
+  let lineNumber = state.doc.lines - 1;
+  while (lineNumber > 1 && state.doc.line(lineNumber).length === 0) lineNumber -= 1;
+  return state.doc.line(lineNumber).to;
+}
+
 const editorTheme = EditorView.theme({
   "&": {
     backgroundColor: "transparent",
@@ -261,6 +301,7 @@ export class MarkdownLiveEditor {
     source,
     blockType,
     headingLevel,
+    ownsBlankLine,
     lineSeparator,
     referenceSource,
     selectionOffset,
@@ -270,14 +311,18 @@ export class MarkdownLiveEditor {
     onReferenceAction,
   }) {
     this.block = block;
-    this.source = source;
+    this.documentSource = source;
+    this.source = sourceWithoutTrailingLineEndings(source);
     this.blockType = blockType;
+    this.ownsBlankLine = ownsBlankLine;
+    this.lineSeparator = lineSeparator;
     this.projected = projectedBlockTypes.has(blockType);
     this.projectionCompartment = new Compartment();
     this.onChange = onChange;
     this.onBlur = onBlur;
     this.onReferenceAction = onReferenceAction;
     this.referenceDefinitions = markdownReferenceDefinitions(referenceSource);
+    this.pendingSeparatorEnter = null;
     this.hasChanges = false;
     this.originalBlockStyle = block.getAttribute("style");
     const rendered = block.firstElementChild;
@@ -316,9 +361,11 @@ export class MarkdownLiveEditor {
       Prec.high(keymap.of([
         { key: "Escape", run: () => this.requestFinish() },
         { key: "Mod-Enter", run: () => this.requestFinish() },
+        { key: "Enter", run: (view) => this.prepareSeparatorEnter(view) },
       ])),
       editorTheme,
       EditorView.lineWrapping,
+      separatorField,
       this.projectionCompartment.of(this.projected ? projectionField : []),
       EditorView.domEventHandlers({
         pointerdown: (event, view) => this.handleReferencePointerDown(event, view),
@@ -343,9 +390,16 @@ export class MarkdownLiveEditor {
 
   receiveUpdate(update) {
     if (!update.docChanged) return;
-    this.source = update.state.sliceDoc(0);
+    this.documentSource = normalizeLineEndings(update.state.sliceDoc(0), this.lineSeparator);
+    if (this.pendingSeparatorEnter) {
+      this.pendingSeparatorEnter = null;
+      if (this.documentSource.endsWith(this.lineSeparator)) {
+        this.documentSource = this.documentSource.slice(0, -this.lineSeparator.length);
+      }
+    }
+    this.source = sourceWithoutTrailingLineEndings(this.documentSource);
     this.hasChanges = true;
-    this.onChange(this.source);
+    this.onChange(this.documentSource);
   }
 
   handleReferencePointerDown(event, view) {
@@ -376,6 +430,17 @@ export class MarkdownLiveEditor {
       changes: { from: 0, to: this.view.state.doc.length, insert: source },
       selection: EditorSelection.cursor(source.length),
     });
+  }
+
+  prepareSeparatorEnter(view) {
+    const selection = view.state.selection.main;
+    if (!selection.empty || trailingSeparatorStart(view.state) !== selection.head) return false;
+    const request = {};
+    this.pendingSeparatorEnter = request;
+    setTimeout(() => {
+      if (this.pendingSeparatorEnter === request) this.pendingSeparatorEnter = null;
+    }, 0);
+    return false;
   }
 
   setPresentation(blockType, headingLevel) {
@@ -415,7 +480,8 @@ export class MarkdownLiveEditor {
 
   captureOuterGeometry(blockRect, outerGeometry) {
     if (!outerGeometry) return;
-    this.block.style.margin = `${outerGeometry.marginTop} ${outerGeometry.marginRight} ${outerGeometry.marginBottom} ${outerGeometry.marginLeft}`;
+    const marginBottom = this.ownsBlankLine ? "0px" : outerGeometry.marginBottom;
+    this.block.style.margin = `${outerGeometry.marginTop} ${outerGeometry.marginRight} ${marginBottom} ${outerGeometry.marginLeft}`;
     this.block.style.minHeight = `${blockRect.height}px`;
     this.stage.style.minHeight = `${blockRect.height}px`;
   }

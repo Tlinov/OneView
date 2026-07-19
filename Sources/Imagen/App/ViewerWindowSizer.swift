@@ -23,7 +23,7 @@ final class ViewerWindowSizer {
 
     private enum FitSubject: Equatable {
         case empty
-        case media(MediaPresentationID, CGSize)
+        case media(URL, CGSize)
         case textDocument(URL)
     }
 
@@ -75,14 +75,14 @@ final class ViewerWindowSizer {
 
     func fit(
         window: NSWindow,
-        presentationID: MediaPresentationID,
+        assetID: URL,
         sourceGeometry: ImageSourceGeometry,
         display: ViewerDisplayContext? = nil
     ) {
         guard let display = display ?? ViewerDisplayContext(window: window) else { return }
         let imagePointSize = sourceGeometry.naturalPointSize(backingScale: display.backingScale)
         let request = FitRequest(
-            subject: .media(presentationID, imagePointSize),
+            subject: .media(assetID, imagePointSize),
             availableContentSize: window.contentRect(forFrameRect: display.visibleFrame).size
         )
         let contentSize = policy.fittedContentSize(

@@ -84,7 +84,7 @@ struct ViewerChrome: View {
                     HStack(alignment: .top) {
                         DocumentPageRail(
                             asset: asset,
-                            selection: viewer.frameIndex,
+                            selection: decoded.frameIndex,
                             count: decoded.frameCount,
                             previews: viewer.documentPagePreviews,
                             layout: layout

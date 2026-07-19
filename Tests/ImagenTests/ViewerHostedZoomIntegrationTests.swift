@@ -170,7 +170,7 @@ private final class ViewerHostedZoomHarness {
         window.contentViewController = NSHostingController(rootView: rootView)
         sizer.fit(
             window: window,
-            presentationID: MediaPresentationID(asset: asset, decoded: decoded),
+            assetID: asset.id,
             sourceGeometry: decoded.sourceGeometry,
             display: display
         )

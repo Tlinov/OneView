@@ -7,9 +7,6 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var state: State = .empty
     @Published private(set) var catalog: [ImageAsset] = []
     @Published private(set) var selectedIndex: Int?
-    @Published private(set) var frameIndex = 0
-    @Published private(set) var frameCount = 1
-    @Published private(set) var isAnimated = false
     @Published private(set) var isAnimationPlaying = true
     @Published private(set) var showsChrome = true
 
@@ -29,6 +26,7 @@ final class ViewerModel: ObservableObject {
     private var inFlightImageRequest: ImageRequest?
     private var failedImageRequest: ImageRequest?
     private var prefetchedAssetID: URL?
+    private(set) var frameTargetIndex = 0
 
     init(
         pipeline: ImagePipeline = ImagePipeline(),
@@ -46,6 +44,13 @@ final class ViewerModel: ObservableObject {
     private var currentAsset: ImageAsset? {
         guard let selectedIndex, catalog.indices.contains(selectedIndex) else { return nil }
         return catalog[selectedIndex]
+    }
+
+    var navigableFrameCount: Int {
+        guard case let .ready(asset, decoded) = state,
+              currentAsset?.id == asset.id
+        else { return 1 }
+        return decoded.frameCount
     }
 
     func open(_ url: URL) {
@@ -77,12 +82,12 @@ final class ViewerModel: ObservableObject {
 
     func showPreviousFrame() {
         guard canShowPreviousFrame else { return }
-        selectFrame(frameIndex - 1, pausesAnimation: true)
+        selectFrame(frameTargetIndex - 1, pausesAnimation: true)
     }
 
     func showNextFrame() {
         guard canShowNextFrame else { return }
-        selectFrame(frameIndex + 1, pausesAnimation: true)
+        selectFrame(frameTargetIndex + 1, pausesAnimation: true)
     }
 
     func showFrame(at index: Int) {
@@ -135,12 +140,13 @@ extension ViewerModel {
         guard case let .ready(asset, _) = state else {
             return
         }
-        if let failedImageRequest, failedImageRequest.matches(assetID: asset.id, frameIndex: frameIndex) {
+        if let failedImageRequest, failedImageRequest.matches(assetID: asset.id, frameIndex: frameTargetIndex) {
             guard failedImageRequest.maxPixelSize != demand else { return }
             self.failedImageRequest = nil
         }
         let request = inFlightImageRequest
-        let requestMatchesFrame = request?.assetID == asset.id && request?.frameIndex == frameIndex
+        let requestMatchesFrame = request?.assetID == asset.id
+            && request?.frameIndex == frameTargetIndex
         let requestMaxPixelSize = request?.maxPixelSize ?? 0
         if requestMatchesFrame, requestMaxPixelSize >= demand {
             return
@@ -152,7 +158,7 @@ extension ViewerModel {
     private var currentImagePresentationID: MediaPresentationID? {
         guard case let .ready(asset, decoded) = state,
               currentAsset?.id == asset.id,
-              decoded.frameIndex == frameIndex
+              decoded.frameIndex == frameTargetIndex
         else { return nil }
         return MediaPresentationID(asset: asset, decoded: decoded)
     }
@@ -183,13 +189,13 @@ extension ViewerModel {
     }
 
     private func loadImage(_ asset: ImageAsset, presentation: LoadPresentation) {
-        let requestedFrameIndex = frameIndex
+        let targetFrameIndex = frameTargetIndex
         let requestedMaxPixelSize = renderMaxPixelSize
         let requestID = UUID()
         let request = ImageRequest(
             id: requestID,
             assetID: asset.id,
-            frameIndex: requestedFrameIndex,
+            frameIndex: targetFrameIndex,
             maxPixelSize: requestedMaxPixelSize
         )
         inFlightImageRequest = request
@@ -198,7 +204,7 @@ extension ViewerModel {
             do {
                 let preview =
                     presentation != .refinement
-                        ? await pipeline.cachedPreview(asset, frameIndex: requestedFrameIndex)
+                        ? await pipeline.cachedPreview(asset, frameIndex: targetFrameIndex)
                         : nil
                 if let preview {
                     guard !Task.isCancelled else { return }
@@ -212,12 +218,12 @@ extension ViewerModel {
 
                 let decoded = try await pipeline.decode(
                     asset,
-                    frameIndex: requestedFrameIndex,
+                    frameIndex: targetFrameIndex,
                     maxPixelSize: requestedMaxPixelSize
                 )
                 guard let self, !Task.isCancelled,
                       currentAsset?.id == asset.id,
-                      frameIndex == requestedFrameIndex
+                      frameTargetIndex == targetFrameIndex
                 else { return }
                 acceptDecoded(decoded, asset: asset, maxPixelSize: requestedMaxPixelSize)
             } catch {
@@ -262,12 +268,12 @@ extension ViewerModel {
     }
 
     private func acceptDecoded(_ decoded: DecodedImage, asset: ImageAsset, maxPixelSize: Int) {
-        guard decoded.frameIndex == frameIndex else { return }
+        guard currentAsset?.id == asset.id,
+              decoded.frameIndex == frameTargetIndex
+        else { return }
         let visibleDecoded = decodedWithStableInferredGeometry(decoded, asset: asset)
         failedImageRequest = nil
         loadedMaxPixelSize = max(loadedMaxPixelSize, maxPixelSize)
-        frameCount = visibleDecoded.frameCount
-        isAnimated = visibleDecoded.isAnimated
         state = .ready(asset, visibleDecoded)
         documentPagePrefetch.prefetchNeighbors(of: asset, visibleFrame: visibleDecoded)
         if isAnimationPlaying {
@@ -290,8 +296,8 @@ extension ViewerModel {
               visibleAsset.id == asset.id
         else { return false }
         failedImageRequest = request
-        if decoded.frameIndex != frameIndex {
-            frameIndex = decoded.frameIndex
+        if decoded.frameIndex != frameTargetIndex {
+            frameTargetIndex = decoded.frameIndex
             if isAnimated {
                 isAnimationPlaying = false
                 framePlayback.cancel()
@@ -313,12 +319,12 @@ extension ViewerModel {
     }
 
     private func selectFrame(_ index: Int, pausesAnimation: Bool) {
-        guard index >= 0, index < frameCount else { return }
+        guard index >= 0, index < navigableFrameCount else { return }
         documentPagePrefetch.cancel()
         if pausesAnimation, isAnimated {
             isAnimationPlaying = false
         }
-        frameIndex = index
+        frameTargetIndex = index
         loadedMaxPixelSize = 0
         failedImageRequest = nil
         loadSelected(presentation: isAnimated ? .refinement : .navigation)
@@ -338,9 +344,7 @@ extension ViewerModel {
     private func resetFrames() {
         framePlayback.cancel()
         documentPagePrefetch.cancel()
-        frameIndex = 0
-        frameCount = 1
-        isAnimated = false
+        frameTargetIndex = 0
         isAnimationPlaying = true
         loadedMaxPixelSize = 0
         inFlightImageRequest = nil

@@ -178,14 +178,14 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         case let .ready(asset, decoded):
             windowSizer.fit(
                 window: window,
-                presentationID: MediaPresentationID(asset: asset, decoded: decoded),
+                assetID: asset.id,
                 sourceGeometry: decoded.sourceGeometry,
                 display: display
             )
         case let .video(asset, playback):
             windowSizer.fit(
                 window: window,
-                presentationID: MediaPresentationID(asset: asset),
+                assetID: asset.id,
                 sourceGeometry: .pixels(playback.pixelSize),
                 display: display
             )

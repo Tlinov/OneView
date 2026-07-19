@@ -72,7 +72,7 @@ struct ViewerBottomBar: View {
         switch content {
         case let .image(decoded) where decoded.isAnimated:
             AnimatedFrameNavigator(
-                selection: viewer.frameIndex,
+                selection: decoded.frameIndex,
                 count: decoded.frameCount,
                 isPlaying: viewer.isAnimationPlaying,
                 compact: compact,

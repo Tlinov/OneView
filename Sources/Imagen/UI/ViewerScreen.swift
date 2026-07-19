@@ -1,10 +1,9 @@
 import SwiftUI
 
 struct ViewerScreen: View {
-    let viewer: ViewerModel
+    @ObservedObject var viewer: ViewerModel
     @ObservedObject var controls: ViewerControls
     @State private var isDropTargeted = false
-    @State private var presentedState: ViewerModel.State
     let resizeWindow: (CGFloat) -> CGSize?
     let didAppear: () -> Void
 
@@ -18,7 +17,6 @@ struct ViewerScreen: View {
         self.controls = controls
         self.resizeWindow = resizeWindow
         self.didAppear = didAppear
-        _presentedState = State(initialValue: viewer.state)
     }
 
     var body: some View {
@@ -28,7 +26,7 @@ struct ViewerScreen: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            switch presentedState {
+            switch viewer.state {
             case let .ready(asset, decoded):
                 ViewerChrome(asset: asset, content: .image(decoded))
                     .transition(.opacity)
@@ -48,7 +46,6 @@ struct ViewerScreen: View {
         }
         .ignoresSafeArea()
         .onAppear(perform: didAppear)
-        .onReceive(viewer.$state) { presentedState = $0 }
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first(where: \.isFileURL) else { return false }
             viewer.open(url)
@@ -60,7 +57,7 @@ struct ViewerScreen: View {
 
     @ViewBuilder
     private var content: some View {
-        switch presentedState {
+        switch viewer.state {
         case .empty:
             ViewerEmptyState { viewer.presentOpenPanel() }
         case .loading:

@@ -88,7 +88,7 @@ private struct RetinaPortraitWindowFixture {
     init() {
         sizer.fit(
             window: window,
-            presentationID: .asset(URL(fileURLWithPath: "/tmp/retina-portrait.png")),
+            assetID: URL(fileURLWithPath: "/tmp/retina-portrait.png"),
             sourceGeometry: .pixels(CGSize(width: 595, height: 842)),
             display: display
         )

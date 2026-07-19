@@ -88,7 +88,9 @@ struct ViewerModelTests {
         FileManager.default.createFile(atPath: secondURL.path, contents: Data())
         let decodeGate = DecodeGate(blockedURL: secondURL)
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [ViewerTestDecoder(decodeGate: decodeGate)])
+            pipeline: ImagePipeline(decoders: [
+                ViewerTestDecoder(frameCount: 3, decodeGate: decodeGate),
+            ])
         )
 
         viewer.open(firstURL)
@@ -98,8 +100,11 @@ struct ViewerModelTests {
         try await Task.sleep(for: .milliseconds(20))
 
         #expect(viewer.readyAssetID == firstURL)
+        #expect(!viewer.canShowNextFrame)
+        viewer.showFrame(at: 2)
         await decodeGate.release()
         try await waitUntil { viewer.readyAssetID == secondURL }
+        #expect(viewer.readyFrameIndex == 0)
     }
 
     @MainActor

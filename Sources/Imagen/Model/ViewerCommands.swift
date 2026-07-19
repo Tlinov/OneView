@@ -1,6 +1,18 @@
 import AppKit
 
 extension ViewerModel {
+    var frameIndex: Int {
+        visibleDecoded?.frameIndex ?? 0
+    }
+
+    var frameCount: Int {
+        visibleDecoded?.frameCount ?? 1
+    }
+
+    var isAnimated: Bool {
+        visibleDecoded?.isAnimated ?? false
+    }
+
     func presentOpenPanel() {
         let panel = NSOpenPanel()
         panel.title = "Открыть файл"
@@ -38,11 +50,11 @@ extension ViewerModel {
     }
 
     var canShowPreviousFrame: Bool {
-        frameIndex > 0
+        frameTargetIndex > 0
     }
 
     var canShowNextFrame: Bool {
-        frameIndex + 1 < frameCount
+        frameTargetIndex + 1 < navigableFrameCount
     }
 
     var canTogglePlayback: Bool {
@@ -55,5 +67,10 @@ extension ViewerModel {
     var canSaveTextDocument: Bool {
         guard case let .text(_, document) = state else { return false }
         return document.isModified
+    }
+
+    private var visibleDecoded: DecodedImage? {
+        guard case let .ready(_, decoded) = state else { return nil }
+        return decoded
     }
 }

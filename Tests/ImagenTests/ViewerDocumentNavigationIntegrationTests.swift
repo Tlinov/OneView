@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 @testable import Imagen
 import SwiftUI
 import Testing
@@ -67,6 +68,54 @@ struct ViewerDocumentNavigationIntegrationTests {
         )
         let image = try #require(preview)
         #expect(max(image.width, image.height) <= 160)
+    }
+
+    @MainActor
+    @Test func equalSizedPDFPagesReplaceTheCanvasWithoutMovingTheWindow() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-stable-pages-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try makePDF(at: url)
+
+        let viewer = ViewerModel()
+        viewer.open(url)
+        try await waitUntil("the first stable PDF page") { viewer.readyFrameIndex == 0 }
+        let (window, scrollView) = try await makeViewerWindow(for: viewer)
+        defer { window.orderOut(nil) }
+        let sizer = ViewerWindowSizer()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
+            backingScale: 1
+        )
+        guard case let .ready(asset, decoded) = viewer.state else {
+            Issue.record("Viewer did not expose the initial PDF presentation")
+            return
+        }
+        sizer.fit(
+            window: window,
+            assetID: asset.id,
+            sourceGeometry: decoded.sourceGeometry,
+            display: display
+        )
+        _ = sizer.zoom(window: window, factor: 1.25, display: display)
+        let zoomedFrame = window.frame
+        let observation = viewer.$state.sink { state in
+            guard case let .ready(asset, decoded) = state else { return }
+            sizer.fit(
+                window: window,
+                assetID: asset.id,
+                sourceGeometry: decoded.sourceGeometry,
+                display: display
+            )
+        }
+        defer { observation.cancel() }
+
+        viewer.showNextFrame()
+        try await waitUntil("the replacement PDF page") { viewer.readyFrameIndex == 1 }
+        try await waitUntil("the replacement canvas fit") { isFitted(scrollView) }
+
+        #expect(window.frame == zoomedFrame)
+        #expect(viewer.frameIndex == 1)
     }
 
     @MainActor

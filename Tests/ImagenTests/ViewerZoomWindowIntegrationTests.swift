@@ -83,7 +83,7 @@ struct ViewerZoomWindowIntegrationTests {
         )
         sizer.fit(
             window: window,
-            presentationID: .asset(URL(fileURLWithPath: "/tmp/portrait.png")),
+            assetID: URL(fileURLWithPath: "/tmp/portrait.png"),
             sourceGeometry: .pixels(imageSize),
             display: display
         )
@@ -126,7 +126,7 @@ struct ViewerZoomWindowIntegrationTests {
         )
         sizer.fit(
             window: window,
-            presentationID: .asset(URL(fileURLWithPath: "/tmp/portrait-round-trip.png")),
+            assetID: URL(fileURLWithPath: "/tmp/portrait-round-trip.png"),
             sourceGeometry: .pixels(imageSize),
             display: display
         )

@@ -22,6 +22,18 @@ struct MarkdownSelectionIntegrationTests {
             webView,
             description: "rendered Markdown range selection"
         ) { $0.source == source }
+        let selectionPolicy = try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            """
+            (() => {
+              const block = document.querySelector('.imagen-block');
+              const shellSelection = getComputedStyle(block).webkitUserSelect;
+              const contentSelection = getComputedStyle(block.firstElementChild).webkitUserSelect;
+              return `${shellSelection}:${contentSelection}`;
+            })()
+            """
+        )
+        #expect(selectionPolicy == "none:text")
         let first = try await blockTextRect(0, in: webView)
         let second = try await blockTextRect(1, in: webView)
 

@@ -148,15 +148,12 @@ private final class ReferenceNavigationHarness {
             webView,
             """
             const link = document.querySelector('#document a');
-            const bounds = link.getBoundingClientRect();
-            link.dispatchEvent(new PointerEvent('pointerdown', {
+            link.dispatchEvent(new MouseEvent('click', {
               bubbles: true,
+              cancelable: true,
               button: 0,
-              metaKey: true,
-              clientX: bounds.left + bounds.width / 2,
-              clientY: bounds.top + bounds.height / 2
+              metaKey: true
             }));
-            link.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }));
             for (let attempt = 0; attempt < 200 && !document.querySelector('.imagen-block-editor'); attempt += 1) {
               await new Promise(resolve => setTimeout(resolve, 5));
             }

@@ -177,7 +177,7 @@ struct MarkdownEditingInteractionTests {
             (() => {
               const block = document.querySelector('.imagen-block[data-block-index="1"]');
               const bounds = block.getBoundingClientRect();
-              block.dispatchEvent(new PointerEvent('pointerdown', {
+              block.dispatchEvent(new MouseEvent('click', {
                 bubbles: true,
                 button: 0,
                 clientX: bounds.left + 40,

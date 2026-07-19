@@ -29,7 +29,6 @@ export class MarkdownBlockEditor {
     this.isEditable = true;
     this.editingProfile = { kind: "markdown" };
     this.beginRequest = 0;
-    this.root.addEventListener("pointerdown", (event) => this.handlePointerDown(event));
     this.root.addEventListener("click", (event) => this.handleClick(event));
   }
 
@@ -306,13 +305,30 @@ export class MarkdownBlockEditor {
     return { text, offsets };
   }
 
-  handlePointerDown(event) {
+  handleClick(event) {
     const target = event.target instanceof Element ? event.target : null;
-    if (!this.isEditable || event.button !== 0 || event.defaultPrevented || target?.closest("button")) {
+    if (event.button !== 0 || event.defaultPrevented || target?.closest("button")) {
       return;
     }
     const reference = target?.closest("a");
-    if (reference && !event.metaKey) return;
+    const selection = globalThis.getSelection();
+    if (selection && !selection.isCollapsed) {
+      if (reference) event.preventDefault();
+      return;
+    }
+    const href = reference?.getAttribute("href") ?? "";
+    if (reference && href.startsWith("#") && !event.metaKey) return;
+    if (reference && href && !href.startsWith("#")) {
+      event.preventDefault();
+      if (!event.metaKey) {
+        const path = reference.dataset.imagenPath;
+        this.onReferenceAction(path
+          ? { kind: "path", value: path }
+          : { kind: "url", value: reference.href });
+        return;
+      }
+    }
+    if (!this.isEditable) return;
     const directBlock = target?.closest(".imagen-block");
     const block = directBlock ?? this.separatorBlockAt(event.clientY);
     if (!block) return;
@@ -325,23 +341,9 @@ export class MarkdownBlockEditor {
       }
       return;
     }
-    reference?.removeAttribute("href");
     event.preventDefault();
     this.begin(blockIndex, null, point)
       .catch((error) => this.onEditorError(error, blockIndex));
-  }
-
-  handleClick(event) {
-    const target = event.target instanceof Element ? event.target : null;
-    const reference = target?.closest("a");
-    const href = reference?.getAttribute("href") ?? "";
-    if (!reference || !href || href.startsWith("#")) return;
-    event.preventDefault();
-    if (event.metaKey) return;
-    const path = reference.dataset.imagenPath;
-    this.onReferenceAction(path
-      ? { kind: "path", value: path }
-      : { kind: "url", value: reference.href });
   }
 
   separatorBlockAt(clientY) {

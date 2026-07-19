@@ -92,8 +92,8 @@
     {
       "artifact": "markdown-document-bridge.min.js",
       "entry": "scripts/diagram-renderer/src/MarkdownDocumentBridge.js",
-      "bytes": 23220,
-      "sha256": "9a436edd7ee63346b466adf577fe5ea018cca69e827a8e54d3fa54aae91c2f4e"
+      "bytes": 23149,
+      "sha256": "6654965e99b070d451f1ead0c639d06a46421acf417e265b7b068835a98d1430"
     }
   ],
   "lazyArtifacts": [
@@ -133,8 +133,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/MarkdownBlockEditor.js",
-      "bytes": 17667,
-      "sha256": "5b67b9f673a6d6a8b424c247d4c8a86b1cb0f3419c780e8415997d67ee1300b1"
+      "bytes": 17623,
+      "sha256": "9635b7318727249f91bf6d0629cb5018ac919534a7e0e2de8bddf625c9bf2e4a"
     },
     {
       "artifact": "scripts/diagram-renderer/src/MarkdownReferencePresentation.js",

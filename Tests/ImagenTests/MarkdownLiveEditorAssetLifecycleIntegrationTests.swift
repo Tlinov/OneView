@@ -157,7 +157,7 @@ private final class LazyEditorAssetHarness {
             """
             (() => {
               const block = document.querySelector('.imagen-block');
-              block.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+              block.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
               return 'started';
             })()
             """

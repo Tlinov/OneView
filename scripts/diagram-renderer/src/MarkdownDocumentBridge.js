@@ -502,6 +502,7 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
       inspect,
       beginEditing: (blockIndex, selectionOffset) => blockEditor.begin(blockIndex, selectionOffset),
       replaceActiveSource: (source) => blockEditor.replaceActiveSource(source),
+      selectAll: () => blockEditor.selectAll(),
       finishEditing: () => blockEditor.finish(),
       setEditingEnabled,
       svgForBlock,

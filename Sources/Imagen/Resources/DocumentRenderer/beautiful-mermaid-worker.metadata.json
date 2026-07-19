@@ -92,8 +92,8 @@
     {
       "artifact": "markdown-document-bridge.min.js",
       "entry": "scripts/diagram-renderer/src/MarkdownDocumentBridge.js",
-      "bytes": 22563,
-      "sha256": "045cd5f93b7abec6567f6b0d0f1ce908d511a213c26c10a7f9121937a69d5226"
+      "bytes": 23220,
+      "sha256": "9a436edd7ee63346b466adf577fe5ea018cca69e827a8e54d3fa54aae91c2f4e"
     }
   ],
   "lazyArtifacts": [
@@ -101,8 +101,8 @@
       "artifact": "markdown-live-editor.min.js",
       "entry": "scripts/diagram-renderer/src/MarkdownLiveEditorAsset.js",
       "protocolVersion": 1,
-      "bytes": 510486,
-      "sha256": "cf19bd276f7b34eaaf6299cbd7ead2b4786279cd7a8ee943494d3d44c40e9999"
+      "bytes": 511812,
+      "sha256": "0573bb2ee4aceb546f44bf86b02b403591c44de5fc425b2bff3bc69b416f7a58"
     }
   ],
   "sourceArtifacts": [
@@ -133,8 +133,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/MarkdownBlockEditor.js",
-      "bytes": 16620,
-      "sha256": "fcce88873bd0055840575eea06d66f5517acee2d0c8e3fbc28226218158cfaf7"
+      "bytes": 17667,
+      "sha256": "5b67b9f673a6d6a8b424c247d4c8a86b1cb0f3419c780e8415997d67ee1300b1"
     },
     {
       "artifact": "scripts/diagram-renderer/src/MarkdownReferencePresentation.js",
@@ -148,8 +148,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/MarkdownLiveEditor.js",
-      "bytes": 18255,
-      "sha256": "c2d2311d3a390fb2eae818e11952d004ccbc6d54a0f762573aec88a913cecb03"
+      "bytes": 20462,
+      "sha256": "af1285dc954ef905fda16d4c2d9df1f5af82e268b556f32bc47a7554c25e39b1"
     },
     {
       "artifact": "scripts/diagram-renderer/src/MarkdownLiveEditorAsset.js",
@@ -163,8 +163,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/MarkdownDocumentBridge.js",
-      "bytes": 18129,
-      "sha256": "a271e1f80e262b6df656514d6dd8aa40beb22c22bc8cbbb8f0243896c2ccd666"
+      "bytes": 18177,
+      "sha256": "9d5c3235dde9726ac0320cc7c39c7aeefda3bf2c0709832700788dbba16f5809"
     },
     {
       "artifact": "scripts/diagram-renderer/src/MermaidDiagramRenderer.js",

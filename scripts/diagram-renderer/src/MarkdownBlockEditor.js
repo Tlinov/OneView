@@ -96,6 +96,7 @@ export class MarkdownBlockEditor {
     const block = this.blockElement(blockIndex);
     if (!block) return { status: "missing", blockIndex };
     const editableBlock = this.editableBlock(blockIndex);
+    const documentScope = this.documentScope(blockIndex, editableBlock);
     const blockSource = this.blocks[blockIndex].source;
     const blockType = this.blockType(blockSource);
     const headingLevel = this.headingLevel(blockSource);
@@ -107,12 +108,17 @@ export class MarkdownBlockEditor {
       blockType,
       headingLevel,
       ownsBlankLine: editableBlock.ownsBlankLine,
+      documentBefore: documentScope.before,
+      documentAfter: documentScope.after,
       lineSeparator: this.lineSeparator,
       referenceSource: this.referenceSource,
       selectionOffset,
       point,
       onChange: (source) => {
         if (this.active?.editor === editor) this.handleInput(source);
+      },
+      onDocumentChange: (source) => {
+        if (this.active?.editor === editor) this.handleDocumentInput(source);
       },
       onBlur: () => {
         if (this.active?.editor === editor) this.finish().catch(() => {});
@@ -139,6 +145,10 @@ export class MarkdownBlockEditor {
     const separator = this.editableSeparator(this.blocks[this.active.blockIndex].separator).source;
     this.active.editor.replaceSource(source + separator);
     return this.inspect();
+  }
+
+  selectAll() {
+    return this.active?.editor.selectDocument() ?? false;
   }
 
   finish() {
@@ -368,6 +378,13 @@ export class MarkdownBlockEditor {
     this.onSourceChange(this.source);
   }
 
+  handleDocumentInput(source) {
+    if (!this.active) return;
+    this.source = source;
+    this.style(this.active.editor, source);
+    this.onSourceChange(source);
+  }
+
   style(editor, documentSource) {
     editor.setPresentation(this.blockType(documentSource), this.headingLevel(documentSource));
   }
@@ -419,6 +436,19 @@ export class MarkdownBlockEditor {
     };
   }
 
+  documentScope(blockIndex, editableBlock) {
+    if (this.editingProfile?.kind !== "markdown") return { before: "", after: "" };
+    const before = this.blocks
+      .slice(0, blockIndex)
+      .map((block) => block.source + block.separator)
+      .join("");
+    const after = editableBlock.separatorRemainder + this.blocks
+      .slice(blockIndex + 1)
+      .map((block) => block.source + block.separator)
+      .join("");
+    return { before, after };
+  }
+
   editableSeparator(separator) {
     const source = separator.match(/^(?:\r\n|\r|\n)+/u)?.[0] ?? "";
     return {
@@ -440,6 +470,7 @@ export class MarkdownBlockEditor {
     if (!this.active) return;
     const active = this.active;
     this.active = null;
+    this.root.classList.remove("is-document-editing");
     active.block.classList.remove("is-editing");
     active.followingBlock?.classList.remove("is-after-live-blank-line");
     const restoreOriginal = render && !active.editor.hasChanges;

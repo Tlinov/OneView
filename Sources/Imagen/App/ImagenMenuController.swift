@@ -72,7 +72,15 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
         menu.addItem(responderItem("Вырезать", action: #selector(NSText.cut(_:)), key: "x"))
         menu.addItem(responderItem("Копировать", action: #selector(NSText.copy(_:)), key: "c"))
         menu.addItem(responderItem("Вставить", action: #selector(NSText.paste(_:)), key: "v"))
-        menu.addItem(responderItem("Выбрать все", action: #selector(NSText.selectAll(_:)), key: "a"))
+        menu.addItem(item("Выбрать все", action: #selector(selectAll), key: "a"))
+        let controlSelectAll = item(
+            "Выбрать все",
+            action: #selector(selectAll),
+            key: "a",
+            modifiers: .control
+        )
+        controlSelectAll.isAlternate = true
+        menu.addItem(controlSelectAll)
         return menu
     }
 
@@ -186,6 +194,19 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
         viewer.saveTextDocument()
     }
 
+    @objc private func selectAll(_ sender: Any?) {
+        let responder = NSApp.keyWindow?.firstResponder
+        guard let webView = Self.markdownWebView(containing: responder) else {
+            NSApp.sendAction(#selector(NSText.selectAll(_:)), to: responder, from: sender)
+            return
+        }
+        webView.selectAllDocumentSource { handled in
+            if !handled {
+                NSApp.sendAction(#selector(NSText.selectAll(_:)), to: responder, from: sender)
+            }
+        }
+    }
+
     @objc private func closeWindow() {
         NSApp.keyWindow?.performClose(nil)
     }
@@ -240,5 +261,12 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
 
     @objc private func zoomWindow() {
         NSApp.keyWindow?.performZoom(nil)
+    }
+
+    private static func markdownWebView(containing responder: NSResponder?) -> NavigationAwareMarkdownWebView? {
+        guard let view = responder as? NSView else { return nil }
+        return sequence(first: view, next: \.superview)
+            .compactMap { $0 as? NavigationAwareMarkdownWebView }
+            .first
     }
 }

@@ -32,6 +32,12 @@ final class NavigationAwareMarkdownWebView: WKWebView {
         pendingArbitration = nil
     }
 
+    func selectAllDocumentSource(completion: @escaping @MainActor (Bool) -> Void) {
+        evaluateJavaScript("window.ImagenDocumentBridge?.selectAll?.() ?? false") { value, _ in
+            completion(value as? Bool == true)
+        }
+    }
+
     override func scrollWheel(with event: NSEvent) {
         guard !routeViewportPan(event) else { return }
         if suppressesNavigatedGestureTail, suppressTailEventOrBeginNextGesture(event) {

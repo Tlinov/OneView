@@ -101,6 +101,7 @@ enum MarkdownDocumentHTML {
       "SF Pro Text",sans-serif; text-rendering:optimizeLegibility; }
     article { width:min(100%,940px); margin:0 auto; padding:118px 72px 112px; }
     .imagen-block { min-width:0; }
+    #document.is-document-editing > .imagen-block.is-editing { margin-top:0!important; }
     .imagen-block.is-after-live-blank-line > :first-child { margin-top:0!important; }
     .imagen-live-editor-stage { position:relative; min-width:0; }
     .imagen-live-editor-reserve { position:absolute; inset:0; visibility:hidden; pointer-events:none;

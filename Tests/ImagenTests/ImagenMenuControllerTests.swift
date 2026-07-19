@@ -18,7 +18,8 @@ struct ImagenMenuControllerTests {
     }
 
     @Test func editMenuUsesCanonicalResponderActionsAndShortcuts() throws {
-        let editMenu = try #require(makeMainMenu().item(withTitle: "Правка")?.submenu)
+        let controller = ImagenMenuController(viewer: ViewerModel(), controls: ViewerControls())
+        let editMenu = try #require(controller.makeMainMenu().item(withTitle: "Правка")?.submenu)
 
         try expectItem(editMenu, title: "Отменить", action: Selector(("undo:")), key: "z")
         try expectItem(
@@ -31,12 +32,22 @@ struct ImagenMenuControllerTests {
         try expectItem(editMenu, title: "Вырезать", action: #selector(NSText.cut(_:)), key: "x")
         try expectItem(editMenu, title: "Копировать", action: #selector(NSText.copy(_:)), key: "c")
         try expectItem(editMenu, title: "Вставить", action: #selector(NSText.paste(_:)), key: "v")
-        try expectItem(editMenu, title: "Выбрать все", action: #selector(NSText.selectAll(_:)), key: "a")
+        let selectAll = try #require(editMenu.item(withTitle: "Выбрать все"))
+        #expect(selectAll.keyEquivalent == "a")
+        #expect(selectAll.keyEquivalentModifierMask == .command)
+        #expect(selectAll.target is ImagenMenuController)
+        let controlSelectAll = try #require(
+            editMenu.items.first {
+                $0.title == "Выбрать все" && $0.keyEquivalentModifierMask == .control
+            }
+        )
+        #expect(controlSelectAll.isAlternate)
+        #expect(controlSelectAll.target is ImagenMenuController)
     }
 
     @Test func editCommandsAreOwnedByResponderChain() throws {
         let editMenu = try #require(makeMainMenu().item(withTitle: "Правка")?.submenu)
-        let commandTitles = ["Отменить", "Повторить", "Вырезать", "Копировать", "Вставить", "Выбрать все"]
+        let commandTitles = ["Отменить", "Повторить", "Вырезать", "Копировать", "Вставить"]
 
         for title in commandTitles {
             let item = try #require(editMenu.item(withTitle: title))

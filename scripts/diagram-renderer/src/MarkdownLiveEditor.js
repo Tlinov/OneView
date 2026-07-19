@@ -1,7 +1,15 @@
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, selectAll } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
 import { markdown, markdownKeymap } from "@codemirror/lang-markdown";
-import { Compartment, EditorSelection, EditorState, Prec, StateField } from "@codemirror/state";
+import {
+  Annotation,
+  Compartment,
+  EditorSelection,
+  EditorState,
+  Prec,
+  StateField,
+  Transaction,
+} from "@codemirror/state";
 import { Decoration, EditorView, keymap, WidgetType } from "@codemirror/view";
 import { GFM } from "@lezer/markdown";
 import {
@@ -16,6 +24,7 @@ import {
 } from "./MarkdownReferenceResolver.js";
 
 const projectedBlockTypes = new Set(["paragraph", "heading", "list", "blockquote"]);
+const documentScopeTransition = Annotation.define();
 
 class CompactReferenceWidget extends WidgetType {
   constructor(source, from, to) {
@@ -302,11 +311,14 @@ export class MarkdownLiveEditor {
     blockType,
     headingLevel,
     ownsBlankLine,
+    documentBefore,
+    documentAfter,
     lineSeparator,
     referenceSource,
     selectionOffset,
     point,
     onChange,
+    onDocumentChange,
     onBlur,
     onReferenceAction,
   }) {
@@ -316,9 +328,14 @@ export class MarkdownLiveEditor {
     this.blockType = blockType;
     this.ownsBlankLine = ownsBlankLine;
     this.lineSeparator = lineSeparator;
+    this.documentBefore = documentBefore;
+    this.documentAfter = documentAfter;
+    this.documentScoped = false;
+    this.documentHiddenBlocks = [];
     this.projected = projectedBlockTypes.has(blockType);
     this.projectionCompartment = new Compartment();
     this.onChange = onChange;
+    this.onDocumentChange = onDocumentChange;
     this.onBlur = onBlur;
     this.onReferenceAction = onReferenceAction;
     this.referenceDefinitions = markdownReferenceDefinitions(referenceSource);
@@ -359,6 +376,8 @@ export class MarkdownLiveEditor {
       history(),
       keymap.of([...defaultKeymap, ...markdownKeymap, ...historyKeymap]),
       Prec.high(keymap.of([
+        { key: "Mod-a", run: (view) => this.selectDocument(view) },
+        { key: "Ctrl-a", run: (view) => this.selectDocument(view) },
         { key: "Escape", run: () => this.requestFinish() },
         { key: "Mod-Enter", run: () => this.requestFinish() },
         { key: "Enter", run: (view) => this.prepareSeparatorEnter(view) },
@@ -382,14 +401,28 @@ export class MarkdownLiveEditor {
     });
     Object.defineProperty(this.element, "selectionStart", {
       configurable: true,
-      get: () => this.view.state.selection.main.head,
+      get: () => this.view.state.selection.main.from,
+    });
+    Object.defineProperty(this.element, "selectionEnd", {
+      configurable: true,
+      get: () => this.view.state.selection.main.to,
     });
     this.stage.addEventListener("focusout", () => this.scheduleBlur());
     this.focus(selectionOffset, point);
   }
 
   receiveUpdate(update) {
+    if (update.transactions.some((transaction) => transaction.annotation(documentScopeTransition))) {
+      return;
+    }
     if (!update.docChanged) return;
+    if (this.documentScoped) {
+      this.documentSource = normalizeLineEndings(update.state.sliceDoc(0), this.lineSeparator);
+      this.source = sourceWithoutTrailingLineEndings(this.documentSource);
+      this.hasChanges = true;
+      this.onDocumentChange(this.documentSource);
+      return;
+    }
     this.documentSource = normalizeLineEndings(update.state.sliceDoc(0), this.lineSeparator);
     if (this.pendingSeparatorEnter) {
       this.pendingSeparatorEnter = null;
@@ -432,6 +465,32 @@ export class MarkdownLiveEditor {
     });
   }
 
+  selectDocument(view = this.view) {
+    if (!view) return false;
+    if (this.documentScoped) return selectAll(view);
+    if (!this.documentBefore && !this.documentAfter) return selectAll(view);
+    const activeLength = view.state.doc.length;
+    const fullSource = this.documentBefore + view.state.sliceDoc(0) + this.documentAfter;
+    const fullDocument = view.state.toText(fullSource);
+    this.documentScoped = true;
+    this.block.parentElement?.classList.add("is-document-editing");
+    for (const block of this.block.parentElement?.querySelectorAll(":scope > .imagen-block") ?? []) {
+      if (block !== this.block && !block.hidden) {
+        block.hidden = true;
+        this.documentHiddenBlocks.push(block);
+      }
+    }
+    view.dispatch({
+      changes: { from: 0, to: activeLength, insert: fullDocument },
+      selection: EditorSelection.range(0, fullDocument.length),
+      annotations: [
+        documentScopeTransition.of(true),
+        Transaction.addToHistory.of(false),
+      ],
+    });
+    return true;
+  }
+
   prepareSeparatorEnter(view) {
     const selection = view.state.selection.main;
     if (!selection.empty || trailingSeparatorStart(view.state) !== selection.head) return false;
@@ -470,6 +529,8 @@ export class MarkdownLiveEditor {
   }
 
   destroy({ restoreOriginal = false } = {}) {
+    for (const block of this.documentHiddenBlocks) block.hidden = false;
+    this.documentHiddenBlocks = [];
     this.view.destroy();
     this.view = null;
     if (this.originalBlockStyle === null) this.block.removeAttribute("style");

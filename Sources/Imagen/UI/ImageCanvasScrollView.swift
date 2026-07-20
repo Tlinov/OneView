@@ -77,9 +77,10 @@ final class ImageCanvasScrollView: NSScrollView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        if let axis = dominantScrollAxis(for: event), canPan(along: axis) {
+        if let intent = MediaNavigationGesture.intent(for: event), canScroll(intent) {
             mediaNavigationGesture.reset()
             super.scrollWheel(with: event)
+            constrainViewportToDocument()
             return
         }
         switch mediaNavigationGesture.consume(event) {
@@ -214,28 +215,6 @@ final class ImageCanvasScrollView: NSScrollView {
             && abs(viewport.height - contentSize.height) <= tolerance
     }
 
-    private func dominantScrollAxis(for event: NSEvent) -> ScrollAxis? {
-        let horizontal = abs(event.scrollingDeltaX)
-        let vertical = abs(event.scrollingDeltaY)
-        guard horizontal > 0 || vertical > 0 else { return nil }
-        return horizontal > vertical ? .horizontal : .vertical
-    }
-
-    private func canPan(along axis: ScrollAxis) -> Bool {
-        guard imagePointSize.width > 0, imagePointSize.height > 0 else { return false }
-        let visibleSize = documentVisibleRect.size
-        let tolerance = 0.5 / max(
-            magnification * (window?.backingScaleFactor ?? 1),
-            0.01
-        )
-        switch axis {
-        case .horizontal:
-            return imagePointSize.width > visibleSize.width + tolerance
-        case .vertical:
-            return imagePointSize.height > visibleSize.height + tolerance
-        }
-    }
-
     private func configureCanvas() {
         hasHorizontalScroller = false
         hasVerticalScroller = false
@@ -277,6 +256,49 @@ final class ImageCanvasScrollView: NSScrollView {
         let halfPixel = 0.5 / (imageExtent * backingScale)
         let floatingPointNoise = max(abs(reference), 1) * CGFloat.ulpOfOne * 16
         return max(halfPixel, floatingPointNoise)
+    }
+}
+
+private extension ImageCanvasScrollView {
+    private func canPan(along axis: ScrollAxis) -> Bool {
+        guard imagePointSize.width > 0, imagePointSize.height > 0 else { return false }
+        let visibleSize = documentVisibleRect.size
+        switch axis {
+        case .horizontal:
+            return imagePointSize.width > visibleSize.width + scrollTolerance
+        case .vertical:
+            return imagePointSize.height > visibleSize.height + scrollTolerance
+        }
+    }
+
+    private func canScroll(_ intent: NavigationSwipe) -> Bool {
+        guard let documentView else { return false }
+        let visible = documentVisibleRect
+        let document = documentView.bounds
+        switch intent {
+        case .horizontal(.next):
+            return canPan(along: .horizontal) && visible.maxX < document.maxX - scrollTolerance
+        case .horizontal(.previous):
+            return canPan(along: .horizontal) && visible.minX > document.minX + scrollTolerance
+        case .vertical(.next):
+            return canPan(along: .vertical) && visible.maxY < document.maxY - scrollTolerance
+        case .vertical(.previous):
+            return canPan(along: .vertical) && visible.minY > document.minY + scrollTolerance
+        }
+    }
+
+    private var scrollTolerance: CGFloat {
+        1 / max(
+            magnification * (window?.backingScaleFactor ?? 1),
+            0.01
+        )
+    }
+
+    private func constrainViewportToDocument() {
+        let constrained = contentView.constrainBoundsRect(contentView.bounds)
+        guard constrained.origin != contentView.bounds.origin else { return }
+        contentView.scroll(to: constrained.origin)
+        reflectScrolledClipView(contentView)
     }
 }
 

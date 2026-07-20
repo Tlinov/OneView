@@ -24,13 +24,14 @@ struct MediaNavigationGesture {
 
         horizontalDistance += horizontalDelta
         verticalDistance += verticalDelta
-        let isHorizontal = abs(horizontalDistance) > abs(verticalDistance)
-        let distance = isHorizontal ? horizontalDistance : verticalDistance
+        let distance = max(abs(horizontalDistance), abs(verticalDistance))
 
-        guard abs(distance) >= threshold else { return nil }
+        guard distance >= threshold else { return nil }
         didNavigate = true
-        let direction: NavigationDirection = distance > 0 ? .next : .previous
-        return isHorizontal ? .horizontal(direction) : .vertical(direction)
+        return Self.intent(
+            horizontalDelta: horizontalDistance,
+            verticalDelta: verticalDistance
+        )
     }
 
     mutating func reset() {
@@ -47,15 +48,46 @@ struct MediaNavigationGesture {
             reset()
         }
         let threshold: CGFloat = event.hasPreciseScrollingDeltas ? 56 : 1
-        let directionFactor: CGFloat = event.isDirectionInvertedFromDevice ? -1 : 1
+        let delta = Self.normalizedDelta(for: event)
         let swipe = update(
-            horizontalDelta: event.scrollingDeltaX * directionFactor,
-            verticalDelta: event.scrollingDeltaY * directionFactor,
+            horizontalDelta: delta.horizontal,
+            verticalDelta: delta.vertical,
             threshold: threshold
         )
         if event.phase.contains(.ended) || event.phase.contains(.cancelled) || !hasGesturePhase {
             reset()
         }
         return swipe
+    }
+
+    static func intent(for event: NSEvent) -> NavigationSwipe? {
+        let delta = normalizedDelta(for: event)
+        return intent(
+            horizontalDelta: delta.horizontal,
+            verticalDelta: delta.vertical
+        )
+    }
+
+    private static func normalizedDelta(
+        for event: NSEvent
+    ) -> (horizontal: CGFloat, vertical: CGFloat) {
+        let directionFactor: CGFloat = event.isDirectionInvertedFromDevice ? -1 : 1
+        return (
+            event.scrollingDeltaX * directionFactor,
+            event.scrollingDeltaY * directionFactor
+        )
+    }
+
+    private static func intent(
+        horizontalDelta: CGFloat,
+        verticalDelta: CGFloat
+    ) -> NavigationSwipe? {
+        let horizontal = abs(horizontalDelta)
+        let vertical = abs(verticalDelta)
+        guard horizontal > 0 || vertical > 0 else { return nil }
+        if horizontal > vertical {
+            return .horizontal(horizontalDelta > 0 ? .next : .previous)
+        }
+        return .vertical(verticalDelta > 0 ? .next : .previous)
     }
 }

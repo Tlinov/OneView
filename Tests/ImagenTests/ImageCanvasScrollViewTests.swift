@@ -298,3 +298,58 @@ struct ImageCanvasScrollViewTests {
         return NSEvent(cgEvent: event)
     }
 }
+
+extension ImageCanvasScrollViewTests {
+    @MainActor
+    @Test func zoomedDocumentNavigatesAfterPanningReachesThePageEdge() throws {
+        let scrollView = makeScrollView(
+            imageSize: CGSize(width: 400, height: 800),
+            viewportSize: CGSize(width: 400, height: 400)
+        )
+        var directions: [NavigationDirection] = []
+        scrollView.navigatePagesVertically = { directions.append($0) }
+        scrollView.changeMagnification(by: 2)
+        let visibleHeight = scrollView.documentVisibleRect.height
+        scrollView.contentView.scroll(to: CGPoint(
+            x: scrollView.contentView.bounds.minX,
+            y: scrollView.imagePointSize.height - visibleHeight
+        ))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+
+        try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
+
+        #expect(directions == [.next])
+    }
+
+    @MainActor
+    @Test func subpixelFitAfterZoomRoundTripNavigatesWithoutMovingTheCanvas() throws {
+        let viewport = CGSize(width: 360, height: 510)
+        let window = NSWindow(
+            contentRect: CGRect(origin: .zero, size: viewport),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        let backingScale = window.backingScaleFactor
+        let imageWidth: CGFloat = 297.5
+        let fittedScale = viewport.width / imageWidth
+        let imageHeight = (viewport.height + 0.75 / backingScale) / fittedScale
+        let scrollView = makeScrollView(
+            imageSize: CGSize(width: imageWidth, height: imageHeight),
+            viewportSize: viewport
+        )
+        window.contentView = scrollView
+        scrollView.fitImage()
+        scrollView.zoom(by: 1.25)
+        scrollView.zoom(by: 0.8)
+        let origin = scrollView.contentView.bounds.origin
+        var directions: [NavigationDirection] = []
+        scrollView.navigatePagesVertically = { directions.append($0) }
+
+        try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
+
+        #expect(directions == [.next])
+        #expect(scrollView.contentView.bounds.origin == origin)
+        #expect(!scrollView.allowsScrollPanning)
+    }
+}

@@ -71,6 +71,47 @@ struct ViewerDocumentNavigationIntegrationTests {
     }
 
     @MainActor
+    @Test func zoomedPDFNavigatesAfterTheViewportReachesItsPageEdge() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-edge-pages-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try makePDF(
+            at: url,
+            mediaBox: CGRect(x: 0, y: 0, width: 300, height: 600)
+        )
+
+        let viewer = ViewerModel()
+        viewer.open(url)
+        try await waitUntil("the first portrait PDF page") { viewer.readyFrameIndex == 0 }
+        let (window, scrollView) = try await makeViewerWindow(for: viewer)
+        defer { window.orderOut(nil) }
+        scrollView.changeMagnification(by: 2)
+        let visibleHeight = scrollView.documentVisibleRect.height
+        scrollView.contentView.scroll(to: CGPoint(
+            x: scrollView.contentView.bounds.minX,
+            y: scrollView.imagePointSize.height - visibleHeight
+        ))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        let edgeOrigin = scrollView.contentView.bounds.origin
+
+        try scrollView.scrollWheel(with: #require(preciseVerticalScrollEvent(
+            delta: 30,
+            phase: .began
+        )))
+        try scrollView.scrollWheel(with: #require(preciseVerticalScrollEvent(
+            delta: 30,
+            phase: .changed
+        )))
+
+        #expect(scrollView.contentView.bounds.origin == edgeOrigin)
+        try await waitUntil("the PDF page selected beyond the zoomed edge") {
+            viewer.readyFrameIndex == 1
+        }
+        try await waitUntil("the replacement page fit") { isFitted(scrollView) }
+        #expect(viewer.frameIndex == 1)
+    }
+
+    @MainActor
     @Test func equalSizedPDFPagesReplaceTheCanvasWithoutMovingTheWindow() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("imagen-stable-pages-\(UUID().uuidString).pdf")
@@ -150,9 +191,12 @@ struct ViewerDocumentNavigationIntegrationTests {
         return (window, scrollView)
     }
 
-    private func makePDF(at url: URL) throws {
+    private func makePDF(
+        at url: URL,
+        mediaBox initialMediaBox: CGRect = CGRect(x: 0, y: 0, width: 400, height: 160)
+    ) throws {
         let consumer = try #require(CGDataConsumer(url: url as CFURL))
-        var mediaBox = CGRect(x: 0, y: 0, width: 400, height: 160)
+        var mediaBox = initialMediaBox
         let context = try #require(CGContext(consumer: consumer, mediaBox: &mediaBox, nil))
         for gray in [0.2, 0.8] {
             context.beginPDFPage(nil)
@@ -197,6 +241,25 @@ struct ViewerDocumentNavigationIntegrationTests {
             wheel2: 0,
             wheel3: 0
         ) else { return nil }
+        return NSEvent(cgEvent: event)
+    }
+
+    private func preciseVerticalScrollEvent(
+        delta: Int32,
+        phase: CGScrollPhase
+    ) -> NSEvent? {
+        guard let event = CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: .pixel,
+            wheelCount: 1,
+            wheel1: delta,
+            wheel2: 0,
+            wheel3: 0
+        ) else { return nil }
+        event.setIntegerValueField(
+            .scrollWheelEventScrollPhase,
+            value: Int64(phase.rawValue)
+        )
         return NSEvent(cgEvent: event)
     }
 }

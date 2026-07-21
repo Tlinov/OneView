@@ -2,13 +2,15 @@ import SwiftUI
 
 struct ViewerBottomBar: View {
     @EnvironmentObject private var viewer: ViewerModel
+    @State private var showsDetails = false
     let asset: ImageAsset
     let content: ViewerChromeContent
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            fullControls
-            compactControls
+            controls(showFileName: true, innerNavigationIsCompact: false)
+            controls(showFileName: true, innerNavigationIsCompact: true)
+            controls(showFileName: false, innerNavigationIsCompact: true)
             minimalControls
         }
         .buttonStyle(ChromeIconButtonStyle())
@@ -18,25 +20,18 @@ struct ViewerBottomBar: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var fullControls: some View {
+    private func controls(
+        showFileName: Bool,
+        innerNavigationIsCompact: Bool
+    ) -> some View {
         HStack(spacing: 7) {
+            fileIdentity(showFileName: showFileName)
+            separator
             navigationControls
 
             if hasInnerMediaNavigation {
                 separator
-                innerMediaNavigation(compact: false)
-            }
-        }
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private var compactControls: some View {
-        HStack(spacing: 7) {
-            navigationControls
-
-            if hasInnerMediaNavigation {
-                separator
-                innerMediaNavigation(compact: true)
+                innerMediaNavigation(compact: innerNavigationIsCompact)
             }
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -44,6 +39,9 @@ struct ViewerBottomBar: View {
 
     private var minimalControls: some View {
         HStack(spacing: 7) {
+            detailsButton
+            separator
+
             if hasInnerMediaNavigation {
                 innerMediaNavigation(compact: true)
                 separator
@@ -53,6 +51,50 @@ struct ViewerBottomBar: View {
             nextButton
         }
         .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func fileIdentity(showFileName: Bool) -> some View {
+        HStack(spacing: 5) {
+            if showFileName {
+                fileName
+            }
+            detailsButton
+        }
+    }
+
+    private var fileName: some View {
+        Button {
+            viewer.revealInFinder(asset)
+        } label: {
+            fileNameLabel
+                .frame(maxWidth: 220, alignment: .leading)
+        }
+        .buttonStyle(ChromeLabelButtonStyle())
+        .contentShape(Capsule())
+        .allowsWindowActivationEvents()
+        .accessibilityLabel("Показать \(asset.name) в Finder")
+        .accessibilityIdentifier("viewer.fileName")
+        .help("Показать в Finder")
+    }
+
+    private var fileNameLabel: some View {
+        Text(asset.name)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .padding(.leading, 4)
+            .padding(.trailing, 3)
+            .frame(height: 26)
+    }
+
+    private var detailsButton: some View {
+        MediaDetailsButton {
+            showsDetails.toggle()
+        }
+        .popover(isPresented: $showsDetails, arrowEdge: .bottom) {
+            MediaDetailsPanel(asset: asset, content: content)
+        }
     }
 
     private var navigationControls: some View {
@@ -132,6 +174,26 @@ struct ViewerBottomBar: View {
     }
 }
 
+struct MediaDetailsButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            action()
+        } label: {
+            Image(systemName: "info")
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 28, height: 28)
+                .contentShape(Circle())
+        }
+        .buttonStyle(ChromeIconButtonStyle())
+        .allowsWindowActivationEvents()
+        .accessibilityLabel("Сведения о файле")
+        .accessibilityIdentifier("viewer.details")
+        .help("Сведения о файле")
+    }
+}
+
 private struct ChromeIconButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
@@ -141,5 +203,12 @@ private struct ChromeIconButtonStyle: ButtonStyle {
             .opacity(isEnabled ? (configuration.isPressed ? 0.55 : 0.82) : 0.24)
             .frame(minWidth: 26, minHeight: 26)
             .contentShape(Rectangle())
+    }
+}
+
+private struct ChromeLabelButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.58 : 0.9)
     }
 }

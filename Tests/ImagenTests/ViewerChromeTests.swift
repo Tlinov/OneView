@@ -14,7 +14,7 @@ struct ViewerChromeTests {
     }
 
     @MainActor
-    @Test func detailsButtonUsesItsWholeGlassCircleAsTheHitTarget() async throws {
+    @Test func detailsButtonUsesItsWholeCircleAsTheHitTarget() async throws {
         var activations = 0
         let hostingView = NSHostingView(rootView: MediaDetailsButton {
             activations += 1

@@ -51,6 +51,8 @@ struct TextDocumentEditor: NSViewRepresentable {
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.lineFragmentPadding = 0
         textView.allowsUndo = true
+        textView.usesFindBar = true
+        textView.isIncrementalSearchingEnabled = true
         textView.navigateHorizontally = navigateHorizontally
         scrollView.documentView = textView
         return scrollView
@@ -97,8 +99,9 @@ private final class DocumentTextView: NSTextView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard window != nil, !didScheduleInitialUndoReset else { return }
+        guard let window, !didScheduleInitialUndoReset else { return }
         didScheduleInitialUndoReset = true
+        window.makeFirstResponder(self)
         DispatchQueue.main.async { [weak self] in
             self?.undoManager?.removeAllActions()
         }

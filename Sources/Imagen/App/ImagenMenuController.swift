@@ -81,6 +81,14 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
         )
         controlSelectAll.isAlternate = true
         menu.addItem(controlSelectAll)
+        menu.addItem(.separator())
+        let find = responderItem(
+            "Найти…",
+            action: #selector(NSResponder.performTextFinderAction(_:)),
+            key: "f"
+        )
+        find.tag = NSTextFinder.Action.showFindInterface.rawValue
+        menu.addItem(find)
         return menu
     }
 

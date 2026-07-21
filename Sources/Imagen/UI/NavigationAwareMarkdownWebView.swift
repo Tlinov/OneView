@@ -11,6 +11,8 @@ final class NavigationAwareMarkdownWebView: WKWebView {
         var tail: [NSEvent] = []
     }
 
+    let textFinder = MarkdownTextFinder()
+    private var didClaimInitialFocus = false
     private var representedDocumentURL: URL?
     private var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
     private var mediaNavigationGesture = MediaNavigationGesture()
@@ -30,6 +32,17 @@ final class NavigationAwareMarkdownWebView: WKWebView {
         representedDocumentURL = normalizedURL
         representationGeneration &+= 1
         pendingArbitration = nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window, !didClaimInitialFocus else { return }
+        didClaimInitialFocus = true
+        window.makeFirstResponder(self)
+    }
+
+    override func performTextFinderAction(_: Any?) {
+        textFinder.toggle(in: self)
     }
 
     func selectAllDocumentSource(completion: @escaping @MainActor (Bool) -> Void) {

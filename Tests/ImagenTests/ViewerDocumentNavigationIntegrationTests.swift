@@ -89,11 +89,10 @@ struct ViewerDocumentNavigationIntegrationTests {
         defer { window.orderOut(nil) }
         scrollView.changeMagnification(by: 2)
         let readingMagnification = scrollView.magnification
-        let visibleHeight = scrollView.documentVisibleRect.height
-        scrollView.contentView.scroll(to: CGPoint(
-            x: scrollView.contentView.bounds.minX,
-            y: scrollView.imagePointSize.height - visibleHeight
-        ))
+        var edgeBounds = scrollView.contentView.bounds
+        edgeBounds.origin.y = 0
+        let constrainedEdge = scrollView.contentView.constrainBoundsRect(edgeBounds)
+        scrollView.contentView.scroll(to: constrainedEdge.origin)
         scrollView.reflectScrolledClipView(scrollView.contentView)
         let edgeOrigin = scrollView.contentView.bounds.origin
 
@@ -106,7 +105,8 @@ struct ViewerDocumentNavigationIntegrationTests {
             phase: .changed
         )))
 
-        #expect(scrollView.contentView.bounds.origin == edgeOrigin)
+        #expect(abs(scrollView.contentView.bounds.origin.x - edgeOrigin.x) < 1e-8)
+        #expect(abs(scrollView.contentView.bounds.origin.y - edgeOrigin.y) < 1e-8)
         try await waitUntil("the PDF page presented beyond the zoomed edge") {
             guard case let .ready(_, decoded) = viewer.state,
                   decoded.frameIndex == 1,

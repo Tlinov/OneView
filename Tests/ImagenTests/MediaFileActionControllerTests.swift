@@ -53,8 +53,10 @@ struct MediaFileActionControllerTests {
     }
 
     @Test func renameReopensTheMovedFileAtItsNewIdentity() async throws {
-        let sourceURL = URL(fileURLWithPath: "/tmp/original.txt")
-        let destinationURL = URL(fileURLWithPath: "/tmp/renamed.txt")
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sourceURL = directory.appendingPathComponent("original.txt")
+        let destinationURL = directory.appendingPathComponent("renamed.txt")
         let viewer = textViewer()
         viewer.open(sourceURL)
         try await waitUntil { viewer.visibleAssetID == sourceURL }
@@ -72,7 +74,9 @@ struct MediaFileActionControllerTests {
     }
 
     @Test func trashRemovalLeavesNoDeadSelectedAsset() async throws {
-        let sourceURL = URL(fileURLWithPath: "/tmp/deleted.txt")
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sourceURL = directory.appendingPathComponent("deleted.txt")
         let viewer = textViewer()
         viewer.open(sourceURL)
         try await waitUntil { viewer.visibleAssetID == sourceURL }
@@ -110,6 +114,13 @@ struct MediaFileActionControllerTests {
         )
         try data.write(to: contents.appendingPathComponent("Info.plist"))
         return application
+    }
+
+    private func temporaryDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-file-actions-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
     }
 
     private func textViewer() -> ViewerModel {

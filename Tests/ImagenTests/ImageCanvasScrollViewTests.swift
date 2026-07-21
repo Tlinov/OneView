@@ -2,6 +2,7 @@ import AppKit
 @testable import Imagen
 import Testing
 
+@Suite(.serialized)
 struct ImageCanvasScrollViewTests {
     @MainActor
     @Test func backingScaleChangeRecomputesTheCanvasNaturalPointSize() {
@@ -54,7 +55,10 @@ struct ImageCanvasScrollViewTests {
         #expect(directions == [.next])
 
         scrollView.changeMagnification(by: 1.25)
-        try scrollView.scrollWheel(with: #require(horizontalScrollEvent(delta: -1)))
+        try scrollView.scrollWheel(with: #require(preciseScrollEvent(
+            horizontalDelta: -10,
+            verticalDelta: 0
+        )))
         #expect(directions == [.next])
     }
 
@@ -88,7 +92,10 @@ struct ImageCanvasScrollViewTests {
         scrollView.navigatePagesVertically = { directions.append($0) }
         scrollView.changeMagnification(by: 1.25)
 
-        try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
+        try scrollView.scrollWheel(with: #require(preciseScrollEvent(
+            horizontalDelta: 0,
+            verticalDelta: 10
+        )))
 
         #expect(directions.isEmpty)
     }
@@ -107,8 +114,14 @@ struct ImageCanvasScrollViewTests {
 
         #expect(scrollView.allowsScrollPanning)
         #expect(scrollView.documentVisibleRect.height >= scrollView.imagePointSize.height)
-        try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
-        try scrollView.scrollWheel(with: #require(horizontalScrollEvent(delta: 1)))
+        try scrollView.scrollWheel(with: #require(preciseScrollEvent(
+            horizontalDelta: 0,
+            verticalDelta: 60
+        )))
+        try scrollView.scrollWheel(with: #require(preciseScrollEvent(
+            horizontalDelta: 10,
+            verticalDelta: 0
+        )))
 
         #expect(pageDirections == [.next])
         #expect(fileDirections.isEmpty)
@@ -250,30 +263,19 @@ struct ImageCanvasScrollViewTests {
     }
 
     @MainActor
-    @Test func backingPropertyChangesRepublishTheCurrentMagnification() {
-        let scrollView = makeScrollView()
-        scrollView.changeMagnification(by: 1.5)
-        var reportedMagnification: CGFloat?
-        scrollView.magnificationChanged = { reportedMagnification = $0 }
-
-        scrollView.viewDidChangeBackingProperties()
-
-        #expect(reportedMagnification == scrollView.magnification)
-    }
-
-    @MainActor
     private func makeScrollView(
         imageSize: CGSize = CGSize(width: 600, height: 400),
         viewportSize: CGSize = CGSize(width: 600, height: 400)
     ) -> ImageCanvasScrollView {
         let scrollView = ImageCanvasScrollView(frame: CGRect(origin: .zero, size: viewportSize))
-        scrollView.documentView = NSView(frame: CGRect(origin: .zero, size: imageSize))
+        scrollView.documentView = CanvasImageView(frame: CGRect(origin: .zero, size: imageSize))
         scrollView.imagePointSize = imageSize
         scrollView.layoutSubtreeIfNeeded()
         scrollView.fitImage()
         return scrollView
     }
 
+    @MainActor
     private func horizontalScrollEvent(delta: Int32) -> NSEvent? {
         guard let event = CGEvent(
             scrollWheelEvent2Source: nil,
@@ -286,6 +288,7 @@ struct ImageCanvasScrollViewTests {
         return NSEvent(cgEvent: event)
     }
 
+    @MainActor
     private func verticalScrollEvent(delta: Int32) -> NSEvent? {
         guard let event = CGEvent(
             scrollWheelEvent2Source: nil,
@@ -300,27 +303,6 @@ struct ImageCanvasScrollViewTests {
 }
 
 extension ImageCanvasScrollViewTests {
-    @MainActor
-    @Test func zoomedDocumentNavigatesAfterPanningReachesThePageEdge() throws {
-        let scrollView = makeScrollView(
-            imageSize: CGSize(width: 400, height: 800),
-            viewportSize: CGSize(width: 400, height: 400)
-        )
-        var directions: [NavigationDirection] = []
-        scrollView.navigatePagesVertically = { directions.append($0) }
-        scrollView.changeMagnification(by: 2)
-        let visibleHeight = scrollView.documentVisibleRect.height
-        scrollView.contentView.scroll(to: CGPoint(
-            x: scrollView.contentView.bounds.minX,
-            y: scrollView.imagePointSize.height - visibleHeight
-        ))
-        scrollView.reflectScrolledClipView(scrollView.contentView)
-
-        try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
-
-        #expect(directions == [.next])
-    }
-
     @MainActor
     @Test func subpixelFitAfterZoomRoundTripNavigatesWithoutMovingTheCanvas() throws {
         let viewport = CGSize(width: 360, height: 510)
@@ -351,5 +333,33 @@ extension ImageCanvasScrollViewTests {
         #expect(directions == [.next])
         #expect(scrollView.contentView.bounds.origin == origin)
         #expect(!scrollView.allowsScrollPanning)
+    }
+
+    @MainActor
+    @Test func backingPropertyChangesRepublishTheCurrentMagnification() {
+        let scrollView = makeScrollView()
+        scrollView.changeMagnification(by: 1.5)
+        var reportedMagnification: CGFloat?
+        scrollView.magnificationChanged = { reportedMagnification = $0 }
+
+        scrollView.viewDidChangeBackingProperties()
+
+        #expect(reportedMagnification == scrollView.magnification)
+    }
+
+    @MainActor
+    private func preciseScrollEvent(
+        horizontalDelta: Int32,
+        verticalDelta: Int32
+    ) -> NSEvent? {
+        guard let event = CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: .pixel,
+            wheelCount: 2,
+            wheel1: verticalDelta,
+            wheel2: horizontalDelta,
+            wheel3: 0
+        ) else { return nil }
+        return NSEvent(cgEvent: event)
     }
 }

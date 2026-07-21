@@ -1,8 +1,7 @@
 import AppKit
 
 final class CanvasImageView: NSView {
-    private var dragStart: NSPoint?
-    private var scrollStart: NSPoint?
+    private var isPointerInteractionActive = false
     private var didDrag = false
 
     var singleClick: () -> Void = {}
@@ -73,26 +72,21 @@ final class CanvasImageView: NSView {
         }
 
         didDrag = false
-        dragStart = event.locationInWindow
-        scrollStart = scrollView.contentView.bounds.origin
+        isPointerInteractionActive = true
+        scrollView.beginPointerPan(at: event.locationInWindow)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let scrollView = enclosingScrollView, let dragStart, let scrollStart else { return }
+        guard let scrollView = enclosingScrollView as? ImageCanvasScrollView,
+              isPointerInteractionActive
+        else { return }
         didDrag = true
-        let delta = NSPoint(
-            x: event.locationInWindow.x - dragStart.x,
-            y: event.locationInWindow.y - dragStart.y
-        )
-        scrollView.contentView.scroll(to: NSPoint(
-            x: scrollStart.x - delta.x,
-            y: scrollStart.y + delta.y
-        ))
-        scrollView.reflectScrolledClipView(scrollView.contentView)
+        scrollView.updatePointerPan(to: event.locationInWindow)
     }
 
     override func mouseUp(with event: NSEvent) {
-        let isSingleClick = dragStart != nil && !didDrag && event.clickCount == 1
+        let isSingleClick = isPointerInteractionActive && !didDrag && event.clickCount == 1
+        (enclosingScrollView as? ImageCanvasScrollView)?.endPointerPan()
         resetPointerInteraction()
         if isSingleClick {
             singleClick()
@@ -100,8 +94,7 @@ final class CanvasImageView: NSView {
     }
 
     private func resetPointerInteraction() {
-        dragStart = nil
-        scrollStart = nil
+        isPointerInteractionActive = false
         didDrag = false
     }
 }

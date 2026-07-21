@@ -60,14 +60,6 @@ struct MediaNavigationGesture {
         return swipe
     }
 
-    static func intent(for event: NSEvent) -> NavigationSwipe? {
-        let delta = normalizedDelta(for: event)
-        return intent(
-            horizontalDelta: delta.horizontal,
-            verticalDelta: delta.vertical
-        )
-    }
-
     private static func normalizedDelta(
         for event: NSEvent
     ) -> (horizontal: CGFloat, vertical: CGFloat) {

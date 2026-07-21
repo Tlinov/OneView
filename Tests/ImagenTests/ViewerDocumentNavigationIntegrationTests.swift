@@ -23,17 +23,19 @@ struct ViewerDocumentNavigationIntegrationTests {
         defer { window.orderOut(nil) }
         let fittedMagnification = scrollView.magnification
         scrollView.changeMagnification(by: 1.25)
+        let readingMagnification = scrollView.magnification
         #expect(scrollView.magnification > fittedMagnification)
         #expect(scrollView.allowsScrollPanning)
         #expect(scrollView.documentVisibleRect.height >= scrollView.imagePointSize.height)
         try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
-        try await waitUntil("the vertically selected PDF page") {
-            guard case let .ready(_, decoded) = viewer.state else { return false }
-            return decoded.frameIndex == 1
+        try await waitUntil("the vertically selected PDF page on the hosted canvas") {
+            guard case let .ready(_, decoded) = viewer.state,
+                  decoded.frameIndex == 1,
+                  let imageView = scrollView.documentView as? CanvasImageView
+            else { return false }
+            return imageView.displayedImage === decoded.image
         }
-        try await waitUntil("the new page to restore fitted magnification") {
-            isFitted(scrollView)
-        }
+        #expect(abs(scrollView.magnification - readingMagnification) < 0.001)
 
         #expect(viewer.frameIndex == 1)
         guard case let .ready(asset, decoded) = viewer.state else {
@@ -86,6 +88,7 @@ struct ViewerDocumentNavigationIntegrationTests {
         let (window, scrollView) = try await makeViewerWindow(for: viewer)
         defer { window.orderOut(nil) }
         scrollView.changeMagnification(by: 2)
+        let readingMagnification = scrollView.magnification
         let visibleHeight = scrollView.documentVisibleRect.height
         scrollView.contentView.scroll(to: CGPoint(
             x: scrollView.contentView.bounds.minX,
@@ -104,10 +107,14 @@ struct ViewerDocumentNavigationIntegrationTests {
         )))
 
         #expect(scrollView.contentView.bounds.origin == edgeOrigin)
-        try await waitUntil("the PDF page selected beyond the zoomed edge") {
-            viewer.readyFrameIndex == 1
+        try await waitUntil("the PDF page presented beyond the zoomed edge") {
+            guard case let .ready(_, decoded) = viewer.state,
+                  decoded.frameIndex == 1,
+                  let imageView = scrollView.documentView as? CanvasImageView
+            else { return false }
+            return imageView.displayedImage === decoded.image
         }
-        try await waitUntil("the replacement page fit") { isFitted(scrollView) }
+        #expect(abs(scrollView.magnification - readingMagnification) < 0.001)
         #expect(viewer.frameIndex == 1)
     }
 

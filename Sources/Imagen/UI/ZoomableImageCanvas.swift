@@ -62,11 +62,10 @@ struct ZoomableImageCanvas: NSViewRepresentable {
         let pointSize = sourceGeometry.naturalPointSize(
             backingScale: scrollView.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
         )
-        let presentationChanged = context.coordinator.lastPresentationID != presentationID
-        context.coordinator.lastPresentationID = presentationID
-        let sizeChanged = imageView.frame.size != pointSize
+        let assetChanged = context.coordinator.lastAssetID != presentationID.assetID
+        context.coordinator.lastAssetID = presentationID.assetID
         scrollView.updateImagePointSize(pointSize)
-        if sizeChanged || presentationChanged {
+        if assetChanged {
             scrollView.fitImage()
         }
 
@@ -86,7 +85,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
 
     final class Coordinator {
         var lastCommandID: UUID?
-        var lastPresentationID: MediaPresentationID?
+        var lastAssetID: URL?
 
         init(lastCommandID: UUID?) {
             self.lastCommandID = lastCommandID

@@ -138,6 +138,34 @@ struct MarkdownRevisionIntegrationTests {
         #expect(harness.latestSourceChange == nil)
     }
 
+    @Test("A pending document keeps the visible document viewport until its atomic commit")
+    func navigationResetsTheViewportOnlyAfterTheReplacementCommits() async throws {
+        let harness = try MarkdownRevisionHarness()
+        defer { harness.close() }
+
+        harness.update("# Before")
+        _ = try await harness.waitForSource("# Before", description: "initial document")
+        harness.webView.setMagnification(1.6, centeredAt: CGPoint(x: 240, y: 180))
+        #expect(abs(harness.webView.magnification - 1.6) < 0.001)
+
+        harness.update(
+            Self.delayedDiagramSource,
+            documentURL: harness.nextDocumentURL
+        )
+        try await harness.waitForDelayedRenderToStart()
+        let pending = try await harness.state()
+
+        #expect(pending.source == "# Before")
+        #expect(abs(harness.webView.magnification - 1.6) < 0.001)
+
+        try await harness.releaseDelayedRender()
+        _ = try await harness.waitForSource(
+            Self.delayedDiagramSource,
+            description: "replacement document"
+        )
+        #expect(abs(harness.webView.magnification - 1) < 0.001)
+    }
+
     private static let delayedDiagramSource = """
     # A
 

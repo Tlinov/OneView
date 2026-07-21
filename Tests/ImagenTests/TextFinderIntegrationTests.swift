@@ -108,6 +108,7 @@ struct TextFinderIntegrationTests {
         Issue.record("Timed out waiting for \(description)")
     }
 
+    @MainActor
     private func findTextView(in view: NSView) -> NSTextView? {
         if let textView = view as? NSTextView { return textView }
         for subview in view.subviews {

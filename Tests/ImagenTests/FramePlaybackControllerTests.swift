@@ -64,6 +64,38 @@ struct FramePlaybackControllerTests {
         #expect(advanced == [1])
     }
 
+    @MainActor
+    @Test func automaticTransitionKeepsTheAuthoredDeadlineChain() throws {
+        let controller = FramePlaybackController()
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/imagen-cadence.gif"))
+        let frame = try frame(index: 0, duration: 10)
+
+        controller.schedule(
+            asset: asset,
+            frame: frame,
+            maxPixelSize: 64,
+            pipeline: ImagePipeline(decoders: []),
+            advance: { _ in Issue.record("A ten-second frame advanced during a synchronous test") }
+        )
+        let deadline = try #require(controller.nextDeadline)
+
+        controller.beginAutomaticFrameTransition()
+        #expect(controller.nextDeadline == deadline)
+        controller.cancel()
+        #expect(controller.nextDeadline == nil)
+    }
+
+    private func frame(index: Int, duration: TimeInterval) throws -> DecodedImage {
+        try DecodedImage(
+            image: makePixel(),
+            sourceGeometry: .pixels(CGSize(width: 1, height: 1)),
+            formatName: "GIF",
+            frameIndex: index,
+            frameCount: 3,
+            frameDuration: duration
+        )
+    }
+
     private func makePixel() throws -> CGImage {
         let context = try #require(CGContext(
             data: nil,

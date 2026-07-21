@@ -19,7 +19,7 @@ struct ViewerChrome: View {
                     VStack {
                         fileTitle
                         Spacer()
-                        ViewerBottomBar(content: content)
+                        ViewerBottomBar(asset: asset, content: content)
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 11)

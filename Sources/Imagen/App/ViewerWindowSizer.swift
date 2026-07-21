@@ -23,13 +23,14 @@ final class ViewerWindowSizer {
 
     private enum FitSubject: Equatable {
         case empty
-        case media(URL, CGSize)
+        case media(URL)
         case textDocument(URL)
     }
 
     private struct FitRequest: Equatable {
         let subject: FitSubject
         let availableContentSize: CGSize
+        let backingScale: CGFloat
     }
 
     private struct WindowZoomState {
@@ -65,7 +66,11 @@ final class ViewerWindowSizer {
             height: min(Self.emptyContentSize.height, availableContentSize.height)
         )
         applyFit(
-            FitRequest(subject: .empty, availableContentSize: availableContentSize),
+            FitRequest(
+                subject: .empty,
+                availableContentSize: availableContentSize,
+                backingScale: display.backingScale
+            ),
             contentSize: contentSize,
             minimumContentSize: contentSize,
             to: window,
@@ -82,8 +87,9 @@ final class ViewerWindowSizer {
         guard let display = display ?? ViewerDisplayContext(window: window) else { return }
         let imagePointSize = sourceGeometry.naturalPointSize(backingScale: display.backingScale)
         let request = FitRequest(
-            subject: .media(assetID, imagePointSize),
-            availableContentSize: window.contentRect(forFrameRect: display.visibleFrame).size
+            subject: .media(assetID),
+            availableContentSize: window.contentRect(forFrameRect: display.visibleFrame).size,
+            backingScale: display.backingScale
         )
         let contentSize = policy.fittedContentSize(
             imagePointSize: imagePointSize,
@@ -107,7 +113,8 @@ final class ViewerWindowSizer {
         let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
         let request = FitRequest(
             subject: .textDocument(assetID),
-            availableContentSize: availableContentSize
+            availableContentSize: availableContentSize,
+            backingScale: display.backingScale
         )
         let contentSize = CGSize(
             width: min(960, availableContentSize.width),

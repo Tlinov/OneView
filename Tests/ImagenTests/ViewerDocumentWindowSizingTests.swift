@@ -37,7 +37,7 @@ struct ViewerDocumentWindowSizingTests {
     }
 
     @MainActor
-    @Test func differentPageGeometryRefitsTheWindow() {
+    @Test func differentPageGeometryPreservesTheWindow() {
         let window = makeWindow()
         let sizer = ViewerWindowSizer()
         let display = ViewerDisplayContext(
@@ -52,6 +52,7 @@ struct ViewerDocumentWindowSizingTests {
             sourceGeometry: .points(CGSize(width: 595, height: 842)),
             display: display
         )
+        let firstPageFrame = window.frame
         sizer.fit(
             window: window,
             assetID: assetID,
@@ -59,9 +60,7 @@ struct ViewerDocumentWindowSizingTests {
             display: display
         )
 
-        let contentSize = window.contentRect(forFrameRect: window.frame).size
-        #expect(abs(contentSize.width / contentSize.height - 842.0 / 595.0) < 0.001)
-        #expect(display.visibleFrame.contains(window.frame))
+        #expect(window.frame == firstPageFrame)
     }
 
     @MainActor

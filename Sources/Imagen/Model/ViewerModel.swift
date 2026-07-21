@@ -126,11 +126,7 @@ extension ViewerModel {
         )
         viewportMaxPixelSize = budget
         requestRender(maxPixelSize: max(renderMaxPixelSize, budget))
-        neighborPrefetch.prefetch(
-            catalog: catalog,
-            selectedIndex: selectedIndex,
-            maxPixelSize: budget
-        )
+        neighborPrefetch.prefetch(catalog: catalog, selectedIndex: selectedIndex, maxPixelSize: budget)
     }
 
     func requestRender(maxPixelSize: Int) {
@@ -157,6 +153,7 @@ extension ViewerModel {
             return
         }
         guard demand > loadedMaxPixelSize else { return }
+        framePlayback.cancel()
         loadSelected(presentation: .refinement)
     }
 
@@ -171,7 +168,6 @@ extension ViewerModel {
     private func loadSelected(presentation: LoadPresentation) {
         loadingTask?.cancel()
         inFlightImageRequest = nil
-        framePlayback.cancel()
         if case let .video(_, playback) = state {
             playback.invalidate()
         }
@@ -287,9 +283,7 @@ extension ViewerModel {
         if prefetchedAssetID != asset.id {
             prefetchedAssetID = asset.id
             neighborPrefetch.prefetch(
-                catalog: catalog,
-                selectedIndex: selectedIndex,
-                maxPixelSize: viewportMaxPixelSize
+                catalog: catalog, selectedIndex: selectedIndex, maxPixelSize: viewportMaxPixelSize
             )
         }
     }
@@ -332,6 +326,9 @@ extension ViewerModel {
         documentPagePrefetch.cancel()
         if pausesAnimation, isAnimated {
             isAnimationPlaying = false
+            framePlayback.cancel()
+        } else if isAnimated {
+            framePlayback.beginAutomaticFrameTransition()
         }
         frameTargetIndex = index
         loadedMaxPixelSize = 0
@@ -374,9 +371,7 @@ extension ViewerModel {
                 catalog = assets
                 selectedIndex = index
                 neighborPrefetch.prefetch(
-                    catalog: catalog,
-                    selectedIndex: selectedIndex,
-                    maxPixelSize: viewportMaxPixelSize
+                    catalog: catalog, selectedIndex: selectedIndex, maxPixelSize: viewportMaxPixelSize
                 )
             }
         }
@@ -398,16 +393,6 @@ extension ViewerModel {
             selectedIndex = targetIndex
             resetFrames()
             loadSelected(presentation: .navigation)
-        }
-    }
-
-    private func transitionAfterSavingCurrentDocument(
-        _ transition: @escaping @MainActor () -> Void
-    ) {
-        let document = currentTextDocument
-        textDocumentTransitions.perform(afterSaving: document) {
-            document?.freezeForTransition()
-            transition()
         }
     }
 }

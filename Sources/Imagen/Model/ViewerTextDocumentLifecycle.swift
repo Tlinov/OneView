@@ -12,4 +12,14 @@ extension ViewerModel {
         guard case let .text(_, document) = state else { return nil }
         return document
     }
+
+    func transitionAfterSavingCurrentDocument(
+        _ transition: @escaping @MainActor () -> Void
+    ) {
+        let document = currentTextDocument
+        textDocumentTransitions.perform(afterSaving: document) {
+            document?.freezeForTransition()
+            transition()
+        }
+    }
 }

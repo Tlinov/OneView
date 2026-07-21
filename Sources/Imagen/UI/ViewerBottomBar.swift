@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ViewerBottomBar: View {
     @EnvironmentObject private var viewer: ViewerModel
+    let asset: ImageAsset
     let content: ViewerChromeContent
 
     var body: some View {
@@ -114,8 +115,12 @@ struct ViewerBottomBar: View {
     }
 
     private var positionLabel: String {
-        guard let index = viewer.selectedIndex else { return "—" }
-        return "\(index + 1)/\(viewer.catalog.count)"
+        Self.positionLabel(for: asset.id, in: viewer.catalog)
+    }
+
+    static func positionLabel(for assetID: URL, in catalog: [ImageAsset]) -> String {
+        guard let index = catalog.firstIndex(where: { $0.id == assetID }) else { return "—" }
+        return "\(index + 1)/\(catalog.count)"
     }
 
     private var hasInnerMediaNavigation: Bool {

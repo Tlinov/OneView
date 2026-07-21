@@ -5,7 +5,7 @@ final class FramePlaybackController {
     private let clock = ContinuousClock()
     private var advanceTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
-    private var nextDeadline: ContinuousClock.Instant?
+    private(set) var nextDeadline: ContinuousClock.Instant?
 
     /// Кадры анимации идут по цепочке дедлайнов, а не «длительность после
     /// декода»: медленный кадр не сдвигает все последующие, а опоздание не
@@ -51,6 +51,14 @@ final class FramePlaybackController {
             guard !Task.isCancelled else { return }
             advance(nextFrameIndex)
         }
+    }
+
+    /// Автоматический переход уже израсходовал текущий таймер, но его deadline
+    /// остаётся началом следующего интервала. Prefetch целевого кадра также
+    /// продолжает жить и коалесцируется с видимой загрузкой.
+    func beginAutomaticFrameTransition() {
+        advanceTask?.cancel()
+        advanceTask = nil
     }
 
     func cancel() {

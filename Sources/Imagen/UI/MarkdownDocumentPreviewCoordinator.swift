@@ -28,6 +28,7 @@ final class MarkdownDocumentPreviewCoordinator: NSObject {
     private var pendingUpdate: MarkdownDocumentBridgeUpdate?
     private var inFlightUpdates: [Int: MarkdownDocumentBridgeUpdate] = [:]
     private var evaluationRetryRevision: Int?
+    private let viewportTransition = MarkdownDocumentViewportTransition()
     private let editingGate = MarkdownDocumentEditingGate()
     private let diagramActions = DiagramSVGActionController()
     private let referenceNavigator: DocumentReferenceNavigator
@@ -62,8 +63,7 @@ final class MarkdownDocumentPreviewCoordinator: NSObject {
             lastAcceptedSource = nil
             pendingUpdate = nil
             evaluationRetryRevision = nil
-            webView.setMagnification(1, centeredAt: .zero)
-            webView.evaluateJavaScript("window.scrollTo(0, 0)", completionHandler: nil)
+            viewportTransition.prepare(documentID: documentID, in: webView)
         }
         latestSource = source
         latestEditingProfile = editingProfile
@@ -331,6 +331,7 @@ private extension MarkdownDocumentPreviewCoordinator {
             editingGate.showCommittedDocument(update.documentID)
             transitionDocumentIDs.removeAll()
         }
+        if committed { viewportTransition.acceptCommit(documentID: update.documentID) }
         retainDocumentResources()
         guard isNewestCompletion, update.documentID == documentID else { return }
         if committed {

@@ -81,7 +81,7 @@ private struct TargetedReferenceOpen: Equatable {
 }
 
 @MainActor
-private final class RecordingDocumentReferenceWorkspace: DocumentReferenceWorkspace {
+private final class RecordingDocumentReferenceWorkspace: ExternalReferenceWorkspace {
     private let defaultApplication: URL?
     private let applications: [URL]
     private(set) var openedNormally: [URL] = []

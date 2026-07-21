@@ -3,6 +3,7 @@ import SwiftUI
 struct ViewerBottomBar: View {
     @EnvironmentObject private var viewer: ViewerModel
     @State private var showsDetails = false
+    private let fileActions = MediaFileActionController()
     let asset: ImageAsset
     let content: ViewerChromeContent
 
@@ -25,8 +26,10 @@ struct ViewerBottomBar: View {
         innerNavigationIsCompact: Bool
     ) -> some View {
         HStack(spacing: 7) {
-            fileIdentity(showFileName: showFileName)
-            separator
+            if showFileName {
+                fileName
+                separator
+            }
             navigationControls
 
             if hasInnerMediaNavigation {
@@ -39,9 +42,6 @@ struct ViewerBottomBar: View {
 
     private var minimalControls: some View {
         HStack(spacing: 7) {
-            detailsButton
-            separator
-
             if hasInnerMediaNavigation {
                 innerMediaNavigation(compact: true)
                 separator
@@ -53,18 +53,9 @@ struct ViewerBottomBar: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 
-    private func fileIdentity(showFileName: Bool) -> some View {
-        HStack(spacing: 5) {
-            if showFileName {
-                fileName
-            }
-            detailsButton
-        }
-    }
-
     private var fileName: some View {
         Button {
-            viewer.revealInFinder(asset)
+            fileActions.reveal(asset)
         } label: {
             fileNameLabel
                 .frame(maxWidth: 220, alignment: .leading)
@@ -75,6 +66,16 @@ struct ViewerBottomBar: View {
         .accessibilityLabel("Показать \(asset.name) в Finder")
         .accessibilityIdentifier("viewer.fileName")
         .help("Показать в Finder")
+        .contextMenu {
+            MediaFileContextMenu(
+                asset: asset,
+                actions: fileActions,
+                showDetails: { showsDetails = true }
+            )
+        }
+        .popover(isPresented: $showsDetails, arrowEdge: .bottom) {
+            MediaDetailsPanel(asset: asset, content: content)
+        }
     }
 
     private var fileNameLabel: some View {
@@ -86,15 +87,6 @@ struct ViewerBottomBar: View {
             .padding(.leading, 4)
             .padding(.trailing, 3)
             .frame(height: 26)
-    }
-
-    private var detailsButton: some View {
-        MediaDetailsButton {
-            showsDetails.toggle()
-        }
-        .popover(isPresented: $showsDetails, arrowEdge: .bottom) {
-            MediaDetailsPanel(asset: asset, content: content)
-        }
     }
 
     private var navigationControls: some View {
@@ -171,26 +163,6 @@ struct ViewerBottomBar: View {
         case .video: true
         case .text: false
         }
-    }
-}
-
-struct MediaDetailsButton: View {
-    let action: () -> Void
-
-    var body: some View {
-        Button {
-            action()
-        } label: {
-            Image(systemName: "info")
-                .font(.system(size: 11, weight: .semibold))
-                .frame(width: 28, height: 28)
-                .contentShape(Circle())
-        }
-        .buttonStyle(ChromeIconButtonStyle())
-        .allowsWindowActivationEvents()
-        .accessibilityLabel("Сведения о файле")
-        .accessibilityIdentifier("viewer.details")
-        .help("Сведения о файле")
     }
 }
 

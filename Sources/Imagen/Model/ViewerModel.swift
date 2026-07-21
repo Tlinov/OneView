@@ -71,28 +71,24 @@ final class ViewerModel: ObservableObject {
         discoverCatalog(containing: normalizedURL, selectedAsset: selectedAsset)
     }
 
-    func showPrevious() {
-        guard let selectedIndex, selectedIndex > 0 else { return }
-        selectAssetAfterSaving(at: selectedIndex - 1)
-    }
+    @discardableResult
+    func acceptRemovedFile(_ asset: ImageAsset) -> Bool {
+        guard canManageFile(asset), let removedIndex = selectedIndex else { return false }
+        currentTextDocument?.freezeForTransition()
+        catalogTask?.cancel()
+        catalog.remove(at: removedIndex)
 
-    func showNext() {
-        guard let selectedIndex, selectedIndex + 1 < catalog.count else { return }
-        selectAssetAfterSaving(at: selectedIndex + 1)
-    }
+        guard !catalog.isEmpty else {
+            selectedIndex = nil
+            resetFrames()
+            loadSelected(presentation: .navigation)
+            return true
+        }
 
-    func showPreviousFrame() {
-        guard canShowPreviousFrame else { return }
-        selectFrame(frameTargetIndex - 1, pausesAnimation: true)
-    }
-
-    func showNextFrame() {
-        guard canShowNextFrame else { return }
-        selectFrame(frameTargetIndex + 1, pausesAnimation: true)
-    }
-
-    func showFrame(at index: Int) {
-        selectFrame(index, pausesAnimation: true)
+        selectedIndex = min(removedIndex, catalog.count - 1)
+        resetFrames()
+        loadSelected(presentation: .navigation)
+        return true
     }
 
     func togglePlayback() {
@@ -325,7 +321,7 @@ extension ViewerModel {
         return decoded.replacingSourceGeometry(currentDecoded.sourceGeometry)
     }
 
-    private func selectFrame(_ index: Int, pausesAnimation: Bool) {
+    func selectFrame(_ index: Int, pausesAnimation: Bool) {
         guard index >= 0, index < navigableFrameCount else { return }
         documentPagePrefetch.cancel()
         if pausesAnimation, isAnimated {
@@ -385,7 +381,7 @@ extension ViewerModel {
         showsChrome.toggle()
     }
 
-    private func selectAssetAfterSaving(at index: Int) {
+    func selectAssetAfterSaving(at index: Int) {
         guard catalog.indices.contains(index) else { return }
         let targetID = catalog[index].id
         transitionAfterSavingCurrentDocument { [weak self] in

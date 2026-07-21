@@ -7,7 +7,7 @@ struct MediaDetailsPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Сведения")
+            Text("Свойства")
                 .font(.headline)
 
             Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 9) {

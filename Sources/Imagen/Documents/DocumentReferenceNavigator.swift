@@ -3,7 +3,7 @@ import Foundation
 import WebKit
 
 @MainActor
-protocol DocumentReferenceWorkspace {
+protocol ExternalReferenceWorkspace {
     func defaultApplicationURL(for referenceURL: URL) -> URL?
     func applicationURLs(for referenceURL: URL) -> [URL]
     func openReference(_ referenceURL: URL)
@@ -11,7 +11,7 @@ protocol DocumentReferenceWorkspace {
     func revealReference(_ referenceURL: URL)
 }
 
-extension NSWorkspace: DocumentReferenceWorkspace {
+extension NSWorkspace: ExternalReferenceWorkspace {
     func defaultApplicationURL(for referenceURL: URL) -> URL? {
         urlForApplication(toOpen: referenceURL)
     }
@@ -45,7 +45,7 @@ final class DocumentReferenceNavigator {
     private let perform: @MainActor (DocumentLinkAction) -> Void
 
     init(
-        workspace: any DocumentReferenceWorkspace = NSWorkspace.shared
+        workspace: any ExternalReferenceWorkspace = NSWorkspace.shared
     ) {
         perform = { action in
             switch action {
@@ -101,7 +101,7 @@ final class DocumentReferenceNavigator {
 
     private static func openExternally(
         _ url: URL,
-        workspace: any DocumentReferenceWorkspace
+        workspace: any ExternalReferenceWorkspace
     ) {
         guard let defaultApplication = workspace.defaultApplicationURL(for: url),
               isImagen(defaultApplication)

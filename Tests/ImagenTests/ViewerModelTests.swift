@@ -61,6 +61,30 @@ struct ViewerModelTests {
     }
 
     @MainActor
+    @Test func removingTheCurrentFileSelectsTheClosestRemainingSibling() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let urls = ["01.png", "02.png", "03.png"].map(directory.appendingPathComponent)
+        for url in urls {
+            FileManager.default.createFile(atPath: url.path, contents: Data())
+        }
+        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [ViewerTestDecoder()]))
+
+        viewer.open(urls[1])
+        try await waitUntil { viewer.readyAssetID == urls[1] && viewer.catalog.count == 3 }
+        let removedAsset = try viewer.catalog[#require(viewer.selectedIndex)]
+
+        #expect(await viewer.prepareForFileMutation(removedAsset))
+        #expect(viewer.acceptRemovedFile(removedAsset))
+        try await waitUntil { viewer.readyAssetID == urls[2] }
+
+        #expect(viewer.catalog.map(\.url) == [urls[0], urls[2]])
+        #expect(viewer.selectedIndex == 1)
+    }
+
+    @MainActor
     @Test func selectingAnAnimatedFramePausesPlaybackAndJumpsDirectlyToIt() async throws {
         let viewer = ViewerModel(
             pipeline: ImagePipeline(decoders: [ViewerTestDecoder(frameCount: 4, frameDuration: 10)])

@@ -25,13 +25,33 @@ extension ViewerModel {
         }
     }
 
+    func showPrevious() {
+        guard let selectedIndex, selectedIndex > 0 else { return }
+        selectAssetAfterSaving(at: selectedIndex - 1)
+    }
+
+    func showNext() {
+        guard let selectedIndex, selectedIndex + 1 < catalog.count else { return }
+        selectAssetAfterSaving(at: selectedIndex + 1)
+    }
+
+    func showPreviousFrame() {
+        guard canShowPreviousFrame else { return }
+        selectFrame(frameTargetIndex - 1, pausesAnimation: true)
+    }
+
+    func showNextFrame() {
+        guard canShowNextFrame else { return }
+        selectFrame(frameTargetIndex + 1, pausesAnimation: true)
+    }
+
+    func showFrame(at index: Int) {
+        selectFrame(index, pausesAnimation: true)
+    }
+
     func saveTextDocument() {
         guard case let .text(_, document) = state else { return }
         document.save()
-    }
-
-    func revealInFinder(_ asset: ImageAsset) {
-        NSWorkspace.shared.activateFileViewerSelecting([asset.url])
     }
 
     var canShowPrevious: Bool {

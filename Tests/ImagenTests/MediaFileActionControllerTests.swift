@@ -1,0 +1,192 @@
+import AppKit
+@testable import Imagen
+import Testing
+
+@MainActor
+struct MediaFileActionControllerTests {
+    @Test func destinationKeepsTheFileInItsFolderAndRejectsPathTraversal() {
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/media/original.png"))
+
+        #expect(
+            MediaFileActionController.destinationURL(for: asset, fileName: "renamed.webp")
+                == URL(fileURLWithPath: "/tmp/media/renamed.webp")
+        )
+        #expect(MediaFileActionController.destinationURL(for: asset, fileName: "../escape.png") == nil)
+        #expect(MediaFileActionController.destinationURL(for: asset, fileName: "   ") == nil)
+    }
+
+    @Test func copyAndCutPublishAStandardFileURL() throws {
+        let pasteboard = NSPasteboard(name: .init("imagen-file-actions-\(UUID().uuidString)"))
+        let controller = MediaFileActionController(
+            workspace: RecordingMediaFileWorkspace(),
+            pasteboard: pasteboard
+        )
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/photo.png"))
+
+        controller.copy(asset)
+        #expect(try copiedURLs(from: pasteboard) == [asset.url])
+        #expect(pasteboard.string(forType: MediaFileActionController.cutPasteboardType) == nil)
+
+        controller.cut(asset)
+        #expect(try copiedURLs(from: pasteboard) == [asset.url])
+        #expect(pasteboard.string(forType: MediaFileActionController.cutPasteboardType) == "cut")
+        #expect(
+            pasteboard.data(forType: MediaFileActionController.preferredDropEffectType)
+                == Data([2, 0, 0, 0])
+        )
+    }
+
+    @Test func openWithChoicesExcludeImagenAndDeduplicateApplications() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let imagen = try application(in: directory, name: "Imagen", bundleID: "com.imagen.viewer")
+        let preview = try application(in: directory, name: "Preview", bundleID: "com.apple.Preview")
+        let workspace = RecordingMediaFileWorkspace(applications: [preview, imagen, preview])
+        let controller = MediaFileActionController(workspace: workspace)
+
+        #expect(controller.applications(for: ImageAsset(url: directory.appendingPathComponent("a.png"))) == [
+            MediaFileApplication(url: preview, name: "Preview"),
+        ])
+    }
+
+    @Test func renameReopensTheMovedFileAtItsNewIdentity() async throws {
+        let sourceURL = URL(fileURLWithPath: "/tmp/original.txt")
+        let destinationURL = URL(fileURLWithPath: "/tmp/renamed.txt")
+        let viewer = textViewer()
+        viewer.open(sourceURL)
+        try await waitUntil { viewer.visibleAssetID == sourceURL }
+        let asset = ImageAsset(url: sourceURL)
+        let fileManager = RecordingMediaFileManager()
+        let controller = MediaFileActionController(
+            workspace: RecordingMediaFileWorkspace(),
+            fileManager: fileManager
+        )
+
+        controller.rename(asset, to: destinationURL.lastPathComponent, viewer: viewer)
+        try await waitUntil { viewer.visibleAssetID == destinationURL }
+
+        #expect(fileManager.move == FileMove(source: sourceURL, destination: destinationURL))
+    }
+
+    @Test func trashRemovalLeavesNoDeadSelectedAsset() async throws {
+        let sourceURL = URL(fileURLWithPath: "/tmp/deleted.txt")
+        let viewer = textViewer()
+        viewer.open(sourceURL)
+        try await waitUntil { viewer.visibleAssetID == sourceURL }
+        let asset = ImageAsset(url: sourceURL)
+        let fileManager = RecordingMediaFileManager()
+        let controller = MediaFileActionController(
+            workspace: RecordingMediaFileWorkspace(),
+            fileManager: fileManager
+        )
+
+        controller.moveToTrash(asset, viewer: viewer)
+        try await waitUntil { viewer.isEmpty }
+
+        #expect(fileManager.trashedURL == sourceURL)
+        #expect(viewer.catalog.isEmpty)
+        #expect(viewer.selectedIndex == nil)
+    }
+
+    private func copiedURLs(from pasteboard: NSPasteboard) throws -> [URL] {
+        try #require(pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL])
+    }
+
+    private func application(in directory: URL, name: String, bundleID: String) throws -> URL {
+        let application = directory.appendingPathComponent("\(name).app", isDirectory: true)
+        let contents = application.appendingPathComponent("Contents", isDirectory: true)
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let plist: [String: Any] = [
+            "CFBundleIdentifier": bundleID,
+            "CFBundleName": name,
+        ]
+        let data = try PropertyListSerialization.data(
+            fromPropertyList: plist,
+            format: .xml,
+            options: 0
+        )
+        try data.write(to: contents.appendingPathComponent("Info.plist"))
+        return application
+    }
+
+    private func textViewer() -> ViewerModel {
+        ViewerModel(textDocumentLoader: { _ in (.plainText(language: nil), "content") })
+    }
+
+    private func waitUntil(
+        timeout: Duration = .seconds(1),
+        _ condition: @escaping @MainActor () -> Bool
+    ) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while !condition(), clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(condition())
+    }
+}
+
+private extension ViewerModel {
+    var visibleAssetID: URL? {
+        switch state {
+        case let .ready(asset, _), let .video(asset, _), let .text(asset, _),
+             let .failed(asset, _):
+            asset.id
+        case .empty:
+            nil
+        }
+    }
+
+    var isEmpty: Bool {
+        if case .empty = state { true } else { false }
+    }
+}
+
+private struct FileMove: Equatable {
+    let source: URL
+    let destination: URL
+}
+
+private final class RecordingMediaFileManager: MediaFileManaging {
+    var move: FileMove?
+    var trashedURL: URL?
+
+    func fileExists(atPath _: String) -> Bool {
+        false
+    }
+
+    func moveItem(at sourceURL: URL, to destinationURL: URL) throws {
+        move = FileMove(source: sourceURL, destination: destinationURL)
+    }
+
+    func trashItem(
+        at url: URL,
+        resultingItemURL _: AutoreleasingUnsafeMutablePointer<NSURL?>?
+    ) throws {
+        trashedURL = url
+    }
+}
+
+@MainActor
+private final class RecordingMediaFileWorkspace: ExternalReferenceWorkspace {
+    let applications: [URL]
+
+    init(applications: [URL] = []) {
+        self.applications = applications
+    }
+
+    func defaultApplicationURL(for _: URL) -> URL? {
+        applications.first
+    }
+
+    func applicationURLs(for _: URL) -> [URL] {
+        applications
+    }
+
+    func openReference(_: URL) {}
+    func openReference(_: URL, withApplicationAt _: URL) {}
+    func revealReference(_: URL) {}
+}

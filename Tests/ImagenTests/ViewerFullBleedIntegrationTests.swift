@@ -12,6 +12,7 @@ struct ViewerFullBleedIntegrationTests {
             sourceGeometry: .pixels(CGSize(width: 800, height: 500)),
             command: nil,
             resizeWindow: { _ in nil },
+            fitWindow: { _, _ in nil },
             navigateHorizontally: { _ in },
             navigatePagesVertically: nil,
             singleClick: {},

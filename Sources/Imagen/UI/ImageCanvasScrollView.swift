@@ -93,10 +93,10 @@ final class ImageCanvasScrollView: NSScrollView {
         }
     }
 
-    func fitImage() {
-        windowZoomViewport = nil
+    func fitImage(viewport: CGSize? = nil) {
+        windowZoomViewport = viewport
         magnificationMode = .fitted
-        applyFittedMagnification()
+        applyFittedMagnification(viewport: viewport)
     }
 
     func showActualSize() {

@@ -128,6 +128,14 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
             resizeWindow: { [weak self] factor in
                 guard let self, let window = self.window else { return nil }
                 return windowSizer.zoom(window: window, factor: factor)
+            },
+            fitPresentedImage: { [weak self] assetID, sourceGeometry in
+                guard let self, let window = self.window else { return nil }
+                return windowSizer.fit(
+                    window: window,
+                    assetID: assetID,
+                    sourceGeometry: sourceGeometry
+                )
             }
         )
         .environmentObject(viewer)
@@ -217,6 +225,15 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         guard let display = ViewerDisplayContext(window: window) else { return }
         let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
         viewer.updateRenderViewport(size: availableContentSize, backingScale: display.backingScale)
+        if case let .ready(asset, decoded) = viewer.state {
+            windowSizer.fit(
+                window: window,
+                assetID: asset.id,
+                sourceGeometry: decoded.sourceGeometry,
+                display: display
+            )
+            return
+        }
         fit(window: window, state: viewer.state, display: display)
     }
 
@@ -228,13 +245,8 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         switch state {
         case .empty:
             windowSizer.fitEmpty(window: window, display: display)
-        case let .ready(asset, decoded):
-            windowSizer.fit(
-                window: window,
-                assetID: asset.id,
-                sourceGeometry: decoded.sourceGeometry,
-                display: display
-            )
+        case .ready:
+            break
         case let .video(asset, playback):
             windowSizer.fit(
                 window: window,

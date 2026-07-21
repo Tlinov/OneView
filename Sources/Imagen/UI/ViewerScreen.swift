@@ -5,15 +5,18 @@ struct ViewerScreen: View {
     @ObservedObject var controls: ViewerControls
     @State private var isDropTargeted = false
     let resizeWindow: (CGFloat) -> CGSize?
+    let fitPresentedImage: (URL, ImageSourceGeometry) -> CGSize?
 
     init(
         viewer: ViewerModel,
         controls: ViewerControls,
-        resizeWindow: @escaping (CGFloat) -> CGSize?
+        resizeWindow: @escaping (CGFloat) -> CGSize?,
+        fitPresentedImage: @escaping (URL, ImageSourceGeometry) -> CGSize? = { _, _ in nil }
     ) {
         self.viewer = viewer
         self.controls = controls
         self.resizeWindow = resizeWindow
+        self.fitPresentedImage = fitPresentedImage
     }
 
     var body: some View {
@@ -70,6 +73,7 @@ struct ViewerScreen: View {
                 sourceGeometry: decoded.sourceGeometry,
                 command: controls.command,
                 resizeWindow: resizeWindow,
+                fitWindow: fitPresentedImage,
                 navigateHorizontally: navigateHorizontally,
                 navigatePagesVertically: verticalPageNavigation(for: decoded),
                 singleClick: viewer.toggleChrome,

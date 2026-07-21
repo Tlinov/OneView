@@ -78,13 +78,14 @@ final class ViewerWindowSizer {
         )
     }
 
+    @discardableResult
     func fit(
         window: NSWindow,
         assetID: URL,
         sourceGeometry: ImageSourceGeometry,
         display: ViewerDisplayContext? = nil
-    ) {
-        guard let display = display ?? ViewerDisplayContext(window: window) else { return }
+    ) -> CGSize? {
+        guard let display = display ?? ViewerDisplayContext(window: window) else { return nil }
         let imagePointSize = sourceGeometry.naturalPointSize(backingScale: display.backingScale)
         let request = FitRequest(
             subject: .media(assetID),
@@ -95,7 +96,7 @@ final class ViewerWindowSizer {
             imagePointSize: imagePointSize,
             availableContentSize: request.availableContentSize
         )
-        applyFit(
+        return applyFit(
             request,
             contentSize: contentSize,
             minimumContentSize: ViewerWindowSizingPolicy.minimumViewport,
@@ -129,14 +130,17 @@ final class ViewerWindowSizer {
         )
     }
 
+    @discardableResult
     private func applyFit(
         _ request: FitRequest,
         contentSize: CGSize,
         minimumContentSize: CGSize,
         to window: NSWindow,
         visibleFrame: CGRect
-    ) {
-        guard request != fittedRequest else { return }
+    ) -> CGSize {
+        guard request != fittedRequest else {
+            return window.contentRect(forFrameRect: window.frame).size
+        }
         fittedRequest = request
         let minimumContentSize = CGSize(
             width: min(minimumContentSize.width, contentSize.width),
@@ -160,6 +164,7 @@ final class ViewerWindowSizer {
             frame: window.frame,
             anchor: CGPoint(x: window.frame.midX, y: window.frame.midY)
         )
+        return window.contentRect(forFrameRect: window.frame).size
     }
 
     func zoom(

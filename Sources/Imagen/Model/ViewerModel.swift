@@ -126,6 +126,11 @@ extension ViewerModel {
         )
         viewportMaxPixelSize = budget
         requestRender(maxPixelSize: max(renderMaxPixelSize, budget))
+        neighborPrefetch.prefetch(
+            catalog: catalog,
+            selectedIndex: selectedIndex,
+            maxPixelSize: budget
+        )
     }
 
     func requestRender(maxPixelSize: Int) {
@@ -281,7 +286,11 @@ extension ViewerModel {
         }
         if prefetchedAssetID != asset.id {
             prefetchedAssetID = asset.id
-            neighborPrefetch.prefetch(catalog: catalog, selectedIndex: selectedIndex)
+            neighborPrefetch.prefetch(
+                catalog: catalog,
+                selectedIndex: selectedIndex,
+                maxPixelSize: viewportMaxPixelSize
+            )
         }
     }
 
@@ -364,7 +373,11 @@ extension ViewerModel {
                 assets[index] = selectedAsset
                 catalog = assets
                 selectedIndex = index
-                neighborPrefetch.prefetch(catalog: catalog, selectedIndex: selectedIndex)
+                neighborPrefetch.prefetch(
+                    catalog: catalog,
+                    selectedIndex: selectedIndex,
+                    maxPixelSize: viewportMaxPixelSize
+                )
             }
         }
     }

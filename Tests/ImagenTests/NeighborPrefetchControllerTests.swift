@@ -1,0 +1,95 @@
+import Foundation
+@testable import Imagen
+import Testing
+
+struct NeighborPrefetchControllerTests {
+    @MainActor
+    @Test func prefetchesOnlyAdjacentImagesAtTheRequestedBudget() async throws {
+        let recorder = PrefetchRecorder()
+        let controller = NeighborPrefetchController { asset, size in
+            recorder.record(asset: asset, size: size)
+        }
+        let catalog = [
+            ImageAsset(url: URL(fileURLWithPath: "/library/a.png")),
+            ImageAsset(url: URL(fileURLWithPath: "/library/b.mov")),
+            ImageAsset(url: URL(fileURLWithPath: "/library/c.png")),
+            ImageAsset(url: URL(fileURLWithPath: "/library/d.png")),
+            ImageAsset(url: URL(fileURLWithPath: "/library/e.png")),
+        ]
+
+        controller.prefetch(catalog: catalog, selectedIndex: 2, maxPixelSize: 3072)
+        try await recorder.waitForCalls(1)
+        try await Task.sleep(for: .milliseconds(40))
+
+        #expect(recorder.calls.map(\.size) == [3072])
+        #expect(recorder.calls.map(\.asset.name) == ["d.png"])
+    }
+
+    @MainActor
+    @Test func repeatsOnlyWhenTheBudgetGrows() async throws {
+        let recorder = PrefetchRecorder()
+        let controller = NeighborPrefetchController { asset, size in
+            recorder.record(asset: asset, size: size)
+        }
+        let catalog = [
+            ImageAsset(url: URL(fileURLWithPath: "/library/a.png")),
+            ImageAsset(url: URL(fileURLWithPath: "/library/b.png")),
+            ImageAsset(url: URL(fileURLWithPath: "/library/c.png")),
+        ]
+
+        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 2048)
+        try await recorder.waitForCalls(2)
+        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 2048)
+        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 1024)
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(recorder.calls.count == 2)
+
+        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 4096)
+        try await recorder.waitForCalls(4)
+        #expect(Set(recorder.calls.suffix(2).map(\.size)) == [4096])
+    }
+
+    @MainActor
+    @Test func neverRequestsBelowThePrefetchFloor() async throws {
+        let recorder = PrefetchRecorder()
+        let controller = NeighborPrefetchController { asset, size in
+            recorder.record(asset: asset, size: size)
+        }
+        let catalog = [
+            ImageAsset(url: URL(fileURLWithPath: "/library/a.png")),
+            ImageAsset(url: URL(fileURLWithPath: "/library/b.png")),
+        ]
+
+        controller.prefetch(catalog: catalog, selectedIndex: 0, maxPixelSize: 512)
+        try await recorder.waitForCalls(1)
+
+        #expect(recorder.calls.map(\.size) == [ImageRenderPolicy.prefetchMaxPixelSize])
+    }
+}
+
+private final class PrefetchRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [(asset: ImageAsset, size: Int)] = []
+
+    var calls: [(asset: ImageAsset, size: Int)] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorded
+    }
+
+    func record(asset: ImageAsset, size: Int) {
+        lock.lock()
+        recorded.append((asset, size))
+        lock.unlock()
+    }
+
+    func waitForCalls(_ count: Int, timeout: Duration = .seconds(2)) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            if calls.count >= count { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("Timed out waiting for \(count) prefetch calls; got \(calls.count)")
+    }
+}

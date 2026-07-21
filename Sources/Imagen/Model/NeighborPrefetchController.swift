@@ -2,30 +2,41 @@ import Foundation
 
 @MainActor
 final class NeighborPrefetchController {
-    private let pipeline: ImagePipeline
+    typealias PrefetchAsset = @Sendable (_ asset: ImageAsset, _ maxPixelSize: Int) async -> Void
+
+    private let prefetchAsset: PrefetchAsset
     private var task: Task<Void, Never>?
     private var targetAssetIDs: Set<URL> = []
+    private var targetMaxPixelSize = 0
 
-    init(pipeline: ImagePipeline) {
-        self.pipeline = pipeline
+    init(prefetchAsset: @escaping PrefetchAsset) {
+        self.prefetchAsset = prefetchAsset
     }
 
-    func prefetch(catalog: [ImageAsset], selectedIndex: Int?) {
+    convenience init(pipeline: ImagePipeline) {
+        self.init { asset, maxPixelSize in
+            await pipeline.prefetch(asset, maxPixelSize: maxPixelSize)
+        }
+    }
+
+    func prefetch(catalog: [ImageAsset], selectedIndex: Int?, maxPixelSize: Int) {
         let assets = neighboringImages(in: catalog, selectedIndex: selectedIndex)
         let assetIDs = Set(assets.map(\.id))
-        guard assetIDs != targetAssetIDs else { return }
+        let demand = max(maxPixelSize, ImageRenderPolicy.prefetchMaxPixelSize)
+        guard assetIDs != targetAssetIDs || demand > targetMaxPixelSize else { return }
 
         targetAssetIDs = assetIDs
+        targetMaxPixelSize = demand
         task?.cancel()
         task = nil
         guard !assets.isEmpty else { return }
 
-        task = Task { [pipeline] in
+        task = Task { [prefetchAsset] in
             await withTaskGroup(of: Void.self) { group in
                 for asset in assets {
                     group.addTask {
                         guard !Task.isCancelled else { return }
-                        await pipeline.prefetch(asset)
+                        await prefetchAsset(asset, demand)
                     }
                 }
             }

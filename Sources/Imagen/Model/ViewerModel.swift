@@ -5,6 +5,7 @@ final class ViewerModel: ObservableObject {
     typealias TextDocumentLoading = @Sendable (URL) async throws -> (TextDocumentFormat, String)
 
     @Published private(set) var state: State = .empty
+    @Published private(set) var pendingAsset: ImageAsset?
     @Published private(set) var catalog: [ImageAsset] = []
     @Published private(set) var selectedIndex: Int?
     @Published private(set) var isAnimationPlaying = true
@@ -66,7 +67,7 @@ final class ViewerModel: ObservableObject {
         catalog = [selectedAsset]
         selectedIndex = 0
         resetFrames()
-        loadSelected(presentation: .loading)
+        loadSelected(presentation: .navigation)
         discoverCatalog(containing: normalizedURL, selectedAsset: selectedAsset)
     }
 
@@ -120,10 +121,7 @@ final class ViewerModel: ObservableObject {
 
 extension ViewerModel {
     func updateRenderViewport(size: CGSize, backingScale: CGFloat) {
-        let budget = ImageRenderPolicy.decodeBudget(
-            viewport: size,
-            backingScale: backingScale
-        )
+        let budget = ImageRenderPolicy.decodeBudget(viewport: size, backingScale: backingScale)
         viewportMaxPixelSize = budget
         requestRender(maxPixelSize: max(renderMaxPixelSize, budget))
         neighborPrefetch.prefetch(catalog: catalog, selectedIndex: selectedIndex, maxPixelSize: budget)
@@ -168,17 +166,13 @@ extension ViewerModel {
     private func loadSelected(presentation: LoadPresentation) {
         loadingTask?.cancel()
         inFlightImageRequest = nil
-        if case let .video(_, playback) = state {
-            playback.invalidate()
-        }
         guard let asset = currentAsset else {
+            pendingAsset = nil
+            if case let .video(_, playback) = state { playback.invalidate() }
             state = .empty
             return
         }
-
-        if presentation == .loading {
-            state = .loading(asset)
-        }
+        if presentation == .navigation { pendingAsset = asset }
         switch MediaFormatPolicy.kind(for: asset.url) {
         case .video:
             loadVideo(asset)
@@ -194,10 +188,8 @@ extension ViewerModel {
         let requestedMaxPixelSize = renderMaxPixelSize
         let requestID = UUID()
         let request = ImageRequest(
-            id: requestID,
-            assetID: asset.id,
-            frameIndex: targetFrameIndex,
-            maxPixelSize: requestedMaxPixelSize
+            id: requestID, assetID: asset.id,
+            frameIndex: targetFrameIndex, maxPixelSize: requestedMaxPixelSize
         )
         inFlightImageRequest = request
         loadingTask = Task { [weak self, pipeline] in
@@ -218,9 +210,7 @@ extension ViewerModel {
                 }
 
                 let decoded = try await pipeline.decode(
-                    asset,
-                    frameIndex: targetFrameIndex,
-                    maxPixelSize: requestedMaxPixelSize
+                    asset, frameIndex: targetFrameIndex, maxPixelSize: requestedMaxPixelSize
                 )
                 guard let self, !Task.isCancelled,
                       currentAsset?.id == asset.id,
@@ -228,9 +218,11 @@ extension ViewerModel {
                 else { return }
                 acceptDecoded(decoded, asset: asset, maxPixelSize: requestedMaxPixelSize)
             } catch {
-                guard let self, !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled, currentAsset?.id == asset.id else { return }
                 if !recoverFromFailedImageLoad(asset: asset, request: request) {
-                    state = .failed(asset, error.localizedDescription)
+                    commit(.failed(asset, error.localizedDescription), for: asset)
+                } else {
+                    finishPendingLoad(of: asset)
                 }
             }
         }
@@ -244,10 +236,10 @@ extension ViewerModel {
                     playback.invalidate()
                     return
                 }
-                state = .video(asset, playback)
+                commit(.video(asset, playback), for: asset)
             } catch {
-                guard let self, !Task.isCancelled else { return }
-                state = .failed(asset, error.localizedDescription)
+                guard let self, !Task.isCancelled, currentAsset?.id == asset.id else { return }
+                commit(.failed(asset, error.localizedDescription), for: asset)
             }
         }
     }
@@ -257,13 +249,13 @@ extension ViewerModel {
             do {
                 let (format, source) = try await textDocumentLoader(asset.url)
                 guard let self, !Task.isCancelled, currentAsset?.id == asset.id else { return }
-                state = .text(
+                commit(.text(
                     asset,
                     EditableTextDocument(url: asset.url, format: format, source: source)
-                )
+                ), for: asset)
             } catch {
-                guard let self, !Task.isCancelled else { return }
-                state = .failed(asset, error.localizedDescription)
+                guard let self, !Task.isCancelled, currentAsset?.id == asset.id else { return }
+                commit(.failed(asset, error.localizedDescription), for: asset)
             }
         }
     }
@@ -275,7 +267,7 @@ extension ViewerModel {
         let visibleDecoded = decodedWithStableInferredGeometry(decoded, asset: asset)
         failedImageRequest = nil
         loadedMaxPixelSize = max(loadedMaxPixelSize, maxPixelSize)
-        state = .ready(asset, visibleDecoded)
+        commit(.ready(asset, visibleDecoded), for: asset)
         documentPagePrefetch.prefetchNeighbors(of: asset, visibleFrame: visibleDecoded)
         if isAnimationPlaying {
             schedulePlayback(asset: asset, frame: visibleDecoded)
@@ -309,6 +301,18 @@ extension ViewerModel {
             schedulePlayback(asset: visibleAsset, frame: decoded)
         }
         return true
+    }
+
+    private func finishPendingLoad(of asset: ImageAsset) {
+        guard pendingAsset?.id == asset.id else { return }
+        pendingAsset = nil
+    }
+
+    private func commit(_ nextState: State, for asset: ImageAsset) {
+        guard currentAsset?.id == asset.id else { return }
+        if case let .video(_, playback) = state { playback.invalidate() }
+        state = nextState
+        finishPendingLoad(of: asset)
     }
 
     private func decodedWithStableInferredGeometry(_ decoded: DecodedImage, asset: ImageAsset) -> DecodedImage {
@@ -370,9 +374,7 @@ extension ViewerModel {
                 assets[index] = selectedAsset
                 catalog = assets
                 selectedIndex = index
-                neighborPrefetch.prefetch(
-                    catalog: catalog, selectedIndex: selectedIndex, maxPixelSize: viewportMaxPixelSize
-                )
+                neighborPrefetch.prefetch(catalog: assets, selectedIndex: index, maxPixelSize: viewportMaxPixelSize)
             }
         }
     }

@@ -55,12 +55,12 @@ struct ViewerScreen: View {
     private var content: some View {
         switch viewer.state {
         case .empty:
-            ViewerEmptyState { viewer.presentOpenPanel() }
-        case .loading:
-            HorizontalMediaNavigationSurface(navigate: navigateHorizontally) {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(.white.opacity(0.72))
+            if viewer.pendingAsset == nil {
+                ViewerEmptyState { viewer.presentOpenPanel() }
+            } else {
+                HorizontalMediaNavigationSurface(navigate: navigateHorizontally) {
+                    ViewerEmptyState { viewer.presentOpenPanel() }
+                }
             }
         case let .ready(asset, decoded):
             let presentationID = MediaPresentationID(asset: asset, decoded: decoded)

@@ -9,7 +9,10 @@ struct ImagenApplicationLaunchIntegrationTests {
     @MainActor
     @Test func coldOpenCommitsTheFileBeforeTheFirstVisibleFrame() async throws {
         let url = URL(fileURLWithPath: "/tmp/imagen-cold-open.png")
-        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [LaunchImageDecoder()]))
+        let gate = LaunchDecodeGate()
+        let viewer = ViewerModel(
+            pipeline: ImagePipeline(decoders: [ControlledLaunchImageDecoder(gate: gate)])
+        )
         let delegate = ImagenApplicationDelegate(viewer: viewer)
         let application = NSApplication.shared
         let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
@@ -28,14 +31,19 @@ struct ImagenApplicationLaunchIntegrationTests {
             window.close()
         }
 
-        #expect(viewer.isLoadingForLaunchTest)
+        #expect(viewer.isEmptyForLaunchTest)
+        #expect(viewer.pendingAssetURLForLaunchTest == url)
         #expect(window.title == url.lastPathComponent)
+        await gate.waitUntilStarted()
+        #expect(!window.isVisible)
 
+        await gate.release()
         try await expectHostedImage(viewer: viewer, window: window)
+        #expect(window.isVisible)
     }
 
     @MainActor
-    @Test func firstOpenAfterAnEmptyLaunchCommitsWithoutAnEmptyTurn() async throws {
+    @Test func firstOpenAfterAnEmptyLaunchTracksThePendingTarget() async throws {
         let url = URL(fileURLWithPath: "/tmp/imagen-first-running-open.png")
         let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [LaunchImageDecoder()]))
         let delegate = ImagenApplicationDelegate(viewer: viewer)
@@ -56,9 +64,104 @@ struct ImagenApplicationLaunchIntegrationTests {
 
         delegate.application(application, open: [url])
 
-        #expect(viewer.isLoadingForLaunchTest)
+        #expect(viewer.isEmptyForLaunchTest)
+        #expect(viewer.pendingAssetURLForLaunchTest == url)
         #expect(window.title == url.lastPathComponent)
         try await expectHostedImage(viewer: viewer, window: window)
+    }
+
+    @MainActor
+    @Test func firstOpenKeepsTheCommittedEmptySurfaceUntilMediaIsReady() async throws {
+        let url = URL(fileURLWithPath: "/tmp/imagen-first-running-open-blocked.png")
+        let gate = LaunchDecodeGate()
+        let viewer = ViewerModel(
+            pipeline: ImagePipeline(decoders: [ControlledLaunchImageDecoder(gate: gate)])
+        )
+        let delegate = ImagenApplicationDelegate(viewer: viewer)
+        let application = NSApplication.shared
+        let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
+
+        delegate.applicationDidFinishLaunching(
+            Notification(name: NSApplication.didFinishLaunchingNotification)
+        )
+        let window = try #require(application.windows.first {
+            !existingWindows.contains(ObjectIdentifier($0))
+        })
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+        #expect(window.isVisible)
+        #expect(viewer.isEmptyForLaunchTest)
+
+        delegate.application(application, open: [url])
+        await gate.waitUntilStarted()
+
+        #expect(viewer.isEmptyForLaunchTest)
+
+        await gate.release()
+        try await expectHostedImage(viewer: viewer, window: window)
+    }
+
+    @MainActor
+    @Test func firstFileReopensAHiddenWindowOnlyAfterItsContentIsReady() async throws {
+        let url = URL(fileURLWithPath: "/tmp/imagen-hidden-first-open.png")
+        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [LaunchImageDecoder()]))
+        let delegate = ImagenApplicationDelegate(viewer: viewer)
+        let application = NSApplication.shared
+        let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
+
+        delegate.applicationDidFinishLaunching(
+            Notification(name: NSApplication.didFinishLaunchingNotification)
+        )
+        let window = try #require(application.windows.first {
+            !existingWindows.contains(ObjectIdentifier($0))
+        })
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+        window.orderOut(nil)
+        #expect(!window.isVisible)
+
+        delegate.application(application, open: [url])
+
+        #expect(viewer.isEmptyForLaunchTest)
+        #expect(viewer.pendingAssetURLForLaunchTest == url)
+        #expect(!window.isVisible)
+        try await expectHostedImage(viewer: viewer, window: window)
+        #expect(window.isVisible)
+    }
+
+    @MainActor
+    @Test func coldFailurePresentsACompactReadableResultInsteadOfLeavingTheAppHidden() async throws {
+        let url = URL(fileURLWithPath: "/tmp/imagen-cold-failure.unsupported")
+        let viewer = ViewerModel(
+            pipeline: ImagePipeline(decoders: [FailingLaunchImageDecoder()])
+        )
+        let delegate = ImagenApplicationDelegate(viewer: viewer)
+        let application = NSApplication.shared
+        let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
+
+        delegate.application(application, open: [url])
+        delegate.applicationDidFinishLaunching(
+            Notification(name: NSApplication.didFinishLaunchingNotification)
+        )
+        let window = try #require(application.windows.first {
+            !existingWindows.contains(ObjectIdentifier($0))
+        })
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+
+        try await waitUntil {
+            viewer.failedAssetURLForLaunchTest == url && window.isVisible
+        }
+        #expect(
+            window.contentRect(forFrameRect: window.frame).size
+                == ViewerWindowSizer.emptyContentSize
+        )
     }
 
     @MainActor
@@ -68,7 +171,8 @@ struct ImagenApplicationLaunchIntegrationTests {
             guard viewer.isReadyForLaunchTest,
                   let imageView = findLaunchImageView(in: window.contentView)
             else { return false }
-            return imageView.displayedImage != nil
+            return window.isVisible
+                && imageView.displayedImage != nil
                 && imageView.layer?.contents != nil
                 && imageView.frame.width > 0
                 && imageView.frame.height > 0
@@ -102,14 +206,18 @@ private extension ViewerModel {
         return false
     }
 
-    var isLoadingForLaunchTest: Bool {
-        if case .loading = state { return true }
-        return false
+    var pendingAssetURLForLaunchTest: URL? {
+        pendingAsset?.url
     }
 
     var isReadyForLaunchTest: Bool {
         if case .ready = state { return true }
         return false
+    }
+
+    var failedAssetURLForLaunchTest: URL? {
+        guard case let .failed(asset, _) = state else { return nil }
+        return asset.url
     }
 }
 
@@ -134,5 +242,55 @@ private struct LaunchImageDecoder: ImageDecoder {
             frameCount: 1,
             frameDuration: nil
         )
+    }
+}
+
+private actor LaunchDecodeGate {
+    private var isStarted = false
+    private var isReleased = false
+    private var startContinuations: [CheckedContinuation<Void, Never>] = []
+    private var releaseContinuations: [CheckedContinuation<Void, Never>] = []
+
+    func waitUntilStarted() async {
+        guard !isStarted else { return }
+        await withCheckedContinuation { continuation in
+            startContinuations.append(continuation)
+        }
+    }
+
+    func waitUntilReleased() async {
+        isStarted = true
+        startContinuations.forEach { $0.resume() }
+        startContinuations.removeAll()
+        guard !isReleased else { return }
+        await withCheckedContinuation { continuation in
+            releaseContinuations.append(continuation)
+        }
+    }
+
+    func release() {
+        isReleased = true
+        releaseContinuations.forEach { $0.resume() }
+        releaseContinuations.removeAll()
+    }
+}
+
+private struct ControlledLaunchImageDecoder: ImageDecoder {
+    let gate: LaunchDecodeGate
+
+    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+        await gate.waitUntilReleased()
+        try Task.checkCancellation()
+        return try await LaunchImageDecoder().decode(
+            url,
+            frameIndex: frameIndex,
+            maxPixelSize: maxPixelSize
+        )
+    }
+}
+
+private struct FailingLaunchImageDecoder: ImageDecoder {
+    func decode(_: URL, frameIndex _: Int, maxPixelSize _: Int) async throws -> DecodedImage {
+        throw ImageDecodingError.unsupported
     }
 }

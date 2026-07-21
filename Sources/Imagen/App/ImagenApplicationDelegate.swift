@@ -11,6 +11,8 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     private var observations = Set<AnyCancellable>()
     private let windowSizer = ViewerWindowSizer()
     private var pendingOpenURL: URL?
+    private var pendingWindowPresentationAssetID: URL?
+    private var windowPresentationTask: Task<Void, Never>?
     private var terminationTask: Task<Void, Never>?
 
     init(viewer: ViewerModel = ViewerModel()) {
@@ -25,16 +27,16 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_: Notification) {
         let window = viewerWindow()
-        openPendingFile()
-        present(window)
+        let openedAssetID = openPendingFile()
+        requestPresentation(of: window, awaiting: openedAssetID)
     }
 
     func application(_: NSApplication, open urls: [URL]) {
         guard let url = urls.first else { return }
         pendingOpenURL = url
         guard let window else { return }
-        openPendingFile()
-        present(window)
+        let openedAssetID = openPendingFile()
+        requestPresentation(of: window, awaiting: openedAssetID)
     }
 
     func applicationShouldHandleReopen(
@@ -62,6 +64,9 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func presentViewer() {
+        pendingWindowPresentationAssetID = nil
+        windowPresentationTask?.cancel()
+        windowPresentationTask = nil
         present(viewerWindow())
     }
 
@@ -70,8 +75,50 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func present(_ window: NSWindow) {
+        if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func requestPresentation(of window: NSWindow, awaiting assetID: URL? = nil) {
+        guard !window.isVisible else {
+            pendingWindowPresentationAssetID = nil
+            windowPresentationTask?.cancel()
+            windowPresentationTask = nil
+            present(window)
+            return
+        }
+        if let assetID {
+            if committedAssetID(in: viewer.state) != nil {
+                pendingWindowPresentationAssetID = nil
+                present(window)
+                return
+            }
+            windowPresentationTask?.cancel()
+            windowPresentationTask = nil
+            pendingWindowPresentationAssetID = assetID.standardizedFileURL
+            presentPendingWindowIfReady(window, state: viewer.state)
+        } else if pendingWindowPresentationAssetID == nil {
+            present(window)
+        }
+    }
+
+    private func presentPendingWindowIfReady(_ window: NSWindow, state: ViewerModel.State) {
+        guard let pendingWindowPresentationAssetID,
+              committedAssetID(in: state) == pendingWindowPresentationAssetID
+        else { return }
+        windowPresentationTask?.cancel()
+        windowPresentationTask = Task { [weak self, weak window] in
+            await Task.yield()
+            guard let self, let window, !Task.isCancelled,
+                  self.pendingWindowPresentationAssetID == pendingWindowPresentationAssetID,
+                  committedAssetID(in: viewer.state) == pendingWindowPresentationAssetID
+            else { return }
+            window.contentView?.layoutSubtreeIfNeeded()
+            self.pendingWindowPresentationAssetID = nil
+            windowPresentationTask = nil
+            present(window)
+        }
     }
 
     private func makeWindow() -> NSWindow {
@@ -98,10 +145,21 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         return window
     }
 
-    private func openPendingFile() {
-        guard let url = pendingOpenURL else { return }
+    private func openPendingFile() -> URL? {
+        guard let url = pendingOpenURL else { return nil }
         pendingOpenURL = nil
         viewer.open(url)
+        return url.standardizedFileURL
+    }
+
+    private func committedAssetID(in state: ViewerModel.State) -> URL? {
+        switch state {
+        case let .ready(asset, _), let .video(asset, _), let .text(asset, _),
+             let .failed(asset, _):
+            asset.id
+        case .empty:
+            nil
+        }
     }
 
     private func configure(_ window: NSWindow, contentViewController: NSViewController) {
@@ -122,13 +180,16 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
 
     private func observe(_ window: NSWindow) {
         viewer.$state.sink { [weak self, weak window] state in
-            window?.title = switch state {
-            case .empty: "Imagen"
-            case let .loading(asset), let .ready(asset, _), let .video(asset, _),
-                 let .text(asset, _), let .failed(asset, _): asset.name
-            }
-            guard let window else { return }
-            self?.fit(window: window, state: state)
+            guard let self, let window else { return }
+            window.title = windowTitle(state: state, pendingAsset: viewer.pendingAsset)
+            fit(window: window, state: state)
+            presentPendingWindowIfReady(window, state: state)
+        }
+        .store(in: &observations)
+
+        viewer.$pendingAsset.sink { [weak self, weak window] pendingAsset in
+            guard let self, let window else { return }
+            window.title = windowTitle(state: viewer.state, pendingAsset: pendingAsset)
         }
         .store(in: &observations)
 
@@ -183,8 +244,18 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
             )
         case let .text(asset, _):
             windowSizer.fitTextDocument(window: window, assetID: asset.id, display: display)
-        default:
-            break
+        case .failed:
+            windowSizer.fitEmpty(window: window, display: display)
+        }
+    }
+
+    private func windowTitle(state: ViewerModel.State, pendingAsset: ImageAsset?) -> String {
+        switch state {
+        case .empty:
+            pendingAsset?.name ?? "Imagen"
+        case let .ready(asset, _), let .video(asset, _), let .text(asset, _),
+             let .failed(asset, _):
+            asset.name
         }
     }
 }

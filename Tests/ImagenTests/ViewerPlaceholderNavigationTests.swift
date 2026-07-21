@@ -21,7 +21,7 @@ struct ViewerPlaceholderNavigationTests {
 
         viewer.open(slowURL)
         try await waitUntil("pending first file and discovered neighbor") {
-            viewer.loadingAssetURL == slowURL && viewer.catalog.count == 2
+            viewer.pendingAssetURL == slowURL && viewer.catalog.count == 2
         }
         let window = makeViewerWindow(for: viewer)
         defer { window.orderOut(nil) }
@@ -155,9 +155,8 @@ private extension ViewerPlaceholderNavigationTests {
 }
 
 private extension ViewerModel {
-    var loadingAssetURL: URL? {
-        guard case let .loading(asset) = state else { return nil }
-        return asset.url
+    var pendingAssetURL: URL? {
+        pendingAsset?.url
     }
 
     var failedAssetURL: URL? {

@@ -2,7 +2,6 @@ import Foundation
 
 extension ViewerModel {
     enum LoadPresentation {
-        case loading
         case navigation
         case refinement
     }
@@ -20,7 +19,6 @@ extension ViewerModel {
 
     enum State {
         case empty
-        case loading(ImageAsset)
         case ready(ImageAsset, DecodedImage)
         case video(ImageAsset, VideoPlaybackController)
         case text(ImageAsset, EditableTextDocument)

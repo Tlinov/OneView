@@ -50,6 +50,7 @@ struct DocumentPageRail: View {
 
 private struct DocumentPageButton: View {
     @EnvironmentObject private var viewer: ViewerModel
+    @Environment(\.displayScale) private var displayScale
     @State private var image: CGImage?
     let asset: ImageAsset
     let index: Int
@@ -78,11 +79,8 @@ private struct DocumentPageButton: View {
             image = await previews.image(
                 for: asset,
                 at: index,
-                maxPixelSize: 160
+                maxPixelSize: Int(160 * max(displayScale, 1))
             )
-        }
-        .onDisappear {
-            image = nil
         }
     }
 }

@@ -16,9 +16,14 @@ struct QuickLookImageDecoder: ImageDecoder {
         self.generate = generate
     }
 
+    /// Quick Look — fallback для редких форматов: просить у системного генератора
+    /// растеризацию сверх 4096 px дорого и бессмысленно для превью-контента.
+    static let maximumThumbnailPixelSize = 4096
+
     func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
         guard frameIndex == 0 else { throw ImageDecodingError.unsupported }
-        let size = CGSize(width: maxPixelSize, height: maxPixelSize)
+        let clamped = min(maxPixelSize, Self.maximumThumbnailPixelSize)
+        let size = CGSize(width: clamped, height: clamped)
         let race = QuickLookDecodeRace()
         let decoding = Task { [generate] in
             do {

@@ -75,12 +75,23 @@ actor ImagePipeline {
     }
 
     func cachedPreview(_ asset: ImageAsset, frameIndex: Int = 0) -> DecodedImage? {
-        let key = decodeKey(
+        cachedDecoded(
+            asset,
+            frameIndex: frameIndex,
+            satisfying: ImageRenderPolicy.prefetchMaxPixelSize
+        )
+    }
+
+    func cachedDecoded(
+        _ asset: ImageAsset,
+        frameIndex: Int,
+        satisfying maxPixelSize: Int
+    ) -> DecodedImage? {
+        cachedDecode(satisfying: decodeKey(
             asset: asset,
             frameIndex: frameIndex,
-            maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize
-        )
-        return cachedDecode(satisfying: key)
+            maxPixelSize: maxPixelSize
+        ))
     }
 
     var indexedSourceFrameCount: Int {
@@ -198,7 +209,7 @@ private extension ImagePipeline {
 
         let decode = InFlightDecode(
             id: UUID(),
-            task: Task.detached { [decoders] in
+            task: Task.detached(priority: Task.currentPriority) { [decoders] in
                 var lastError: Error = ImageDecodingError.unsupported
                 var dominanceSafe = true
                 for decoder in decoders {
@@ -243,6 +254,9 @@ private extension ImagePipeline {
         inFlight[key] = nil
         let decoded = outcome.decoded
         let cost = decoded.image.bytesPerRow * decoded.image.height
+        // Растр крупнее половины лимита вымыл бы весь кэш ради одного объекта —
+        // такой кадр показываем без кэширования.
+        guard cost <= cache.totalCostLimit / 2 else { return }
         cache.setObject(DecodedImageBox(decoded), forKey: key.cacheKey, cost: cost)
         if outcome.dominanceSafe {
             if cachedTiers[key.sourceFrame] == nil {

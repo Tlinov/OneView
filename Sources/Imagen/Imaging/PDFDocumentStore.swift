@@ -149,6 +149,7 @@ private actor PDFPendingLoad {
 private actor PDFRenderGate {
     private struct Waiter {
         let id: UUID
+        let priority: TaskPriority
         let continuation: CheckedContinuation<Void, Error>
     }
 
@@ -163,9 +164,10 @@ private actor PDFRenderGate {
         }
 
         let id = UUID()
+        let priority = Task.currentPriority
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                waiters.append(Waiter(id: id, continuation: continuation))
+                waiters.append(Waiter(id: id, priority: priority, continuation: continuation))
             }
         } onCancel: {
             Task { await self.cancel(waiterID: id) }
@@ -178,12 +180,21 @@ private actor PDFRenderGate {
         }
     }
 
+    /// Видимая страница не ждёт хвост prefetch-миниатюр: ворота будят
+    /// самого приоритетного ожидателя, а не самого раннего.
     func release() {
         guard !waiters.isEmpty else {
             isHeld = false
             return
         }
-        waiters.removeFirst().continuation.resume()
+        let next = waiters.enumerated().max { first, second in
+            first.element.priority.rawValue < second.element.priority.rawValue
+        }
+        guard let next else {
+            isHeld = false
+            return
+        }
+        waiters.remove(at: next.offset).continuation.resume()
     }
 
     private func cancel(waiterID: UUID) {

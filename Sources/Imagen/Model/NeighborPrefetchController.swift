@@ -34,7 +34,7 @@ final class NeighborPrefetchController {
         task = Task { [prefetchAsset] in
             await withTaskGroup(of: Void.self) { group in
                 for asset in assets {
-                    group.addTask {
+                    group.addTask(priority: .utility) {
                         guard !Task.isCancelled else { return }
                         await prefetchAsset(asset, demand)
                     }

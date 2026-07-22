@@ -6,6 +6,7 @@ final class DocumentPagePrefetchController {
         let assetID: URL
         let frameIndex: Int
         let frameCount: Int
+        let maxPixelSize: Int
     }
 
     private let pipeline: ImagePipeline
@@ -16,16 +17,22 @@ final class DocumentPagePrefetchController {
         self.pipeline = pipeline
     }
 
-    func prefetchNeighbors(of asset: ImageAsset, visibleFrame: DecodedImage) {
+    func prefetchNeighbors(
+        of asset: ImageAsset,
+        visibleFrame: DecodedImage,
+        maxPixelSize: Int = ImageRenderPolicy.prefetchMaxPixelSize
+    ) {
         guard visibleFrame.isPaginated else {
             cancel()
             return
         }
 
+        let demand = max(maxPixelSize, ImageRenderPolicy.prefetchMaxPixelSize)
         let nextTarget = Target(
             assetID: asset.id,
             frameIndex: visibleFrame.frameIndex,
-            frameCount: visibleFrame.frameCount
+            frameCount: visibleFrame.frameCount,
+            maxPixelSize: demand
         )
         guard nextTarget != target else { return }
 
@@ -38,12 +45,12 @@ final class DocumentPagePrefetchController {
         task = Task { [pipeline] in
             await withTaskGroup(of: Void.self) { group in
                 for index in indices {
-                    group.addTask {
+                    group.addTask(priority: .utility) {
                         guard !Task.isCancelled else { return }
                         await pipeline.prefetch(
                             asset,
                             frameIndex: index,
-                            maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize
+                            maxPixelSize: demand
                         )
                     }
                 }

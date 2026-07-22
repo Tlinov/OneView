@@ -11,7 +11,9 @@ final class MarkdownTextFinder: ObservableObject {
     @Published private(set) var hasMatch = true
 
     private weak var webView: WKWebView?
-    private var barHost: NSHostingView<MarkdownFindBar>?
+    /// Хост живёт как subview WKWebView; слабая ссылка рвёт цикл
+    /// finder → host → rootView → finder при закрытии окна с открытым баром.
+    private weak var barHost: NSHostingView<MarkdownFindBar>?
 
     func toggle(in webView: WKWebView) {
         if isVisible {

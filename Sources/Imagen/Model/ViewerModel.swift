@@ -197,17 +197,24 @@ extension ViewerModel {
         loadingTask = Task { [weak self, pipeline] in
             defer { self?.clearImageRequest(id: requestID) }
             do {
-                let preview =
-                    presentation != .refinement
-                        ? await pipeline.cachedPreview(asset, frameIndex: targetFrameIndex)
-                        : nil
-                if let preview {
-                    guard !Task.isCancelled else { return }
-                    self?.acceptDecoded(
-                        preview, asset: asset, maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize
-                    )
-                    if requestedMaxPixelSize <= ImageRenderPolicy.prefetchMaxPixelSize {
+                if presentation != .refinement {
+                    if let satisfied = await pipeline.cachedDecoded(
+                        asset, frameIndex: targetFrameIndex, satisfying: requestedMaxPixelSize
+                    ) {
+                        guard !Task.isCancelled else { return }
+                        self?.acceptDecoded(
+                            satisfied, asset: asset, maxPixelSize: requestedMaxPixelSize
+                        )
                         return
+                    }
+                    if let preview = await pipeline.cachedPreview(
+                        asset, frameIndex: targetFrameIndex
+                    ) {
+                        guard !Task.isCancelled else { return }
+                        self?.acceptDecoded(
+                            preview, asset: asset,
+                            maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize
+                        )
                     }
                 }
 
@@ -276,7 +283,11 @@ extension ViewerModel {
         if !isFrameTick {
             commit(.ready(asset, visibleDecoded), for: asset)
         }
-        documentPagePrefetch.prefetchNeighbors(of: asset, visibleFrame: visibleDecoded)
+        documentPagePrefetch.prefetchNeighbors(
+            of: asset,
+            visibleFrame: visibleDecoded,
+            maxPixelSize: viewportMaxPixelSize
+        )
         if isAnimationPlaying {
             schedulePlayback(asset: asset, frame: visibleDecoded)
         }

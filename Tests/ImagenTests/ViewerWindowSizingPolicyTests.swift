@@ -79,6 +79,15 @@ struct ViewerWindowSizingPolicyTests {
         }
     }
 
+    @Test func containedMaximumStopsBeforeEitherAxisWouldDistortTheFittedShape() {
+        let magnification = policy.maximumContainedMagnification(
+            fittedFrameSize: CGSize(width: 700, height: 1000),
+            maximumFrameSize: CGSize(width: 1600, height: 1200)
+        )
+
+        #expect(magnification == 1.2)
+    }
+
     @Test func continuesGrowingTheFreeAxisAfterTheOtherAxisHitsTheScreen() {
         let currentFrame = CGRect(x: 0, y: 175, width: 1600, height: 600)
         let zoomed = policy.zoomedFrame(

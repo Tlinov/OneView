@@ -232,16 +232,22 @@ final class ViewerWindowSizer {
             fittedFrameSize: fittedFrameSize,
             minimumFrameSize: minimumFrameSize
         )
+        let maximumMagnification = switch fittedRequest?.subject {
+        case .textDocument:
+            policy.maximumContainedMagnification(
+                fittedFrameSize: fittedFrameSize,
+                maximumFrameSize: display.visibleFrame.size
+            )
+        case .empty, .media, nil:
+            policy.maximumMagnification(
+                fittedFrameSize: fittedFrameSize,
+                maximumFrameSize: display.visibleFrame.size
+            )
+        }
         return WindowZoomBounds(
             minimumFrameSize: minimumFrameSize,
             minimumMagnification: minimumMagnification,
-            maximumMagnification: max(
-                minimumMagnification,
-                policy.maximumMagnification(
-                    fittedFrameSize: fittedFrameSize,
-                    maximumFrameSize: display.visibleFrame.size
-                )
-            )
+            maximumMagnification: max(minimumMagnification, maximumMagnification)
         )
     }
 

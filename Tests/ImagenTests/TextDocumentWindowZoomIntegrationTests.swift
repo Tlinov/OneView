@@ -41,6 +41,38 @@ struct TextDocumentWindowZoomIntegrationTests {
     }
 
     @MainActor
+    @Test func repeatedMarkdownZoomPreservesTheA4ViewportShapeAtTheDisplayEdge() async throws {
+        let fixture = makeFixture(
+            format: .markdown,
+            source: "# Relational Balance Transformation\n\nReadable document structure"
+        )
+        defer { fixture.window.orderOut(nil) }
+        let webView = try await waitForSubview(NavigationAwareMarkdownWebView.self, in: fixture.window)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "A4 zoom document"
+        ) { $0.commitCount >= 1 }
+        let fittedContent = fixture.window.contentRect(forFrameRect: fixture.window.frame).size
+
+        var previousMagnification = webView.magnification
+        for step in 0 ..< 6 {
+            let expectedMinimum = previousMagnification + 0.001
+            fixture.controls.perform(.zoomIn)
+            try await waitUntil("text zoom step \(step + 1)") {
+                webView.magnification > expectedMinimum
+            }
+            previousMagnification = webView.magnification
+        }
+
+        let zoomedContent = fixture.window.contentRect(forFrameRect: fixture.window.frame).size
+        #expect(webView.magnification > 2)
+        #expect(abs(zoomedContent.width / zoomedContent.height
+                - fittedContent.width / fittedContent.height) < 0.001)
+        #expect(fixture.window.frame.height == 1400)
+        #expect(fixture.window.frame.width < 1800)
+    }
+
+    @MainActor
     private func makeFixture(format: TextDocumentFormat, source: String) -> TextZoomFixture {
         let document = EditableTextDocument(
             url: FileManager.default.temporaryDirectory

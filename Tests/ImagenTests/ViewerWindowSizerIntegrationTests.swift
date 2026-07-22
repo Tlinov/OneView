@@ -266,6 +266,34 @@ extension ViewerWindowSizerIntegrationTests {
     }
 
     @MainActor
+    @Test func textDocumentZoomKeepsItsFittedA4ShapeAtTheScreenBoundary() {
+        let window = makeWindow()
+        let sizer = ViewerWindowSizer()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1800, height: 1400),
+            backingScale: 2
+        )
+        sizer.fitTextDocument(
+            window: window,
+            assetID: URL(fileURLWithPath: "/tmp/ratio.md"),
+            display: display
+        )
+        let fittedContent = window.contentRect(forFrameRect: window.frame).size
+
+        var transitions = 0
+        while sizer.zoom(window: window, factor: 1.25, display: display) != nil {
+            transitions += 1
+        }
+
+        let maximumContent = window.contentRect(forFrameRect: window.frame).size
+        #expect(transitions > 0)
+        #expect(abs(maximumContent.width / maximumContent.height
+                - fittedContent.width / fittedContent.height) < 0.001)
+        #expect(window.frame.height == display.visibleFrame.height)
+        #expect(window.frame.width < display.visibleFrame.width)
+    }
+
+    @MainActor
     private func makeWindow() -> NSWindow {
         NSWindow(
             contentRect: CGRect(x: 200, y: 200, width: 800, height: 500),

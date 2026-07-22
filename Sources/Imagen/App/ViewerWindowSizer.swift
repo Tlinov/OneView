@@ -20,9 +20,10 @@ struct ViewerDisplayContext: Equatable {
 struct ViewerWindowZoomTransition: Equatable {
     let contentSize: CGSize
     let scaleFactor: CGFloat
+    let screenAnchor: CGPoint
 }
 
-typealias ViewerWindowZoomHandler = (_ factor: CGFloat, _ screenAnchor: CGPoint?) -> ViewerWindowZoomTransition?
+typealias ViewerWindowZoomHandler = (_ factor: CGFloat) -> ViewerWindowZoomTransition?
 
 @MainActor
 final class ViewerWindowSizer {
@@ -176,7 +177,6 @@ final class ViewerWindowSizer {
     func zoom(
         window: NSWindow,
         factor: CGFloat,
-        screenAnchor: CGPoint? = nil,
         display: ViewerDisplayContext? = nil
     ) -> ViewerWindowZoomTransition? {
         guard fittedRequest != nil,
@@ -205,38 +205,28 @@ final class ViewerWindowSizer {
             backingScale: display.backingScale
         )
         guard nextMagnification != currentMagnification else { return nil }
-        let targetFrame = if let screenAnchor {
-            policy.constrainedFrame(
-                size: policy.zoomedFrame(
-                    around: screenAnchor,
-                    fittedFrameSize: fittedFrameSize,
-                    visibleFrame: display.visibleFrame,
-                    minimumFrameSize: bounds.minimumFrameSize,
-                    magnification: nextMagnification
-                ).size,
-                preserving: screenAnchor,
-                relativeTo: currentFrame,
-                visibleFrame: display.visibleFrame
-            )
-        } else {
-            policy.zoomedFrame(
-                around: anchor,
-                fittedFrameSize: fittedFrameSize,
-                visibleFrame: display.visibleFrame,
-                minimumFrameSize: bounds.minimumFrameSize,
-                magnification: nextMagnification
-            )
-        }
+        let targetFrame = policy.zoomedFrame(
+            around: anchor,
+            fittedFrameSize: fittedFrameSize,
+            visibleFrame: display.visibleFrame,
+            minimumFrameSize: bounds.minimumFrameSize,
+            magnification: nextMagnification
+        )
 
         window.setFrame(targetFrame, display: false)
+        let actualFrame = window.frame
         zoomState = WindowZoomState(
             magnification: nextMagnification,
-            frame: window.frame,
+            frame: actualFrame,
             anchor: anchor
         )
-        let contentSize = window.contentRect(forFrameRect: window.frame).size
+        let contentSize = window.contentRect(forFrameRect: actualFrame).size
         let scaleFactor = nextMagnification / currentMagnification
-        return ViewerWindowZoomTransition(contentSize: contentSize, scaleFactor: scaleFactor)
+        return ViewerWindowZoomTransition(
+            contentSize: contentSize,
+            scaleFactor: scaleFactor,
+            screenAnchor: policy.scalingAnchor(from: currentFrame, to: actualFrame)
+        )
     }
 
     private func zoomBounds(

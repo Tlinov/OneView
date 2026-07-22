@@ -83,35 +83,28 @@ struct ViewerWindowSizingPolicy {
         )
     }
 
-    func constrainedFrame(
-        size: CGSize,
-        preserving anchor: CGPoint,
-        relativeTo currentFrame: CGRect,
-        visibleFrame: CGRect
-    ) -> CGRect {
-        guard currentFrame.width > 0, currentFrame.height > 0 else {
-            return constrainedFrame(size: size, around: anchor, visibleFrame: visibleFrame)
-        }
-        let relativePosition = CGPoint(
-            x: (anchor.x - currentFrame.minX) / currentFrame.width,
-            y: (anchor.y - currentFrame.minY) / currentFrame.height
-        )
-        return constrainedFrame(
-            CGRect(
-                x: anchor.x - size.width * relativePosition.x,
-                y: anchor.y - size.height * relativePosition.y,
-                width: size.width,
-                height: size.height
-            ),
-            visibleFrame: visibleFrame
-        )
-    }
-
     func minimumMagnification(fittedFrameSize: CGSize, minimumFrameSize: CGSize) -> CGFloat {
         guard fittedFrameSize.width > 0, fittedFrameSize.height > 0 else { return 1 }
         return max(
             minimumFrameSize.width / fittedFrameSize.width,
             minimumFrameSize.height / fittedFrameSize.height
+        )
+    }
+
+    func scalingAnchor(from source: CGRect, to target: CGRect) -> CGPoint {
+        CGPoint(
+            x: scalingAnchor(
+                sourceOrigin: source.minX,
+                sourceLength: source.width,
+                targetOrigin: target.minX,
+                targetLength: target.width
+            ),
+            y: scalingAnchor(
+                sourceOrigin: source.minY,
+                sourceLength: source.height,
+                targetOrigin: target.minY,
+                targetLength: target.height
+            )
         )
     }
 
@@ -165,5 +158,17 @@ struct ViewerWindowSizingPolicy {
             )
         )
         return CGRect(origin: origin, size: frame.size)
+    }
+
+    private func scalingAnchor(
+        sourceOrigin: CGFloat,
+        sourceLength: CGFloat,
+        targetOrigin: CGFloat,
+        targetLength: CGFloat
+    ) -> CGFloat {
+        guard sourceLength > 0 else { return targetOrigin + targetLength / 2 }
+        let scale = targetLength / sourceLength
+        guard abs(scale - 1) > 0.000_001 else { return targetOrigin + targetLength / 2 }
+        return (targetOrigin - scale * sourceOrigin) / (1 - scale)
     }
 }

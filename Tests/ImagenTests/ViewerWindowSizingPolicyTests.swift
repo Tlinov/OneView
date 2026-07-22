@@ -137,26 +137,14 @@ struct ViewerWindowSizingPolicyTests {
         #expect(zoomedOut == initial)
     }
 
-    @Test func anchoredZoomKeepsTheGestureAtTheSameRelativeWindowPosition() {
-        let initial = CGRect(x: 300, y: 180, width: 700, height: 900)
-        let anchor = CGPoint(x: 580, y: 720)
-        let zoomed = policy.constrainedFrame(
-            size: CGSize(width: initial.width * 1.25, height: initial.height * 1.25),
-            preserving: anchor,
-            relativeTo: initial,
-            visibleFrame: CGRect(x: 0, y: 0, width: 1800, height: 1400)
-        )
+    @Test func windowTransformAnchorTracksCenteredAndScreenConstrainedGrowth() {
+        let centeredSource = CGRect(x: 400, y: 300, width: 600, height: 800)
+        let centeredTarget = CGRect(x: 325, y: 200, width: 750, height: 1000)
+        #expect(policy.scalingAnchor(from: centeredSource, to: centeredTarget) == CGPoint(x: 700, y: 700))
 
-        let before = CGPoint(
-            x: (anchor.x - initial.minX) / initial.width,
-            y: (anchor.y - initial.minY) / initial.height
-        )
-        let after = CGPoint(
-            x: (anchor.x - zoomed.minX) / zoomed.width,
-            y: (anchor.y - zoomed.minY) / zoomed.height
-        )
-        #expect(abs(after.x - before.x) < 0.0001)
-        #expect(abs(after.y - before.y) < 0.0001)
+        let topPinnedSource = CGRect(x: 400, y: 200, width: 600, height: 800)
+        let topPinnedTarget = CGRect(x: 325, y: 0, width: 750, height: 1000)
+        #expect(policy.scalingAnchor(from: topPinnedSource, to: topPinnedTarget) == CGPoint(x: 700, y: 1000))
     }
 
     @Test func growingAnOffsetWindowKeepsItsFrameInsideTheScreen() {

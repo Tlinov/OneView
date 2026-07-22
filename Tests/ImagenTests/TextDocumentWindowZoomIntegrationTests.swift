@@ -73,7 +73,7 @@ struct TextDocumentWindowZoomIntegrationTests {
     }
 
     @MainActor
-    @Test func windowGrowthKeepsTheSameDocumentPointUnderTheZoomAnchor() async throws {
+    @Test func windowGrowthKeepsTheDocumentCenteredInsteadOfFollowingThePointer() async throws {
         let fixture = makeFixture(
             format: .markdown,
             source: "# Stable anchor\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph."
@@ -86,15 +86,47 @@ struct TextDocumentWindowZoomIntegrationTests {
         ) { $0.commitCount >= 1 }
         fixture.window.setFrameOrigin(CGPoint(x: 500, y: 200))
         fixture.window.contentView?.layoutSubtreeIfNeeded()
+        let viewportCenter = CGPoint(x: webView.bounds.midX, y: webView.bounds.midY)
+        let windowCenter = webView.convert(viewportCenter, to: nil)
+        let screenCenter = fixture.window.convertPoint(toScreen: windowCenter)
         let viewAnchor = CGPoint(x: webView.bounds.width * 0.3, y: webView.bounds.height * 0.4)
         let windowAnchor = webView.convert(viewAnchor, to: nil)
         let screenAnchor = fixture.window.convertPoint(toScreen: windowAnchor)
-        let before = try await documentPoint(at: screenAnchor, in: webView)
+        let before = try await documentPoint(at: screenCenter, in: webView)
+        let frameCenter = CGPoint(x: fixture.window.frame.midX, y: fixture.window.frame.midY)
 
         webView.zoomDocument(by: 1.25, screenAnchor: screenAnchor)
         try await waitUntil("anchored text zoom") { webView.magnification > 1.2 }
+        let after = try await documentPoint(at: screenCenter, in: webView)
+
+        #expect(abs(fixture.window.frame.midX - frameCenter.x) < 1)
+        #expect(abs(fixture.window.frame.midY - frameCenter.y) < 1)
+        #expect(hypot(after.x - before.x, after.y - before.y) < 1)
+    }
+
+    @MainActor
+    @Test func screenConstrainedGrowthKeepsTheDocumentFixedAtTheStationaryWindowEdge() async throws {
+        let fixture = makeFixture(
+            format: .markdown,
+            source: "# Stable edge\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph."
+        )
+        defer { fixture.window.orderOut(nil) }
+        let webView = try await waitForSubview(NavigationAwareMarkdownWebView.self, in: fixture.window)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "screen-constrained zoom document"
+        ) { $0.commitCount >= 1 }
+        let frame = fixture.window.frame
+        fixture.window.setFrameOrigin(CGPoint(x: 500, y: 1425 - frame.height))
+        fixture.window.contentView?.layoutSubtreeIfNeeded()
+        let screenAnchor = CGPoint(x: fixture.window.frame.midX, y: fixture.window.frame.maxY)
+        let before = try await documentPoint(at: screenAnchor, in: webView)
+
+        webView.zoomDocument(by: 1.25, screenAnchor: CGPoint(x: 700, y: 700))
+        try await waitUntil("screen-constrained text zoom") { webView.magnification > 1.2 }
         let after = try await documentPoint(at: screenAnchor, in: webView)
 
+        #expect(abs(fixture.window.frame.maxY - 1425) < 1)
         #expect(hypot(after.x - before.x, after.y - before.y) < 1)
     }
 
@@ -121,11 +153,10 @@ struct TextDocumentWindowZoomIntegrationTests {
         window.contentViewController = NSHostingController(rootView: TextZoomHarness(
             document: document,
             controls: controls,
-            resizeWindow: { factor, screenAnchor in
+            resizeWindow: { factor in
                 sizer.zoom(
                     window: window,
                     factor: factor,
-                    screenAnchor: screenAnchor,
                     display: display
                 )
             }
@@ -196,48 +227,82 @@ struct TextDocumentWindowZoomIntegrationTests {
 }
 
 struct TextDocumentZoomControllerTests {
+    @Test func magnificationGestureKeepsOneScreenAnchorUntilItEnds() throws {
+        let controller = TextDocumentZoomController()
+        let initialAnchor = CGPoint(x: 320, y: 480)
+        let began = try #require(controller.magnificationStep(
+            phase: .began,
+            magnification: 0.1,
+            screenAnchor: initialAnchor
+        ))
+        let changed = try #require(controller.magnificationStep(
+            phase: .changed,
+            magnification: 0.1,
+            screenAnchor: CGPoint(x: 410, y: 570)
+        ))
+
+        #expect(began.screenAnchor == initialAnchor)
+        #expect(changed.screenAnchor == initialAnchor)
+        #expect(controller.magnificationStep(
+            phase: .ended,
+            magnification: 0,
+            screenAnchor: CGPoint(x: 410, y: 570)
+        ) == nil)
+
+        let nextGesture = try #require(controller.magnificationStep(
+            phase: .changed,
+            magnification: 0.1,
+            screenAnchor: CGPoint(x: 600, y: 700)
+        ))
+        #expect(nextGesture.screenAnchor == CGPoint(x: 600, y: 700))
+    }
+
     @Test func detailZoomReturnsToTheWindowBoundaryBeforeShrinkingTheWindow() throws {
         let controller = TextDocumentZoomController()
         var windowScale: CGFloat = 1
         var windowCalls = 0
-        let resizeWindow: ViewerWindowZoomHandler = { factor, _ in
+        let resizeWindow: ViewerWindowZoomHandler = { factor in
             windowCalls += 1
             guard windowScale < 1.25 || factor < 1 else { return nil }
             let previous = windowScale
             windowScale *= factor
             return ViewerWindowZoomTransition(
                 contentSize: CGSize(width: 700, height: 900),
-                scaleFactor: windowScale / previous
+                scaleFactor: windowScale / previous,
+                screenAnchor: CGPoint(x: 800, y: 700)
             )
         }
 
-        let coupled = controller.targetMagnification(
+        let coupled = try #require(controller.target(
             factor: 1.25,
             currentMagnification: 1,
             resizeWindow: resizeWindow
-        )
-        let detailed = try controller.targetMagnification(
+        ))
+        let detailed = try #require(controller.target(
             factor: 1.25,
-            currentMagnification: #require(coupled),
+            currentMagnification: coupled.magnification,
             resizeWindow: resizeWindow
-        )
-        let returnedToBoundary = try controller.targetMagnification(
+        ))
+        let returnedToBoundary = try #require(controller.target(
             factor: 0.8,
-            currentMagnification: #require(detailed),
+            currentMagnification: detailed.magnification,
             resizeWindow: resizeWindow
-        )
+        ))
 
-        #expect(coupled == 1.25)
-        #expect(detailed == 1.5625)
-        #expect(returnedToBoundary == coupled)
+        #expect(coupled.magnification == 1.25)
+        #expect(detailed.magnification == 1.5625)
+        #expect(returnedToBoundary.magnification == coupled.magnification)
+        #expect(coupled.resizedWindow == true)
+        #expect(detailed.resizedWindow == false)
         #expect(windowCalls == 2)
 
-        let shrunken = try controller.targetMagnification(
+        let shrunken = controller.target(
             factor: 0.8,
-            currentMagnification: #require(returnedToBoundary),
+            currentMagnification: returnedToBoundary.magnification,
             resizeWindow: resizeWindow
         )
-        #expect(abs((shrunken ?? 0) - 1) < 0.001)
+        #expect(abs((shrunken?.magnification ?? 0) - 1) < 0.001)
+        #expect(shrunken?.resizedWindow == true)
         #expect(windowCalls == 3)
     }
 }

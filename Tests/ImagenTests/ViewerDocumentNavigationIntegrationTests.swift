@@ -179,7 +179,7 @@ struct ViewerDocumentNavigationIntegrationTests {
         let rootView = ViewerScreen(
             viewer: viewer,
             controls: ViewerControls(),
-            resizeWindow: { _, _ in nil }
+            resizeWindow: { _ in nil }
         )
         .environmentObject(viewer)
         let window = NSWindow(

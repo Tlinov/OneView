@@ -9,7 +9,7 @@ struct TextDocumentCanvas: View {
     init(
         document: EditableTextDocument,
         command: ViewerControls.Event? = nil,
-        resizeWindow: @escaping ViewerWindowZoomHandler = { _, _ in nil },
+        resizeWindow: @escaping ViewerWindowZoomHandler = { _ in nil },
         navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in }
     ) {
         self.document = document

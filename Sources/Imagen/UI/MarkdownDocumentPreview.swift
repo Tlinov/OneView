@@ -19,7 +19,7 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
         documentURL: URL,
         isEditable: Bool,
         command: ViewerControls.Event? = nil,
-        resizeWindow: @escaping ViewerWindowZoomHandler = { _, _ in nil },
+        resizeWindow: @escaping ViewerWindowZoomHandler = { _ in nil },
         navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in },
         replaceSource: @escaping (String) -> Bool
     ) {

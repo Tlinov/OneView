@@ -75,7 +75,7 @@ struct ViewerScreen: View {
                 baseFrame: decoded,
                 presentationID: presentationID,
                 command: controls.command,
-                resizeWindow: { resizeWindow($0, nil)?.contentSize },
+                resizeWindow: { resizeWindow($0)?.contentSize },
                 fitWindow: fitPresentedImage,
                 navigateHorizontally: navigateHorizontally,
                 navigatePagesVertically: verticalPageNavigation(for: decoded),

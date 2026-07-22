@@ -12,7 +12,7 @@ struct TextDocumentEditor: NSViewRepresentable {
         source: Binding<String>,
         isEditable: Bool,
         command: ViewerControls.Event? = nil,
-        resizeWindow: @escaping ViewerWindowZoomHandler = { _, _ in nil },
+        resizeWindow: @escaping ViewerWindowZoomHandler = { _ in nil },
         navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in }
     ) {
         _source = source
@@ -113,7 +113,7 @@ private final class DocumentTextView: NSTextView {
     private static let baseFontSize: CGFloat = 14
 
     var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
-    var resizeWindow: ViewerWindowZoomHandler = { _, _ in nil }
+    var resizeWindow: ViewerWindowZoomHandler = { _ in nil }
     private var mediaNavigationGesture = MediaNavigationGesture()
     private var didScheduleInitialUndoReset = false
     private var documentMagnification: CGFloat = 1
@@ -138,9 +138,12 @@ private final class DocumentTextView: NSTextView {
     }
 
     override func magnify(with event: NSEvent) {
-        guard let factor = zoomController.factor(for: event) else { return }
         let screenAnchor = event.window?.convertPoint(toScreen: event.locationInWindow)
-        zoom(by: factor, screenAnchor: screenAnchor)
+        guard let step = zoomController.magnificationStep(
+            for: event,
+            screenAnchor: screenAnchor
+        ) else { return }
+        zoom(by: step.factor)
     }
 
     func consume(_ command: ViewerControls.Event?) {
@@ -148,14 +151,13 @@ private final class DocumentTextView: NSTextView {
         zoom(by: factor)
     }
 
-    private func zoom(by factor: CGFloat, screenAnchor: CGPoint? = nil) {
-        guard let target = zoomController.targetMagnification(
+    private func zoom(by factor: CGFloat) {
+        guard let target = zoomController.target(
             factor: factor,
             currentMagnification: documentMagnification,
-            screenAnchor: screenAnchor,
             resizeWindow: resizeWindow
         ) else { return }
-        applyMagnification(target)
+        applyMagnification(target.magnification)
     }
 
     private func applyMagnification(_ magnification: CGFloat) {

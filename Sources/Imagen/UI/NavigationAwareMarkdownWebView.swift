@@ -12,7 +12,7 @@ final class NavigationAwareMarkdownWebView: WKWebView {
     }
 
     let textFinder = MarkdownTextFinder()
-    var resizeWindow: ViewerWindowZoomHandler = { _, _ in nil }
+    var resizeWindow: ViewerWindowZoomHandler = { _ in nil }
     private var didClaimInitialFocus = false
     private var representedDocumentURL: URL?
     private var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
@@ -49,9 +49,12 @@ final class NavigationAwareMarkdownWebView: WKWebView {
     }
 
     override func magnify(with event: NSEvent) {
-        guard let factor = zoomController.factor(for: event) else { return }
         let screenAnchor = event.window?.convertPoint(toScreen: event.locationInWindow)
-        zoomDocument(by: factor, screenAnchor: screenAnchor)
+        guard let step = zoomController.magnificationStep(
+            for: event,
+            screenAnchor: screenAnchor
+        ) else { return }
+        zoomDocument(by: step.factor, screenAnchor: step.screenAnchor)
     }
 
     func consume(_ command: ViewerControls.Event?) {
@@ -60,15 +63,19 @@ final class NavigationAwareMarkdownWebView: WKWebView {
     }
 
     func zoomDocument(by factor: CGFloat, screenAnchor: CGPoint? = nil) {
-        guard let target = zoomController.targetMagnification(
+        guard let target = zoomController.target(
             factor: factor,
             currentMagnification: magnification,
-            screenAnchor: screenAnchor,
             resizeWindow: resizeWindow
         ) else { return }
         window?.contentView?.layoutSubtreeIfNeeded()
-        let center = screenAnchor.flatMap(pointInViewport) ?? CGPoint(x: bounds.midX, y: bounds.midY)
-        setMagnification(target, centeredAt: center)
+        let viewportCenter = CGPoint(x: bounds.midX, y: bounds.midY)
+        let center = if let windowScreenAnchor = target.windowScreenAnchor {
+            pointInViewport(windowScreenAnchor) ?? viewportCenter
+        } else {
+            screenAnchor.flatMap(pointInViewport) ?? viewportCenter
+        }
+        setMagnification(target.magnification, centeredAt: center)
     }
 
     private func pointInViewport(_ screenPoint: CGPoint) -> CGPoint? {

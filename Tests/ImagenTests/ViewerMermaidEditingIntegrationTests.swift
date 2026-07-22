@@ -142,7 +142,7 @@ struct ViewerMermaidEditingIntegrationTests {
             rootView: ViewerScreen(
                 viewer: viewer,
                 controls: ViewerControls(),
-                resizeWindow: { _, _ in nil }
+                resizeWindow: { _ in nil }
             )
             .environmentObject(viewer)
         )

@@ -5,20 +5,20 @@ struct TextDocumentEditor: NSViewRepresentable {
     @Binding var source: String
     let isEditable: Bool
     let command: ViewerControls.Event?
-    let resizeWindow: ViewerWindowZoomHandler
+    let scaleWindow: TextDocumentWindowScaleHandler
     let navigateHorizontally: (NavigationDirection) -> Void
 
     init(
         source: Binding<String>,
         isEditable: Bool,
         command: ViewerControls.Event? = nil,
-        resizeWindow: @escaping ViewerWindowZoomHandler = { _ in nil },
+        scaleWindow: @escaping TextDocumentWindowScaleHandler = { _ in nil },
         navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in }
     ) {
         _source = source
         self.isEditable = isEditable
         self.command = command
-        self.resizeWindow = resizeWindow
+        self.scaleWindow = scaleWindow
         self.navigateHorizontally = navigateHorizontally
     }
 
@@ -27,10 +27,14 @@ struct TextDocumentEditor: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
+        let scrollView = DocumentTextScrollView()
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
+        scrollView.allowsMagnification = true
+        scrollView.minMagnification = 0.1
+        scrollView.maxMagnification = 16
+        scrollView.scaleWindow = scaleWindow
 
         let textView = DocumentTextView()
         textView.delegate = context.coordinator
@@ -53,14 +57,13 @@ struct TextDocumentEditor: NSViewRepresentable {
         )
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
-        textView.autoresizingMask = [.width]
-        textView.textContainer?.widthTracksTextView = true
+        textView.autoresizingMask = []
+        textView.textContainer?.widthTracksTextView = false
         textView.textContainer?.lineFragmentPadding = 0
         textView.allowsUndo = true
         textView.usesFindBar = true
         textView.isIncrementalSearchingEnabled = true
         textView.navigateHorizontally = navigateHorizontally
-        textView.resizeWindow = resizeWindow
         scrollView.documentView = textView
         return scrollView
     }
@@ -71,8 +74,10 @@ struct TextDocumentEditor: NSViewRepresentable {
         textView.isEditable = isEditable
         if let textView = textView as? DocumentTextView {
             textView.navigateHorizontally = navigateHorizontally
-            textView.resizeWindow = resizeWindow
-            textView.consume(command)
+        }
+        if let scrollView = scrollView as? DocumentTextScrollView {
+            scrollView.scaleWindow = scaleWindow
+            scrollView.consume(command)
         }
         if !isEditable, textView.window?.firstResponder === textView {
             textView.window?.makeFirstResponder(nil)
@@ -110,14 +115,9 @@ struct TextDocumentEditor: NSViewRepresentable {
 }
 
 private final class DocumentTextView: NSTextView {
-    private static let baseFontSize: CGFloat = 14
-
     var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
-    var resizeWindow: ViewerWindowZoomHandler = { _ in nil }
     private var mediaNavigationGesture = MediaNavigationGesture()
     private var didScheduleInitialUndoReset = false
-    private var documentMagnification: CGFloat = 1
-    private let zoomController = TextDocumentZoomController()
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -136,35 +136,80 @@ private final class DocumentTextView: NSTextView {
             super.scrollWheel(with: event)
         }
     }
+}
+
+/// Owns the plain-text viewport. The text container keeps one logical width;
+/// NSScrollView magnifies that stable layout instead of reflowing it via font changes.
+private final class DocumentTextScrollView: NSScrollView {
+    var scaleWindow: TextDocumentWindowScaleHandler = { _ in nil }
+    private let zoomInput = TextZoomInputController()
+    private var logicalPageWidth: CGFloat?
+    private var isApplyingZoom = false
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        guard !isApplyingZoom, abs(magnification - 1) < 0.001, contentSize.width >= 100 else { return }
+        logicalPageWidth = contentSize.width
+        applyDocumentLayout()
+    }
+
+    override func layout() {
+        super.layout()
+        prepareDocumentLayout()
+    }
 
     override func magnify(with event: NSEvent) {
-        let screenAnchor = event.window?.convertPoint(toScreen: event.locationInWindow)
-        guard let step = zoomController.magnificationStep(
-            for: event,
-            screenAnchor: screenAnchor
+        let fallback = CGPoint(x: documentVisibleRect.midX, y: documentVisibleRect.midY)
+        let anchor = documentView?.convert(event.locationInWindow, from: nil) ?? fallback
+        guard let step = zoomInput.step(
+            phase: event.phase,
+            magnification: event.magnification,
+            viewportAnchor: anchor
         ) else { return }
-        zoom(by: step.factor)
+        zoom(by: step.factor, centeredAt: step.viewportAnchor)
     }
 
     func consume(_ command: ViewerControls.Event?) {
-        guard let factor = zoomController.factor(for: command) else { return }
-        zoom(by: factor)
+        guard let factor = zoomInput.factor(for: command) else { return }
+        zoom(
+            by: factor,
+            centeredAt: CGPoint(x: documentVisibleRect.midX, y: documentVisibleRect.midY)
+        )
     }
 
-    private func zoom(by factor: CGFloat) {
-        guard let target = zoomController.target(
-            factor: factor,
-            currentMagnification: documentMagnification,
-            resizeWindow: resizeWindow
-        ) else { return }
-        applyMagnification(target.magnification)
+    private func zoom(by factor: CGFloat, centeredAt anchor: CGPoint) {
+        guard factor.isFinite, factor > 0, factor != 1 else { return }
+        prepareDocumentLayout()
+        let requested = min(magnification * factor, maxMagnification)
+        isApplyingZoom = true
+        let resolved = scaleWindow(requested)?.documentMagnification ?? max(1, requested)
+        defer { isApplyingZoom = false }
+        guard abs(resolved - magnification) > 0.000_001 else { return }
+        window?.contentView?.layoutSubtreeIfNeeded()
+        setMagnification(resolved, centeredAt: anchor)
+        applyDocumentLayout()
     }
 
-    private func applyMagnification(_ magnification: CGFloat) {
-        documentMagnification = magnification
-        font = .monospacedSystemFont(
-            ofSize: Self.baseFontSize * magnification,
-            weight: .regular
+    private func prepareDocumentLayout() {
+        guard documentView is NSTextView else { return }
+        if logicalPageWidth == nil, contentSize.width > 0 {
+            logicalPageWidth = contentSize.width
+        }
+        applyDocumentLayout()
+    }
+
+    private func applyDocumentLayout() {
+        guard let textView = documentView as? NSTextView,
+              let logicalPageWidth
+        else { return }
+        textView.minSize.width = logicalPageWidth
+        textView.maxSize.width = logicalPageWidth
+        if abs(textView.frame.width - logicalPageWidth) > 0.001 {
+            textView.frame.size.width = logicalPageWidth
+        }
+        textView.textContainer?.containerSize.width = max(
+            1,
+            logicalPageWidth - textView.textContainerInset.width * 2
         )
     }
 }

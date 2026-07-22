@@ -159,7 +159,7 @@ private final class ViewerHostedZoomHarness {
         let rootView = ViewerScreen(
             viewer: viewer,
             controls: controls,
-            resizeWindow: { [weak self] factor in
+            resizeMediaWindow: { [weak self] factor in
                 guard let self else { return nil }
                 return sizer.zoom(
                     window: window,

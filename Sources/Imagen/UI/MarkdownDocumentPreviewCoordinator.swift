@@ -139,6 +139,7 @@ extension MarkdownDocumentPreviewCoordinator: WKNavigationDelegate {
             self.shellNavigation = nil
             isLoadingShell = false
             hasLoadedShell = true
+            (webView as? NavigationAwareMarkdownWebView)?.prepareDocumentViewport()
             editingGate.bridgeDidLoad(in: webView)
             postPendingUpdate(to: webView)
             return

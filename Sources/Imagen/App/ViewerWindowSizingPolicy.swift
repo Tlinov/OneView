@@ -91,23 +91,6 @@ struct ViewerWindowSizingPolicy {
         )
     }
 
-    func scalingAnchor(from source: CGRect, to target: CGRect) -> CGPoint {
-        CGPoint(
-            x: scalingAnchor(
-                sourceOrigin: source.minX,
-                sourceLength: source.width,
-                targetOrigin: target.minX,
-                targetLength: target.width
-            ),
-            y: scalingAnchor(
-                sourceOrigin: source.minY,
-                sourceLength: source.height,
-                targetOrigin: target.minY,
-                targetLength: target.height
-            )
-        )
-    }
-
     func maximumMagnification(fittedFrameSize: CGSize, maximumFrameSize: CGSize) -> CGFloat {
         guard fittedFrameSize.width > 0, fittedFrameSize.height > 0,
               maximumFrameSize.width > 0, maximumFrameSize.height > 0
@@ -158,17 +141,5 @@ struct ViewerWindowSizingPolicy {
             )
         )
         return CGRect(origin: origin, size: frame.size)
-    }
-
-    private func scalingAnchor(
-        sourceOrigin: CGFloat,
-        sourceLength: CGFloat,
-        targetOrigin: CGFloat,
-        targetLength: CGFloat
-    ) -> CGFloat {
-        guard sourceLength > 0 else { return targetOrigin + targetLength / 2 }
-        let scale = targetLength / sourceLength
-        guard abs(scale - 1) > 0.000_001 else { return targetOrigin + targetLength / 2 }
-        return (targetOrigin - scale * sourceOrigin) / (1 - scale)
     }
 }

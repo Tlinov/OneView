@@ -4,18 +4,21 @@ struct ViewerScreen: View {
     @ObservedObject var viewer: ViewerModel
     @ObservedObject var controls: ViewerControls
     @State private var isDropTargeted = false
-    let resizeWindow: ViewerWindowZoomHandler
+    let resizeMediaWindow: ViewerWindowZoomHandler
+    let scaleTextWindow: TextDocumentWindowScaleHandler
     let fitPresentedImage: (URL, ImageSourceGeometry) -> CGSize?
 
     init(
         viewer: ViewerModel,
         controls: ViewerControls,
-        resizeWindow: @escaping ViewerWindowZoomHandler,
+        resizeMediaWindow: @escaping ViewerWindowZoomHandler,
+        scaleTextWindow: @escaping TextDocumentWindowScaleHandler = { _ in nil },
         fitPresentedImage: @escaping (URL, ImageSourceGeometry) -> CGSize? = { _, _ in nil }
     ) {
         self.viewer = viewer
         self.controls = controls
-        self.resizeWindow = resizeWindow
+        self.resizeMediaWindow = resizeMediaWindow
+        self.scaleTextWindow = scaleTextWindow
         self.fitPresentedImage = fitPresentedImage
     }
 
@@ -75,7 +78,7 @@ struct ViewerScreen: View {
                 baseFrame: decoded,
                 presentationID: presentationID,
                 command: controls.command,
-                resizeWindow: { resizeWindow($0)?.contentSize },
+                resizeWindow: { resizeMediaWindow($0)?.contentSize },
                 fitWindow: fitPresentedImage,
                 navigateHorizontally: navigateHorizontally,
                 navigatePagesVertically: verticalPageNavigation(for: decoded),
@@ -98,7 +101,7 @@ struct ViewerScreen: View {
             TextDocumentCanvas(
                 document: document,
                 command: controls.command,
-                resizeWindow: resizeWindow,
+                scaleWindow: scaleTextWindow,
                 navigateHorizontally: navigateHorizontally
             )
         case let .failed(asset, message):

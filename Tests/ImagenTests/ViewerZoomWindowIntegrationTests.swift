@@ -25,7 +25,7 @@ struct ViewerZoomWindowIntegrationTests {
         let rootView = ViewerScreen(
             viewer: viewer,
             controls: controls,
-            resizeWindow: { _ in nil }
+            resizeMediaWindow: { _ in nil }
         )
         .environmentObject(viewer)
         let window = NSWindow(

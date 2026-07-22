@@ -3,18 +3,18 @@ import SwiftUI
 struct TextDocumentCanvas: View {
     @ObservedObject var document: EditableTextDocument
     let command: ViewerControls.Event?
-    let resizeWindow: ViewerWindowZoomHandler
+    let scaleWindow: TextDocumentWindowScaleHandler
     let navigateHorizontally: (NavigationDirection) -> Void
 
     init(
         document: EditableTextDocument,
         command: ViewerControls.Event? = nil,
-        resizeWindow: @escaping ViewerWindowZoomHandler = { _ in nil },
+        scaleWindow: @escaping TextDocumentWindowScaleHandler = { _ in nil },
         navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in }
     ) {
         self.document = document
         self.command = command
-        self.resizeWindow = resizeWindow
+        self.scaleWindow = scaleWindow
         self.navigateHorizontally = navigateHorizontally
     }
 
@@ -38,7 +38,7 @@ struct TextDocumentCanvas: View {
                 documentURL: document.url,
                 isEditable: document.acceptsEdits,
                 command: command,
-                resizeWindow: resizeWindow,
+                scaleWindow: scaleWindow,
                 navigateHorizontally: navigateHorizontally,
                 replaceSource: document.replaceDocumentSource
             )
@@ -53,7 +53,7 @@ struct TextDocumentCanvas: View {
             set: { value in document.replaceSource(value) }
         ), isEditable: document.acceptsEdits,
         command: command,
-        resizeWindow: resizeWindow,
+        scaleWindow: scaleWindow,
         navigateHorizontally: navigateHorizontally)
             .id(document.url.standardizedFileURL)
     }

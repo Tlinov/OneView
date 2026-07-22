@@ -137,16 +137,6 @@ struct ViewerWindowSizingPolicyTests {
         #expect(zoomedOut == initial)
     }
 
-    @Test func windowTransformAnchorTracksCenteredAndScreenConstrainedGrowth() {
-        let centeredSource = CGRect(x: 400, y: 300, width: 600, height: 800)
-        let centeredTarget = CGRect(x: 325, y: 200, width: 750, height: 1000)
-        #expect(policy.scalingAnchor(from: centeredSource, to: centeredTarget) == CGPoint(x: 700, y: 700))
-
-        let topPinnedSource = CGRect(x: 400, y: 200, width: 600, height: 800)
-        let topPinnedTarget = CGRect(x: 325, y: 0, width: 750, height: 1000)
-        #expect(policy.scalingAnchor(from: topPinnedSource, to: topPinnedTarget) == CGPoint(x: 700, y: 1000))
-    }
-
     @Test func growingAnOffsetWindowKeepsItsFrameInsideTheScreen() {
         let zoomed = policy.zoomedFrame(
             around: CGPoint(x: 1180, y: 730),

@@ -12,7 +12,7 @@ final class NavigationAwareMarkdownWebView: WKWebView {
     }
 
     let textFinder = MarkdownTextFinder()
-    var resizeWindow: ViewerWindowZoomHandler = { _ in nil }
+    var scaleWindow: TextDocumentWindowScaleHandler = { _ in nil }
     private var didClaimInitialFocus = false
     private var representedDocumentURL: URL?
     private var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
@@ -22,7 +22,12 @@ final class NavigationAwareMarkdownWebView: WKWebView {
     private var pendingArbitration: PendingArbitration?
     private var suppressesNavigatedGestureTail = false
     private var viewportPanOwnsGesture = false
-    private let zoomController = TextDocumentZoomController()
+    private let viewportController = MarkdownDocumentViewportController()
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        viewportController.rebaseDocumentLayoutAfterExternalResize(in: self)
+    }
 
     func updateRepresentation(
         documentURL: URL,
@@ -32,7 +37,7 @@ final class NavigationAwareMarkdownWebView: WKWebView {
         let normalizedURL = documentURL.standardizedFileURL
         guard representedDocumentURL != normalizedURL else { return }
         representedDocumentURL = normalizedURL
-        zoomController.reset()
+        viewportController.reset(in: self)
         representationGeneration &+= 1
         pendingArbitration = nil
     }
@@ -49,38 +54,24 @@ final class NavigationAwareMarkdownWebView: WKWebView {
     }
 
     override func magnify(with event: NSEvent) {
-        let screenAnchor = event.window?.convertPoint(toScreen: event.locationInWindow)
-        guard let step = zoomController.magnificationStep(
-            for: event,
-            screenAnchor: screenAnchor
-        ) else { return }
-        zoomDocument(by: step.factor, screenAnchor: step.screenAnchor)
+        viewportController.magnify(with: event, in: self, scaleWindow: scaleWindow)
     }
 
     func consume(_ command: ViewerControls.Event?) {
-        guard let factor = zoomController.factor(for: command) else { return }
-        zoomDocument(by: factor)
+        viewportController.consume(command, in: self, scaleWindow: scaleWindow)
     }
 
-    func zoomDocument(by factor: CGFloat, screenAnchor: CGPoint? = nil) {
-        guard let target = zoomController.target(
-            factor: factor,
-            currentMagnification: magnification,
-            resizeWindow: resizeWindow
-        ) else { return }
-        window?.contentView?.layoutSubtreeIfNeeded()
-        let viewportCenter = CGPoint(x: bounds.midX, y: bounds.midY)
-        let center = if let windowScreenAnchor = target.windowScreenAnchor {
-            pointInViewport(windowScreenAnchor) ?? viewportCenter
-        } else {
-            screenAnchor.flatMap(pointInViewport) ?? viewportCenter
-        }
-        setMagnification(target.magnification, centeredAt: center)
+    func prepareDocumentViewport() {
+        viewportController.prepareDocumentLayout(in: self)
     }
 
-    private func pointInViewport(_ screenPoint: CGPoint) -> CGPoint? {
-        guard let window else { return nil }
-        return convert(window.convertPoint(fromScreen: screenPoint), from: nil)
+    func zoomDocument(by factor: CGFloat, viewportAnchor: CGPoint = CGPoint(x: 0.5, y: 0.5)) {
+        viewportController.zoom(
+            by: factor,
+            viewportAnchor: viewportAnchor,
+            in: self,
+            scaleWindow: scaleWindow
+        )
     }
 
     func selectAllDocumentSource(completion: @escaping @MainActor (Bool) -> Void) {

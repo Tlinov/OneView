@@ -11,6 +11,10 @@ struct TextDocumentWindowZoomIntegrationTests {
         let fixture = makeFixture(format: .markdown, source: "# Document\n\nReadable text")
         defer { fixture.window.orderOut(nil) }
         let webView = try await waitForSubview(NavigationAwareMarkdownWebView.self, in: fixture.window)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "command-zoom document"
+        ) { $0.commitCount >= 1 }
         let fittedFrame = fixture.window.frame
 
         fixture.controls.perform(.zoomIn)
@@ -27,17 +31,58 @@ struct TextDocumentWindowZoomIntegrationTests {
         let fixture = makeFixture(format: .plainText(language: nil), source: "Editable text")
         defer { fixture.window.orderOut(nil) }
         let textView = try await waitForSubview(NSTextView.self, in: fixture.window)
+        let scrollView = try #require(textView.enclosingScrollView)
         let fittedFrame = fixture.window.frame
         let fittedFontSize = try #require(textView.font?.pointSize)
+        let fittedContainerWidth = try #require(textView.textContainer?.containerSize.width)
 
         fixture.controls.perform(.zoomIn)
-        try await waitUntil("plain-text window and font magnification") {
+        try await waitUntil("plain-text window and viewport magnification") {
             fixture.window.frame.width > fittedFrame.width
-                && (textView.font?.pointSize ?? 0) > fittedFontSize
+                && scrollView.magnification > 1
         }
 
-        #expect(abs((textView.font?.pointSize ?? 0) - fittedFontSize * 1.25) < 0.001)
+        #expect(abs(scrollView.magnification - 1.25) < 0.001)
+        #expect(textView.font?.pointSize == fittedFontSize)
+        #expect(textView.textContainer?.containerSize.width == fittedContainerWidth)
         #expect(textView.isEditable)
+    }
+
+    @MainActor
+    @Test func plainTextZoomKeepsItsLayoutAndReturnsExactlyFromDetail() async throws {
+        let fixture = makeFixture(
+            format: .plainText(language: nil),
+            source: String(repeating: "A stable logical line with enough text to expose reflow. ", count: 12)
+        )
+        defer { fixture.window.orderOut(nil) }
+        let textView = try await waitForSubview(NSTextView.self, in: fixture.window)
+        let scrollView = try #require(textView.enclosingScrollView)
+        let fittedFrame = fixture.window.frame
+        let fontSize = try #require(textView.font?.pointSize)
+        let containerWidth = try #require(textView.textContainer?.containerSize.width)
+
+        for _ in 0 ..< 6 {
+            let previous = scrollView.magnification
+            fixture.controls.perform(.zoomIn)
+            try await waitUntil("plain-text detail zoom in") {
+                scrollView.magnification > previous + 0.001
+            }
+        }
+        #expect(scrollView.magnification > 3)
+        #expect(fixture.window.frame.height == 1400)
+        #expect(textView.font?.pointSize == fontSize)
+        #expect(textView.textContainer?.containerSize.width == containerWidth)
+
+        for _ in 0 ..< 6 {
+            let previous = scrollView.magnification
+            fixture.controls.perform(.zoomOut)
+            try await waitUntil("plain-text detail zoom out") {
+                scrollView.magnification < previous - 0.001
+            }
+        }
+        #expect(abs(scrollView.magnification - 1) < 0.000_001)
+        #expect(fixture.window.frame == fittedFrame)
+        #expect(textView.textContainer?.containerSize.width == containerWidth)
     }
 
     @MainActor
@@ -73,61 +118,93 @@ struct TextDocumentWindowZoomIntegrationTests {
     }
 
     @MainActor
-    @Test func windowGrowthKeepsTheDocumentCenteredInsteadOfFollowingThePointer() async throws {
+    @Test func markdownKeepsOneLogicalLayoutAcrossWindowAndDetailZoom() async throws {
         let fixture = makeFixture(
             format: .markdown,
-            source: "# Stable anchor\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph."
+            source: """
+            # Relational Balance Transformer
+
+            > A long paragraph that used to reflow while the window and WebKit magnification grew \
+            together. This sentence deliberately crosses the old wrapping threshold.
+
+            ## Next section
+
+            Readable text.
+            """
         )
         defer { fixture.window.orderOut(nil) }
         let webView = try await waitForSubview(NavigationAwareMarkdownWebView.self, in: fixture.window)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
-            description: "anchored zoom document"
+            description: "stable-layout zoom document"
         ) { $0.commitCount >= 1 }
-        fixture.window.setFrameOrigin(CGPoint(x: 500, y: 200))
-        fixture.window.contentView?.layoutSubtreeIfNeeded()
-        let viewportCenter = CGPoint(x: webView.bounds.midX, y: webView.bounds.midY)
-        let windowCenter = webView.convert(viewportCenter, to: nil)
-        let screenCenter = fixture.window.convertPoint(toScreen: windowCenter)
-        let viewAnchor = CGPoint(x: webView.bounds.width * 0.3, y: webView.bounds.height * 0.4)
-        let windowAnchor = webView.convert(viewAnchor, to: nil)
-        let screenAnchor = fixture.window.convertPoint(toScreen: windowAnchor)
-        let before = try await documentPoint(at: screenCenter, in: webView)
-        let frameCenter = CGPoint(x: fixture.window.frame.midX, y: fixture.window.frame.midY)
+        let before = try await layoutMetrics(in: webView)
 
-        webView.zoomDocument(by: 1.25, screenAnchor: screenAnchor)
-        try await waitUntil("anchored text zoom") { webView.magnification > 1.2 }
-        let after = try await documentPoint(at: screenCenter, in: webView)
+        for _ in 0 ..< 30 {
+            webView.zoomDocument(by: 1.02, viewportAnchor: CGPoint(x: 0.31, y: 0.42))
+        }
+        let after = try await layoutMetrics(in: webView)
 
-        #expect(abs(fixture.window.frame.midX - frameCenter.x) < 1)
-        #expect(abs(fixture.window.frame.midY - frameCenter.y) < 1)
-        #expect(hypot(after.x - before.x, after.y - before.y) < 1)
+        #expect(webView.magnification > 1.7)
+        #expect(fixture.window.frame.height == 1400)
+        #expect(abs(after.articleWidth - before.articleWidth) < 0.01)
+        #expect(abs(after.headingWidth - before.headingWidth) < 0.01)
+        #expect(abs(after.quoteY - before.quoteY) < 0.01)
     }
 
     @MainActor
-    @Test func screenConstrainedGrowthKeepsTheDocumentFixedAtTheStationaryWindowEdge() async throws {
+    @Test func markdownZoomRoundTripIsExactAcrossTheWindowDetailBoundary() async throws {
         let fixture = makeFixture(
             format: .markdown,
-            source: "# Stable edge\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph."
+            source: "# Reversible viewport\n\n> Stable content.\n\n## Section\n\nText."
         )
         defer { fixture.window.orderOut(nil) }
         let webView = try await waitForSubview(NavigationAwareMarkdownWebView.self, in: fixture.window)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
-            description: "screen-constrained zoom document"
+            description: "reversible zoom document"
         ) { $0.commitCount >= 1 }
-        let frame = fixture.window.frame
-        fixture.window.setFrameOrigin(CGPoint(x: 500, y: 1425 - frame.height))
-        fixture.window.contentView?.layoutSubtreeIfNeeded()
-        let screenAnchor = CGPoint(x: fixture.window.frame.midX, y: fixture.window.frame.maxY)
-        let before = try await documentPoint(at: screenAnchor, in: webView)
+        let fittedFrame = fixture.window.frame
+        let before = try await layoutMetrics(in: webView)
+        let step: CGFloat = 1.02
 
-        webView.zoomDocument(by: 1.25, screenAnchor: CGPoint(x: 700, y: 700))
-        try await waitUntil("screen-constrained text zoom") { webView.magnification > 1.2 }
-        let after = try await documentPoint(at: screenAnchor, in: webView)
+        for _ in 0 ..< 30 {
+            webView.zoomDocument(by: step)
+        }
+        for _ in 0 ..< 30 {
+            webView.zoomDocument(by: 1 / step)
+        }
+        let after = try await layoutMetrics(in: webView)
 
-        #expect(abs(fixture.window.frame.maxY - 1425) < 1)
-        #expect(hypot(after.x - before.x, after.y - before.y) < 1)
+        #expect(abs(webView.magnification - 1) < 0.000_001)
+        #expect(abs(fixture.window.frame.minX - fittedFrame.minX) < 0.01)
+        #expect(abs(fixture.window.frame.minY - fittedFrame.minY) < 0.01)
+        #expect(abs(fixture.window.frame.width - fittedFrame.width) < 0.01)
+        #expect(abs(fixture.window.frame.height - fittedFrame.height) < 0.01)
+        #expect(after == before)
+    }
+
+    @MainActor
+    @Test func subpixelZoomStepsDoNotInventWindowAnchorsOrDrift() async throws {
+        let fixture = makeFixture(format: .markdown, source: "# Subpixel steps\n\nStable text.")
+        defer { fixture.window.orderOut(nil) }
+        let webView = try await waitForSubview(NavigationAwareMarkdownWebView.self, in: fixture.window)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "subpixel zoom document"
+        ) { $0.commitCount >= 1 }
+        let fittedFrame = fixture.window.frame
+        let step: CGFloat = 1.0005
+
+        for _ in 0 ..< 10 {
+            webView.zoomDocument(by: step)
+        }
+        for _ in 0 ..< 10 {
+            webView.zoomDocument(by: 1 / step)
+        }
+
+        #expect(abs(webView.magnification - 1) < 0.000_001)
+        #expect(fixture.window.frame == fittedFrame)
     }
 
     @MainActor
@@ -153,10 +230,10 @@ struct TextDocumentWindowZoomIntegrationTests {
         window.contentViewController = NSHostingController(rootView: TextZoomHarness(
             document: document,
             controls: controls,
-            resizeWindow: { factor in
-                sizer.zoom(
+            scaleWindow: { magnification in
+                sizer.scaleTextDocument(
                     window: window,
-                    factor: factor,
+                    magnification: magnification,
                     display: display
                 )
             }
@@ -203,107 +280,63 @@ struct TextDocumentWindowZoomIntegrationTests {
     }
 
     @MainActor
-    private func documentPoint(
-        at screenPoint: CGPoint,
-        in webView: NavigationAwareMarkdownWebView
-    ) async throws -> CGPoint {
-        let window = try #require(webView.window)
-        let windowPoint = window.convertPoint(fromScreen: screenPoint)
-        let viewPoint = webView.convert(windowPoint, from: nil)
-        let scale = max(webView.magnification, 0.01)
-        let clientX = viewPoint.x / scale
-        let clientY = (webView.isFlipped ? viewPoint.y : webView.bounds.height - viewPoint.y) / scale
+    private func layoutMetrics(in webView: WKWebView) async throws -> MarkdownLayoutMetrics {
         let json = try await MermaidDiagramIntegrationHarness.evaluate(
             webView,
-            "JSON.stringify({x: \(clientX) + window.scrollX, y: \(clientY) + window.scrollY})"
+            """
+            JSON.stringify((() => {
+              const article = document.querySelector('article').getBoundingClientRect();
+              const heading = document.querySelector('h1').getBoundingClientRect();
+              const quote = document.querySelector('blockquote').getBoundingClientRect();
+              return { articleWidth: article.width, headingWidth: heading.width, quoteY: quote.y };
+            })())
+            """
         )
         let data = try #require(json.data(using: .utf8))
         let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Double])
-        return try CGPoint(
-            x: #require(object["x"]),
-            y: #require(object["y"])
+        return try MarkdownLayoutMetrics(
+            articleWidth: #require(object["articleWidth"]),
+            headingWidth: #require(object["headingWidth"]),
+            quoteY: #require(object["quoteY"])
         )
     }
 }
 
-struct TextDocumentZoomControllerTests {
+private struct MarkdownLayoutMetrics: Equatable {
+    let articleWidth: Double
+    let headingWidth: Double
+    let quoteY: Double
+}
+
+struct TextZoomInputControllerTests {
     @Test func magnificationGestureKeepsOneScreenAnchorUntilItEnds() throws {
-        let controller = TextDocumentZoomController()
+        let controller = TextZoomInputController()
         let initialAnchor = CGPoint(x: 320, y: 480)
-        let began = try #require(controller.magnificationStep(
+        let began = try #require(controller.step(
             phase: .began,
             magnification: 0.1,
-            screenAnchor: initialAnchor
+            viewportAnchor: initialAnchor
         ))
-        let changed = try #require(controller.magnificationStep(
+        let changed = try #require(controller.step(
             phase: .changed,
             magnification: 0.1,
-            screenAnchor: CGPoint(x: 410, y: 570)
+            viewportAnchor: CGPoint(x: 410, y: 570)
         ))
 
-        #expect(began.screenAnchor == initialAnchor)
-        #expect(changed.screenAnchor == initialAnchor)
-        #expect(controller.magnificationStep(
+        #expect(began.viewportAnchor == initialAnchor)
+        #expect(changed.viewportAnchor == initialAnchor)
+        #expect(controller.step(
             phase: .ended,
             magnification: 0,
-            screenAnchor: CGPoint(x: 410, y: 570)
+            viewportAnchor: CGPoint(x: 410, y: 570)
         ) == nil)
 
-        let nextGesture = try #require(controller.magnificationStep(
+        let nextGesture = try #require(controller.step(
             phase: .changed,
             magnification: 0.1,
-            screenAnchor: CGPoint(x: 600, y: 700)
+            viewportAnchor: CGPoint(x: 600, y: 700)
         ))
-        #expect(nextGesture.screenAnchor == CGPoint(x: 600, y: 700))
-    }
-
-    @Test func detailZoomReturnsToTheWindowBoundaryBeforeShrinkingTheWindow() throws {
-        let controller = TextDocumentZoomController()
-        var windowScale: CGFloat = 1
-        var windowCalls = 0
-        let resizeWindow: ViewerWindowZoomHandler = { factor in
-            windowCalls += 1
-            guard windowScale < 1.25 || factor < 1 else { return nil }
-            let previous = windowScale
-            windowScale *= factor
-            return ViewerWindowZoomTransition(
-                contentSize: CGSize(width: 700, height: 900),
-                scaleFactor: windowScale / previous,
-                screenAnchor: CGPoint(x: 800, y: 700)
-            )
-        }
-
-        let coupled = try #require(controller.target(
-            factor: 1.25,
-            currentMagnification: 1,
-            resizeWindow: resizeWindow
-        ))
-        let detailed = try #require(controller.target(
-            factor: 1.25,
-            currentMagnification: coupled.magnification,
-            resizeWindow: resizeWindow
-        ))
-        let returnedToBoundary = try #require(controller.target(
-            factor: 0.8,
-            currentMagnification: detailed.magnification,
-            resizeWindow: resizeWindow
-        ))
-
-        #expect(coupled.magnification == 1.25)
-        #expect(detailed.magnification == 1.5625)
-        #expect(returnedToBoundary.magnification == coupled.magnification)
-        #expect(coupled.resizedWindow == true)
-        #expect(detailed.resizedWindow == false)
-        #expect(windowCalls == 2)
-
-        let shrunken = controller.target(
-            factor: 0.8,
-            currentMagnification: returnedToBoundary.magnification,
-            resizeWindow: resizeWindow
-        )
-        #expect(abs((shrunken?.magnification ?? 0) - 1) < 0.001)
-        #expect(shrunken?.resizedWindow == true)
-        #expect(windowCalls == 3)
+        #expect(nextGesture.viewportAnchor == CGPoint(x: 600, y: 700))
     }
 }
 
@@ -316,13 +349,13 @@ private struct TextZoomFixture {
 private struct TextZoomHarness: View {
     @ObservedObject var document: EditableTextDocument
     @ObservedObject var controls: ViewerControls
-    let resizeWindow: ViewerWindowZoomHandler
+    let scaleWindow: TextDocumentWindowScaleHandler
 
     var body: some View {
         TextDocumentCanvas(
             document: document,
             command: controls.command,
-            resizeWindow: resizeWindow
+            scaleWindow: scaleWindow
         )
         .ignoresSafeArea()
     }

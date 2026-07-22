@@ -81,7 +81,7 @@ private extension ViewerPlaceholderNavigationTests {
         let rootView = ViewerScreen(
             viewer: viewer,
             controls: ViewerControls(),
-            resizeWindow: { _ in nil }
+            resizeMediaWindow: { _ in nil }
         )
         .environmentObject(viewer)
         let window = NSWindow(

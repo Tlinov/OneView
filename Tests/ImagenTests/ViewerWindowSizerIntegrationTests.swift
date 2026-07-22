@@ -294,6 +294,64 @@ extension ViewerWindowSizerIntegrationTests {
     }
 
     @MainActor
+    @Test func textDocumentAbsoluteScaleCrossesTheWindowBoundaryWithoutLosingFactor() throws {
+        let window = makeWindow()
+        let sizer = ViewerWindowSizer()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1800, height: 1400),
+            backingScale: 2
+        )
+        sizer.fitTextDocument(
+            window: window,
+            assetID: URL(fileURLWithPath: "/tmp/absolute-scale.md"),
+            display: display
+        )
+        let fittedFrame = window.frame
+
+        let detailed = try #require(sizer.scaleTextDocument(
+            window: window,
+            magnification: 1.8,
+            display: display
+        ))
+        #expect(detailed.documentMagnification == 1.8)
+        #expect(detailed.windowMagnification < detailed.documentMagnification)
+        #expect(window.frame.height == display.visibleFrame.height)
+
+        let restored = try #require(sizer.scaleTextDocument(
+            window: window,
+            magnification: 1,
+            display: display
+        ))
+        #expect(restored.documentMagnification == 1)
+        #expect(restored.windowMagnification == 1)
+        #expect(window.frame == fittedFrame)
+    }
+
+    @MainActor
+    @Test func sameTextDocumentRefitsWhenItsDisplayCapacityChanges() {
+        let window = makeWindow()
+        let sizer = ViewerWindowSizer()
+        let assetID = URL(fileURLWithPath: "/tmp/display-transition.md")
+        let largeDisplay = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1800, height: 1400),
+            backingScale: 2
+        )
+        let compactDisplay = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 1800, y: 25, width: 900, height: 600),
+            backingScale: 1
+        )
+
+        sizer.fitTextDocument(window: window, assetID: assetID, display: largeDisplay)
+        let largeFrame = window.frame
+        sizer.fitTextDocument(window: window, assetID: assetID, display: compactDisplay)
+
+        #expect(window.frame != largeFrame)
+        #expect(compactDisplay.visibleFrame.contains(window.frame))
+        let contentSize = window.contentRect(forFrameRect: window.frame).size
+        #expect(abs(contentSize.width / contentSize.height - 210.0 / 297.0) < 0.002)
+    }
+
+    @MainActor
     private func makeWindow() -> NSWindow {
         NSWindow(
             contentRect: CGRect(x: 200, y: 200, width: 800, height: 500),

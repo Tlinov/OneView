@@ -19,11 +19,17 @@ struct ViewerDisplayContext: Equatable {
 
 struct ViewerWindowZoomTransition: Equatable {
     let contentSize: CGSize
-    let scaleFactor: CGFloat
-    let screenAnchor: CGPoint
 }
 
 typealias ViewerWindowZoomHandler = (_ factor: CGFloat) -> ViewerWindowZoomTransition?
+
+struct TextDocumentWindowScale: Equatable {
+    let contentSize: CGSize
+    let documentMagnification: CGFloat
+    let windowMagnification: CGFloat
+}
+
+typealias TextDocumentWindowScaleHandler = (_ magnification: CGFloat) -> TextDocumentWindowScale?
 
 @MainActor
 final class ViewerWindowSizer {
@@ -221,11 +227,49 @@ final class ViewerWindowSizer {
             anchor: anchor
         )
         let contentSize = window.contentRect(forFrameRect: actualFrame).size
-        let scaleFactor = nextMagnification / currentMagnification
-        return ViewerWindowZoomTransition(
-            contentSize: contentSize,
-            scaleFactor: scaleFactor,
-            screenAnchor: policy.scalingAnchor(from: currentFrame, to: actualFrame)
+        return ViewerWindowZoomTransition(contentSize: contentSize)
+    }
+
+    func scaleTextDocument(
+        window: NSWindow,
+        magnification requestedMagnification: CGFloat,
+        display: ViewerDisplayContext? = nil
+    ) -> TextDocumentWindowScale? {
+        guard case .textDocument = fittedRequest?.subject,
+              !window.styleMask.contains(.fullScreen),
+              requestedMagnification.isFinite, requestedMagnification > 0,
+              let display = display ?? ViewerDisplayContext(window: window)
+        else { return nil }
+
+        let bounds = zoomBounds(window: window, display: display)
+        let documentMagnification = max(requestedMagnification, bounds.minimumMagnification)
+        let windowMagnification = min(documentMagnification, bounds.maximumMagnification)
+        let pixelTolerance = 0.5 / max(display.backingScale, 1)
+        let currentFrame = window.frame
+        let trackedState = trackedZoomState(frame: currentFrame, pixelTolerance: pixelTolerance)
+        let anchor = trackedState?.anchor
+            ?? CGPoint(x: currentFrame.midX, y: currentFrame.midY)
+        let targetFrame = policy.zoomedFrame(
+            around: anchor,
+            fittedFrameSize: fittedFrameSize,
+            visibleFrame: display.visibleFrame,
+            minimumFrameSize: bounds.minimumFrameSize,
+            magnification: windowMagnification
+        )
+
+        if targetFrame != currentFrame {
+            window.setFrame(targetFrame, display: false)
+        }
+        let actualFrame = window.frame
+        zoomState = WindowZoomState(
+            magnification: windowMagnification,
+            frame: actualFrame,
+            anchor: anchor
+        )
+        return TextDocumentWindowScale(
+            contentSize: window.contentRect(forFrameRect: actualFrame).size,
+            documentMagnification: documentMagnification,
+            windowMagnification: windowMagnification
         )
     }
 

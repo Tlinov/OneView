@@ -8,7 +8,7 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
     let documentURL: URL
     let isEditable: Bool
     let command: ViewerControls.Event?
-    let resizeWindow: (CGFloat) -> ViewerWindowZoomTransition?
+    let resizeWindow: ViewerWindowZoomHandler
     let navigateHorizontally: (NavigationDirection) -> Void
     let replaceSource: (String) -> Bool
 
@@ -19,7 +19,7 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
         documentURL: URL,
         isEditable: Bool,
         command: ViewerControls.Event? = nil,
-        resizeWindow: @escaping (CGFloat) -> ViewerWindowZoomTransition? = { _ in nil },
+        resizeWindow: @escaping ViewerWindowZoomHandler = { _, _ in nil },
         navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in },
         replaceSource: @escaping (String) -> Bool
     ) {

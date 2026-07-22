@@ -83,6 +83,30 @@ struct ViewerWindowSizingPolicy {
         )
     }
 
+    func constrainedFrame(
+        size: CGSize,
+        preserving anchor: CGPoint,
+        relativeTo currentFrame: CGRect,
+        visibleFrame: CGRect
+    ) -> CGRect {
+        guard currentFrame.width > 0, currentFrame.height > 0 else {
+            return constrainedFrame(size: size, around: anchor, visibleFrame: visibleFrame)
+        }
+        let relativePosition = CGPoint(
+            x: (anchor.x - currentFrame.minX) / currentFrame.width,
+            y: (anchor.y - currentFrame.minY) / currentFrame.height
+        )
+        return constrainedFrame(
+            CGRect(
+                x: anchor.x - size.width * relativePosition.x,
+                y: anchor.y - size.height * relativePosition.y,
+                width: size.width,
+                height: size.height
+            ),
+            visibleFrame: visibleFrame
+        )
+    }
+
     func minimumMagnification(fittedFrameSize: CGSize, minimumFrameSize: CGSize) -> CGFloat {
         guard fittedFrameSize.width > 0, fittedFrameSize.height > 0 else { return 1 }
         return max(
@@ -120,16 +144,26 @@ struct ViewerWindowSizingPolicy {
             width: min(size.width, visibleFrame.width),
             height: min(size.height, visibleFrame.height)
         )
+        return constrainedFrame(
+            CGRect(
+                origin: CGPoint(x: anchor.x - targetSize.width / 2, y: anchor.y - targetSize.height / 2),
+                size: targetSize
+            ),
+            visibleFrame: visibleFrame
+        )
+    }
+
+    private func constrainedFrame(_ frame: CGRect, visibleFrame: CGRect) -> CGRect {
         let origin = CGPoint(
             x: min(
-                max(anchor.x - targetSize.width / 2, visibleFrame.minX),
-                visibleFrame.maxX - targetSize.width
+                max(frame.minX, visibleFrame.minX),
+                visibleFrame.maxX - frame.width
             ),
             y: min(
-                max(anchor.y - targetSize.height / 2, visibleFrame.minY),
-                visibleFrame.maxY - targetSize.height
+                max(frame.minY, visibleFrame.minY),
+                visibleFrame.maxY - frame.height
             )
         )
-        return CGRect(origin: origin, size: targetSize)
+        return CGRect(origin: origin, size: frame.size)
     }
 }

@@ -46,7 +46,7 @@ private extension ViewerMarkdownSwipeSessionTests {
         let rootView = ViewerScreen(
             viewer: viewer,
             controls: ViewerControls(),
-            resizeWindow: { _ in nil }
+            resizeWindow: { _, _ in nil }
         )
         .environmentObject(viewer)
         let window = NSWindow(

@@ -38,13 +38,14 @@ final class TextDocumentZoomController {
     func targetMagnification(
         factor: CGFloat,
         currentMagnification: CGFloat,
-        resizeWindow: (CGFloat) -> ViewerWindowZoomTransition?
+        screenAnchor: CGPoint? = nil,
+        resizeWindow: ViewerWindowZoomHandler
     ) -> CGFloat? {
         guard factor.isFinite, factor > 0, factor != 1 else { return nil }
         if factor < 1, currentMagnification > coupledMagnification + 0.001 {
             return max(currentMagnification * factor, coupledMagnification)
         }
-        if let transition = resizeWindow(factor) {
+        if let transition = resizeWindow(factor, screenAnchor) {
             coupledMagnification *= transition.scaleFactor
             return coupledMagnification
         }

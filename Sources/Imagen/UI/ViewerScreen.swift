@@ -4,13 +4,13 @@ struct ViewerScreen: View {
     @ObservedObject var viewer: ViewerModel
     @ObservedObject var controls: ViewerControls
     @State private var isDropTargeted = false
-    let resizeWindow: (CGFloat) -> ViewerWindowZoomTransition?
+    let resizeWindow: ViewerWindowZoomHandler
     let fitPresentedImage: (URL, ImageSourceGeometry) -> CGSize?
 
     init(
         viewer: ViewerModel,
         controls: ViewerControls,
-        resizeWindow: @escaping (CGFloat) -> ViewerWindowZoomTransition?,
+        resizeWindow: @escaping ViewerWindowZoomHandler,
         fitPresentedImage: @escaping (URL, ImageSourceGeometry) -> CGSize? = { _, _ in nil }
     ) {
         self.viewer = viewer
@@ -75,7 +75,7 @@ struct ViewerScreen: View {
                 baseFrame: decoded,
                 presentationID: presentationID,
                 command: controls.command,
-                resizeWindow: { resizeWindow($0)?.contentSize },
+                resizeWindow: { resizeWindow($0, nil)?.contentSize },
                 fitWindow: fitPresentedImage,
                 navigateHorizontally: navigateHorizontally,
                 navigatePagesVertically: verticalPageNavigation(for: decoded),

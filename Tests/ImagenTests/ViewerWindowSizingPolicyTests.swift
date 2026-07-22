@@ -137,6 +137,28 @@ struct ViewerWindowSizingPolicyTests {
         #expect(zoomedOut == initial)
     }
 
+    @Test func anchoredZoomKeepsTheGestureAtTheSameRelativeWindowPosition() {
+        let initial = CGRect(x: 300, y: 180, width: 700, height: 900)
+        let anchor = CGPoint(x: 580, y: 720)
+        let zoomed = policy.constrainedFrame(
+            size: CGSize(width: initial.width * 1.25, height: initial.height * 1.25),
+            preserving: anchor,
+            relativeTo: initial,
+            visibleFrame: CGRect(x: 0, y: 0, width: 1800, height: 1400)
+        )
+
+        let before = CGPoint(
+            x: (anchor.x - initial.minX) / initial.width,
+            y: (anchor.y - initial.minY) / initial.height
+        )
+        let after = CGPoint(
+            x: (anchor.x - zoomed.minX) / zoomed.width,
+            y: (anchor.y - zoomed.minY) / zoomed.height
+        )
+        #expect(abs(after.x - before.x) < 0.0001)
+        #expect(abs(after.y - before.y) < 0.0001)
+    }
+
     @Test func growingAnOffsetWindowKeepsItsFrameInsideTheScreen() {
         let zoomed = policy.zoomedFrame(
             around: CGPoint(x: 1180, y: 730),

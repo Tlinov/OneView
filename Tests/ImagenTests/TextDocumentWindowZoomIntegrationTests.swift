@@ -73,6 +73,32 @@ struct TextDocumentWindowZoomIntegrationTests {
     }
 
     @MainActor
+    @Test func windowGrowthKeepsTheSameDocumentPointUnderTheZoomAnchor() async throws {
+        let fixture = makeFixture(
+            format: .markdown,
+            source: "# Stable anchor\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph."
+        )
+        defer { fixture.window.orderOut(nil) }
+        let webView = try await waitForSubview(NavigationAwareMarkdownWebView.self, in: fixture.window)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "anchored zoom document"
+        ) { $0.commitCount >= 1 }
+        fixture.window.setFrameOrigin(CGPoint(x: 500, y: 200))
+        fixture.window.contentView?.layoutSubtreeIfNeeded()
+        let viewAnchor = CGPoint(x: webView.bounds.width * 0.3, y: webView.bounds.height * 0.4)
+        let windowAnchor = webView.convert(viewAnchor, to: nil)
+        let screenAnchor = fixture.window.convertPoint(toScreen: windowAnchor)
+        let before = try await documentPoint(at: screenAnchor, in: webView)
+
+        webView.zoomDocument(by: 1.25, screenAnchor: screenAnchor)
+        try await waitUntil("anchored text zoom") { webView.magnification > 1.2 }
+        let after = try await documentPoint(at: screenAnchor, in: webView)
+
+        #expect(hypot(after.x - before.x, after.y - before.y) < 1)
+    }
+
+    @MainActor
     private func makeFixture(format: TextDocumentFormat, source: String) -> TextZoomFixture {
         let document = EditableTextDocument(
             url: FileManager.default.temporaryDirectory
@@ -95,8 +121,13 @@ struct TextDocumentWindowZoomIntegrationTests {
         window.contentViewController = NSHostingController(rootView: TextZoomHarness(
             document: document,
             controls: controls,
-            resizeWindow: { factor in
-                sizer.zoom(window: window, factor: factor, display: display)
+            resizeWindow: { factor, screenAnchor in
+                sizer.zoom(
+                    window: window,
+                    factor: factor,
+                    screenAnchor: screenAnchor,
+                    display: display
+                )
             }
         ))
         sizer.fitTextDocument(window: window, assetID: document.url, display: display)
@@ -139,6 +170,29 @@ struct TextDocumentWindowZoomIntegrationTests {
         }
         if !condition() { Issue.record("Timed out waiting for \(description)") }
     }
+
+    @MainActor
+    private func documentPoint(
+        at screenPoint: CGPoint,
+        in webView: NavigationAwareMarkdownWebView
+    ) async throws -> CGPoint {
+        let window = try #require(webView.window)
+        let windowPoint = window.convertPoint(fromScreen: screenPoint)
+        let viewPoint = webView.convert(windowPoint, from: nil)
+        let scale = max(webView.magnification, 0.01)
+        let clientX = viewPoint.x / scale
+        let clientY = (webView.isFlipped ? viewPoint.y : webView.bounds.height - viewPoint.y) / scale
+        let json = try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            "JSON.stringify({x: \(clientX) + window.scrollX, y: \(clientY) + window.scrollY})"
+        )
+        let data = try #require(json.data(using: .utf8))
+        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Double])
+        return try CGPoint(
+            x: #require(object["x"]),
+            y: #require(object["y"])
+        )
+    }
 }
 
 struct TextDocumentZoomControllerTests {
@@ -146,7 +200,7 @@ struct TextDocumentZoomControllerTests {
         let controller = TextDocumentZoomController()
         var windowScale: CGFloat = 1
         var windowCalls = 0
-        let resizeWindow: (CGFloat) -> ViewerWindowZoomTransition? = { factor in
+        let resizeWindow: ViewerWindowZoomHandler = { factor, _ in
             windowCalls += 1
             guard windowScale < 1.25 || factor < 1 else { return nil }
             let previous = windowScale
@@ -197,7 +251,7 @@ private struct TextZoomFixture {
 private struct TextZoomHarness: View {
     @ObservedObject var document: EditableTextDocument
     @ObservedObject var controls: ViewerControls
-    let resizeWindow: (CGFloat) -> ViewerWindowZoomTransition?
+    let resizeWindow: ViewerWindowZoomHandler
 
     var body: some View {
         TextDocumentCanvas(
@@ -205,5 +259,6 @@ private struct TextZoomHarness: View {
             command: controls.command,
             resizeWindow: resizeWindow
         )
+        .ignoresSafeArea()
     }
 }

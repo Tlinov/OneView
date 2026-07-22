@@ -135,7 +135,7 @@ struct FrozenTextNavigationTests {
             rootView: ViewerScreen(
                 viewer: viewer,
                 controls: ViewerControls(),
-                resizeWindow: { _ in nil }
+                resizeWindow: { _, _ in nil }
             )
             .environmentObject(viewer)
         )

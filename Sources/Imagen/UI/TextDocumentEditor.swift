@@ -5,14 +5,14 @@ struct TextDocumentEditor: NSViewRepresentable {
     @Binding var source: String
     let isEditable: Bool
     let command: ViewerControls.Event?
-    let resizeWindow: (CGFloat) -> ViewerWindowZoomTransition?
+    let resizeWindow: ViewerWindowZoomHandler
     let navigateHorizontally: (NavigationDirection) -> Void
 
     init(
         source: Binding<String>,
         isEditable: Bool,
         command: ViewerControls.Event? = nil,
-        resizeWindow: @escaping (CGFloat) -> ViewerWindowZoomTransition? = { _ in nil },
+        resizeWindow: @escaping ViewerWindowZoomHandler = { _, _ in nil },
         navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in }
     ) {
         _source = source
@@ -113,7 +113,7 @@ private final class DocumentTextView: NSTextView {
     private static let baseFontSize: CGFloat = 14
 
     var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
-    var resizeWindow: (CGFloat) -> ViewerWindowZoomTransition? = { _ in nil }
+    var resizeWindow: ViewerWindowZoomHandler = { _, _ in nil }
     private var mediaNavigationGesture = MediaNavigationGesture()
     private var didScheduleInitialUndoReset = false
     private var documentMagnification: CGFloat = 1
@@ -139,7 +139,8 @@ private final class DocumentTextView: NSTextView {
 
     override func magnify(with event: NSEvent) {
         guard let factor = zoomController.factor(for: event) else { return }
-        zoom(by: factor)
+        let screenAnchor = event.window?.convertPoint(toScreen: event.locationInWindow)
+        zoom(by: factor, screenAnchor: screenAnchor)
     }
 
     func consume(_ command: ViewerControls.Event?) {
@@ -147,10 +148,11 @@ private final class DocumentTextView: NSTextView {
         zoom(by: factor)
     }
 
-    private func zoom(by factor: CGFloat) {
+    private func zoom(by factor: CGFloat, screenAnchor: CGPoint? = nil) {
         guard let target = zoomController.targetMagnification(
             factor: factor,
             currentMagnification: documentMagnification,
+            screenAnchor: screenAnchor,
             resizeWindow: resizeWindow
         ) else { return }
         applyMagnification(target)

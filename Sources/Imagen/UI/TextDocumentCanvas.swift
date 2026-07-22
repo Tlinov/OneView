@@ -3,13 +3,13 @@ import SwiftUI
 struct TextDocumentCanvas: View {
     @ObservedObject var document: EditableTextDocument
     let command: ViewerControls.Event?
-    let resizeWindow: (CGFloat) -> ViewerWindowZoomTransition?
+    let resizeWindow: ViewerWindowZoomHandler
     let navigateHorizontally: (NavigationDirection) -> Void
 
     init(
         document: EditableTextDocument,
         command: ViewerControls.Event? = nil,
-        resizeWindow: @escaping (CGFloat) -> ViewerWindowZoomTransition? = { _ in nil },
+        resizeWindow: @escaping ViewerWindowZoomHandler = { _, _ in nil },
         navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in }
     ) {
         self.document = document

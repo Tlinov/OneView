@@ -22,6 +22,8 @@ struct ViewerWindowZoomTransition: Equatable {
     let scaleFactor: CGFloat
 }
 
+typealias ViewerWindowZoomHandler = (_ factor: CGFloat, _ screenAnchor: CGPoint?) -> ViewerWindowZoomTransition?
+
 @MainActor
 final class ViewerWindowSizer {
     static let emptyContentSize = CGSize(width: 360, height: 360)
@@ -174,6 +176,7 @@ final class ViewerWindowSizer {
     func zoom(
         window: NSWindow,
         factor: CGFloat,
+        screenAnchor: CGPoint? = nil,
         display: ViewerDisplayContext? = nil
     ) -> ViewerWindowZoomTransition? {
         guard fittedRequest != nil,
@@ -202,13 +205,28 @@ final class ViewerWindowSizer {
             backingScale: display.backingScale
         )
         guard nextMagnification != currentMagnification else { return nil }
-        let targetFrame = policy.zoomedFrame(
-            around: anchor,
-            fittedFrameSize: fittedFrameSize,
-            visibleFrame: display.visibleFrame,
-            minimumFrameSize: bounds.minimumFrameSize,
-            magnification: nextMagnification
-        )
+        let targetFrame = if let screenAnchor {
+            policy.constrainedFrame(
+                size: policy.zoomedFrame(
+                    around: screenAnchor,
+                    fittedFrameSize: fittedFrameSize,
+                    visibleFrame: display.visibleFrame,
+                    minimumFrameSize: bounds.minimumFrameSize,
+                    magnification: nextMagnification
+                ).size,
+                preserving: screenAnchor,
+                relativeTo: currentFrame,
+                visibleFrame: display.visibleFrame
+            )
+        } else {
+            policy.zoomedFrame(
+                around: anchor,
+                fittedFrameSize: fittedFrameSize,
+                visibleFrame: display.visibleFrame,
+                minimumFrameSize: bounds.minimumFrameSize,
+                magnification: nextMagnification
+            )
+        }
 
         window.setFrame(targetFrame, display: false)
         zoomState = WindowZoomState(

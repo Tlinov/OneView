@@ -12,7 +12,7 @@ final class NavigationAwareMarkdownWebView: WKWebView {
     }
 
     let textFinder = MarkdownTextFinder()
-    var resizeWindow: (CGFloat) -> ViewerWindowZoomTransition? = { _ in nil }
+    var resizeWindow: ViewerWindowZoomHandler = { _, _ in nil }
     private var didClaimInitialFocus = false
     private var representedDocumentURL: URL?
     private var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
@@ -50,22 +50,30 @@ final class NavigationAwareMarkdownWebView: WKWebView {
 
     override func magnify(with event: NSEvent) {
         guard let factor = zoomController.factor(for: event) else { return }
-        zoom(by: factor, centeredAt: convert(event.locationInWindow, from: nil))
+        let screenAnchor = event.window?.convertPoint(toScreen: event.locationInWindow)
+        zoomDocument(by: factor, screenAnchor: screenAnchor)
     }
 
     func consume(_ command: ViewerControls.Event?) {
         guard let factor = zoomController.factor(for: command) else { return }
-        zoom(by: factor)
+        zoomDocument(by: factor)
     }
 
-    private func zoom(by factor: CGFloat, centeredAt point: CGPoint? = nil) {
+    func zoomDocument(by factor: CGFloat, screenAnchor: CGPoint? = nil) {
         guard let target = zoomController.targetMagnification(
             factor: factor,
             currentMagnification: magnification,
+            screenAnchor: screenAnchor,
             resizeWindow: resizeWindow
         ) else { return }
-        let center = point ?? CGPoint(x: bounds.midX, y: bounds.midY)
+        window?.contentView?.layoutSubtreeIfNeeded()
+        let center = screenAnchor.flatMap(pointInViewport) ?? CGPoint(x: bounds.midX, y: bounds.midY)
         setMagnification(target, centeredAt: center)
+    }
+
+    private func pointInViewport(_ screenPoint: CGPoint) -> CGPoint? {
+        guard let window else { return nil }
+        return convert(window.convertPoint(fromScreen: screenPoint), from: nil)
     }
 
     func selectAllDocumentSource(completion: @escaping @MainActor (Bool) -> Void) {

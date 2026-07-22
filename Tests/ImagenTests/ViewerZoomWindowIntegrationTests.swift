@@ -90,7 +90,7 @@ struct ViewerZoomWindowIntegrationTests {
         scrollView.fitImage()
         let fittedFrame = window.frame
         scrollView.resizeWindow = { factor in
-            sizer.zoom(window: window, factor: factor, display: display)
+            sizer.zoom(window: window, factor: factor, display: display)?.contentSize
         }
 
         scrollView.zoom(by: 0.8)
@@ -134,7 +134,7 @@ struct ViewerZoomWindowIntegrationTests {
         let fittedFrame = window.frame
         let fittedMagnification = scrollView.magnification
         scrollView.resizeWindow = { factor in
-            sizer.zoom(window: window, factor: factor, display: display)
+            sizer.zoom(window: window, factor: factor, display: display)?.contentSize
         }
 
         for _ in 0 ..< 8 {

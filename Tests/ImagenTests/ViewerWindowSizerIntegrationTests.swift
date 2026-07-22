@@ -196,7 +196,7 @@ extension ViewerWindowSizerIntegrationTests {
         var magnificationWhenWindowResizes: CGFloat?
         scrollView.resizeWindow = { factor in
             magnificationWhenWindowResizes = scrollView.magnification
-            return sizer.zoom(window: window, factor: factor, display: display)
+            return sizer.zoom(window: window, factor: factor, display: display)?.contentSize
         }
 
         scrollView.zoom(by: 1.25)

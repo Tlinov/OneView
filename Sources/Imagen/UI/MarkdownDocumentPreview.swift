@@ -6,6 +6,8 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
     let editingProfile: MarkdownDocumentEditingProfile
     let documentURL: URL
     let isEditable: Bool
+    let command: ViewerControls.Event?
+    let resizeWindow: (CGFloat) -> ViewerWindowZoomTransition?
     let navigateHorizontally: (NavigationDirection) -> Void
     let replaceSource: (String) -> Bool
 
@@ -14,6 +16,8 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
         editingProfile: MarkdownDocumentEditingProfile,
         documentURL: URL,
         isEditable: Bool,
+        command: ViewerControls.Event? = nil,
+        resizeWindow: @escaping (CGFloat) -> ViewerWindowZoomTransition? = { _ in nil },
         navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in },
         replaceSource: @escaping (String) -> Bool
     ) {
@@ -21,6 +25,8 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
         self.editingProfile = editingProfile
         self.documentURL = documentURL
         self.isEditable = isEditable
+        self.command = command
+        self.resizeWindow = resizeWindow
         self.navigateHorizontally = navigateHorizontally
         self.replaceSource = replaceSource
     }
@@ -49,6 +55,7 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
         view.navigationDelegate = context.coordinator
         view.allowsMagnification = true
         view.setValue(false, forKey: "drawsBackground")
+        view.resizeWindow = resizeWindow
         view.updateRepresentation(
             documentURL: documentURL,
             navigateHorizontally: navigateHorizontally
@@ -62,6 +69,8 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
             documentURL: documentURL,
             navigateHorizontally: navigateHorizontally
         )
+        webView.resizeWindow = resizeWindow
+        webView.consume(command)
         context.coordinator.replaceSource = replaceSource
         context.coordinator.update(
             webView,

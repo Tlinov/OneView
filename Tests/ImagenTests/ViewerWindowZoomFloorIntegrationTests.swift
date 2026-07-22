@@ -60,7 +60,7 @@ struct ViewerWindowZoomFloorIntegrationTests {
                 window: fixture.window,
                 factor: factor,
                 display: fixture.display
-            )
+            )?.contentSize
         }
         let fittedFrame = fixture.window.frame
 

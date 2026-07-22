@@ -12,6 +12,7 @@ final class NavigationAwareMarkdownWebView: WKWebView {
     }
 
     let textFinder = MarkdownTextFinder()
+    var resizeWindow: (CGFloat) -> ViewerWindowZoomTransition? = { _ in nil }
     private var didClaimInitialFocus = false
     private var representedDocumentURL: URL?
     private var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
@@ -21,6 +22,7 @@ final class NavigationAwareMarkdownWebView: WKWebView {
     private var pendingArbitration: PendingArbitration?
     private var suppressesNavigatedGestureTail = false
     private var viewportPanOwnsGesture = false
+    private let zoomController = TextDocumentZoomController()
 
     func updateRepresentation(
         documentURL: URL,
@@ -30,6 +32,7 @@ final class NavigationAwareMarkdownWebView: WKWebView {
         let normalizedURL = documentURL.standardizedFileURL
         guard representedDocumentURL != normalizedURL else { return }
         representedDocumentURL = normalizedURL
+        zoomController.reset()
         representationGeneration &+= 1
         pendingArbitration = nil
     }
@@ -43,6 +46,26 @@ final class NavigationAwareMarkdownWebView: WKWebView {
 
     override func performTextFinderAction(_: Any?) {
         textFinder.toggle(in: self)
+    }
+
+    override func magnify(with event: NSEvent) {
+        guard let factor = zoomController.factor(for: event) else { return }
+        zoom(by: factor, centeredAt: convert(event.locationInWindow, from: nil))
+    }
+
+    func consume(_ command: ViewerControls.Event?) {
+        guard let factor = zoomController.factor(for: command) else { return }
+        zoom(by: factor)
+    }
+
+    private func zoom(by factor: CGFloat, centeredAt point: CGPoint? = nil) {
+        guard let target = zoomController.targetMagnification(
+            factor: factor,
+            currentMagnification: magnification,
+            resizeWindow: resizeWindow
+        ) else { return }
+        let center = point ?? CGPoint(x: bounds.midX, y: bounds.midY)
+        setMagnification(target, centeredAt: center)
     }
 
     func selectAllDocumentSource(completion: @escaping @MainActor (Bool) -> Void) {

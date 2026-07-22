@@ -2,10 +2,19 @@ import SwiftUI
 
 struct TextDocumentCanvas: View {
     @ObservedObject var document: EditableTextDocument
+    let command: ViewerControls.Event?
+    let resizeWindow: (CGFloat) -> ViewerWindowZoomTransition?
     let navigateHorizontally: (NavigationDirection) -> Void
 
-    init(document: EditableTextDocument, navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in }) {
+    init(
+        document: EditableTextDocument,
+        command: ViewerControls.Event? = nil,
+        resizeWindow: @escaping (CGFloat) -> ViewerWindowZoomTransition? = { _ in nil },
+        navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in }
+    ) {
         self.document = document
+        self.command = command
+        self.resizeWindow = resizeWindow
         self.navigateHorizontally = navigateHorizontally
     }
 
@@ -27,6 +36,8 @@ struct TextDocumentCanvas: View {
                 editingProfile: presentation.editingProfile,
                 documentURL: document.url,
                 isEditable: document.acceptsEdits,
+                command: command,
+                resizeWindow: resizeWindow,
                 navigateHorizontally: navigateHorizontally,
                 replaceSource: document.replaceDocumentSource
             )
@@ -39,7 +50,10 @@ struct TextDocumentCanvas: View {
         TextDocumentEditor(source: Binding(
             get: { document.source },
             set: { value in document.replaceSource(value) }
-        ), isEditable: document.acceptsEdits, navigateHorizontally: navigateHorizontally)
+        ), isEditable: document.acceptsEdits,
+        command: command,
+        resizeWindow: resizeWindow,
+        navigateHorizontally: navigateHorizontally)
             .id(document.url.standardizedFileURL)
     }
 

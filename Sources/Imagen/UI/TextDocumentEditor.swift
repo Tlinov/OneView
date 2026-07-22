@@ -4,15 +4,21 @@ import SwiftUI
 struct TextDocumentEditor: NSViewRepresentable {
     @Binding var source: String
     let isEditable: Bool
+    let command: ViewerControls.Event?
+    let resizeWindow: (CGFloat) -> ViewerWindowZoomTransition?
     let navigateHorizontally: (NavigationDirection) -> Void
 
     init(
         source: Binding<String>,
         isEditable: Bool,
+        command: ViewerControls.Event? = nil,
+        resizeWindow: @escaping (CGFloat) -> ViewerWindowZoomTransition? = { _ in nil },
         navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in }
     ) {
         _source = source
         self.isEditable = isEditable
+        self.command = command
+        self.resizeWindow = resizeWindow
         self.navigateHorizontally = navigateHorizontally
     }
 
@@ -54,6 +60,7 @@ struct TextDocumentEditor: NSViewRepresentable {
         textView.usesFindBar = true
         textView.isIncrementalSearchingEnabled = true
         textView.navigateHorizontally = navigateHorizontally
+        textView.resizeWindow = resizeWindow
         scrollView.documentView = textView
         return scrollView
     }
@@ -64,6 +71,8 @@ struct TextDocumentEditor: NSViewRepresentable {
         textView.isEditable = isEditable
         if let textView = textView as? DocumentTextView {
             textView.navigateHorizontally = navigateHorizontally
+            textView.resizeWindow = resizeWindow
+            textView.consume(command)
         }
         if !isEditable, textView.window?.firstResponder === textView {
             textView.window?.makeFirstResponder(nil)
@@ -93,9 +102,14 @@ struct TextDocumentEditor: NSViewRepresentable {
 }
 
 private final class DocumentTextView: NSTextView {
+    private static let baseFontSize: CGFloat = 14
+
     var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
+    var resizeWindow: (CGFloat) -> ViewerWindowZoomTransition? = { _ in nil }
     private var mediaNavigationGesture = MediaNavigationGesture()
     private var didScheduleInitialUndoReset = false
+    private var documentMagnification: CGFloat = 1
+    private let zoomController = TextDocumentZoomController()
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -113,5 +127,32 @@ private final class DocumentTextView: NSTextView {
         } else {
             super.scrollWheel(with: event)
         }
+    }
+
+    override func magnify(with event: NSEvent) {
+        guard let factor = zoomController.factor(for: event) else { return }
+        zoom(by: factor)
+    }
+
+    func consume(_ command: ViewerControls.Event?) {
+        guard let factor = zoomController.factor(for: command) else { return }
+        zoom(by: factor)
+    }
+
+    private func zoom(by factor: CGFloat) {
+        guard let target = zoomController.targetMagnification(
+            factor: factor,
+            currentMagnification: documentMagnification,
+            resizeWindow: resizeWindow
+        ) else { return }
+        applyMagnification(target)
+    }
+
+    private func applyMagnification(_ magnification: CGFloat) {
+        documentMagnification = magnification
+        font = .monospacedSystemFont(
+            ofSize: Self.baseFontSize * magnification,
+            weight: .regular
+        )
     }
 }

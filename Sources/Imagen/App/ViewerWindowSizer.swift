@@ -17,6 +17,11 @@ struct ViewerDisplayContext: Equatable {
     }
 }
 
+struct ViewerWindowZoomTransition: Equatable {
+    let contentSize: CGSize
+    let scaleFactor: CGFloat
+}
+
 @MainActor
 final class ViewerWindowSizer {
     static let emptyContentSize = CGSize(width: 360, height: 360)
@@ -170,7 +175,7 @@ final class ViewerWindowSizer {
         window: NSWindow,
         factor: CGFloat,
         display: ViewerDisplayContext? = nil
-    ) -> CGSize? {
+    ) -> ViewerWindowZoomTransition? {
         guard fittedRequest != nil,
               !window.styleMask.contains(.fullScreen),
               factor.isFinite, factor > 0,
@@ -211,7 +216,9 @@ final class ViewerWindowSizer {
             frame: window.frame,
             anchor: anchor
         )
-        return window.contentRect(forFrameRect: window.frame).size
+        let contentSize = window.contentRect(forFrameRect: window.frame).size
+        let scaleFactor = nextMagnification / currentMagnification
+        return ViewerWindowZoomTransition(contentSize: contentSize, scaleFactor: scaleFactor)
     }
 
     private func zoomBounds(
@@ -262,9 +269,7 @@ final class ViewerWindowSizer {
     }
 
     private func currentFrameMagnification(_ frame: CGRect) -> CGFloat {
-        guard fittedFrameSize.width > 0, fittedFrameSize.height > 0 else {
-            return 1
-        }
+        guard fittedFrameSize.width > 0, fittedFrameSize.height > 0 else { return 1 }
 
         return max(
             frame.width / fittedFrameSize.width,

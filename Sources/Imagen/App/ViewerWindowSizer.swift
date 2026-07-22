@@ -117,9 +117,8 @@ final class ViewerWindowSizer {
             availableContentSize: availableContentSize,
             backingScale: display.backingScale
         )
-        let contentSize = CGSize(
-            width: min(960, availableContentSize.width),
-            height: min(760, availableContentSize.height)
+        let contentSize = policy.fittedTextDocumentContentSize(
+            availableContentSize: availableContentSize
         )
         applyFit(
             request,

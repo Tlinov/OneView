@@ -54,6 +54,31 @@ struct ViewerWindowSizingPolicyTests {
         }
     }
 
+    @Test func textDocumentsOpenAsAPortraitA4Page() {
+        let contentSize = policy.fittedTextDocumentContentSize(
+            availableContentSize: availableContentSize
+        )
+
+        #expect(contentSize.height == 960)
+        #expect(abs(contentSize.width / contentSize.height - 210.0 / 297.0) < 0.0001)
+        #expect(contentSize.width < contentSize.height)
+    }
+
+    @Test func textDocumentA4ProportionSurvivesEitherScreenConstraint() {
+        for availableSize in [
+            CGSize(width: 500, height: 600),
+            CGSize(width: 400, height: 1000),
+        ] {
+            let contentSize = policy.fittedTextDocumentContentSize(
+                availableContentSize: availableSize
+            )
+
+            #expect(contentSize.width <= availableSize.width)
+            #expect(contentSize.height <= availableSize.height)
+            #expect(abs(contentSize.width / contentSize.height - 210.0 / 297.0) < 0.0001)
+        }
+    }
+
     @Test func continuesGrowingTheFreeAxisAfterTheOtherAxisHitsTheScreen() {
         let currentFrame = CGRect(x: 0, y: 175, width: 1600, height: 600)
         let zoomed = policy.zoomedFrame(

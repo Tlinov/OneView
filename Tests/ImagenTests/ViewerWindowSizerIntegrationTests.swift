@@ -258,7 +258,9 @@ extension ViewerWindowSizerIntegrationTests {
         )
 
         let contentSize = window.contentRect(forFrameRect: window.frame).size
-        #expect(contentSize == CGSize(width: 960, height: 760))
+        let a4PortraitRatio = 210.0 / 297.0
+        #expect(contentSize.height == 960)
+        #expect(abs(contentSize.width - contentSize.height * a4PortraitRatio) < 0.5)
         #expect(window.contentMinSize == CGSize(width: 520, height: 360))
         #expect(display.visibleFrame.contains(window.frame))
     }

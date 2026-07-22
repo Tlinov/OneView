@@ -2,6 +2,8 @@ import CoreGraphics
 
 struct ViewerWindowSizingPolicy {
     static let minimumViewport = CGSize(width: 360, height: 240)
+    private static let a4PortraitRatio: CGFloat = 210 / 297
+    private static let preferredTextPageHeight: CGFloat = 960
 
     func fittedContentSize(
         imagePointSize: CGSize,
@@ -31,6 +33,22 @@ struct ViewerWindowSizingPolicy {
         return CGSize(
             width: imagePointSize.width * scale,
             height: imagePointSize.height * scale
+        )
+    }
+
+    func fittedTextDocumentContentSize(availableContentSize: CGSize) -> CGSize {
+        let preferredSize = CGSize(
+            width: Self.preferredTextPageHeight * Self.a4PortraitRatio,
+            height: Self.preferredTextPageHeight
+        )
+        let scale = min(
+            1,
+            max(1, availableContentSize.width) / preferredSize.width,
+            max(1, availableContentSize.height) / preferredSize.height
+        )
+        return CGSize(
+            width: preferredSize.width * scale,
+            height: preferredSize.height * scale
         )
     }
 

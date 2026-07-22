@@ -33,7 +33,7 @@ final class ViewerModel: ObservableObject {
     private var inFlightImageRequest: ImageRequest?
     private var failedImageRequest: ImageRequest?
     private var prefetchedAssetID: URL?
-    private var rememberedPages: [URL: Int] = [:]
+    let pageMemory = SessionPageMemory()
     private(set) var frameTargetIndex = 0
 
     init(
@@ -86,6 +86,30 @@ final class ViewerModel: ObservableObject {
             resetFrames()
             loadSelected(presentation: .navigation)
         }
+    }
+
+    /// Переименование не перезапускает сессию: каталог, выбор и уже показанное
+    /// содержимое остаются на месте, меняется только адрес файла.
+    func acceptSelectedAssetMoved(to destinationURL: URL) -> Bool {
+        guard let selectedIndex, catalog.indices.contains(selectedIndex) else { return false }
+        let previous = catalog[selectedIndex]
+        let movedAsset = ImageAsset(url: destinationURL.standardizedFileURL)
+        catalog[selectedIndex] = movedAsset
+        pageMemory.rename(from: previous.id, to: movedAsset.id)
+        switch state {
+        case let .ready(current, decoded) where current.id == previous.id:
+            state = .ready(movedAsset, decoded)
+        case let .video(current, playback) where current.id == previous.id:
+            state = .video(movedAsset, playback)
+        case let .text(current, document) where current.id == previous.id:
+            document.acceptRenamedURL(movedAsset.url)
+            state = .text(movedAsset, document)
+        case let .failed(current, message) where current.id == previous.id:
+            state = .failed(movedAsset, message)
+        default:
+            open(movedAsset.url)
+        }
+        return true
     }
 
     private var committedAssetURL: URL? {
@@ -196,7 +220,7 @@ extension ViewerModel {
         return MediaPresentationID(asset: asset, decoded: decoded)
     }
 
-    private func loadSelected(presentation: LoadPresentation) {
+    func loadSelected(presentation: LoadPresentation) {
         loadingTask?.cancel()
         inFlightImageRequest = nil
         guard let asset = currentAsset else {
@@ -216,6 +240,30 @@ extension ViewerModel {
         }
     }
 
+    /// Полностью удовлетворяющий кэш коммитится один раз; prefetch-tier
+    /// показывается мгновенным первым кадром перед полным декодом.
+    private func presentCachedFrame(
+        _ asset: ImageAsset,
+        frameIndex: Int,
+        demand: Int
+    ) async -> Bool {
+        if let satisfied = await pipeline.cachedDecoded(
+            asset, frameIndex: frameIndex, satisfying: demand
+        ) {
+            guard !Task.isCancelled else { return true }
+            acceptDecoded(satisfied, asset: asset, maxPixelSize: demand)
+            return true
+        }
+        if let preview = await pipeline.cachedPreview(asset, frameIndex: frameIndex) {
+            guard !Task.isCancelled else { return true }
+            acceptDecoded(
+                preview, asset: asset,
+                maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize
+            )
+        }
+        return false
+    }
+
     private func loadImage(_ asset: ImageAsset, presentation: LoadPresentation) {
         let targetFrameIndex = frameTargetIndex
         let requestedMaxPixelSize = renderMaxPixelSize
@@ -229,24 +277,10 @@ extension ViewerModel {
             defer { self?.clearImageRequest(id: requestID) }
             do {
                 if presentation != .refinement {
-                    if let satisfied = await pipeline.cachedDecoded(
-                        asset, frameIndex: targetFrameIndex, satisfying: requestedMaxPixelSize
-                    ) {
-                        guard !Task.isCancelled else { return }
-                        self?.acceptDecoded(
-                            satisfied, asset: asset, maxPixelSize: requestedMaxPixelSize
-                        )
-                        return
-                    }
-                    if let preview = await pipeline.cachedPreview(
-                        asset, frameIndex: targetFrameIndex
-                    ) {
-                        guard !Task.isCancelled else { return }
-                        self?.acceptDecoded(
-                            preview, asset: asset,
-                            maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize
-                        )
-                    }
+                    let satisfied = await self?.presentCachedFrame(
+                        asset, frameIndex: targetFrameIndex, demand: requestedMaxPixelSize
+                    ) == true
+                    if satisfied { return }
                 }
 
                 let decoded = try await pipeline.decode(
@@ -263,7 +297,7 @@ extension ViewerModel {
                     finishPendingLoad(of: asset)
                 } else if presentation == .navigation, targetFrameIndex > 0 {
                     // Запомненная страница исчезла из файла — честный фолбэк к первой.
-                    rememberedPages[asset.id] = nil
+                    pageMemory.forget(asset.id)
                     frameTargetIndex = 0
                     pageTargetIndex = 0
                     loadSelected(presentation: .navigation)
@@ -372,30 +406,6 @@ extension ViewerModel {
         pendingAsset = nil
     }
 
-    /// Переименование не перезапускает сессию: каталог, выбор и уже показанное
-    /// содержимое остаются на месте, меняется только адрес файла.
-    func acceptSelectedAssetMoved(to destinationURL: URL) -> Bool {
-        guard let selectedIndex, catalog.indices.contains(selectedIndex) else { return false }
-        let previous = catalog[selectedIndex]
-        let movedAsset = ImageAsset(url: destinationURL.standardizedFileURL)
-        catalog[selectedIndex] = movedAsset
-        rememberedPages[movedAsset.id] = rememberedPages.removeValue(forKey: previous.id)
-        switch state {
-        case let .ready(current, decoded) where current.id == previous.id:
-            state = .ready(movedAsset, decoded)
-        case let .video(current, playback) where current.id == previous.id:
-            state = .video(movedAsset, playback)
-        case let .text(current, document) where current.id == previous.id:
-            document.acceptRenamedURL(movedAsset.url)
-            state = .text(movedAsset, document)
-        case let .failed(current, message) where current.id == previous.id:
-            state = .failed(movedAsset, message)
-        default:
-            open(movedAsset.url)
-        }
-        return true
-    }
-
     private func commit(_ nextState: State, for asset: ImageAsset) {
         guard currentAsset?.id == asset.id else { return }
         if case let .video(_, playback) = state { playback.invalidate() }
@@ -475,7 +485,7 @@ extension ViewerModel {
         }
     }
 
-    private func resetFrames() {
+    func resetFrames() {
         framePlayback.cancel()
         documentPagePrefetch.cancel()
         frameTargetIndex = 0
@@ -527,13 +537,13 @@ extension ViewerModel {
 
     /// Память сессии: возврат к многостраничному файлу продолжается с той же
     /// страницы, а не с первой.
-    private func rememberCurrentPage() {
+    func rememberCurrentPage() {
         guard case let .ready(asset, decoded) = state, decoded.isPaginated else { return }
-        rememberedPages[asset.id] = frameTargetIndex
+        pageMemory.remember(frameTargetIndex, for: asset.id)
     }
 
     private func restoreRememberedPage(for assetID: URL) {
-        guard let page = rememberedPages[assetID], page > 0 else { return }
+        guard let page = pageMemory.page(for: assetID), page > 0 else { return }
         frameTargetIndex = page
         pageTargetIndex = page
     }

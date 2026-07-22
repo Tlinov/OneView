@@ -154,19 +154,7 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
         optionSpacePlayback.isAlternate = true
         menu.addItem(optionSpacePlayback)
         menu.addItem(.separator())
-        menu.addItem(item("Вместить", action: #selector(fit), key: "0"))
-        menu.addItem(item("Исходный размер", action: #selector(actualSize), key: "1"))
-        let zoomInItem = item("Увеличить", action: #selector(zoomIn), key: "=")
-        menu.addItem(zoomInItem)
-        let shiftedZoomIn = item(
-            "Увеличить",
-            action: #selector(zoomIn),
-            key: "+",
-            modifiers: [.command, .shift]
-        )
-        shiftedZoomIn.isAlternate = true
-        menu.addItem(shiftedZoomIn)
-        menu.addItem(item("Уменьшить", action: #selector(zoomOut), key: "-"))
+        addZoomItems(to: menu)
         menu.addItem(.separator())
         menu.addItem(item("Показать или скрыть интерфейс", action: #selector(toggleChrome), key: "i"))
         menu.addItem(item(
@@ -176,6 +164,21 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
             modifiers: [.command, .control]
         ))
         return menu
+    }
+
+    private func addZoomItems(to menu: NSMenu) {
+        menu.addItem(item("Вместить", action: #selector(fit), key: "0"))
+        menu.addItem(item("Исходный размер", action: #selector(actualSize), key: "1"))
+        menu.addItem(item("Увеличить", action: #selector(zoomIn), key: "="))
+        let shiftedZoomIn = item(
+            "Увеличить",
+            action: #selector(zoomIn),
+            key: "+",
+            modifiers: [.command, .shift]
+        )
+        shiftedZoomIn.isAlternate = true
+        menu.addItem(shiftedZoomIn)
+        menu.addItem(item("Уменьшить", action: #selector(zoomOut), key: "-"))
     }
 
     private func windowMenu() -> NSMenu {

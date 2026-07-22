@@ -135,13 +135,14 @@ final class NavigationAwareMarkdownWebView: WKWebView {
                 embeddedScrollerCanConsume: value as? Bool == true
             )
         }
-        // Занятый или погибший WebContent не должен замораживать навигацию:
-        // не ответивший за два кадра арбитраж решается нативно в пользу свайпа.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.033) { [weak self] in
+        // Погибший или надолго занятый WebContent не должен замораживать жесты:
+        // не решённый за 250 мс арбитраж распускается в пользу контента —
+        // навигация не срабатывает по догадке, а буфер жеста освобождается.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             self?.finishArbitration(
                 id: arbitrationID,
                 representationGeneration: generation,
-                embeddedScrollerCanConsume: false
+                embeddedScrollerCanConsume: true
             )
         }
     }

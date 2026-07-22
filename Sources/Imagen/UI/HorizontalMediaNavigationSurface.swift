@@ -19,9 +19,7 @@ struct HorizontalMediaNavigationSurface<Content: View>: NSViewRepresentable {
 @MainActor
 protocol HorizontalMediaNavigationSurfaceHosting: NSView {}
 
-final class HorizontalMediaNavigationHostingView<Content: View>:
-    NSHostingView<Content>, HorizontalMediaNavigationSurfaceHosting
-{
+final class HorizontalMediaNavigationHostingView<Content: View>: NSHostingView<Content> {
     var navigate: (NavigationDirection) -> Void = { _ in }
     private var gesture = MediaNavigationGesture()
 
@@ -33,3 +31,5 @@ final class HorizontalMediaNavigationHostingView<Content: View>:
         }
     }
 }
+
+extension HorizontalMediaNavigationHostingView: HorizontalMediaNavigationSurfaceHosting {}

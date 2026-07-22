@@ -8,7 +8,7 @@ struct ViewerBottomBar: View {
     }
 
     let asset: ImageAsset
-    let content: ViewerChromeContent
+    let content: ViewerChromeContent?
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -77,19 +77,34 @@ struct ViewerBottomBar: View {
             )
         }
         .popover(isPresented: $showsDetails, arrowEdge: .bottom) {
-            MediaDetailsPanel(asset: asset, content: content)
+            if let content {
+                MediaDetailsPanel(asset: asset, content: content)
+            }
         }
     }
 
     private var fileNameLabel: some View {
-        Text(asset.name)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.primary)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .padding(.leading, 4)
-            .padding(.trailing, 3)
-            .frame(height: 26)
+        HStack(spacing: 6) {
+            Text(pendingAsset?.name ?? asset.name)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(pendingAsset == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if pendingAsset != nil {
+                ProgressView()
+                    .controlSize(.mini)
+            }
+        }
+        .padding(.leading, 4)
+        .padding(.trailing, 3)
+        .frame(height: 26)
+    }
+
+    /// Медленный переход виден сразу: имя цели и спиннер приходят из pendingAsset,
+    /// пока состояние ещё показывает предыдущий файл.
+    private var pendingAsset: ImageAsset? {
+        guard let pending = viewer.pendingAsset, pending.id != asset.id else { return nil }
+        return pending
     }
 
     private var navigationControls: some View {
@@ -163,7 +178,7 @@ struct ViewerBottomBar: View {
         switch content {
         case let .image(decoded): decoded.isAnimated
         case .video: true
-        case .text: false
+        case .text, nil: false
         }
     }
 }

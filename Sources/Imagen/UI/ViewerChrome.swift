@@ -9,7 +9,7 @@ enum ViewerChromeContent {
 struct ViewerChrome: View {
     @EnvironmentObject private var viewer: ViewerModel
     let asset: ImageAsset
-    let content: ViewerChromeContent
+    let content: ViewerChromeContent?
 
     var body: some View {
         Group {

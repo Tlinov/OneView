@@ -36,7 +36,10 @@ struct ViewerScreen: View {
             case let .text(asset, document):
                 ViewerChrome(asset: asset, content: .text(document))
                     .transition(.opacity)
-            default:
+            case let .failed(asset, _):
+                ViewerChrome(asset: asset, content: nil)
+                    .transition(.opacity)
+            case .empty:
                 EmptyView()
             }
 
@@ -84,11 +87,12 @@ struct ViewerScreen: View {
             )
             .id(asset.id)
         case let .video(asset, playback):
-            VideoCanvas(
-                player: playback.player,
-                navigateHorizontally: navigateHorizontally,
-                singleClick: viewer.toggleChrome
-            )
+            HorizontalMediaNavigationSurface(navigate: navigateHorizontally) {
+                VideoCanvas(
+                    player: playback.player,
+                    singleClick: viewer.toggleChrome
+                )
+            }
             .id(asset.id)
         case let .text(_, document):
             TextDocumentCanvas(

@@ -33,6 +33,7 @@ final class ViewerModel: ObservableObject {
     private var inFlightImageRequest: ImageRequest?
     private var failedImageRequest: ImageRequest?
     private var prefetchedAssetID: URL?
+    private var rememberedPages: [URL: Int] = [:]
     private(set) var frameTargetIndex = 0
 
     init(
@@ -63,16 +64,46 @@ final class ViewerModel: ObservableObject {
     func open(_ url: URL) {
         guard url.isFileURL else { return }
         let normalizedURL = url.standardizedFileURL
+        guard normalizedURL != committedAssetURL else { return }
         transitionAfterSavingCurrentDocument { [weak self] in
             self?.openImmediately(normalizedURL)
         }
     }
 
+    /// Несколько выбранных файлов образуют собственный каталог листания —
+    /// вместо молчаливого открытия только первого из выделения.
+    func open(_ urls: [URL]) {
+        let fileURLs = urls.filter(\.isFileURL).map(\.standardizedFileURL)
+        guard fileURLs.count > 1 else {
+            fileURLs.first.map(open)
+            return
+        }
+        transitionAfterSavingCurrentDocument { [weak self] in
+            guard let self else { return }
+            rememberCurrentPage()
+            catalog = fileURLs.map(ImageAsset.init(url:))
+            selectedIndex = 0
+            resetFrames()
+            loadSelected(presentation: .navigation)
+        }
+    }
+
+    private var committedAssetURL: URL? {
+        switch state {
+        case let .ready(asset, _), let .video(asset, _), let .text(asset, _):
+            currentAsset?.id == asset.id ? asset.url : nil
+        case .empty, .failed:
+            nil
+        }
+    }
+
     private func openImmediately(_ normalizedURL: URL) {
+        rememberCurrentPage()
         let selectedAsset = ImageAsset(url: normalizedURL)
         catalog = [selectedAsset]
         selectedIndex = 0
         resetFrames()
+        restoreRememberedPage(for: normalizedURL)
         loadSelected(presentation: .navigation)
         discoverCatalog(containing: normalizedURL, selectedAsset: selectedAsset)
     }
@@ -228,10 +259,16 @@ extension ViewerModel {
                 acceptDecoded(decoded, asset: asset, maxPixelSize: requestedMaxPixelSize)
             } catch {
                 guard let self, !Task.isCancelled, currentAsset?.id == asset.id else { return }
-                if !recoverFromFailedImageLoad(asset: asset, request: request) {
-                    commit(.failed(asset, error.localizedDescription), for: asset)
-                } else {
+                if recoverFromFailedImageLoad(asset: asset, request: request) {
                     finishPendingLoad(of: asset)
+                } else if presentation == .navigation, targetFrameIndex > 0 {
+                    // Запомненная страница исчезла из файла — честный фолбэк к первой.
+                    rememberedPages[asset.id] = nil
+                    frameTargetIndex = 0
+                    pageTargetIndex = 0
+                    loadSelected(presentation: .navigation)
+                } else {
+                    commit(.failed(asset, error.localizedDescription), for: asset)
                 }
             }
         }
@@ -333,6 +370,30 @@ extension ViewerModel {
     private func finishPendingLoad(of asset: ImageAsset) {
         guard pendingAsset?.id == asset.id else { return }
         pendingAsset = nil
+    }
+
+    /// Переименование не перезапускает сессию: каталог, выбор и уже показанное
+    /// содержимое остаются на месте, меняется только адрес файла.
+    func acceptSelectedAssetMoved(to destinationURL: URL) -> Bool {
+        guard let selectedIndex, catalog.indices.contains(selectedIndex) else { return false }
+        let previous = catalog[selectedIndex]
+        let movedAsset = ImageAsset(url: destinationURL.standardizedFileURL)
+        catalog[selectedIndex] = movedAsset
+        rememberedPages[movedAsset.id] = rememberedPages.removeValue(forKey: previous.id)
+        switch state {
+        case let .ready(current, decoded) where current.id == previous.id:
+            state = .ready(movedAsset, decoded)
+        case let .video(current, playback) where current.id == previous.id:
+            state = .video(movedAsset, playback)
+        case let .text(current, document) where current.id == previous.id:
+            document.acceptRenamedURL(movedAsset.url)
+            state = .text(movedAsset, document)
+        case let .failed(current, message) where current.id == previous.id:
+            state = .failed(movedAsset, message)
+        default:
+            open(movedAsset.url)
+        }
+        return true
     }
 
     private func commit(_ nextState: State, for asset: ImageAsset) {
@@ -456,9 +517,24 @@ extension ViewerModel {
             guard let self,
                   let targetIndex = catalog.firstIndex(where: { $0.id == targetID })
             else { return }
+            rememberCurrentPage()
             selectedIndex = targetIndex
             resetFrames()
+            restoreRememberedPage(for: targetID)
             loadSelected(presentation: .navigation)
         }
+    }
+
+    /// Память сессии: возврат к многостраничному файлу продолжается с той же
+    /// страницы, а не с первой.
+    private func rememberCurrentPage() {
+        guard case let .ready(asset, decoded) = state, decoded.isPaginated else { return }
+        rememberedPages[asset.id] = frameTargetIndex
+    }
+
+    private func restoreRememberedPage(for assetID: URL) {
+        guard let page = rememberedPages[assetID], page > 0 else { return }
+        frameTargetIndex = page
+        pageTargetIndex = page
     }
 }

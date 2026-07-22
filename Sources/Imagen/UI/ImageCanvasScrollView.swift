@@ -46,6 +46,7 @@ final class ImageCanvasScrollView: NSScrollView {
     private var windowZoomViewport: CGSize?
     private var accumulatedMagnificationFactor: CGFloat = 1
     private var mediaNavigationGesture = MediaNavigationGesture()
+    private var pendingMagnificationNotification = false
     private var pointerPan: PointerPan?
 
     override init(frame frameRect: NSRect) {
@@ -329,7 +330,19 @@ extension ImageCanvasScrollView {
 
     private func setCanvasMagnification(_ magnification: CGFloat, centeredAt point: CGPoint) {
         setMagnification(magnification, centeredAt: point)
-        magnificationChanged(magnification)
+        scheduleMagnificationNotification()
+    }
+
+    /// Пинч и живой ресайз дают десятки тиков за кадр — модель уведомляется
+    /// один раз за проход main runloop, последним значением.
+    private func scheduleMagnificationNotification() {
+        guard !pendingMagnificationNotification else { return }
+        pendingMagnificationNotification = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            pendingMagnificationNotification = false
+            magnificationChanged(magnification)
+        }
     }
 
     private func setCustomMagnification(_ magnification: CGFloat, centeredAt point: CGPoint) {

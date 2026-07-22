@@ -21,8 +21,13 @@ final class EditableTextDocument: ObservableObject {
         }
     }
 
-    let url: URL
+    private(set) var url: URL
     let format: TextDocumentFormat
+
+    func acceptRenamedURL(_ renamedURL: URL) {
+        url = renamedURL
+    }
+
     @Published private(set) var source: String
     @Published private(set) var saveState: SaveState = .saved
     @Published private(set) var acceptsEdits = true

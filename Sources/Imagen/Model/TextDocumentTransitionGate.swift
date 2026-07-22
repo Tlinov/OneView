@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 @MainActor
@@ -18,7 +19,13 @@ final class TextDocumentTransitionGate {
         task = Task { [weak self, weak document] in
             guard let document else { return }
             let saved = await document.flush()
-            guard let self, !Task.isCancelled, saved else { return }
+            guard let self, !Task.isCancelled else { return }
+            guard saved else {
+                // Переход отклонён из-за несохранённых правок — стандартный
+                // системный отказ вместо молчаливого «ничего не произошло».
+                NSSound.beep()
+                return
+            }
             task = nil
             transition()
         }

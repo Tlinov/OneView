@@ -4,10 +4,17 @@ import AppKit
 final class ImagenMenuController: NSObject, NSMenuItemValidation {
     private let viewer: ViewerModel
     private let controls: ViewerControls
+    private let recentDocuments: RecentDocumentsStore
+    private var recentMenuItem: NSMenuItem?
 
-    init(viewer: ViewerModel, controls: ViewerControls) {
+    init(
+        viewer: ViewerModel,
+        controls: ViewerControls,
+        recentDocuments: RecentDocumentsStore = .shared
+    ) {
         self.viewer = viewer
         self.controls = controls
+        self.recentDocuments = recentDocuments
     }
 
     func makeMainMenu() -> NSMenu {
@@ -28,6 +35,8 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
         case #selector(nextFrame): viewer.canShowNextFrame
         case #selector(togglePlayback): viewer.canTogglePlayback
         case #selector(save): viewer.canSaveTextDocument
+        case #selector(revealInFinder), #selector(renameFile), #selector(moveFileToTrash):
+            viewer.selectedAsset != nil
         default: true
         }
     }
@@ -53,9 +62,21 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
     private func fileMenu() -> NSMenu {
         let menu = NSMenu(title: "Файл")
         menu.addItem(item("Открыть…", action: #selector(open), key: "o"))
+        recentMenuItem = menuItem(title: "Открыть недавние", submenu: NSMenu(title: "Открыть недавние"))
+        menu.addItem(recentMenuItem ?? NSMenuItem.separator())
         menu.addItem(item("Сохранить", action: #selector(save), key: "s"))
         menu.addItem(.separator())
+        menu.addItem(item("Показать в Finder", action: #selector(revealInFinder)))
+        menu.addItem(item("Переименовать…", action: #selector(renameFile)))
+        let trash = item(
+            "Переместить в Корзину",
+            action: #selector(moveFileToTrash),
+            key: "\u{08}"
+        )
+        menu.addItem(trash)
+        menu.addItem(.separator())
         menu.addItem(item("Закрыть окно", action: #selector(closeWindow), key: "w"))
+        menu.delegate = self
         return menu
     }
 
@@ -122,12 +143,29 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
             "Воспроизвести или приостановить",
             action: #selector(togglePlayback),
             key: " ",
-            modifiers: [.option]
+            modifiers: []
         ))
+        let optionSpacePlayback = item(
+            "Воспроизвести или приостановить",
+            action: #selector(togglePlayback),
+            key: " ",
+            modifiers: [.option]
+        )
+        optionSpacePlayback.isAlternate = true
+        menu.addItem(optionSpacePlayback)
         menu.addItem(.separator())
         menu.addItem(item("Вместить", action: #selector(fit), key: "0"))
         menu.addItem(item("Исходный размер", action: #selector(actualSize), key: "1"))
-        menu.addItem(item("Увеличить", action: #selector(zoomIn), key: "+"))
+        let zoomInItem = item("Увеличить", action: #selector(zoomIn), key: "=")
+        menu.addItem(zoomInItem)
+        let shiftedZoomIn = item(
+            "Увеличить",
+            action: #selector(zoomIn),
+            key: "+",
+            modifiers: [.command, .shift]
+        )
+        shiftedZoomIn.isAlternate = true
+        menu.addItem(shiftedZoomIn)
         menu.addItem(item("Уменьшить", action: #selector(zoomOut), key: "-"))
         menu.addItem(.separator())
         menu.addItem(item("Показать или скрыть интерфейс", action: #selector(toggleChrome), key: "i"))
@@ -219,6 +257,26 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
         NSApp.keyWindow?.performClose(nil)
     }
 
+    @objc private func revealInFinder() {
+        guard let asset = viewer.selectedAsset else { return }
+        MediaFileActionController.shared.reveal(asset)
+    }
+
+    @objc private func renameFile() {
+        guard let asset = viewer.selectedAsset else { return }
+        MediaFileActionController.shared.requestRename(asset, viewer: viewer)
+    }
+
+    @objc private func moveFileToTrash() {
+        guard let asset = viewer.selectedAsset else { return }
+        MediaFileActionController.shared.moveToTrash(asset, viewer: viewer)
+    }
+
+    @objc private func openRecentDocument(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        viewer.open(url)
+    }
+
     @objc private func previous() {
         viewer.showPrevious()
     }
@@ -276,5 +334,24 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
         return sequence(first: view, next: \.superview)
             .compactMap { $0 as? NavigationAwareMarkdownWebView }
             .first
+    }
+}
+
+extension ImagenMenuController: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard let recentMenu = recentMenuItem?.submenu, menu !== recentMenu else { return }
+        recentMenu.removeAllItems()
+        let urls = recentDocuments.urls
+        for url in urls {
+            let entry = NSMenuItem(
+                title: url.lastPathComponent,
+                action: #selector(openRecentDocument(_:)),
+                keyEquivalent: ""
+            )
+            entry.target = self
+            entry.representedObject = url
+            recentMenu.addItem(entry)
+        }
+        recentMenuItem?.isEnabled = !urls.isEmpty
     }
 }

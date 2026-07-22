@@ -33,9 +33,13 @@ final class CanvasImageView: NSView {
         true
     }
 
+    private var didClaimInitialFocus = false
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        window?.makeFirstResponder(self)
+        guard let window, !didClaimInitialFocus else { return }
+        didClaimInitialFocus = true
+        window.makeFirstResponder(self)
     }
 
     override func acceptsFirstMouse(for _: NSEvent?) -> Bool {

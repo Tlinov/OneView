@@ -135,6 +135,15 @@ final class NavigationAwareMarkdownWebView: WKWebView {
                 embeddedScrollerCanConsume: value as? Bool == true
             )
         }
+        // Занятый или погибший WebContent не должен замораживать навигацию:
+        // не ответивший за два кадра арбитраж решается нативно в пользу свайпа.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.033) { [weak self] in
+            self?.finishArbitration(
+                id: arbitrationID,
+                representationGeneration: generation,
+                embeddedScrollerCanConsume: false
+            )
+        }
     }
 
     private func finishArbitration(

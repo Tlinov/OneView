@@ -56,6 +56,7 @@ final class MarkdownDocumentPreviewCoordinator: NSObject {
             if !documentID.isEmpty {
                 transitionDocumentIDs.insert(documentID)
             }
+            let previousDocumentURL = loadedDocumentURL
             loadedDocumentURL = documentURL
             loadedBaseURL = baseURL
             documentID = UUID().uuidString
@@ -63,7 +64,12 @@ final class MarkdownDocumentPreviewCoordinator: NSObject {
             lastAcceptedSource = nil
             pendingUpdate = nil
             evaluationRetryRevision = nil
-            viewportTransition.prepare(documentID: documentID, in: webView)
+            viewportTransition.prepare(
+                documentID: documentID,
+                arriving: documentURL,
+                leaving: previousDocumentURL,
+                in: webView
+            )
         }
         latestSource = source
         latestEditingProfile = editingProfile

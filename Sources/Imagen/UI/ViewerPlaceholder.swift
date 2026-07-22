@@ -23,6 +23,13 @@ struct ViewerEmptyState: View {
             Button("Выбрать файл", action: open)
                 .buttonStyle(ViewerPrimaryButtonStyle())
                 .focusEffectDisabled()
+                .keyboardShortcut(.defaultAction)
+                .background {
+                    Button("Открыть файл", action: open)
+                        .keyboardShortcut(.space, modifiers: [])
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                }
         }
     }
 }

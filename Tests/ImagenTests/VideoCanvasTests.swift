@@ -15,17 +15,9 @@ struct VideoCanvasTests {
         #expect(clickCount == 1)
     }
 
-    @MainActor
-    @Test func horizontalGestureNavigatesFromTheVideoSurface() throws {
-        let surface = VideoSurfaceView()
-        surface.player = AVPlayer()
-        var directions: [NavigationDirection] = []
-        surface.navigateHorizontally = { directions.append($0) }
-
-        try surface.scrollWheel(with: #require(horizontalScrollEvent(delta: 1)))
-
-        #expect(directions == [.next])
-    }
+    // Жест горизонтальной навигации принадлежит единой
+    // HorizontalMediaNavigationSurface (контракт — в тестах плейсхолдера);
+    // видео-поверхность больше не несёт собственной копии.
 
     @MainActor
     @Test func copyPutsTheVideoFileOnThePasteboard() {

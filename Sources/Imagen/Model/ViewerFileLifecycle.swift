@@ -20,7 +20,6 @@ extension ViewerModel {
     @discardableResult
     func acceptMovedFile(_ asset: ImageAsset, to destinationURL: URL) -> Bool {
         guard canManageFile(asset) else { return false }
-        open(destinationURL.standardizedFileURL)
-        return true
+        return acceptSelectedAssetMoved(to: destinationURL)
     }
 }

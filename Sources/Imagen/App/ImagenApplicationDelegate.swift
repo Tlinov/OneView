@@ -10,7 +10,7 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     private var menuController: ImagenMenuController?
     private var observations = Set<AnyCancellable>()
     private let windowSizer = ViewerWindowSizer()
-    private var pendingOpenURL: URL?
+    private var pendingOpenURLs: [URL] = []
     private var pendingWindowPresentationAssetID: URL?
     private var windowPresentationTask: Task<Void, Never>?
     private var terminationTask: Task<Void, Never>?
@@ -32,8 +32,8 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_: NSApplication, open urls: [URL]) {
-        guard let url = urls.first else { return }
-        pendingOpenURL = url
+        guard !urls.isEmpty else { return }
+        pendingOpenURLs = urls
         guard let window else { return }
         let openedAssetID = openPendingFile()
         requestPresentation(of: window, awaiting: openedAssetID)
@@ -154,10 +154,14 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openPendingFile() -> URL? {
-        guard let url = pendingOpenURL else { return nil }
-        pendingOpenURL = nil
-        viewer.open(url)
-        return url.standardizedFileURL
+        guard let first = pendingOpenURLs.first else { return nil }
+        let urls = pendingOpenURLs
+        pendingOpenURLs = []
+        viewer.open(urls)
+        for url in urls where url.isFileURL {
+            RecentDocumentsStore.shared.note(url)
+        }
+        return first.standardizedFileURL
     }
 
     private func committedAssetID(in state: ViewerModel.State) -> URL? {

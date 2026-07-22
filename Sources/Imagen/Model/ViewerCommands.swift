@@ -94,4 +94,9 @@ extension ViewerModel {
         guard case let .ready(_, decoded) = state else { return nil }
         return decoded
     }
+
+    var selectedAsset: ImageAsset? {
+        guard let selectedIndex, catalog.indices.contains(selectedIndex) else { return nil }
+        return catalog[selectedIndex]
+    }
 }

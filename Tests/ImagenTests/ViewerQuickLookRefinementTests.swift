@@ -103,7 +103,7 @@ struct ViewerQuickLookRefinementTests {
         try await waitUntil {
             await requests.count(frameIndex: 1, maxPixelSize: 4096) == 1
         }
-        try await waitUntil { viewer.readyFrameIndex == 1 }
+        try await waitUntil { viewer.frameIndex == 1 }
 
         #expect(viewer.isAnimationPlaying)
     }

@@ -4,13 +4,13 @@ struct ViewerScreen: View {
     @ObservedObject var viewer: ViewerModel
     @ObservedObject var controls: ViewerControls
     @State private var isDropTargeted = false
-    let resizeWindow: (CGFloat) -> CGSize?
+    let resizeWindow: (CGFloat) -> ViewerWindowZoomTransition?
     let fitPresentedImage: (URL, ImageSourceGeometry) -> CGSize?
 
     init(
         viewer: ViewerModel,
         controls: ViewerControls,
-        resizeWindow: @escaping (CGFloat) -> CGSize?,
+        resizeWindow: @escaping (CGFloat) -> ViewerWindowZoomTransition?,
         fitPresentedImage: @escaping (URL, ImageSourceGeometry) -> CGSize? = { _, _ in nil }
     ) {
         self.viewer = viewer
@@ -67,12 +67,12 @@ struct ViewerScreen: View {
             }
         case let .ready(asset, decoded):
             let presentationID = MediaPresentationID(asset: asset, decoded: decoded)
-            ZoomableImageCanvas(
-                image: decoded.image,
+            AnimationAwareImageCanvas(
+                animation: viewer.animation,
+                baseFrame: decoded,
                 presentationID: presentationID,
-                sourceGeometry: decoded.sourceGeometry,
                 command: controls.command,
-                resizeWindow: resizeWindow,
+                resizeWindow: { resizeWindow($0)?.contentSize },
                 fitWindow: fitPresentedImage,
                 navigateHorizontally: navigateHorizontally,
                 navigatePagesVertically: verticalPageNavigation(for: decoded),
@@ -91,7 +91,12 @@ struct ViewerScreen: View {
             )
             .id(asset.id)
         case let .text(_, document):
-            TextDocumentCanvas(document: document, navigateHorizontally: navigateHorizontally)
+            TextDocumentCanvas(
+                document: document,
+                command: controls.command,
+                resizeWindow: resizeWindow,
+                navigateHorizontally: navigateHorizontally
+            )
         case let .failed(asset, message):
             HorizontalMediaNavigationSurface(navigate: navigateHorizontally) {
                 ViewerFailureState(assetName: asset.name, message: message) {
@@ -131,5 +136,42 @@ struct ViewerScreen: View {
             .padding(18)
             .allowsHitTesting(false)
             .transition(.opacity)
+    }
+}
+
+/// Кадры анимации приходят из `AnimationPlayback`, поэтому тикает только эта
+/// обёртка и канва — остальной экран пере-оценивается лишь на крупных событиях.
+private struct AnimationAwareImageCanvas: View {
+    @ObservedObject var animation: AnimationPlayback
+    let baseFrame: DecodedImage
+    let presentationID: MediaPresentationID
+    let command: ViewerControls.Event?
+    let resizeWindow: (CGFloat) -> CGSize?
+    let fitWindow: (URL, ImageSourceGeometry) -> CGSize?
+    let navigateHorizontally: (NavigationDirection) -> Void
+    let navigatePagesVertically: ((NavigationDirection) -> Void)?
+    let singleClick: () -> Void
+    let requestRender: (Int) -> Void
+    let accessibilityName: String
+
+    var body: some View {
+        ZoomableImageCanvas(
+            image: visibleFrame.image,
+            presentationID: presentationID,
+            sourceGeometry: baseFrame.sourceGeometry,
+            command: command,
+            resizeWindow: resizeWindow,
+            fitWindow: fitWindow,
+            navigateHorizontally: navigateHorizontally,
+            navigatePagesVertically: navigatePagesVertically,
+            singleClick: singleClick,
+            requestRender: requestRender,
+            accessibilityName: accessibilityName
+        )
+    }
+
+    private var visibleFrame: DecodedImage {
+        guard baseFrame.isAnimated, let frame = animation.frame else { return baseFrame }
+        return frame
     }
 }

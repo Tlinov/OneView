@@ -8,8 +8,14 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var pendingAsset: ImageAsset?
     @Published private(set) var catalog: [ImageAsset] = []
     @Published private(set) var selectedIndex: Int?
-    @Published private(set) var isAnimationPlaying = true
+    @Published private(set) var pageTargetIndex = 0
     @Published private(set) var showsChrome = true
+
+    let animation = AnimationPlayback()
+
+    var isAnimationPlaying: Bool {
+        animation.isPlaying
+    }
 
     let documentPagePreviews: DocumentPagePreviewProvider
     private let pipeline: ImagePipeline
@@ -97,9 +103,9 @@ final class ViewerModel: ObservableObject {
             return
         }
         guard isAnimated else { return }
-        isAnimationPlaying.toggle()
-        if isAnimationPlaying, case let .ready(asset, decoded) = state {
-            schedulePlayback(asset: asset, frame: decoded)
+        animation.setPlaying(!animation.isPlaying)
+        if animation.isPlaying, case let .ready(asset, decoded) = state {
+            schedulePlayback(asset: asset, frame: animation.frame ?? decoded)
         } else {
             framePlayback.cancel()
         }
@@ -110,7 +116,7 @@ final class ViewerModel: ObservableObject {
             playback.pause()
         }
         guard isAnimated else { return }
-        isAnimationPlaying = false
+        animation.setPlaying(false)
         framePlayback.cancel()
     }
 }
@@ -263,7 +269,13 @@ extension ViewerModel {
         let visibleDecoded = decodedWithStableInferredGeometry(decoded, asset: asset)
         failedImageRequest = nil
         loadedMaxPixelSize = max(loadedMaxPixelSize, maxPixelSize)
-        commit(.ready(asset, visibleDecoded), for: asset)
+        let isFrameTick = visibleDecoded.isAnimated && committedAnimationAsset == asset.id
+        if visibleDecoded.isAnimated {
+            animation.accept(frame: visibleDecoded)
+        }
+        if !isFrameTick {
+            commit(.ready(asset, visibleDecoded), for: asset)
+        }
         documentPagePrefetch.prefetchNeighbors(of: asset, visibleFrame: visibleDecoded)
         if isAnimationPlaying {
             schedulePlayback(asset: asset, frame: visibleDecoded)
@@ -274,6 +286,11 @@ extension ViewerModel {
                 catalog: catalog, selectedIndex: selectedIndex, maxPixelSize: viewportMaxPixelSize
             )
         }
+    }
+
+    private var committedAnimationAsset: URL? {
+        guard case let .ready(asset, decoded) = state, decoded.isAnimated else { return nil }
+        return asset.id
     }
 
     private func clearImageRequest(id: UUID) {
@@ -290,8 +307,11 @@ extension ViewerModel {
         if decoded.frameIndex != frameTargetIndex {
             frameTargetIndex = decoded.frameIndex
             if isAnimated {
-                isAnimationPlaying = false
+                animation.setPlaying(false)
+                animation.retarget(decoded.frameIndex)
                 framePlayback.cancel()
+            } else {
+                pageTargetIndex = decoded.frameIndex
             }
         } else if isAnimationPlaying {
             schedulePlayback(asset: visibleAsset, frame: decoded)
@@ -324,16 +344,52 @@ extension ViewerModel {
     func selectFrame(_ index: Int, pausesAnimation: Bool) {
         guard index >= 0, index < navigableFrameCount else { return }
         documentPagePrefetch.cancel()
-        if pausesAnimation, isAnimated {
-            isAnimationPlaying = false
-            framePlayback.cancel()
-        } else if isAnimated {
-            framePlayback.beginAutomaticFrameTransition()
+        if isAnimated {
+            if pausesAnimation {
+                animation.setPlaying(false)
+                framePlayback.cancel()
+            } else {
+                framePlayback.beginAutomaticFrameTransition()
+            }
+            advanceAnimationFrame(to: index)
+            return
         }
         frameTargetIndex = index
+        pageTargetIndex = index
         loadedMaxPixelSize = 0
         failedImageRequest = nil
-        loadSelected(presentation: isAnimated ? .refinement : .navigation)
+        loadSelected(presentation: .navigation)
+    }
+
+    /// Короткий путь кадра анимации: без конвейера навигации, ревизий и заявок —
+    /// кадр обычно уже в кэше, и его нужно только показать и запланировать следующий.
+    private func advanceAnimationFrame(to index: Int) {
+        guard case let .ready(asset, _) = state else { return }
+        frameTargetIndex = index
+        animation.retarget(index)
+        let demand = renderMaxPixelSize
+        loadingTask?.cancel()
+        loadingTask = Task { [weak self, pipeline] in
+            do {
+                let decoded = try await pipeline.decode(
+                    asset, frameIndex: index, maxPixelSize: demand
+                )
+                guard let self, !Task.isCancelled,
+                      currentAsset?.id == asset.id,
+                      frameTargetIndex == index
+                else { return }
+                acceptDecoded(decoded, asset: asset, maxPixelSize: demand)
+            } catch {
+                guard let self, !Task.isCancelled, currentAsset?.id == asset.id else { return }
+                _ = recoverFromFailedImageLoad(
+                    asset: asset,
+                    request: ImageRequest(
+                        id: UUID(), assetID: asset.id,
+                        frameIndex: index, maxPixelSize: demand
+                    )
+                )
+            }
+        }
     }
 
     private func schedulePlayback(asset: ImageAsset, frame: DecodedImage) {
@@ -351,7 +407,8 @@ extension ViewerModel {
         framePlayback.cancel()
         documentPagePrefetch.cancel()
         frameTargetIndex = 0
-        isAnimationPlaying = true
+        pageTargetIndex = 0
+        animation.reset()
         loadedMaxPixelSize = 0
         inFlightImageRequest = nil
         failedImageRequest = nil

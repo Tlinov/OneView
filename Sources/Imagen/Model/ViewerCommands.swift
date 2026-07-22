@@ -2,7 +2,8 @@ import AppKit
 
 extension ViewerModel {
     var frameIndex: Int {
-        visibleDecoded?.frameIndex ?? 0
+        guard let visibleDecoded else { return 0 }
+        return visibleDecoded.isAnimated ? animation.frameIndex : visibleDecoded.frameIndex
     }
 
     var frameCount: Int {

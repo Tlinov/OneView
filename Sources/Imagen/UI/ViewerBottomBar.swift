@@ -3,7 +3,10 @@ import SwiftUI
 struct ViewerBottomBar: View {
     @EnvironmentObject private var viewer: ViewerModel
     @State private var showsDetails = false
-    private let fileActions = MediaFileActionController()
+    private var fileActions: MediaFileActionController {
+        .shared
+    }
+
     let asset: ImageAsset
     let content: ViewerChromeContent
 
@@ -107,9 +110,8 @@ struct ViewerBottomBar: View {
         switch content {
         case let .image(decoded) where decoded.isAnimated:
             AnimatedFrameNavigator(
-                selection: decoded.frameIndex,
+                animation: viewer.animation,
                 count: decoded.frameCount,
-                isPlaying: viewer.isAnimationPlaying,
                 compact: compact,
                 select: viewer.showFrame,
                 showPrevious: viewer.showPreviousFrame,
@@ -149,12 +151,12 @@ struct ViewerBottomBar: View {
     }
 
     private var positionLabel: String {
-        Self.positionLabel(for: asset.id, in: viewer.catalog)
+        Self.positionLabel(selectedIndex: viewer.selectedIndex, count: viewer.catalog.count)
     }
 
-    static func positionLabel(for assetID: URL, in catalog: [ImageAsset]) -> String {
-        guard let index = catalog.firstIndex(where: { $0.id == assetID }) else { return "—" }
-        return "\(index + 1)/\(catalog.count)"
+    static func positionLabel(selectedIndex: Int?, count: Int) -> String {
+        guard let selectedIndex, selectedIndex >= 0, selectedIndex < count else { return "—" }
+        return "\(selectedIndex + 1)/\(count)"
     }
 
     private var hasInnerMediaNavigation: Bool {

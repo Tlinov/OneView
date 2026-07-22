@@ -85,6 +85,23 @@ struct ViewerModelTests {
     }
 
     @MainActor
+    @Test func animationFrameTicksNeverRepublishViewerState() async throws {
+        let viewer = ViewerModel(
+            pipeline: ImagePipeline(decoders: [ViewerTestDecoder(frameCount: 4, frameDuration: 0.03)])
+        )
+        viewer.open(URL(fileURLWithPath: "/tmp/ticker.gif"))
+        try await waitUntil { viewer.readyFrameIndex == 0 }
+
+        var stateRepublishes = -1
+        let subscription = viewer.$state.sink { _ in stateRepublishes += 1 }
+        defer { subscription.cancel() }
+        try await waitUntil { viewer.frameIndex >= 2 }
+
+        #expect(stateRepublishes == 0)
+        #expect(viewer.readyFrameIndex == 0)
+    }
+
+    @MainActor
     @Test func selectingAnAnimatedFramePausesPlaybackAndJumpsDirectlyToIt() async throws {
         let viewer = ViewerModel(
             pipeline: ImagePipeline(decoders: [ViewerTestDecoder(frameCount: 4, frameDuration: 10)])
@@ -93,10 +110,10 @@ struct ViewerModelTests {
         try await waitUntil { viewer.readyFrameIndex == 0 }
 
         viewer.showFrame(at: 3)
-        try await waitUntil { viewer.readyFrameIndex == 3 }
+        try await waitUntil { viewer.frameIndex == 3 }
 
         #expect(!viewer.isAnimationPlaying)
-        #expect(viewer.frameIndex == 3)
+        #expect(viewer.animation.targetFrameIndex == 3)
     }
 
     @MainActor

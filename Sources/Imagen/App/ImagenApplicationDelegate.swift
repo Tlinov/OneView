@@ -189,17 +189,17 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     private func observe(_ window: NSWindow) {
         viewer.$state.sink { [weak self, weak window] state in
             guard let self, let window else { return }
-            window.title = windowTitle(state: state, pendingAsset: viewer.pendingAsset)
             fit(window: window, state: state)
             presentPendingWindowIfReady(window, state: state)
         }
         .store(in: &observations)
 
-        viewer.$pendingAsset.sink { [weak self, weak window] pendingAsset in
-            guard let self, let window else { return }
-            window.title = windowTitle(state: viewer.state, pendingAsset: pendingAsset)
-        }
-        .store(in: &observations)
+        viewer.$state.combineLatest(viewer.$pendingAsset)
+            .sink { [weak self, weak window] state, pendingAsset in
+                guard let self, let window else { return }
+                window.title = windowTitle(state: state, pendingAsset: pendingAsset)
+            }
+            .store(in: &observations)
 
         for name in [NSWindow.didChangeScreenNotification, NSWindow.didChangeBackingPropertiesNotification] {
             NotificationCenter.default.publisher(for: name, object: window)
@@ -257,7 +257,7 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         case let .text(asset, _):
             windowSizer.fitTextDocument(window: window, assetID: asset.id, display: display)
         case .failed:
-            windowSizer.fitEmpty(window: window, display: display)
+            break
         }
     }
 

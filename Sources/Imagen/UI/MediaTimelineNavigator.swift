@@ -2,9 +2,8 @@ import Foundation
 import SwiftUI
 
 struct AnimatedFrameNavigator: View {
-    let selection: Int
+    @ObservedObject var animation: AnimationPlayback
     let count: Int
-    let isPlaying: Bool
     let compact: Bool
     let select: (Int) -> Void
     let showPrevious: () -> Void
@@ -12,6 +11,14 @@ struct AnimatedFrameNavigator: View {
     let togglePlayback: () -> Void
 
     @State private var scrubPosition: Double?
+
+    private var selection: Int {
+        animation.targetFrameIndex
+    }
+
+    private var isPlaying: Bool {
+        animation.isPlaying
+    }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -43,7 +50,7 @@ struct AnimatedFrameNavigator: View {
                         }
                     }
                 )
-                .frame(width: 150)
+                .frame(minWidth: 150, maxWidth: 420)
                 .accessibilityLabel("Кадр")
                 .accessibilityValue("\(displayedFrame + 1) из \(count)")
             }
@@ -98,7 +105,7 @@ struct VideoTimelineNavigator: View {
                     }
                 }
             )
-            .frame(width: compact ? 88 : 190)
+            .frame(minWidth: compact ? 88 : 190, maxWidth: compact ? 150 : 560)
             .accessibilityLabel("Позиция видео")
 
             Text("\(timeLabel(playback.currentTime)) / \(timeLabel(playback.duration))")

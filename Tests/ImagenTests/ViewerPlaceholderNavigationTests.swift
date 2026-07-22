@@ -25,10 +25,7 @@ struct ViewerPlaceholderNavigationTests {
         }
         let window = makeViewerWindow(for: viewer)
         defer { window.orderOut(nil) }
-        let navigationView = try await waitForSubview(
-            HorizontalMediaNavigationHostingView.self,
-            in: window
-        )
+        let navigationView = try await waitForNavigationSurface(in: window)
 
         try navigationView.scrollWheel(with: #require(horizontalScrollEvent(delta: 1)))
 
@@ -66,10 +63,7 @@ struct ViewerPlaceholderNavigationTests {
         try await waitUntil("intentionally failed accepted file") {
             viewer.failedAssetURL == failedURL
         }
-        let failureNavigationView = try await waitForSubview(
-            HorizontalMediaNavigationHostingView.self,
-            in: window
-        )
+        let failureNavigationView = try await waitForNavigationSurface(in: window)
 
         try failureNavigationView.scrollWheel(
             with: #require(horizontalScrollEvent(delta: 1))
@@ -120,6 +114,27 @@ private extension ViewerPlaceholderNavigationTests {
     }
 
     @MainActor
+    func waitForNavigationSurface(
+        in window: NSWindow,
+        timeout: Duration = .seconds(3)
+    ) async throws -> NSView {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            window.contentView?.layoutSubtreeIfNeeded()
+            if let view = window.contentView.flatMap({ findNavigationSurface(in: $0) }) {
+                return view
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return try #require(window.contentView.flatMap { findNavigationSurface(in: $0) })
+    }
+
+    func findNavigationSurface(in root: NSView) -> NSView? {
+        if root is any HorizontalMediaNavigationSurfaceHosting { return root }
+        return root.subviews.lazy.compactMap { findNavigationSurface(in: $0) }.first
+    }
+
     func findSubview<View: NSView>(_ type: View.Type, in root: NSView) -> View? {
         if let view = root as? View { return view }
         return root.subviews.lazy.compactMap { findSubview(type, in: $0) }.first

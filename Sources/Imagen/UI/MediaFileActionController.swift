@@ -19,6 +19,8 @@ struct MediaFileApplication: Identifiable, Equatable {
 
 @MainActor
 final class MediaFileActionController {
+    static let shared = MediaFileActionController()
+
     static let cutPasteboardType = NSPasteboard.PasteboardType("com.imagen.file-operation")
     static let preferredDropEffectType = NSPasteboard.PasteboardType(
         "com.apple.pasteboard.preferred-drop-effect"

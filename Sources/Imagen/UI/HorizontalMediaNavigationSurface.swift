@@ -4,19 +4,24 @@ struct HorizontalMediaNavigationSurface<Content: View>: NSViewRepresentable {
     let navigate: (NavigationDirection) -> Void
     @ViewBuilder let content: Content
 
-    func makeNSView(context _: Context) -> HorizontalMediaNavigationHostingView {
-        let view = HorizontalMediaNavigationHostingView(rootView: AnyView(content))
+    func makeNSView(context _: Context) -> HorizontalMediaNavigationHostingView<Content> {
+        let view = HorizontalMediaNavigationHostingView(rootView: content)
         view.navigate = navigate
         return view
     }
 
-    func updateNSView(_ view: HorizontalMediaNavigationHostingView, context _: Context) {
-        view.rootView = AnyView(content)
+    func updateNSView(_ view: HorizontalMediaNavigationHostingView<Content>, context _: Context) {
+        view.rootView = content
         view.navigate = navigate
     }
 }
 
-final class HorizontalMediaNavigationHostingView: NSHostingView<AnyView> {
+@MainActor
+protocol HorizontalMediaNavigationSurfaceHosting: NSView {}
+
+final class HorizontalMediaNavigationHostingView<Content: View>:
+    NSHostingView<Content>, HorizontalMediaNavigationSurfaceHosting
+{
     var navigate: (NavigationDirection) -> Void = { _ in }
     private var gesture = MediaNavigationGesture()
 

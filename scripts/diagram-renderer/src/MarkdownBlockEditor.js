@@ -70,6 +70,11 @@ export class MarkdownBlockEditor {
     this.editingProfile = editingProfile;
   }
 
+  prewarm() {
+    if (!this.isEditable) return;
+    this.liveEditorLoader.load().catch(() => {});
+  }
+
   async begin(blockIndex, selectionOffset = null, point = null) {
     const request = ++this.beginRequest;
     if (!this.isEditable) return { status: "disabled", blockIndex };
@@ -134,6 +139,11 @@ export class MarkdownBlockEditor {
       separatorRemainder: editableBlock.separatorRemainder,
       followingBlock,
       finishPromise: null,
+      scopeBefore: documentScope.before,
+      scopeAfterBlocks: this.blocks
+        .slice(blockIndex + 1)
+        .map((entry) => entry.source + entry.separator)
+        .join(""),
     };
     this.style(editor, blockSource);
     return this.inspect();
@@ -367,15 +377,19 @@ export class MarkdownBlockEditor {
 
   handleInput(editorSource) {
     if (!this.active) return;
-    const { blockIndex, editor, envelope, separatorRemainder } = this.active;
+    const {
+      blockIndex, editor, envelope, separatorRemainder, scopeBefore, scopeAfterBlocks,
+    } = this.active;
     const edited = this.splitTrailingSeparator(editorSource);
     const documentSource = envelope
       ? envelope.prefix + edited.source + envelope.suffix
       : edited.source;
     this.blocks[blockIndex].source = documentSource;
     this.blocks[blockIndex].separator = edited.separator + separatorRemainder;
-    this.blocks[blockIndex].type = this.blockType(documentSource);
-    this.source = this.blocks.map((block) => block.source + block.separator).join("");
+    this.blocks[blockIndex].type = this.liveBlockType(documentSource);
+    this.source = scopeBefore
+      + documentSource + edited.separator + separatorRemainder
+      + scopeAfterBlocks;
     this.style(editor, documentSource);
     this.onSourceChange(this.source);
   }
@@ -388,7 +402,18 @@ export class MarkdownBlockEditor {
   }
 
   style(editor, documentSource) {
-    editor.setPresentation(this.blockType(documentSource), this.headingLevel(documentSource));
+    editor.setPresentation(this.liveBlockType(documentSource), this.headingLevel(documentSource));
+  }
+
+  /// Живой тип блока для стилей ввода: префикс первой строки без полного
+  /// лексера — точный тип пересчитывается при принятии документа.
+  liveBlockType(source) {
+    const first = source.trimStart();
+    if (/^#{1,6}(?:\s|$)/u.test(first)) return "heading";
+    if (/^(?:```|~~~)/u.test(first)) return "code";
+    if (/^>/u.test(first)) return "blockquote";
+    if (/^(?:[-*+]\s|\d+[.)]\s)/u.test(first)) return "list";
+    return "paragraph";
   }
 
   blockType(source) {

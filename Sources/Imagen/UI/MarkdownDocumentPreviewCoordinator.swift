@@ -22,6 +22,8 @@ final class MarkdownDocumentPreviewCoordinator: NSObject {
     private var latestEditingProfile: MarkdownDocumentEditingProfile = .markdown
     private var transitionDocumentIDs: Set<String> = []
     private var lastAcceptedSource: String?
+    private var lastSeenSourceRevision = -1
+    private var expectsSourceEcho = false
     private var lastCompletedRevision = 0
     private var lastCommittedRevision = 0
     private var revisionHighWatermark = 0
@@ -46,11 +48,27 @@ final class MarkdownDocumentPreviewCoordinator: NSObject {
     func update(
         _ webView: WKWebView,
         source: String,
+        sourceRevision: Int = -1,
         editingProfile: MarkdownDocumentEditingProfile,
         documentURL: URL,
         isEditable: Bool
     ) {
         let documentURL = documentURL.standardizedFileURL
+        // Ревизия источника — O(1)-щит горячего пути ввода: эхо собственной
+        // правки и повторные пере-оценки SwiftUI не платят строковых сравнений.
+        if documentURL == loadedDocumentURL, sourceRevision >= 0 {
+            if sourceRevision == lastSeenSourceRevision { return }
+            lastSeenSourceRevision = sourceRevision
+            if expectsSourceEcho {
+                expectsSourceEcho = false
+                latestSource = source
+                lastAcceptedSource = source
+                editingGate.updateCurrent(
+                    documentID: documentID, acceptsEdits: isEditable, in: webView
+                )
+                return
+            }
+        }
         let baseURL = documentURL.deletingLastPathComponent()
         if loadedDocumentURL != documentURL {
             if !documentID.isEmpty {
@@ -62,6 +80,8 @@ final class MarkdownDocumentPreviewCoordinator: NSObject {
             documentID = UUID().uuidString
             documentResourceBaseURL = resourceSchemeHandler.register(documentID: documentID, root: baseURL)
             lastAcceptedSource = nil
+            lastSeenSourceRevision = -1
+            expectsSourceEcho = false
             pendingUpdate = nil
             evaluationRetryRevision = nil
             viewportTransition.prepare(
@@ -240,6 +260,7 @@ private extension MarkdownDocumentPreviewCoordinator {
         }
         latestSource = source
         lastAcceptedSource = source
+        expectsSourceEcho = true
     }
 
     func finishFailedFailureNavigation(_ navigation: WKNavigation?) {

@@ -32,7 +32,7 @@ final class EditableTextDocument: ObservableObject {
     @Published private(set) var saveState: SaveState = .saved
     @Published private(set) var acceptsEdits = true
     private let writer: AsyncWriter
-    private var sourceRevision = 0
+    private(set) var sourceRevision = 0
     private var saveSequence = 0
     private var saveTask: Task<SaveResult, Never>?
     private var writeTail: Task<SaveResult, Never>?

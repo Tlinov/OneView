@@ -57,7 +57,19 @@ class CompactReferenceWidget extends WidgetType {
 const projectionField = StateField.define({
   create: buildProjection,
   update(value, transaction) {
-    return transaction.docChanged || transaction.selection ? buildProjection(transaction.state) : value;
+    if (transaction.docChanged) return buildProjection(transaction.state);
+    if (!transaction.selection) return value;
+    // Каретка пересобирает проекцию только пересекая границы
+    // caret-чувствительных диапазонов (ссылки и компактные референсы) —
+    // обычные стрелки не платят полный обход дерева.
+    const head = transaction.state.selection.main.head;
+    const previousHead = transaction.startState.selection.main.head;
+    const crossesBoundary = value.caretSensitive.some((range) => {
+      const wasInside = previousHead >= range.from && previousHead <= range.to;
+      const isInside = head >= range.from && head <= range.to;
+      return wasInside !== isInside;
+    });
+    return crossesBoundary ? buildProjection(transaction.state) : value;
   },
   provide: (field) => [
     EditorView.decorations.from(field, (value) => value.decorations),
@@ -101,6 +113,7 @@ function buildProjection(state) {
     decorations.push(range);
     atomic.push(range);
   };
+  const caretSensitive = [];
   const activeLink = activeMarkdownLinkRange(state);
   const presentAuthoredPrefix = (node, to, prefixClass, lineClass, attributes = {}) => {
     decorations.push(Decoration.mark({ class: prefixClass, attributes }).range(node.from, to));
@@ -111,6 +124,7 @@ function buildProjection(state) {
     decorations.push(Decoration.line({ attributes: { class: lineClass } }).range(lineFrom));
   };
   const presentReference = (from, to, source) => {
+    caretSensitive.push({ from, to });
     const label = compactReferenceLabel(source);
     if (!label || label === source) return false;
     const caret = state.selection.main;
@@ -148,6 +162,7 @@ function buildProjection(state) {
       } else if (name === "InlineCode") {
         decorations.push(Decoration.mark({ class: "imagen-live-code" }).range(node.from, node.to));
       } else if (name === "Link" || name === "Autolink") {
+        caretSensitive.push({ from: node.from, to: node.to });
         decorations.push(Decoration.mark({ class: "imagen-live-link" }).range(node.from, node.to));
         referenceExclusions.push({ from: node.from, to: node.to });
         if (activeLink && node.from === activeLink.from && node.to === activeLink.to) return;
@@ -189,6 +204,7 @@ function buildProjection(state) {
   return {
     decorations: Decoration.set(decorations, true),
     atomic: Decoration.set(atomic, true),
+    caretSensitive,
   };
 }
 

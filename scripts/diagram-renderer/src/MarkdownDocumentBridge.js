@@ -161,6 +161,7 @@ import { MarkdownBlockEditor } from "./MarkdownBlockEditor.js";
         documentBuild.lineSeparator,
         documentBuild.renderContext
       );
+      blockEditor.prewarm();
       return {
         status: "committed",
         committedRevision,

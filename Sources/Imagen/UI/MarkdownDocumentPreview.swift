@@ -3,6 +3,7 @@ import WebKit
 
 struct MarkdownDocumentPreview: NSViewRepresentable {
     let source: String
+    let sourceRevision: Int
     let editingProfile: MarkdownDocumentEditingProfile
     let documentURL: URL
     let isEditable: Bool
@@ -13,6 +14,7 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
 
     init(
         source: String,
+        sourceRevision: Int = -1,
         editingProfile: MarkdownDocumentEditingProfile,
         documentURL: URL,
         isEditable: Bool,
@@ -22,6 +24,7 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
         replaceSource: @escaping (String) -> Bool
     ) {
         self.source = source
+        self.sourceRevision = sourceRevision
         self.editingProfile = editingProfile
         self.documentURL = documentURL
         self.isEditable = isEditable
@@ -75,6 +78,7 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
         context.coordinator.update(
             webView,
             source: source,
+            sourceRevision: sourceRevision,
             editingProfile: editingProfile,
             documentURL: documentURL,
             isEditable: isEditable

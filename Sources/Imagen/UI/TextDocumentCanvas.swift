@@ -33,6 +33,7 @@ struct TextDocumentCanvas: View {
         if let presentation = document.markdownPresentation {
             MarkdownDocumentPreview(
                 source: presentation.source,
+                sourceRevision: document.sourceRevision,
                 editingProfile: presentation.editingProfile,
                 documentURL: document.url,
                 isEditable: document.acceptsEdits,

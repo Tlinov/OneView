@@ -77,6 +77,12 @@ struct TextDocumentEditor: NSViewRepresentable {
         if !isEditable, textView.window?.firstResponder === textView {
             textView.window?.makeFirstResponder(nil)
         }
+        // Эхо собственного ввода: textView уже источник правды —
+        // O(n)-сравнение строки с самой собой не выполняется.
+        if context.coordinator.expectsEcho {
+            context.coordinator.expectsEcho = false
+            return
+        }
         guard textView.string != source else { return }
         let selection = textView.selectedRanges
         textView.string = source
@@ -88,6 +94,7 @@ struct TextDocumentEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         private var source: Binding<String>
         var acceptsEdits: Bool
+        var expectsEcho = false
 
         init(source: Binding<String>, acceptsEdits: Bool) {
             self.source = source
@@ -96,6 +103,7 @@ struct TextDocumentEditor: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard acceptsEdits, let textView = notification.object as? NSTextView else { return }
+            expectsEcho = true
             source.wrappedValue = textView.string
         }
     }

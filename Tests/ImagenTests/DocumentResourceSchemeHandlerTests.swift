@@ -20,6 +20,7 @@ struct DocumentResourceSchemeHandlerTests {
         #expect(response.statusCode == 206)
         #expect(response.value(forHTTPHeaderField: "Content-Range") == "bytes 10-19/128")
         #expect(response.value(forHTTPHeaderField: "Accept-Ranges") == "bytes")
+        #expect(response.value(forHTTPHeaderField: "X-Content-Type-Options") == "nosniff")
         #expect(response.mimeType == "video/mp4")
         #expect(consumer.receivedData == Data(10 ... 19))
         #expect(consumer.error == nil)
@@ -85,6 +86,21 @@ struct DocumentResourceSchemeHandlerTests {
         #expect(consumer.responses.first?.mimeType == "application/pdf")
         #expect(consumer.receivedData == Data([0x25, 0x50, 0x44, 0x46]))
         #expect(consumer.finished)
+    }
+
+    @Test("Rejects non-media files inside the registered Markdown folder")
+    func rejectsLocalTextResource() async throws {
+        let fixture = try ResourceFixture(fileName: "secret.txt", bytes: Array("private".utf8))
+        defer { fixture.cleanUp() }
+        let handler = DocumentResourceSchemeHandler()
+        let consumer = MockResourceConsumer()
+
+        try handler.startLoad(request: fixture.request(handler: handler), consumer: consumer)
+        try await consumer.waitUntilCompleted()
+
+        #expect(consumer.receivedData.isEmpty)
+        #expect(consumer.finished == false)
+        #expect((consumer.error as? URLError)?.code == .noPermissionsToReadFile)
     }
 
     @Test("A long media stream does not serialize independent document resources")

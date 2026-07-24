@@ -69,6 +69,10 @@ export function compactRenderedReferences(root) {
 }
 
 function presentURL(authored) {
+  if (
+    !authored.startsWith("www.")
+    && !/^(?:https?|mailto|file):/iu.test(authored)
+  ) return null;
   const candidate = authored.startsWith("www.") ? `https://${authored}` : authored;
   let url;
   try {

@@ -9,8 +9,13 @@ struct EditableTextDocumentLifecycleTests {
             .appendingPathComponent("imagen-text-freeze-\(UUID().uuidString).md")
         defer { try? FileManager.default.removeItem(at: url) }
         try Data("# Before".utf8).write(to: url)
-        let (format, source) = try await TextDocumentLoader.load(url)
-        let document = EditableTextDocument(url: url, format: format, source: source)
+        let loaded = try await TextDocumentLoader.loadDocument(url)
+        let document = EditableTextDocument(
+            url: url,
+            format: loaded.format,
+            source: loaded.source,
+            fileSnapshot: loaded.fileSnapshot
+        )
         document.replaceSource("# Flushed")
         #expect(await document.flush())
         #expect(document.freezeForTransition())

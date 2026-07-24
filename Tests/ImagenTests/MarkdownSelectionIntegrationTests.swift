@@ -96,6 +96,14 @@ struct MarkdownSelectionIntegrationTests {
             replacementRange: NSRange(location: NSNotFound, length: 0)
         )
         try await waitUntil { document.source == "Replacement" }
+        let rendered = try await MermaidDiagramIntegrationHarness.callAsync(
+            webView,
+            """
+            await window.ImagenDocumentBridge.setEditingEnabled(false);
+            return document.querySelector('#document').innerText.trim();
+            """
+        )
+        #expect(rendered == "Replacement")
     }
 
     @MainActor

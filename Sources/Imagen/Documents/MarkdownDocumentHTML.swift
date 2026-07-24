@@ -16,9 +16,13 @@ enum MarkdownDocumentHTML {
     private static let cachedShell = Result { try buildShell() }
 
     private static func buildShell() throws -> String {
-        let marked = try rendererResource("marked.min")
-        let diagramRenderer = try rendererResource("mermaid-diagram-renderer.min")
-        let documentBridge = try rendererResource("markdown-document-bridge.min")
+        let marked = try DocumentRendererResource.javaScript(named: "marked.min")
+        let diagramRenderer = try DocumentRendererResource.javaScript(
+            named: "mermaid-diagram-renderer.min"
+        )
+        let documentBridge = try DocumentRendererResource.javaScript(
+            named: "markdown-document-bridge.min"
+        )
         let assets = """
         Object.defineProperty(globalThis, "__ImagenRendererAssets", {
           value: Object.freeze({
@@ -51,22 +55,6 @@ enum MarkdownDocumentHTML {
         </body>
         </html>
         """
-    }
-
-    private static func rendererResource(_ name: String) throws -> String {
-        let bundledURL = Bundle.main.resourceURL?
-            .appendingPathComponent("DocumentRenderer/\(name).js")
-        let packageURL = Bundle.module.url(
-            forResource: name,
-            withExtension: "js",
-            subdirectory: "Resources/DocumentRenderer"
-        )
-        guard let url = bundledURL.flatMap({ FileManager.default.fileExists(atPath: $0.path) ? $0 : nil })
-            ?? packageURL
-        else {
-            throw CocoaError(.fileNoSuchFile)
-        }
-        return try String(contentsOf: url, encoding: .utf8)
     }
 
     private static func safeInlineScript(_ source: String) -> String {

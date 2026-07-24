@@ -5,7 +5,7 @@ format:
 
 lint:
 	swiftformat --lint --swift-version 6.0 Sources Tests scripts/generate-app-icon.swift Package.swift
-	swiftlint lint --strict --quiet Sources Tests
+	swiftlint lint --strict --quiet --cache-path .build/swiftlint-cache Sources Tests
 
 test:
 	SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=4 swift test

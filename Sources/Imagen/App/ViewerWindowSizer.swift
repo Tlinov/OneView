@@ -37,8 +37,21 @@ final class ViewerWindowSizer {
 
     private enum FitSubject: Equatable {
         case empty
-        case media(URL)
-        case textDocument(URL)
+        case failureURL(URL)
+        case failureSession(UUID)
+        case mediaURL(URL)
+        case mediaSession(UUID)
+        case textDocumentURL(URL)
+        case textDocumentSession(UUID)
+
+        var isTextDocument: Bool {
+            switch self {
+            case .textDocumentURL, .textDocumentSession:
+                true
+            case .empty, .failureURL, .failureSession, .mediaURL, .mediaSession:
+                false
+            }
+        }
     }
 
     private struct FitRequest: Equatable {
@@ -59,6 +72,12 @@ final class ViewerWindowSizer {
         let maximumMagnification: CGFloat
     }
 
+    private struct FitGeometry {
+        let contentSize: CGSize
+        let minimumContentSize: CGSize
+        let visibleFrame: CGRect
+    }
+
     private let policy: ViewerWindowSizingPolicy
     private var fittedRequest: FitRequest?
     private var fittedFrameSize: CGSize = .zero
@@ -68,12 +87,15 @@ final class ViewerWindowSizer {
     init(policy: ViewerWindowSizingPolicy = ViewerWindowSizingPolicy()) {
         self.policy = policy
     }
+}
 
+extension ViewerWindowSizer {
     func fitEmpty(
         window: NSWindow,
-        display: ViewerDisplayContext? = nil
+        display: ViewerDisplayContext? = nil,
+        force: Bool = false
     ) {
-        guard let display = display ?? ViewerDisplayContext(window: window) else { return }
+        let display = placeholderDisplay(for: window, explicit: display)
         let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
         let contentSize = CGSize(
             width: min(Self.emptyContentSize.width, availableContentSize.width),
@@ -85,10 +107,13 @@ final class ViewerWindowSizer {
                 availableContentSize: availableContentSize,
                 backingScale: display.backingScale
             ),
-            contentSize: contentSize,
-            minimumContentSize: contentSize,
+            geometry: FitGeometry(
+                contentSize: contentSize,
+                minimumContentSize: contentSize,
+                visibleFrame: display.visibleFrame
+            ),
             to: window,
-            visibleFrame: display.visibleFrame
+            force: force
         )
     }
 
@@ -96,13 +121,15 @@ final class ViewerWindowSizer {
     func fit(
         window: NSWindow,
         assetID: URL,
+        presentationSessionID: UUID? = nil,
         sourceGeometry: ImageSourceGeometry,
-        display: ViewerDisplayContext? = nil
+        display: ViewerDisplayContext? = nil,
+        force: Bool = false
     ) -> CGSize? {
         guard let display = display ?? ViewerDisplayContext(window: window) else { return nil }
         let imagePointSize = sourceGeometry.naturalPointSize(backingScale: display.backingScale)
         let request = FitRequest(
-            subject: .media(assetID),
+            subject: presentationSessionID.map(FitSubject.mediaSession) ?? .mediaURL(assetID),
             availableContentSize: window.contentRect(forFrameRect: display.visibleFrame).size,
             backingScale: display.backingScale
         )
@@ -112,22 +139,28 @@ final class ViewerWindowSizer {
         )
         return applyFit(
             request,
-            contentSize: contentSize,
-            minimumContentSize: ViewerWindowSizingPolicy.minimumViewport,
+            geometry: FitGeometry(
+                contentSize: contentSize,
+                minimumContentSize: ViewerWindowSizingPolicy.minimumViewport,
+                visibleFrame: display.visibleFrame
+            ),
             to: window,
-            visibleFrame: display.visibleFrame
+            force: force
         )
     }
 
     func fitTextDocument(
         window: NSWindow,
         assetID: URL,
-        display: ViewerDisplayContext? = nil
+        presentationSessionID: UUID? = nil,
+        display: ViewerDisplayContext? = nil,
+        force: Bool = false
     ) {
         guard let display = display ?? ViewerDisplayContext(window: window) else { return }
         let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
         let request = FitRequest(
-            subject: .textDocument(assetID),
+            subject: presentationSessionID.map(FitSubject.textDocumentSession)
+                ?? .textDocumentURL(assetID),
             availableContentSize: availableContentSize,
             backingScale: display.backingScale
         )
@@ -136,40 +169,87 @@ final class ViewerWindowSizer {
         )
         applyFit(
             request,
-            contentSize: contentSize,
-            minimumContentSize: CGSize(width: 520, height: 360),
+            geometry: FitGeometry(
+                contentSize: contentSize,
+                minimumContentSize: CGSize(width: 520, height: 360),
+                visibleFrame: display.visibleFrame
+            ),
             to: window,
-            visibleFrame: display.visibleFrame
+            force: force
+        )
+    }
+
+    func fitFailure(
+        window: NSWindow,
+        assetID: URL,
+        presentationSessionID: UUID? = nil,
+        display: ViewerDisplayContext? = nil,
+        force: Bool = false
+    ) {
+        let display = placeholderDisplay(for: window, explicit: display)
+        let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
+        let contentSize = CGSize(
+            width: min(Self.emptyContentSize.width, availableContentSize.width),
+            height: min(Self.emptyContentSize.height, availableContentSize.height)
+        )
+        applyFit(
+            FitRequest(
+                subject: presentationSessionID.map(FitSubject.failureSession)
+                    ?? .failureURL(assetID),
+                availableContentSize: availableContentSize,
+                backingScale: display.backingScale
+            ),
+            geometry: FitGeometry(
+                contentSize: contentSize,
+                minimumContentSize: contentSize,
+                visibleFrame: display.visibleFrame
+            ),
+            to: window,
+            force: force
+        )
+    }
+
+    private func placeholderDisplay(
+        for window: NSWindow,
+        explicit display: ViewerDisplayContext?
+    ) -> ViewerDisplayContext {
+        if let display { return display }
+        if let display = ViewerDisplayContext(window: window) { return display }
+        return ViewerDisplayContext(
+            visibleFrame: CGRect(origin: window.frame.origin, size: Self.emptyContentSize),
+            backingScale: max(window.backingScaleFactor, 1)
         )
     }
 
     @discardableResult
     private func applyFit(
         _ request: FitRequest,
-        contentSize: CGSize,
-        minimumContentSize: CGSize,
+        geometry: FitGeometry,
         to window: NSWindow,
-        visibleFrame: CGRect
+        force: Bool
     ) -> CGSize {
-        guard request != fittedRequest else {
+        guard !window.styleMask.contains(.fullScreen) else {
+            return window.contentRect(forFrameRect: window.frame).size
+        }
+        if request == fittedRequest, !force {
             return window.contentRect(forFrameRect: window.frame).size
         }
         fittedRequest = request
         let minimumContentSize = CGSize(
-            width: min(minimumContentSize.width, contentSize.width),
-            height: min(minimumContentSize.height, contentSize.height)
+            width: min(geometry.minimumContentSize.width, geometry.contentSize.width),
+            height: min(geometry.minimumContentSize.height, geometry.contentSize.height)
         )
         self.minimumContentSize = minimumContentSize
         window.contentMinSize = minimumContentSize
 
         let fittedFrameSize = window.frameRect(
-            forContentRect: CGRect(origin: .zero, size: contentSize)
+            forContentRect: CGRect(origin: .zero, size: geometry.contentSize)
         ).size
         self.fittedFrameSize = fittedFrameSize
         let fittedFrame = policy.constrainedFrame(
             size: fittedFrameSize,
             around: CGPoint(x: window.frame.midX, y: window.frame.midY),
-            visibleFrame: visibleFrame
+            visibleFrame: geometry.visibleFrame
         )
         window.setFrame(fittedFrame, display: true)
         zoomState = WindowZoomState(
@@ -179,7 +259,9 @@ final class ViewerWindowSizer {
         )
         return window.contentRect(forFrameRect: window.frame).size
     }
+}
 
+extension ViewerWindowSizer {
     func zoom(
         window: NSWindow,
         factor: CGFloat,
@@ -235,7 +317,7 @@ final class ViewerWindowSizer {
         magnification requestedMagnification: CGFloat,
         display: ViewerDisplayContext? = nil
     ) -> TextDocumentWindowScale? {
-        guard case .textDocument = fittedRequest?.subject,
+        guard fittedRequest?.subject.isTextDocument == true,
               !window.styleMask.contains(.fullScreen),
               requestedMagnification.isFinite, requestedMagnification > 0,
               let display = display ?? ViewerDisplayContext(window: window)
@@ -285,12 +367,12 @@ final class ViewerWindowSizer {
             minimumFrameSize: minimumFrameSize
         )
         let maximumMagnification = switch fittedRequest?.subject {
-        case .textDocument:
+        case .textDocumentURL, .textDocumentSession:
             policy.maximumContainedMagnification(
                 fittedFrameSize: fittedFrameSize,
                 maximumFrameSize: display.visibleFrame.size
             )
-        case .empty, .media, nil:
+        case .empty, .failureURL, .failureSession, .mediaURL, .mediaSession, nil:
             policy.maximumMagnification(
                 fittedFrameSize: fittedFrameSize,
                 maximumFrameSize: display.visibleFrame.size

@@ -1,23 +1,27 @@
 import Foundation
 
-enum MediaPresentationID: Equatable {
-    case asset(URL)
-    case page(assetID: URL, index: Int)
+struct MediaPresentationID: Equatable {
+    let assetID: URL
+    let presentationSessionID: UUID
+    let pageIndex: Int?
 
-    var assetID: URL {
-        switch self {
-        case let .asset(url): url
-        case let .page(assetID, _): assetID
-        }
+    static func asset(_ assetID: URL) -> MediaPresentationID {
+        MediaPresentationID(
+            assetID: assetID,
+            presentationSessionID: UUID(),
+            pageIndex: nil
+        )
     }
 
-    init(asset: ImageAsset) {
-        self = .asset(asset.id)
+    private init(assetID: URL, presentationSessionID: UUID, pageIndex: Int?) {
+        self.assetID = assetID
+        self.presentationSessionID = presentationSessionID
+        self.pageIndex = pageIndex
     }
 
     init(asset: ImageAsset, decoded: DecodedImage) {
-        self = decoded.isPaginated
-            ? .page(assetID: asset.id, index: decoded.frameIndex)
-            : .asset(asset.id)
+        assetID = asset.id
+        presentationSessionID = asset.presentationSessionID
+        pageIndex = decoded.isPaginated ? decoded.frameIndex : nil
     }
 }

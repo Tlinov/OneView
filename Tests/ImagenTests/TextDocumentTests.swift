@@ -77,13 +77,36 @@ struct TextDocumentTests {
         defer { try? FileManager.default.removeItem(at: url) }
         try Data("# Before".utf8).write(to: url)
 
-        let (format, source) = try await TextDocumentLoader.load(url)
-        let document = EditableTextDocument(url: url, format: format, source: source)
+        let loaded = try await TextDocumentLoader.loadDocument(url)
+        let document = EditableTextDocument(
+            url: url,
+            format: loaded.format,
+            source: loaded.source,
+            fileSnapshot: loaded.fileSnapshot
+        )
         document.replaceSource("# After")
         document.save()
         try await waitUntil { document.saveState == .saved }
 
         #expect(try String(contentsOf: url, encoding: .utf8) == "# After")
+    }
+
+    @MainActor
+    @Test func mermaidEditorReusesItsValidatedEnvelopeInsteadOfRewrappingEveryEdit() throws {
+        let document = EditableTextDocument(
+            url: URL(fileURLWithPath: "/tmp/flow.mmd"),
+            format: .mermaid,
+            source: "graph TD\nA[```] --> B"
+        )
+        let initial = try #require(document.markdownPresentation)
+        let replacement = try #require(initial.editingProfile.bridgePayload["documentPrefix"])
+            + "graph LR\nStart --> Done"
+            + initial.editingProfile.bridgePayload["documentSuffix"]!
+
+        #expect(document.replaceDocumentSource(replacement))
+        #expect(document.source == "graph LR\nStart --> Done")
+        #expect(document.documentSource == replacement)
+        #expect(document.markdownPresentation?.editingProfile == initial.editingProfile)
     }
 
     @MainActor

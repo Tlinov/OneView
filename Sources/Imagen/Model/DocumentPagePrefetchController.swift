@@ -27,7 +27,10 @@ final class DocumentPagePrefetchController {
             return
         }
 
-        let demand = max(maxPixelSize, ImageRenderPolicy.prefetchMaxPixelSize)
+        let demand = min(
+            max(maxPixelSize, ImageRenderPolicy.prefetchMaxPixelSize),
+            ImageRenderPolicy.maximumCacheablePrefetchPixelSize
+        )
         let nextTarget = Target(
             assetID: asset.id,
             frameIndex: visibleFrame.frameIndex,

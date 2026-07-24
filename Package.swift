@@ -22,7 +22,8 @@ let package = Package(
         .testTarget(
             name: "ImagenTests",
             dependencies: ["Imagen"],
-            path: "Tests/ImagenTests"
+            path: "Tests/ImagenTests",
+            resources: [.copy("Fixtures")]
         ),
     ]
 )

@@ -20,9 +20,9 @@ extension ViewerModel {
         panel.prompt = "Открыть"
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url {
-            open(url)
+        panel.allowsMultipleSelection = true
+        if panel.runModal() == .OK {
+            open(panel.urls)
         }
     }
 
@@ -93,10 +93,5 @@ extension ViewerModel {
     private var visibleDecoded: DecodedImage? {
         guard case let .ready(_, decoded) = state else { return nil }
         return decoded
-    }
-
-    var selectedAsset: ImageAsset? {
-        guard let selectedIndex, catalog.indices.contains(selectedIndex) else { return nil }
-        return catalog[selectedIndex]
     }
 }

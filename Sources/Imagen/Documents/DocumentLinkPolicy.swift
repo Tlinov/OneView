@@ -40,7 +40,7 @@ enum DocumentLinkPolicy {
 
         let resolvedRoot = root.standardizedFileURL.resolvingSymlinksInPath()
         let target = url.standardizedFileURL.resolvingSymlinksInPath()
-        guard target.isInsideDirectory(resolvedRoot) else { return false }
+        guard target.isSameOrDescendant(of: resolvedRoot) else { return false }
         guard MediaFormatPolicy.accepts(target) else { return false }
 
         return target.isExistingRegularOpenableFile
@@ -48,12 +48,6 @@ enum DocumentLinkPolicy {
 }
 
 private extension URL {
-    func isInsideDirectory(_ directory: URL) -> Bool {
-        let directoryPath = directory.path
-        let targetPath = path
-        return targetPath == directoryPath || targetPath.hasPrefix(directoryPath + "/")
-    }
-
     var isExistingRegularOpenableFile: Bool {
         guard let values = try? resourceValues(forKeys: [
             .contentTypeKey,

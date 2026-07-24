@@ -9,12 +9,9 @@ final class CanvasImageView: NSView {
 
     var displayedImage: CGImage? {
         didSet {
-            wantsLayer = true
+            configureLayerIfNeeded()
+            guard displayedImage !== oldValue else { return }
             layer?.contents = displayedImage
-            layer?.contentsGravity = .resize
-            layer?.magnificationFilter = .linear
-            layer?.minificationFilter = .trilinear
-            layer?.backgroundColor = NSColor.clear.cgColor
             layer?.preferredDynamicRange = (displayedImage?.contentHeadroom ?? 1) > 1
                 ? .automatic
                 : .standard
@@ -34,6 +31,7 @@ final class CanvasImageView: NSView {
     }
 
     private var didClaimInitialFocus = false
+    private var didConfigureLayer = false
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -100,5 +98,15 @@ final class CanvasImageView: NSView {
     private func resetPointerInteraction() {
         isPointerInteractionActive = false
         didDrag = false
+    }
+
+    private func configureLayerIfNeeded() {
+        guard !didConfigureLayer else { return }
+        didConfigureLayer = true
+        wantsLayer = true
+        layer?.contentsGravity = .resize
+        layer?.magnificationFilter = .linear
+        layer?.minificationFilter = .trilinear
+        layer?.backgroundColor = NSColor.clear.cgColor
     }
 }

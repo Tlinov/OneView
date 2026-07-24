@@ -59,6 +59,46 @@ struct ViewerPlainTextNavigationTests {
         #expect(try String(contentsOf: fixture.secondURL, encoding: .utf8) == fixture.secondEditedSource)
     }
 
+    @MainActor
+    @Test("Zoomed plain text pans to its edge before a horizontal file swipe")
+    func zoomedPlainTextPansBeforeNavigation() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let viewer = ViewerModel()
+        viewer.open(fixture.firstURL)
+        try await waitUntil("first plain-text document and its folder catalog") {
+            viewer.currentPlainTextDocumentURL == fixture.firstURL && viewer.catalog.count == 2
+        }
+        let controls = ViewerControls()
+        let (window, textView) = try await makeViewerWindow(for: viewer, controls: controls)
+        defer { window.orderOut(nil) }
+        let scrollView = try #require(textView.enclosingScrollView)
+        window.setContentSize(CGSize(width: 640, height: 420))
+        window.contentView?.layoutSubtreeIfNeeded()
+        scrollView.setFrameSize(CGSize(width: 640, height: 420))
+        scrollView.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(20))
+        controls.perform(.zoomIn)
+        try await waitUntil("plain-text magnification") {
+            scrollView.magnification > 1.001
+        }
+        var maximumBounds = scrollView.contentView.bounds
+        maximumBounds.origin.x = max(
+            textView.frame.width - scrollView.documentVisibleRect.width,
+            maximumBounds.minX
+        )
+        scrollView.contentView.scroll(
+            to: scrollView.contentView.constrainBoundsRect(maximumBounds).origin
+        )
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        let maximumOrigin = scrollView.contentView.bounds.origin
+
+        try textView.scrollWheel(with: #require(preciseHorizontalScrollEvent(delta: 60)))
+
+        #expect(scrollView.contentView.bounds.origin.x < maximumOrigin.x)
+        #expect(viewer.currentPlainTextDocumentURL == fixture.firstURL)
+    }
+
     private func makeFixture() throws -> PlainTextNavigationFixture {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("imagen-plain-text-navigation-\(UUID().uuidString)", isDirectory: true)
@@ -75,10 +115,13 @@ struct ViewerPlainTextNavigationTests {
     }
 
     @MainActor
-    private func makeViewerWindow(for viewer: ViewerModel) async throws -> (NSWindow, NSTextView) {
+    private func makeViewerWindow(
+        for viewer: ViewerModel,
+        controls: ViewerControls = ViewerControls()
+    ) async throws -> (NSWindow, NSTextView) {
         let rootView = ViewerScreen(
             viewer: viewer,
-            controls: ViewerControls(),
+            controls: controls,
             resizeMediaWindow: { _ in nil }
         )
         .environmentObject(viewer)
@@ -88,7 +131,14 @@ struct ViewerPlainTextNavigationTests {
             backing: .buffered,
             defer: false
         )
-        window.contentViewController = NSHostingController(rootView: rootView)
+        let hostingView = NSHostingView(rootView: rootView)
+        hostingView.sizingOptions = []
+        let container = NSView(frame: CGRect(origin: .zero, size: CGSize(width: 640, height: 420)))
+        hostingView.frame = container.bounds
+        hostingView.autoresizingMask = [.width, .height]
+        container.addSubview(hostingView)
+        window.contentView = container
+        window.setContentSize(CGSize(width: 640, height: 420))
         window.orderFrontRegardless()
         return try await (window, waitForTextView(in: #require(window.contentView)))
     }
@@ -136,6 +186,18 @@ struct ViewerPlainTextNavigationTests {
     private func replaceText(in textView: NSTextView, with source: String) {
         textView.string = source
         textView.didChangeText()
+    }
+
+    private func preciseHorizontalScrollEvent(delta: Int32) -> NSEvent? {
+        guard let event = CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: .pixel,
+            wheelCount: 2,
+            wheel1: 0,
+            wheel2: delta,
+            wheel3: 0
+        ) else { return nil }
+        return NSEvent(cgEvent: event)
     }
 }
 

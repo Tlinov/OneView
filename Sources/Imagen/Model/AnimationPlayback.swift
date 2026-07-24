@@ -12,10 +12,6 @@ final class AnimationPlayback: ObservableObject {
         frame?.frameIndex ?? 0
     }
 
-    var frameCount: Int {
-        frame?.frameCount ?? 1
-    }
-
     func accept(frame: DecodedImage) {
         self.frame = frame
         targetFrameIndex = frame.frameIndex

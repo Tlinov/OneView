@@ -15,8 +15,8 @@ struct MediaFileActionControllerTests {
         #expect(MediaFileActionController.destinationURL(for: asset, fileName: "   ") == nil)
     }
 
-    @Test func copyAndCutPublishAStandardFileURL() throws {
-        let pasteboard = NSPasteboard(name: .init("imagen-file-actions-\(UUID().uuidString)"))
+    @Test func copyAndCutPublishAStandardFileURL() {
+        let pasteboard = RecordingMediaFilePasteboard()
         let controller = MediaFileActionController(
             workspace: RecordingMediaFileWorkspace(),
             pasteboard: pasteboard
@@ -24,14 +24,14 @@ struct MediaFileActionControllerTests {
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/photo.png"))
 
         controller.copy(asset)
-        #expect(try copiedURLs(from: pasteboard) == [asset.url])
-        #expect(pasteboard.string(forType: MediaFileActionController.cutPasteboardType) == nil)
+        #expect(pasteboard.urls == [asset.url])
+        #expect(pasteboard.strings[MediaFileActionController.cutPasteboardType] == nil)
 
         controller.cut(asset)
-        #expect(try copiedURLs(from: pasteboard) == [asset.url])
-        #expect(pasteboard.string(forType: MediaFileActionController.cutPasteboardType) == "cut")
+        #expect(pasteboard.urls == [asset.url])
+        #expect(pasteboard.strings[MediaFileActionController.cutPasteboardType] == "cut")
         #expect(
-            pasteboard.data(forType: MediaFileActionController.preferredDropEffectType)
+            pasteboard.dataByType[MediaFileActionController.preferredDropEffectType]
                 == Data([2, 0, 0, 0])
         )
     }
@@ -47,7 +47,9 @@ struct MediaFileActionControllerTests {
         let workspace = RecordingMediaFileWorkspace(applications: [preview, imagen, preview])
         let controller = MediaFileActionController(workspace: workspace)
 
-        #expect(controller.applications(for: ImageAsset(url: directory.appendingPathComponent("a.png"))) == [
+        #expect(controller.openOptions(
+            for: ImageAsset(url: directory.appendingPathComponent("a.png"))
+        ).applications == [
             MediaFileApplication(url: preview, name: "Preview"),
         ])
     }
@@ -95,10 +97,6 @@ struct MediaFileActionControllerTests {
         #expect(viewer.selectedIndex == nil)
     }
 
-    private func copiedURLs(from pasteboard: NSPasteboard) throws -> [URL] {
-        try #require(pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL])
-    }
-
     private func application(in directory: URL, name: String, bundleID: String) throws -> URL {
         let application = directory.appendingPathComponent("\(name).app", isDirectory: true)
         let contents = application.appendingPathComponent("Contents", isDirectory: true)
@@ -124,7 +122,16 @@ struct MediaFileActionControllerTests {
     }
 
     private func textViewer() -> ViewerModel {
-        ViewerModel(textDocumentLoader: { _ in (.plainText(language: nil), "content") })
+        ViewerModel(textDocumentLoader: { url in
+            TextDocumentLoader.LoadedDocument(
+                format: .plainText(language: nil),
+                source: "content",
+                fileSnapshot: TextDocumentLoader.FileSnapshot(
+                    encoding: .utf8(hasBOM: false),
+                    fingerprint: FileContentFingerprint.make(for: url)
+                )
+            )
+        })
     }
 
     private func waitUntil(
@@ -178,6 +185,38 @@ private final class RecordingMediaFileManager: MediaFileManaging {
         resultingItemURL _: AutoreleasingUnsafeMutablePointer<NSURL?>?
     ) throws {
         trashedURL = url
+    }
+}
+
+private final class RecordingMediaFilePasteboard: MediaFilePasteboardWriting {
+    private var objects: [NSPasteboardWriting] = []
+    private(set) var strings: [NSPasteboard.PasteboardType: String] = [:]
+    private(set) var dataByType: [NSPasteboard.PasteboardType: Data] = [:]
+
+    var urls: [URL] {
+        objects.compactMap { ($0 as? NSURL).map { $0 as URL } }
+    }
+
+    func clearContents() -> Int {
+        objects.removeAll()
+        strings.removeAll()
+        dataByType.removeAll()
+        return 1
+    }
+
+    func writeObjects(_ objects: [NSPasteboardWriting]) -> Bool {
+        self.objects = objects
+        return true
+    }
+
+    func setData(_ data: Data?, forType dataType: NSPasteboard.PasteboardType) -> Bool {
+        dataByType[dataType] = data
+        return true
+    }
+
+    func setString(_ string: String, forType dataType: NSPasteboard.PasteboardType) -> Bool {
+        strings[dataType] = string
+        return true
     }
 }
 

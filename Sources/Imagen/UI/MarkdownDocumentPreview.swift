@@ -6,6 +6,7 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
     let sourceRevision: Int
     let editingProfile: MarkdownDocumentEditingProfile
     let documentURL: URL
+    let viewportMemory: MarkdownDocumentViewportMemory
     let isEditable: Bool
     let command: ViewerControls.Event?
     let scaleWindow: TextDocumentWindowScaleHandler
@@ -17,6 +18,7 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
         sourceRevision: Int = -1,
         editingProfile: MarkdownDocumentEditingProfile,
         documentURL: URL,
+        viewportMemory: MarkdownDocumentViewportMemory = MarkdownDocumentViewportMemory(),
         isEditable: Bool,
         command: ViewerControls.Event? = nil,
         scaleWindow: @escaping TextDocumentWindowScaleHandler = { _ in nil },
@@ -27,6 +29,7 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
         self.sourceRevision = sourceRevision
         self.editingProfile = editingProfile
         self.documentURL = documentURL
+        self.viewportMemory = viewportMemory
         self.isEditable = isEditable
         self.command = command
         self.scaleWindow = scaleWindow
@@ -35,7 +38,7 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(replaceSource: replaceSource)
+        Coordinator(replaceSource: replaceSource, viewportMemory: viewportMemory)
     }
 
     func makeNSView(context: Context) -> WKWebView {
@@ -55,6 +58,7 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
             name: Coordinator.messageHandlerName
         )
         let view = NavigationAwareMarkdownWebView(frame: .zero, configuration: configuration)
+        view.seedZoomCommand(command?.id)
         view.navigationDelegate = context.coordinator
         view.allowsMagnification = true
         view.setValue(false, forKey: "drawsBackground")
@@ -86,6 +90,7 @@ struct MarkdownDocumentPreview: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.captureViewport(in: webView)
         webView.configuration.userContentController.removeScriptMessageHandler(
             forName: Coordinator.messageHandlerName
         )

@@ -4,10 +4,21 @@ import Foundation
 final class NeighborPrefetchController {
     typealias PrefetchAsset = @Sendable (_ asset: ImageAsset, _ maxPixelSize: Int) async -> Void
 
+    private enum FlightState: Equatable {
+        case scheduled
+        case running
+    }
+
+    private struct Flight {
+        let id: UUID
+        let task: Task<Void, Never>
+        let maxPixelSize: Int
+        var state: FlightState
+    }
+
     private let prefetchAsset: PrefetchAsset
-    private var task: Task<Void, Never>?
-    private var targetAssetIDs: Set<URL> = []
-    private var targetMaxPixelSize = 0
+    private var flights: [URL: Flight] = [:]
+    private var completedDemands: [URL: Int] = [:]
 
     init(prefetchAsset: @escaping PrefetchAsset) {
         self.prefetchAsset = prefetchAsset
@@ -21,26 +32,64 @@ final class NeighborPrefetchController {
 
     func prefetch(catalog: [ImageAsset], selectedIndex: Int?, maxPixelSize: Int) {
         let assets = neighboringImages(in: catalog, selectedIndex: selectedIndex)
-        let assetIDs = Set(assets.map(\.id))
-        let demand = max(maxPixelSize, ImageRenderPolicy.prefetchMaxPixelSize)
-        guard assetIDs != targetAssetIDs || demand > targetMaxPixelSize else { return }
-
-        targetAssetIDs = assetIDs
-        targetMaxPixelSize = demand
-        task?.cancel()
-        task = nil
-        guard !assets.isEmpty else { return }
-
-        task = Task { [prefetchAsset] in
-            await withTaskGroup(of: Void.self) { group in
-                for asset in assets {
-                    group.addTask(priority: .utility) {
-                        guard !Task.isCancelled else { return }
-                        await prefetchAsset(asset, demand)
-                    }
-                }
-            }
+        let targetIDs = Set(assets.map(\.id))
+        let selectedID = selectedIndex.flatMap { catalog.indices.contains($0) ? catalog[$0].id : nil }
+        let obsoleteFlights = flights.filter { !targetIDs.contains($0.key) }
+        for (assetID, flight) in obsoleteFlights {
+            if assetID == selectedID, flight.state == .running { continue }
+            flight.task.cancel()
+            flights[assetID] = nil
+            completedDemands[assetID] = nil
         }
+        for assetID in Array(completedDemands.keys) where !targetIDs.contains(assetID) {
+            completedDemands[assetID] = nil
+        }
+
+        let demand = min(
+            max(maxPixelSize, ImageRenderPolicy.prefetchMaxPixelSize),
+            ImageRenderPolicy.maximumCacheablePrefetchPixelSize
+        )
+        for asset in assets {
+            let previousDemand = max(
+                flights[asset.id]?.maxPixelSize ?? 0,
+                completedDemands[asset.id] ?? 0
+            )
+            if previousDemand >= demand { continue }
+            flights[asset.id]?.task.cancel()
+            let assetID = asset.id
+            let flightID = UUID()
+            let task = Task(priority: .utility) { [weak self, prefetchAsset] in
+                await Task.yield()
+                guard let self, !Task.isCancelled else { return }
+                markRunning(assetID, flightID: flightID)
+                guard !Task.isCancelled else {
+                    finish(assetID, flightID: flightID, demand: demand, completed: false)
+                    return
+                }
+                await prefetchAsset(asset, demand)
+                finish(
+                    assetID,
+                    flightID: flightID,
+                    demand: demand,
+                    completed: !Task.isCancelled
+                )
+            }
+            flights[assetID] = Flight(
+                id: flightID,
+                task: task,
+                maxPixelSize: demand,
+                state: .scheduled
+            )
+        }
+    }
+
+    /// Selection promotion closes the scheduling race: a queued prefetch is
+    /// cancelled before the visible load starts, while an already-running one
+    /// remains alive so ImagePipeline can coalesce with it.
+    func prepareVisibleLoad(of assetID: URL) {
+        guard let flight = flights[assetID], flight.state == .scheduled else { return }
+        flight.task.cancel()
+        flights[assetID] = nil
     }
 
     private func neighboringImages(
@@ -52,5 +101,24 @@ final class NeighborPrefetchController {
             .filter(catalog.indices.contains)
             .map { catalog[$0] }
             .filter { MediaFormatPolicy.kind(for: $0.url) == .image }
+    }
+
+    private func markRunning(_ assetID: URL, flightID: UUID) {
+        guard var flight = flights[assetID], flight.id == flightID else { return }
+        flight.state = .running
+        flights[assetID] = flight
+    }
+
+    private func finish(
+        _ assetID: URL,
+        flightID: UUID,
+        demand: Int,
+        completed: Bool
+    ) {
+        guard flights[assetID]?.id == flightID else { return }
+        flights[assetID] = nil
+        if completed {
+            completedDemands[assetID] = max(completedDemands[assetID] ?? 0, demand)
+        }
     }
 }

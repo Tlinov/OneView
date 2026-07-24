@@ -6,10 +6,10 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     nonisolated static let scheme = "imagen-document"
 
     private let lock = NSLock()
+    private let activeLoads = URLSchemeLoadRegistry()
     private let queue: DispatchQueue
     private let chunkSize: Int
     private nonisolated(unsafe) var roots: [String: URL] = [:]
-    private nonisolated(unsafe) var activeLoads: [ObjectIdentifier: URLSchemeLoad] = [:]
 
     init(
         chunkSize: Int = 256 * 1024,
@@ -42,9 +42,7 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
             request: task.request,
             consumer: WebKitURLSchemeLoadConsumer(task: task)
         )
-        lock.lock()
-        activeLoads[taskID] = load
-        lock.unlock()
+        activeLoads.register(load, for: taskID)
         enqueue(load, taskID: taskID)
     }
 
@@ -57,10 +55,7 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
 
     func webView(_: WKWebView, stop task: WKURLSchemeTask) {
         let taskID = ObjectIdentifier(task as AnyObject)
-        lock.lock()
-        let load = activeLoads.removeValue(forKey: taskID)
-        lock.unlock()
-        load?.cancel()
+        activeLoads.cancel(taskID: taskID)
     }
 
     private nonisolated func enqueue(_ load: URLSchemeLoad, taskID: ObjectIdentifier?) {
@@ -119,23 +114,20 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     private nonisolated func isActiveLoad(_ taskID: ObjectIdentifier, load: URLSchemeLoad) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return activeLoads[taskID] === load
+        activeLoads.contains(load, for: taskID)
     }
 
     private nonisolated func removeActiveLoad(
         _ taskID: ObjectIdentifier,
         matching load: URLSchemeLoad
     ) -> URLSchemeLoad? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard activeLoads[taskID] === load else { return nil }
-        return activeLoads.removeValue(forKey: taskID)
+        guard activeLoads.contains(load, for: taskID) else { return nil }
+        activeLoads.remove(load, for: taskID)
+        return load
     }
 
     private nonisolated func response(for url: URL, resource: Resource, range: ResourceRange) -> URLResponse {
-        let mimeType = resource.contentType.preferredMIMEType ?? "application/octet-stream"
+        let mimeType = resource.mimeType
         guard range.isPartial else {
             return HTTPURLResponse(
                 url: url,
@@ -145,6 +137,7 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
                     "Accept-Ranges": "bytes",
                     "Content-Length": String(resource.fileSize),
                     "Content-Type": mimeType,
+                    "X-Content-Type-Options": "nosniff",
                 ]
             ) ?? URLResponse(
                 url: url,
@@ -163,6 +156,7 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
                 "Content-Length": String(range.length),
                 "Content-Range": "bytes \(range.offset)-\(end)/\(resource.fileSize)",
                 "Content-Type": mimeType,
+                "X-Content-Type-Options": "nosniff",
             ]
         ) ?? URLResponse(
             url: url,
@@ -185,23 +179,22 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         else { throw URLError(.badURL) }
 
         let target = requestedURL.standardizedFileURL.resolvingSymlinksInPath()
-        guard target.isInside(root) else { throw URLError(.noPermissionsToReadFile) }
+        guard target.isSameOrDescendant(of: root) else { throw URLError(.noPermissionsToReadFile) }
         let values = try target.resourceValues(forKeys: [
-            .contentTypeKey,
             .fileSizeKey,
             .isExecutableKey,
             .isPackageKey,
             .isRegularFileKey,
         ])
+        let contentType = try? target.resourceValues(forKeys: [.contentTypeKey]).contentType
         guard values.isRegularFile == true,
               values.isPackage != true,
               values.isExecutable != true,
-              let contentType = values.contentType,
               let fileSize = values.fileSize,
               fileSize >= 0,
-              Self.allowedContentType(contentType)
+              let mimeType = Self.allowedMIMEType(for: target, contentType: contentType)
         else { throw URLError(.noPermissionsToReadFile) }
-        return Resource(url: target, contentType: contentType, fileSize: fileSize)
+        return Resource(url: target, mimeType: mimeType, fileSize: fileSize)
     }
 
     private nonisolated func registeredRoot(for documentID: String) -> URL? {
@@ -217,9 +210,71 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
             || type.conforms(to: .pdf)
     }
 
+    private nonisolated static func allowedMIMEType(
+        for url: URL,
+        contentType: UTType?
+    ) -> String? {
+        if let contentType, !contentType.isDynamic {
+            guard allowedContentType(contentType) else { return nil }
+            return contentType.preferredMIMEType
+                ?? knownMIMETypes[url.pathExtension.lowercased()]
+                ?? "application/octet-stream"
+        }
+
+        let ext = url.pathExtension.lowercased()
+        let isKnownMedia: Bool = switch MediaFormatPolicy.kind(for: url) {
+        case .image, .video:
+            true
+        case .text, nil:
+            audioExtensions.contains(ext)
+        }
+        guard isKnownMedia else { return nil }
+
+        return knownMIMETypes[ext]
+            ?? UTType(filenameExtension: ext)?.preferredMIMEType
+            ?? "application/octet-stream"
+    }
+
+    private nonisolated static let audioExtensions: Set<String> = [
+        "aac", "aif", "aiff", "alac", "au", "flac", "m4a", "mp3",
+        "oga", "ogg", "opus", "wav", "wma",
+    ]
+
+    private nonisolated static let knownMIMETypes: [String: String] = [
+        "aac": "audio/aac",
+        "aif": "audio/aiff",
+        "aiff": "audio/aiff",
+        "avif": "image/avif",
+        "bmp": "image/bmp",
+        "flac": "audio/flac",
+        "gif": "image/gif",
+        "heic": "image/heic",
+        "heif": "image/heif",
+        "ico": "image/x-icon",
+        "jpeg": "image/jpeg",
+        "jpg": "image/jpeg",
+        "m4a": "audio/mp4",
+        "m4v": "video/mp4",
+        "mov": "video/quicktime",
+        "mp3": "audio/mpeg",
+        "mp4": "video/mp4",
+        "oga": "audio/ogg",
+        "ogg": "audio/ogg",
+        "ogv": "video/ogg",
+        "opus": "audio/ogg",
+        "pdf": "application/pdf",
+        "png": "image/png",
+        "svg": "image/svg+xml",
+        "tif": "image/tiff",
+        "tiff": "image/tiff",
+        "wav": "audio/wav",
+        "webm": "video/webm",
+        "webp": "image/webp",
+    ]
+
     private struct Resource {
         let url: URL
-        let contentType: UTType
+        let mimeType: String
         let fileSize: Int
     }
 }
@@ -259,11 +314,5 @@ private struct ResourceRange {
         guard let end, end >= start else { return nil }
         let clampedEnd = min(end, fileSize - 1)
         return (start, clampedEnd - start + 1)
-    }
-}
-
-private extension URL {
-    func isInside(_ directory: URL) -> Bool {
-        path == directory.path || path.hasPrefix(directory.path + "/")
     }
 }

@@ -21,6 +21,7 @@ struct VideoCanvas: NSViewRepresentable {
 
 final class VideoSurfaceView: NSView {
     private let videoLayer = AVPlayerLayer()
+    private var didClaimInitialFocus = false
 
     var singleClick: () -> Void = {}
 
@@ -55,7 +56,9 @@ final class VideoSurfaceView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        window?.makeFirstResponder(self)
+        guard let window, !didClaimInitialFocus else { return }
+        didClaimInitialFocus = true
+        window.makeFirstResponder(self)
     }
 
     @objc func copy(_: Any?) {

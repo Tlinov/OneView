@@ -28,7 +28,10 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        switch menuItem.action {
+        if menuItem === recentMenuItem {
+            return !recentDocuments.urls.isEmpty
+        }
+        return switch menuItem.action {
         case #selector(previous): viewer.canShowPrevious && viewer.allowsMediaArrowShortcuts
         case #selector(next): viewer.canShowNext && viewer.allowsMediaArrowShortcuts
         case #selector(previousFrame): viewer.canShowPreviousFrame
@@ -62,8 +65,13 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
     private func fileMenu() -> NSMenu {
         let menu = NSMenu(title: "Файл")
         menu.addItem(item("Открыть…", action: #selector(open), key: "o"))
-        recentMenuItem = menuItem(title: "Открыть недавние", submenu: NSMenu(title: "Открыть недавние"))
-        menu.addItem(recentMenuItem ?? NSMenuItem.separator())
+        let recentMenu = NSMenu(title: "Открыть недавние")
+        recentMenu.autoenablesItems = false
+        recentMenu.delegate = self
+        let recentItem = menuItem(title: "Открыть недавние", submenu: recentMenu)
+        recentItem.target = self
+        recentMenuItem = recentItem
+        menu.addItem(recentItem)
         menu.addItem(item("Сохранить", action: #selector(save), key: "s"))
         menu.addItem(.separator())
         menu.addItem(item("Показать в Finder", action: #selector(revealInFinder)))
@@ -76,7 +84,6 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
         menu.addItem(trash)
         menu.addItem(.separator())
         menu.addItem(item("Закрыть окно", action: #selector(closeWindow), key: "w"))
-        menu.delegate = self
         return menu
     }
 
@@ -230,7 +237,9 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
     private func arrowKey(_ functionKey: Int) -> String {
         UnicodeScalar(functionKey).map(String.init) ?? ""
     }
+}
 
+private extension ImagenMenuController {
     @objc private func showAbout() {
         NSApp.orderFrontStandardAboutPanel(nil)
     }
@@ -342,8 +351,8 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
 
 extension ImagenMenuController: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
-        guard let recentMenu = recentMenuItem?.submenu, menu !== recentMenu else { return }
-        recentMenu.removeAllItems()
+        guard let recentMenu = recentMenuItem?.submenu, menu === recentMenu else { return }
+        menu.removeAllItems()
         let urls = recentDocuments.urls
         for url in urls {
             let entry = NSMenuItem(
@@ -353,7 +362,7 @@ extension ImagenMenuController: NSMenuDelegate {
             )
             entry.target = self
             entry.representedObject = url
-            recentMenu.addItem(entry)
+            menu.addItem(entry)
         }
         recentMenuItem?.isEnabled = !urls.isEmpty
     }

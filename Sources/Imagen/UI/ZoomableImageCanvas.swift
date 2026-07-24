@@ -7,7 +7,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     let sourceGeometry: ImageSourceGeometry
     let command: ViewerControls.Event?
     let resizeWindow: (CGFloat) -> CGSize?
-    let fitWindow: (URL, ImageSourceGeometry) -> CGSize?
+    let fitWindow: (MediaPresentationID, ImageSourceGeometry) -> CGSize?
     let navigateHorizontally: (NavigationDirection) -> Void
     let navigatePagesVertically: ((NavigationDirection) -> Void)?
     let singleClick: () -> Void
@@ -63,11 +63,12 @@ struct ZoomableImageCanvas: NSViewRepresentable {
         let pointSize = sourceGeometry.naturalPointSize(
             backingScale: scrollView.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
         )
-        let assetChanged = context.coordinator.lastAssetID != presentationID.assetID
-        context.coordinator.lastAssetID = presentationID.assetID
+        let assetChanged = context.coordinator.lastPresentationSessionID
+            != presentationID.presentationSessionID
+        context.coordinator.lastPresentationSessionID = presentationID.presentationSessionID
         scrollView.updateImagePointSize(pointSize)
         if assetChanged {
-            let viewport = fitWindow(presentationID.assetID, sourceGeometry)
+            let viewport = fitWindow(presentationID, sourceGeometry)
             scrollView.fitImage(viewport: viewport)
         }
 
@@ -78,8 +79,10 @@ struct ZoomableImageCanvas: NSViewRepresentable {
                 switch command.command {
                 case .fit: scrollView.fitImage()
                 case .actualSize: scrollView.showActualSize()
-                case .zoomIn: scrollView.zoom(by: 1.25)
-                case .zoomOut: scrollView.zoom(by: 0.8)
+                case .zoomIn, .zoomOut:
+                    if let factor = command.command.zoomFactor {
+                        scrollView.zoom(by: factor)
+                    }
                 }
             }
         }
@@ -87,7 +90,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
 
     final class Coordinator {
         var lastCommandID: UUID?
-        var lastAssetID: URL?
+        var lastPresentationSessionID: UUID?
 
         init(lastCommandID: UUID?) {
             self.lastCommandID = lastCommandID

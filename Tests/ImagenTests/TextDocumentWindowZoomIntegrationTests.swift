@@ -227,7 +227,7 @@ struct TextDocumentWindowZoomIntegrationTests {
             backingScale: 2
         )
         let sizer = ViewerWindowSizer()
-        window.contentViewController = NSHostingController(rootView: TextZoomHarness(
+        let hostingView = NSHostingView(rootView: TextZoomHarness(
             document: document,
             controls: controls,
             scaleWindow: { magnification in
@@ -238,8 +238,18 @@ struct TextDocumentWindowZoomIntegrationTests {
                 )
             }
         ))
-        sizer.fitTextDocument(window: window, assetID: document.url, display: display)
-        window.orderFrontRegardless()
+        hostingView.sizingOptions = []
+        let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
+        hostingView.frame = container.bounds
+        hostingView.autoresizingMask = [.width, .height]
+        container.addSubview(hostingView)
+        window.contentView = container
+        sizer.fitTextDocument(
+            window: window,
+            assetID: document.url,
+            display: display,
+            force: true
+        )
         return TextZoomFixture(window: window, controls: controls)
     }
 
@@ -309,6 +319,18 @@ private struct MarkdownLayoutMetrics: Equatable {
 }
 
 struct TextZoomInputControllerTests {
+    @MainActor
+    @Test func newlyMountedViewportIgnoresTheCommandThatPredatesIt() throws {
+        let controls = ViewerControls()
+        controls.perform(.zoomIn)
+        let command = try #require(controls.command)
+        let controller = TextZoomInputController(lastCommandID: command.id)
+
+        #expect(controller.factor(for: command) == nil)
+        controls.perform(.zoomOut)
+        #expect(controller.factor(for: controls.command) == 0.8)
+    }
+
     @Test func magnificationGestureKeepsOneScreenAnchorUntilItEnds() throws {
         let controller = TextZoomInputController()
         let initialAnchor = CGPoint(x: 320, y: 480)

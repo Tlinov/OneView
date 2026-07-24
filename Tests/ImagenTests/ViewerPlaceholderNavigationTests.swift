@@ -16,7 +16,7 @@ struct ViewerPlaceholderNavigationTests {
             if url.standardizedFileURL == slowURL {
                 try await Task.sleep(for: .seconds(30))
             }
-            return try await TextDocumentLoader.load(url)
+            return try await TextDocumentLoader.loadDocument(url)
         })
 
         viewer.open(slowURL)
@@ -44,7 +44,7 @@ struct ViewerPlaceholderNavigationTests {
             if url.standardizedFileURL == failedURL {
                 throw ExpectedNavigationFailure()
             }
-            return try await TextDocumentLoader.load(url)
+            return try await TextDocumentLoader.loadDocument(url)
         })
 
         viewer.open(fixture.urls[0])
@@ -130,11 +130,13 @@ private extension ViewerPlaceholderNavigationTests {
         return try #require(window.contentView.flatMap { findNavigationSurface(in: $0) })
     }
 
+    @MainActor
     func findNavigationSurface(in root: NSView) -> NSView? {
         if root is any HorizontalMediaNavigationSurfaceHosting { return root }
         return root.subviews.lazy.compactMap { findNavigationSurface(in: $0) }.first
     }
 
+    @MainActor
     func findSubview<View: NSView>(_ type: View.Type, in root: NSView) -> View? {
         if let view = root as? View { return view }
         return root.subviews.lazy.compactMap { findSubview(type, in: $0) }.first

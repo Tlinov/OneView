@@ -20,17 +20,19 @@ struct DocumentPagePreviewProvider {
         maxPixelSize: Int
     ) async -> CGImage? {
         guard index >= 0 else { return nil }
+        let demand = max(maxPixelSize, 1)
         let decoded = try? await pipeline.decode(
             asset,
             frameIndex: index,
-            maxPixelSize: max(maxPixelSize, 1)
+            maxPixelSize: demand,
+            priority: .utility
         )
         guard let decoded, !Task.isCancelled else { return nil }
-        let pixelLimit = max(maxPixelSize, 1)
+        let pixelLimit = demand
         guard max(decoded.image.width, decoded.image.height) > pixelLimit else {
             return decoded.image
         }
-        let worker = Task.detached(priority: .userInitiated) { [thumbnailer] in
+        let worker = Task.detached(priority: .utility) { [thumbnailer] in
             guard !Task.isCancelled else { return nil as CGImage? }
             let image = thumbnailer(decoded.image, pixelLimit)
             return Task.isCancelled ? nil : image

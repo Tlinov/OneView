@@ -7,7 +7,9 @@ enum MediaKind: Equatable {
 }
 
 enum MediaFormatPolicy {
-    static let explicitImageExtensions = specialistImageExtensions.union(standardImageExtensions)
+    static let explicitImageExtensions = specialistImageExtensions
+        .union(standardImageExtensions)
+        .union(["pdf"])
 
     static let explicitVideoExtensions: Set<String> = [
         "3g2", "3gp", "avi", "dv", "f4v", "flv", "m2ts", "m2v", "m4v",
@@ -46,7 +48,7 @@ enum MediaFormatPolicy {
             return .video
         }
 
-        if explicitImageExtensions.contains(ext) || ext == "pdf" {
+        if explicitImageExtensions.contains(ext) {
             return .image
         }
 

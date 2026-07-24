@@ -199,14 +199,14 @@ private actor GatedTextDocumentLoader {
         self.blockedURL = blockedURL
     }
 
-    func load(_ url: URL) async throws -> (TextDocumentFormat, String) {
+    func load(_ url: URL) async throws -> TextDocumentLoader.LoadedDocument {
         if url.standardizedFileURL == blockedURL.standardizedFileURL {
             await withCheckedContinuation { continuation in
                 isBlocked = true
                 self.continuation = continuation
             }
         }
-        return try await TextDocumentLoader.load(url)
+        return try await TextDocumentLoader.loadDocument(url)
     }
 
     func release() {

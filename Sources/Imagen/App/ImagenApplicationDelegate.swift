@@ -15,10 +15,16 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     private var windowPresentationTask: Task<Void, Never>?
     private var terminationTask: Task<Void, Never>?
 
-    init(viewer: ViewerModel = ViewerModel()) {
-        self.viewer = viewer
+    init(viewer: ViewerModel? = nil) {
+        self.viewer = viewer ?? ViewerModel(documentOpened: { urls in
+            for url in urls where url.isFileURL {
+                RecentDocumentsStore.shared.note(url)
+            }
+        })
     }
+}
 
+extension ImagenApplicationDelegate {
     func applicationWillFinishLaunching(_: Notification) {
         let menuController = ImagenMenuController(viewer: viewer, controls: controls)
         self.menuController = menuController
@@ -58,6 +64,7 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
             }
             let saved = await viewer.prepareForTermination()
             terminationTask = nil
+            if !saved { NSSound.beep() }
             sender.reply(toApplicationShouldTerminate: saved)
         }
         return .terminateLater
@@ -67,7 +74,10 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         pendingWindowPresentationAssetID = nil
         windowPresentationTask?.cancel()
         windowPresentationTask = nil
-        present(viewerWindow())
+        let window = viewerWindow()
+        let frame = window.frame
+        present(window)
+        window.setFrame(frame, display: true)
     }
 
     private func viewerWindow() -> NSWindow {
@@ -89,38 +99,59 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
             return
         }
         if let assetID {
-            if committedAssetID(in: viewer.state) != nil {
+            let normalizedAssetID = assetID.standardizedFileURL
+            let isCommitted = committedAssetID(in: viewer.state) == normalizedAssetID
+                && viewer.pendingAsset?.id != normalizedAssetID
+            if isCommitted {
                 pendingWindowPresentationAssetID = nil
-                present(window)
+                presentCommitted(window)
                 return
             }
             windowPresentationTask?.cancel()
             windowPresentationTask = nil
-            pendingWindowPresentationAssetID = assetID.standardizedFileURL
-            presentPendingWindowIfReady(window, state: viewer.state)
+            pendingWindowPresentationAssetID = normalizedAssetID
+            presentPendingWindowIfReady(
+                window,
+                state: viewer.state,
+                pendingAsset: viewer.pendingAsset
+            )
         } else if pendingWindowPresentationAssetID == nil {
-            present(window)
+            presentCommitted(window)
         }
     }
 
-    private func presentPendingWindowIfReady(_ window: NSWindow, state: ViewerModel.State) {
+    private func presentPendingWindowIfReady(
+        _ window: NSWindow,
+        state: ViewerModel.State,
+        pendingAsset: ImageAsset?
+    ) {
         guard let pendingWindowPresentationAssetID,
-              committedAssetID(in: state) == pendingWindowPresentationAssetID
+              committedAssetID(in: state) == pendingWindowPresentationAssetID,
+              pendingAsset?.id != pendingWindowPresentationAssetID
         else { return }
         windowPresentationTask?.cancel()
         windowPresentationTask = Task { [weak self, weak window] in
             await Task.yield()
             guard let self, let window, !Task.isCancelled,
                   self.pendingWindowPresentationAssetID == pendingWindowPresentationAssetID,
-                  committedAssetID(in: viewer.state) == pendingWindowPresentationAssetID
+                  committedAssetID(in: viewer.state) == pendingWindowPresentationAssetID,
+                  viewer.pendingAsset?.id != pendingWindowPresentationAssetID
             else { return }
             window.contentView?.layoutSubtreeIfNeeded()
             self.pendingWindowPresentationAssetID = nil
             windowPresentationTask = nil
-            present(window)
+            presentCommitted(window)
         }
     }
 
+    private func presentCommitted(_ window: NSWindow) {
+        fit(window: window, state: viewer.state, force: true)
+        window.contentView?.layoutSubtreeIfNeeded()
+        present(window)
+    }
+}
+
+private extension ImagenApplicationDelegate {
     private func makeWindow() -> NSWindow {
         let rootView = ViewerScreen(
             viewer: viewer,
@@ -136,25 +167,27 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
                     magnification: magnification
                 )
             },
-            fitPresentedImage: { [weak self] assetID, sourceGeometry in
+            fitPresentedImage: { [weak self] presentationID, sourceGeometry in
                 guard let self, let window = self.window else { return nil }
                 return windowSizer.fit(
                     window: window,
-                    assetID: assetID,
+                    assetID: presentationID.assetID,
+                    presentationSessionID: presentationID.presentationSessionID,
                     sourceGeometry: sourceGeometry
                 )
             }
         )
         .environmentObject(viewer)
         .environmentObject(controls)
-        let hostingController = NSHostingController(rootView: rootView)
+        let hostingView = NSHostingView(rootView: rootView)
+        hostingView.sizingOptions = []
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: ViewerWindowSizer.emptyContentSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        configure(window, contentViewController: hostingController)
+        configure(window, contentView: hostingView)
         observe(window)
         updateDisplay(for: window)
         return window
@@ -165,9 +198,6 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         let urls = pendingOpenURLs
         pendingOpenURLs = []
         viewer.open(urls)
-        for url in urls where url.isFileURL {
-            RecentDocumentsStore.shared.note(url)
-        }
         return first.standardizedFileURL
     }
 
@@ -181,8 +211,13 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func configure(_ window: NSWindow, contentViewController: NSViewController) {
-        window.contentViewController = contentViewController
+    private func configure(_ window: NSWindow, contentView: NSView) {
+        let container = NSView(frame: CGRect(origin: .zero, size: ViewerWindowSizer.emptyContentSize))
+        contentView.frame = container.bounds
+        contentView.autoresizingMask = [.width, .height]
+        container.addSubview(contentView)
+        window.contentView = container
+        window.setContentSize(ViewerWindowSizer.emptyContentSize)
         window.title = "Imagen"
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
@@ -201,7 +236,6 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
         viewer.$state.sink { [weak self, weak window] state in
             guard let self, let window else { return }
             fit(window: window, state: state)
-            presentPendingWindowIfReady(window, state: state)
         }
         .store(in: &observations)
 
@@ -209,6 +243,11 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self, weak window] state, pendingAsset in
                 guard let self, let window else { return }
                 window.title = windowTitle(state: state, pendingAsset: pendingAsset)
+                presentPendingWindowIfReady(
+                    window,
+                    state: state,
+                    pendingAsset: pendingAsset
+                )
             }
             .store(in: &observations)
 
@@ -240,6 +279,7 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
             windowSizer.fit(
                 window: window,
                 assetID: asset.id,
+                presentationSessionID: asset.presentationSessionID,
                 sourceGeometry: decoded.sourceGeometry,
                 display: display
             )
@@ -251,24 +291,47 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     private func fit(
         window: NSWindow,
         state: ViewerModel.State,
-        display: ViewerDisplayContext? = nil
+        display: ViewerDisplayContext? = nil,
+        force: Bool = false
     ) {
         switch state {
         case .empty:
-            windowSizer.fitEmpty(window: window, display: display)
-        case .ready:
-            break
+            windowSizer.fitEmpty(window: window, display: display, force: force)
+        case let .ready(asset, decoded):
+            guard force else { break }
+            windowSizer.fit(
+                window: window,
+                assetID: asset.id,
+                presentationSessionID: asset.presentationSessionID,
+                sourceGeometry: decoded.sourceGeometry,
+                display: display,
+                force: true
+            )
         case let .video(asset, playback):
             windowSizer.fit(
                 window: window,
                 assetID: asset.id,
+                presentationSessionID: asset.presentationSessionID,
                 sourceGeometry: .pixels(playback.pixelSize),
-                display: display
+                display: display,
+                force: force
             )
         case let .text(asset, _):
-            windowSizer.fitTextDocument(window: window, assetID: asset.id, display: display)
-        case .failed:
-            break
+            windowSizer.fitTextDocument(
+                window: window,
+                assetID: asset.id,
+                presentationSessionID: asset.presentationSessionID,
+                display: display,
+                force: force
+            )
+        case let .failed(asset, _):
+            windowSizer.fitFailure(
+                window: window,
+                assetID: asset.id,
+                presentationSessionID: asset.presentationSessionID,
+                display: display,
+                force: force
+            )
         }
     }
 

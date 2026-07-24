@@ -5,6 +5,17 @@ enum TextDocumentLoader {
     typealias DataReader = @Sendable (_ url: URL) async throws -> Data
     typealias SourceDecoder = @Sendable (_ data: Data) throws -> String
 
+    struct LoadedDocument: Equatable {
+        let format: TextDocumentFormat
+        let source: String
+        let fileSnapshot: FileSnapshot
+    }
+
+    struct FileSnapshot: Equatable {
+        let encoding: TextEncoding
+        let fingerprint: String
+    }
+
     struct DecodedText: Equatable {
         let source: String
         let encoding: TextEncoding
@@ -81,6 +92,45 @@ enum TextDocumentLoader {
             worker.cancel()
         }
         return (format, source)
+    }
+
+    static func loadDocument(
+        _ url: URL,
+        readData: @escaping DataReader = Self.readData,
+        decodeText: @escaping @Sendable (Data) throws -> DecodedText = Self.decodedText
+    ) async throws -> LoadedDocument {
+        try Task.checkCancellation()
+        guard let format = TextDocumentFormat.detect(url) else {
+            throw CocoaError(.fileReadUnsupportedScheme)
+        }
+
+        let worker = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let fingerprint = FileContentFingerprint.make(for: url)
+            let data = try await readData(url)
+            try Task.checkCancellation()
+            let decoded = try decodeText(data)
+            try Task.checkCancellation()
+            guard fingerprint == FileContentFingerprint.make(for: url) else {
+                throw TextDocumentPersistenceError.changedDuringRead
+            }
+            return LoadedDocument(
+                format: format,
+                source: decoded.source,
+                fileSnapshot: FileSnapshot(
+                    encoding: decoded.encoding,
+                    fingerprint: fingerprint
+                )
+            )
+        }
+
+        return try await withTaskCancellationHandler {
+            let loaded = try await worker.value
+            try Task.checkCancellation()
+            return loaded
+        } onCancel: {
+            worker.cancel()
+        }
     }
 
     static func decodedText(from data: Data) throws -> DecodedText {
@@ -172,20 +222,23 @@ enum TextDocumentLoader {
         return try? decode(data, as: .other(encoding), stringEncoding: encoding)
     }
 
-    static func save(_ source: String, to url: URL) async throws {
+    static func save(
+        _ source: String,
+        to url: URL,
+        replacing expected: FileSnapshot
+    ) async throws -> FileSnapshot {
         let targetURL = url.resolvingSymlinksInPath()
-        let encoding: TextEncoding
-        if FileManager.default.fileExists(atPath: targetURL.path) {
-            let existingData = try Data(contentsOf: targetURL, options: [.mappedIfSafe])
-            encoding = try decodedText(from: existingData).encoding
-        } else {
-            encoding = .utf8(hasBOM: false)
+        guard FileContentFingerprint.make(for: targetURL) == expected.fingerprint else {
+            throw TextDocumentPersistenceError.externalChange
         }
-
         try write(
-            encoding.encode(source),
+            expected.encoding.encode(source),
             replacing: targetURL,
             preservingMetadataFrom: targetURL
+        )
+        return FileSnapshot(
+            encoding: expected.encoding,
+            fingerprint: FileContentFingerprint.make(for: targetURL)
         )
     }
 
@@ -282,5 +335,22 @@ enum TextDocumentLoader {
             [.posixPermissions: permissions],
             ofItemAtPath: targetURL.path
         )
+    }
+}
+
+enum TextDocumentPersistenceError: LocalizedError {
+    case changedDuringRead
+    case externalChange
+    case missingFileSnapshot
+
+    var errorDescription: String? {
+        switch self {
+        case .changedDuringRead:
+            "Файл изменился во время открытия"
+        case .externalChange:
+            "Файл изменён другой программой; сохранение отменено"
+        case .missingFileSnapshot:
+            "Документ не имеет подтверждённой версии файла; сохранение отменено"
+        }
     }
 }

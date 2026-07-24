@@ -118,6 +118,6 @@ final class DocumentReferenceNavigator {
     }
 
     private static func isImagen(_ applicationURL: URL) -> Bool {
-        Bundle(url: applicationURL)?.bundleIdentifier == "com.imagen.viewer"
+        Bundle(url: applicationURL)?.bundleIdentifier == ImagenApplicationIdentity.bundleIdentifier
     }
 }

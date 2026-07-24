@@ -14,7 +14,6 @@ enum DefaultFileAssociationPolicy {
 
     static let mediaExtensions = MediaFormatPolicy.explicitImageExtensions
         .union(MediaFormatPolicy.explicitVideoExtensions)
-        .union(["pdf"])
 
     static let textExtensions = TextDocumentFormat.explicitFilenameExtensions
 

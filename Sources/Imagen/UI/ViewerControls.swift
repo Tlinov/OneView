@@ -7,6 +7,14 @@ final class ViewerControls: ObservableObject {
         case actualSize
         case zoomIn
         case zoomOut
+
+        var zoomFactor: CGFloat? {
+            switch self {
+            case .zoomIn: 1.25
+            case .zoomOut: 0.8
+            case .fit, .actualSize: nil
+            }
+        }
     }
 
     struct Event {

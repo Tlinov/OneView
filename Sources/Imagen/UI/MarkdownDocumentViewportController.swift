@@ -5,14 +5,20 @@ import WebKit
 /// real WebKit magnification, gesture anchor, and window/detail transition.
 @MainActor
 final class MarkdownDocumentViewportController {
-    private static let maximumMagnification: CGFloat = 16
-    private let input = TextZoomInputController()
-    private var logicalPageWidth: CGFloat?
-    private(set) var isApplyingZoom = false
+    private let input: TextZoomInputController
+    private let viewportState = TextDocumentViewportState()
+
+    var isApplyingZoom: Bool {
+        viewportState.isApplyingZoom
+    }
+
+    init(lastCommandID: UUID? = nil) {
+        input = TextZoomInputController(lastCommandID: lastCommandID)
+    }
 
     func reset(in webView: WKWebView) {
         input.reset()
-        logicalPageWidth = nil
+        viewportState.reset()
         if abs(webView.magnification - 1) > 0.000_001 {
             webView.setMagnification(1, centeredAt: viewportCenter(in: webView))
         }
@@ -20,22 +26,23 @@ final class MarkdownDocumentViewportController {
     }
 
     func prepareDocumentLayout(in webView: WKWebView) {
-        if logicalPageWidth == nil, webView.bounds.width >= 100 {
-            logicalPageWidth = webView.bounds.width / max(webView.magnification, 0.01)
-        }
+        viewportState.prepare(
+            viewportWidth: webView.bounds.width,
+            magnification: webView.magnification
+        )
         applyDocumentLayout(in: webView)
     }
 
     func rebaseDocumentLayoutAfterExternalResize(in webView: WKWebView) {
-        guard !isApplyingZoom, abs(webView.magnification - 1) < 0.001,
-              webView.bounds.width >= 100
-        else { return }
-        logicalPageWidth = webView.bounds.width
+        viewportState.rebaseAfterExternalResize(
+            viewportWidth: webView.bounds.width,
+            magnification: webView.magnification
+        )
         applyDocumentLayout(in: webView)
     }
 
     private func applyDocumentLayout(in webView: WKWebView) {
-        guard let logicalPageWidth else { return }
+        guard let logicalPageWidth = viewportState.logicalPageWidth else { return }
         let width = String(
             format: "%.6f",
             locale: Locale(identifier: "en_US_POSIX"),
@@ -94,20 +101,19 @@ final class MarkdownDocumentViewportController {
         in webView: WKWebView,
         scaleWindow: TextDocumentWindowScaleHandler
     ) {
-        guard factor.isFinite, factor > 0, factor != 1 else { return }
         prepareDocumentLayout(in: webView)
-        let requested = min(webView.magnification * factor, Self.maximumMagnification)
-        isApplyingZoom = true
-        let resolved = scaleWindow(requested)?.documentMagnification ?? max(1, requested)
-        defer { isApplyingZoom = false }
-        guard abs(resolved - webView.magnification) > 0.000_001 else { return }
-
-        webView.window?.contentView?.layoutSubtreeIfNeeded()
-        let center = CGPoint(
-            x: webView.bounds.minX + webView.bounds.width * min(max(viewportAnchor.x, 0), 1),
-            y: webView.bounds.minY + webView.bounds.height * min(max(viewportAnchor.y, 0), 1)
-        )
-        webView.setMagnification(resolved, centeredAt: center)
+        viewportState.applyZoom(
+            currentMagnification: webView.magnification,
+            factor: factor,
+            scaleWindow: scaleWindow
+        ) { resolved in
+            webView.window?.contentView?.layoutSubtreeIfNeeded()
+            let center = CGPoint(
+                x: webView.bounds.minX + webView.bounds.width * min(max(viewportAnchor.x, 0), 1),
+                y: webView.bounds.minY + webView.bounds.height * min(max(viewportAnchor.y, 0), 1)
+            )
+            webView.setMagnification(resolved, centeredAt: center)
+        }
     }
 
     private func normalized(_ point: CGPoint, in bounds: CGRect) -> CGPoint {

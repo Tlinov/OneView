@@ -169,7 +169,8 @@ function buildProjection(state) {
         const label = linkLabelRange(state, node.node);
         if (label) presentReference(label.from, label.to, state.sliceDoc(label.from, label.to));
       } else if (name === "URL") {
-        if (presentedReferences.some((range) => contains(range, node))) return;
+        const latestReference = presentedReferences.at(-1);
+        if (latestReference && contains(latestReference, node)) return;
         referenceExclusions.push({ from: node.from, to: node.to });
         if (isLinkDestinationURL(state, node.node)) replace(node.from, node.to);
         else presentReference(node.from, node.to, state.sliceDoc(node.from, node.to));
@@ -197,8 +198,19 @@ function buildProjection(state) {
       }
     },
   });
+  const exclusions = mergedRanges(referenceExclusions);
+  let exclusionIndex = 0;
   for (const reference of referenceRanges(state.sliceDoc(0))) {
-    if (referenceExclusions.some((range) => overlaps(range, reference))) continue;
+    while (
+      exclusionIndex < exclusions.length
+      && exclusions[exclusionIndex].to <= reference.from
+    ) {
+      exclusionIndex += 1;
+    }
+    if (
+      exclusionIndex < exclusions.length
+      && overlaps(exclusions[exclusionIndex], reference)
+    ) continue;
     presentReference(reference.from, reference.to, reference.source);
   }
   return {
@@ -244,6 +256,24 @@ function contains(range, node) {
 
 function overlaps(first, second) {
   return first.from < second.to && second.from < first.to;
+}
+
+function mergedRanges(ranges) {
+  if (ranges.length < 2) return ranges;
+  const sorted = [...ranges].sort((first, second) =>
+    first.from - second.from || first.to - second.to
+  );
+  const merged = [{ ...sorted[0] }];
+  for (let index = 1; index < sorted.length; index += 1) {
+    const range = sorted[index];
+    const previous = merged.at(-1);
+    if (range.from > previous.to) {
+      merged.push({ ...range });
+    } else {
+      previous.to = Math.max(previous.to, range.to);
+    }
+  }
+  return merged;
 }
 
 function sourceWithoutTrailingLineEndings(source) {

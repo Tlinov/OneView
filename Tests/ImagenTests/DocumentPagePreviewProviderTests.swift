@@ -4,6 +4,20 @@ import Foundation
 import Testing
 
 struct DocumentPagePreviewProviderTests {
+    @Test func pageRailDecodeUsesExplicitUtilityPriority() async {
+        let recorder = PreviewPriorityRecorder()
+        let provider = DocumentPagePreviewProvider(
+            pipeline: ImagePipeline(decoders: [
+                PriorityPreviewImageDecoder(recorder: recorder),
+            ])
+        )
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/priority-page-preview.pdf"))
+
+        _ = await provider.image(for: asset, at: 0, maxPixelSize: 160)
+
+        #expect(await recorder.priority == .utility)
+    }
+
     @Test func cancelledParentNeverReceivesALateThumbnail() async {
         let thumbnailer = BlockingThumbnailer()
         let provider = DocumentPagePreviewProvider(
@@ -20,6 +34,36 @@ struct DocumentPagePreviewProviderTests {
         thumbnailer.release()
 
         #expect(await request.value == nil)
+    }
+}
+
+private actor PreviewPriorityRecorder {
+    private(set) var priority: TaskPriority?
+
+    func record(_ priority: TaskPriority) {
+        self.priority = priority
+    }
+}
+
+private struct PriorityPreviewImageDecoder: ImageDecoder {
+    let recorder: PreviewPriorityRecorder
+
+    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> DecodedImage {
+        try await decode(ImageDecodeRequest(
+            url: URL(fileURLWithPath: "/tmp/priority"),
+            frameIndex: frameIndex,
+            maxPixelSize: 2,
+            priority: Task.currentPriority
+        ))
+    }
+
+    func decode(_ request: ImageDecodeRequest) async throws -> DecodedImage {
+        await recorder.record(request.priority)
+        return try await PreviewImageDecoder().decode(
+            request.url,
+            frameIndex: request.frameIndex,
+            maxPixelSize: 2
+        )
     }
 }
 

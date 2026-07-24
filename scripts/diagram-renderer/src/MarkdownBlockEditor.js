@@ -140,10 +140,7 @@ export class MarkdownBlockEditor {
       followingBlock,
       finishPromise: null,
       scopeBefore: documentScope.before,
-      scopeAfterBlocks: this.blocks
-        .slice(blockIndex + 1)
-        .map((entry) => entry.source + entry.separator)
-        .join(""),
+      scopeAfterBlocks: documentScope.afterBlocks,
     };
     this.style(editor, blockSource);
     return this.inspect();
@@ -464,16 +461,22 @@ export class MarkdownBlockEditor {
   }
 
   documentScope(blockIndex, editableBlock) {
-    if (this.editingProfile?.kind !== "markdown") return { before: "", after: "" };
+    if (this.editingProfile?.kind !== "markdown") {
+      return { before: "", after: "", afterBlocks: "" };
+    }
     const before = this.blocks
       .slice(0, blockIndex)
       .map((block) => block.source + block.separator)
       .join("");
-    const after = editableBlock.separatorRemainder + this.blocks
+    const afterBlocks = this.blocks
       .slice(blockIndex + 1)
       .map((block) => block.source + block.separator)
       .join("");
-    return { before, after };
+    return {
+      before,
+      after: editableBlock.separatorRemainder + afterBlocks,
+      afterBlocks,
+    };
   }
 
   editableSeparator(separator) {
@@ -501,7 +504,16 @@ export class MarkdownBlockEditor {
     active.block.classList.remove("is-editing");
     active.followingBlock?.classList.remove("is-after-live-blank-line");
     const restoreOriginal = render && !active.editor.hasChanges;
+    const rebuildDocument = render && active.editor.documentScoped && active.editor.hasChanges;
     active.editor.destroy({ restoreOriginal });
+    if (rebuildDocument) {
+      const build = this.buildDocument(this.source, this.renderContext);
+      this.root.replaceChildren(build.template.content);
+      this.blocks = build.blocks;
+      this.referenceSource = build.referenceSource;
+      this.lineSeparator = build.lineSeparator;
+      return;
+    }
     if (render && !restoreOriginal) this.renderBlock(active.block, this.blocks[active.blockIndex].source);
   }
 
@@ -522,6 +534,11 @@ export class MarkdownBlockEditor {
   }
 
   renderSource(source, referenceSource) {
-    return referenceSource ? `${source}\n\n${referenceSource}` : source;
+    if (!referenceSource || !this.mayUseReferenceDefinitions(source)) return source;
+    return `${source}\n\n${referenceSource}`;
+  }
+
+  mayUseReferenceDefinitions(source) {
+    return /(?:^|[^\\])\[[^\]\n]+\](?:\[[^\]\n]*\])?(?!\()/u.test(source);
   }
 }

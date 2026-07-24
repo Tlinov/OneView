@@ -8,23 +8,23 @@ final class TextZoomInputController {
         let viewportAnchor: CGPoint
     }
 
-    private var accumulatedGestureFactor: CGFloat = 1
+    private var gesture = MagnificationGestureAccumulator()
     private var gestureViewportAnchor: CGPoint?
     private var lastCommandID: UUID?
 
+    init(lastCommandID: UUID? = nil) {
+        self.lastCommandID = lastCommandID
+    }
+
     func reset() {
-        accumulatedGestureFactor = 1
+        gesture.reset()
         gestureViewportAnchor = nil
     }
 
     func factor(for command: ViewerControls.Event?) -> CGFloat? {
         guard let command, command.id != lastCommandID else { return nil }
         lastCommandID = command.id
-        return switch command.command {
-        case .zoomIn: 1.25
-        case .zoomOut: 0.8
-        case .fit, .actualSize: nil
-        }
+        return command.command.zoomFactor
     }
 
     func step(
@@ -33,7 +33,7 @@ final class TextZoomInputController {
         viewportAnchor: CGPoint
     ) -> Step? {
         if phase.contains(.began) {
-            accumulatedGestureFactor = 1
+            gesture.reset()
             gestureViewportAnchor = viewportAnchor
         } else if gestureViewportAnchor == nil {
             gestureViewportAnchor = viewportAnchor
@@ -42,11 +42,11 @@ final class TextZoomInputController {
             reset()
             return nil
         }
-        accumulatedGestureFactor *= min(max(1 + magnification, 0.1), 10)
-        guard abs(accumulatedGestureFactor - 1) >= 0.002 else { return nil }
-        defer { accumulatedGestureFactor = 1 }
+        guard let factor = gesture.consume(phase: phase, magnification: magnification) else {
+            return nil
+        }
         return Step(
-            factor: accumulatedGestureFactor,
+            factor: factor,
             viewportAnchor: gestureViewportAnchor ?? viewportAnchor
         )
     }

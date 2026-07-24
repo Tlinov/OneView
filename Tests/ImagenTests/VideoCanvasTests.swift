@@ -33,18 +33,6 @@ struct VideoCanvasTests {
         #expect(urls == [url])
     }
 
-    private func horizontalScrollEvent(delta: Int32) -> NSEvent? {
-        guard let event = CGEvent(
-            scrollWheelEvent2Source: nil,
-            units: .line,
-            wheelCount: 2,
-            wheel1: 0,
-            wheel2: delta,
-            wheel3: 0
-        ) else { return nil }
-        return NSEvent(cgEvent: event)
-    }
-
     private func mouseEvent(type: NSEvent.EventType) -> NSEvent? {
         NSEvent.mouseEvent(
             with: type,

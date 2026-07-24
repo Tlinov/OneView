@@ -30,17 +30,19 @@ final class MarkdownDocumentPreviewCoordinator: NSObject {
     private var pendingUpdate: MarkdownDocumentBridgeUpdate?
     private var inFlightUpdates: [Int: MarkdownDocumentBridgeUpdate] = [:]
     private var evaluationRetryRevision: Int?
-    private let viewportTransition = MarkdownDocumentViewportTransition()
+    private let viewportTransition: MarkdownDocumentViewportTransition
     private let editingGate = MarkdownDocumentEditingGate()
     private let diagramActions = DiagramSVGActionController()
     private let referenceNavigator: DocumentReferenceNavigator
 
     init(
         replaceSource: @escaping (String) -> Bool,
+        viewportMemory: MarkdownDocumentViewportMemory = MarkdownDocumentViewportMemory(),
         shellProvider: @escaping () throws -> String = MarkdownDocumentHTML.shell,
         referenceNavigator: DocumentReferenceNavigator = DocumentReferenceNavigator()
     ) {
         self.replaceSource = replaceSource
+        viewportTransition = MarkdownDocumentViewportTransition(memory: viewportMemory)
         self.shellProvider = shellProvider
         self.referenceNavigator = referenceNavigator
     }
@@ -54,6 +56,13 @@ final class MarkdownDocumentPreviewCoordinator: NSObject {
         isEditable: Bool
     ) {
         let documentURL = documentURL.standardizedFileURL
+        if documentURL == loadedDocumentURL {
+            editingGate.updateCurrent(
+                documentID: documentID,
+                acceptsEdits: isEditable,
+                in: webView
+            )
+        }
         // Ревизия источника — O(1)-щит горячего пути ввода: эхо собственной
         // правки и повторные пере-оценки SwiftUI не платят строковых сравнений.
         if documentURL == loadedDocumentURL, sourceRevision >= 0 {
@@ -63,9 +72,6 @@ final class MarkdownDocumentPreviewCoordinator: NSObject {
                 expectsSourceEcho = false
                 latestSource = source
                 lastAcceptedSource = source
-                editingGate.updateCurrent(
-                    documentID: documentID, acceptsEdits: isEditable, in: webView
-                )
                 return
             }
         }
@@ -110,6 +116,11 @@ final class MarkdownDocumentPreviewCoordinator: NSObject {
 
     func releaseDocumentResources() {
         resourceSchemeHandler.retain(documentIDs: [])
+    }
+
+    func captureViewport(in webView: WKWebView) {
+        guard let loadedDocumentURL else { return }
+        viewportTransition.capture(documentURL: loadedDocumentURL, in: webView)
     }
 }
 

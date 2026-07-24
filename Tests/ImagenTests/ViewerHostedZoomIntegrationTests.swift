@@ -99,7 +99,19 @@ private final class ViewerHostedZoomHarness {
     }
 
     func waitForFittedCanvas() async throws -> ViewerZoomFittedState {
-        let canvas = try await waitForZoomCanvas(in: #require(window.contentView))
+        _ = try await waitForZoomCanvas(in: #require(window.contentView))
+        try await waitForZoomCondition {
+            self.layoutHostedView()
+            let canvas = self.currentCanvas
+            let renderedSize = CGSize(
+                width: canvas.imagePointSize.width * canvas.magnification,
+                height: canvas.imagePointSize.height * canvas.magnification
+            )
+            return canvas.imagePointSize == self.expectedPointSize
+                && zoomSizesAreClose(self.window.frame.size, canvas.contentSize)
+                && zoomSizesAreClose(renderedSize, canvas.contentSize)
+        }
+        let canvas = currentCanvas
         #expect(canvas.imagePointSize == expectedPointSize)
         #expect(canvas.documentView?.frame.size == expectedPointSize)
         return ViewerZoomFittedState(
@@ -170,14 +182,19 @@ private final class ViewerHostedZoomHarness {
         )
         .environmentObject(viewer)
 
-        window.contentViewController = NSHostingController(rootView: rootView)
+        let hostingView = NSHostingView(rootView: rootView)
+        hostingView.sizingOptions = []
+        let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
+        hostingView.frame = container.bounds
+        hostingView.autoresizingMask = [.width, .height]
+        container.addSubview(hostingView)
+        window.contentView = container
         sizer.fit(
             window: window,
             assetID: asset.id,
             sourceGeometry: decoded.sourceGeometry,
             display: display
         )
-        window.orderFrontRegardless()
     }
 }
 

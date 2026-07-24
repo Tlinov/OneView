@@ -134,6 +134,100 @@ struct ImagenApplicationLaunchIntegrationTests {
     }
 
     @MainActor
+    @Test func hiddenWindowWaitsForTheExactNewAssetInsteadOfPresentingTheOldCommit() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-hidden-replacement-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let firstURL = directory.appendingPathComponent("01.png")
+        let secondURL = directory.appendingPathComponent("02.png")
+        try Data().write(to: firstURL)
+        try Data().write(to: secondURL)
+        let gate = LaunchDecodeGate()
+        let viewer = ViewerModel(
+            pipeline: ImagePipeline(decoders: [
+                SelectivelyControlledLaunchImageDecoder(blockedURL: secondURL, gate: gate),
+            ])
+        )
+        let delegate = ImagenApplicationDelegate(viewer: viewer)
+        let application = NSApplication.shared
+        let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
+
+        delegate.applicationDidFinishLaunching(
+            Notification(name: NSApplication.didFinishLaunchingNotification)
+        )
+        let window = try #require(application.windows.first {
+            !existingWindows.contains(ObjectIdentifier($0))
+        })
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+        delegate.application(application, open: [firstURL])
+        try await waitUntil {
+            viewer.readyAssetURLForLaunchTest == firstURL && window.isVisible
+        }
+
+        window.orderOut(nil)
+        delegate.application(application, open: [secondURL])
+        await gate.waitUntilStarted()
+
+        #expect(viewer.readyAssetURLForLaunchTest == firstURL)
+        #expect(!window.isVisible)
+
+        await gate.release()
+        try await waitUntil {
+            viewer.readyAssetURLForLaunchTest == secondURL && window.isVisible
+        }
+    }
+
+    @MainActor
+    @Test func hiddenWindowWaitsForAReloadOfTheSameChangedFile() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-hidden-reload-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data([1]).write(to: url)
+        let gate = LaunchDecodeGate()
+        let viewer = ViewerModel(
+            pipeline: ImagePipeline(decoders: [
+                ReloadControlledLaunchImageDecoder(gate: gate),
+            ])
+        )
+        let delegate = ImagenApplicationDelegate(viewer: viewer)
+        let application = NSApplication.shared
+        let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
+
+        delegate.applicationDidFinishLaunching(
+            Notification(name: NSApplication.didFinishLaunchingNotification)
+        )
+        let window = try #require(application.windows.first {
+            !existingWindows.contains(ObjectIdentifier($0))
+        })
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+        delegate.application(application, open: [url])
+        try await waitUntil {
+            viewer.readyAssetURLForLaunchTest == url && window.isVisible
+        }
+
+        window.orderOut(nil)
+        try Data([1, 2]).write(to: url)
+        delegate.application(application, open: [url])
+        await gate.waitUntilStarted()
+
+        #expect(!window.isVisible)
+
+        await gate.release()
+        try await waitUntil {
+            viewer.readyAssetURLForLaunchTest == url
+                && viewer.pendingAssetURLForLaunchTest == nil
+                && window.isVisible
+        }
+    }
+
+    @MainActor
     @Test func coldFailurePresentsACompactReadableResultInsteadOfLeavingTheAppHidden() async throws {
         let url = URL(fileURLWithPath: "/tmp/imagen-cold-failure.unsupported")
         let viewer = ViewerModel(
@@ -215,6 +309,11 @@ private extension ViewerModel {
         return false
     }
 
+    var readyAssetURLForLaunchTest: URL? {
+        guard case let .ready(asset, _) = state else { return nil }
+        return asset.url
+    }
+
     var failedAssetURLForLaunchTest: URL? {
         guard case let .failed(asset, _) = state else { return nil }
         return asset.url
@@ -281,6 +380,45 @@ private struct ControlledLaunchImageDecoder: ImageDecoder {
     func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
         await gate.waitUntilReleased()
         try Task.checkCancellation()
+        return try await LaunchImageDecoder().decode(
+            url,
+            frameIndex: frameIndex,
+            maxPixelSize: maxPixelSize
+        )
+    }
+}
+
+private struct SelectivelyControlledLaunchImageDecoder: ImageDecoder {
+    let blockedURL: URL
+    let gate: LaunchDecodeGate
+
+    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+        if url.standardizedFileURL == blockedURL.standardizedFileURL {
+            await gate.waitUntilReleased()
+            try Task.checkCancellation()
+        }
+        return try await LaunchImageDecoder().decode(
+            url,
+            frameIndex: frameIndex,
+            maxPixelSize: maxPixelSize
+        )
+    }
+}
+
+private actor ReloadControlledLaunchImageDecoder: ImageDecoder {
+    let gate: LaunchDecodeGate
+    private var calls = 0
+
+    init(gate: LaunchDecodeGate) {
+        self.gate = gate
+    }
+
+    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+        calls += 1
+        if calls > 1 {
+            await gate.waitUntilReleased()
+            try Task.checkCancellation()
+        }
         return try await LaunchImageDecoder().decode(
             url,
             frameIndex: frameIndex,

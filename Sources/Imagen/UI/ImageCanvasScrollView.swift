@@ -44,7 +44,7 @@ final class ImageCanvasScrollView: NSScrollView {
     private var fittedMagnification: CGFloat = 1
     private var magnificationMode: MagnificationMode = .fitted
     private var windowZoomViewport: CGSize?
-    private var accumulatedMagnificationFactor: CGFloat = 1
+    private var magnificationGesture = MagnificationGestureAccumulator()
     private var mediaNavigationGesture = MediaNavigationGesture()
     private var pendingMagnificationNotification = false
     private var pointerPan: PointerPan?
@@ -80,23 +80,10 @@ final class ImageCanvasScrollView: NSScrollView {
     }
 
     override func magnify(with event: NSEvent) {
-        if event.phase.contains(.began) {
-            accumulatedMagnificationFactor = 1
-        }
-        if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
-            accumulatedMagnificationFactor = 1
-            return
-        }
-
-        let eventFactor = min(max(1 + event.magnification, 0.1), 10)
-        accumulatedMagnificationFactor = min(
-            max(accumulatedMagnificationFactor * eventFactor, 0.1),
-            10
-        )
-        guard abs(accumulatedMagnificationFactor - 1) >= 0.002 else { return }
-
-        let factor = accumulatedMagnificationFactor
-        accumulatedMagnificationFactor = 1
+        guard let factor = magnificationGesture.consume(
+            phase: event.phase,
+            magnification: event.magnification
+        ) else { return }
         let center = documentView?.convert(event.locationInWindow, from: nil)
         zoom(by: factor, centeredAt: center)
     }
@@ -133,12 +120,11 @@ final class ImageCanvasScrollView: NSScrollView {
 
 extension ImageCanvasScrollView {
     private func scrollViewport(with event: NSEvent) {
-        let scale = max(magnification, 0.01)
-        let verticalDirection: CGFloat = documentView?.isFlipped == true ? -1 : 1
-        setViewportOrigin(CGPoint(
-            x: contentView.bounds.origin.x - event.scrollingDeltaX / scale,
-            y: contentView.bounds.origin.y
-                + event.scrollingDeltaY * verticalDirection / scale
+        setViewportOrigin(ScrollViewportGeometry.proposedOrigin(
+            for: event,
+            from: contentView.bounds.origin,
+            magnification: magnification,
+            documentIsFlipped: documentView?.isFlipped == true
         ))
     }
 
@@ -231,7 +217,6 @@ extension ImageCanvasScrollView {
             return
         }
 
-        let previousMode = magnificationMode
         if let viewport = resizeWindow(factor) {
             windowZoomViewport = viewport
             updateFittedMagnification(viewport: viewport)
@@ -247,8 +232,6 @@ extension ImageCanvasScrollView {
             )
         } else if factor > 1 {
             changeMagnification(by: factor, centeredAt: center)
-        } else {
-            magnificationMode = previousMode
         }
     }
 

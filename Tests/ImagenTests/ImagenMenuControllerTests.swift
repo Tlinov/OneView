@@ -76,6 +76,31 @@ struct ImagenMenuControllerTests {
         #expect(!controller.validateMenuItem(next))
     }
 
+    @Test func recentMenuIsDisabledWhenEmptyAndBuiltOnlyWhenItsSubmenuOpens() throws {
+        let suite = "imagen-menu-recent-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = RecentDocumentsStore(defaults: defaults)
+        let controller = ImagenMenuController(
+            viewer: ViewerModel(),
+            controls: ViewerControls(),
+            recentDocuments: store
+        )
+        let mainMenu = controller.makeMainMenu()
+        let fileMenu = try #require(mainMenu.item(withTitle: "Файл")?.submenu)
+        let recentItem = try #require(fileMenu.item(withTitle: "Открыть недавние"))
+        let recentMenu = try #require(recentItem.submenu)
+
+        #expect(!controller.validateMenuItem(recentItem))
+        store.note(URL(fileURLWithPath: "/unmounted/recent.pdf"))
+        controller.menuNeedsUpdate(fileMenu)
+        #expect(recentMenu.items.isEmpty)
+
+        controller.menuNeedsUpdate(recentMenu)
+        #expect(recentMenu.items.map(\.title) == ["recent.pdf"])
+        #expect(controller.validateMenuItem(recentItem))
+    }
+
     private func makeMainMenu() -> NSMenu {
         ImagenMenuController(viewer: ViewerModel(), controls: ViewerControls()).makeMainMenu()
     }

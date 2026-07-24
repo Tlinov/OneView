@@ -22,7 +22,11 @@ final class NavigationAwareMarkdownWebView: WKWebView {
     private var pendingArbitration: PendingArbitration?
     private var suppressesNavigatedGestureTail = false
     private var viewportPanOwnsGesture = false
-    private let viewportController = MarkdownDocumentViewportController()
+    private var viewportController = MarkdownDocumentViewportController()
+
+    func seedZoomCommand(_ commandID: UUID?) {
+        viewportController = MarkdownDocumentViewportController(lastCommandID: commandID)
+    }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
@@ -37,9 +41,16 @@ final class NavigationAwareMarkdownWebView: WKWebView {
         let normalizedURL = documentURL.standardizedFileURL
         guard representedDocumentURL != normalizedURL else { return }
         representedDocumentURL = normalizedURL
-        viewportController.reset(in: self)
         representationGeneration &+= 1
         pendingArbitration = nil
+    }
+
+    func acceptDocumentViewportCommit(scrollOffset: CGFloat) {
+        viewportController.reset(in: self)
+        evaluateJavaScript(
+            "window.scrollTo(0, \(Int(scrollOffset)))",
+            completionHandler: nil
+        )
     }
 
     override func viewDidMoveToWindow() {

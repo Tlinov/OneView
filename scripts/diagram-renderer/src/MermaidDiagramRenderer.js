@@ -176,6 +176,7 @@
         script.src = this.sourceURL;
         script.async = true;
         script.onload = () => {
+          script.remove();
           const source = globalThis[BEAUTIFUL_WORKER_SOURCE_GLOBAL];
           if (typeof source !== "string" || source.length === 0) {
             reject(new Error("Local Beautiful Mermaid worker bundle exposed no source"));
@@ -184,7 +185,10 @@
           this.source = source;
           resolve();
         };
-        script.onerror = () => reject(new Error("Could not load the local Beautiful Mermaid worker bundle"));
+        script.onerror = () => {
+          script.remove();
+          reject(new Error("Could not load the local Beautiful Mermaid worker bundle"));
+        };
         document.head.append(script);
       }).catch((error) => {
         this.sourcePromise = null;
@@ -392,6 +396,7 @@
         script.src = this.assets.officialMermaidURL;
         script.async = true;
         script.onload = () => {
+          script.remove();
           const mermaid = globalThis.mermaid;
           if (!mermaid || typeof mermaid.render !== "function") {
             reject(new Error("Local official Mermaid bundle did not expose its renderer"));
@@ -400,7 +405,10 @@
           mermaid.initialize(ImagenDiagramTheme.officialOptions);
           resolve(mermaid);
         };
-        script.onerror = () => reject(new Error("Could not load the local official Mermaid fallback"));
+        script.onerror = () => {
+          script.remove();
+          reject(new Error("Could not load the local official Mermaid fallback"));
+        };
         document.head.append(script);
       }).catch((error) => {
         this.officialPromise = null;

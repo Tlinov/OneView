@@ -43,6 +43,29 @@ struct ViewerModelTests {
     }
 
     @MainActor
+    @Test func reopeningTheVisibleFileReloadsItsCurrentDiskVersion() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-reopen-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("first".utf8).write(to: url)
+        let requests = DecodeRequests()
+        let viewer = ViewerModel(
+            pipeline: ImagePipeline(decoders: [ViewerTestDecoder(requests: requests)])
+        )
+
+        viewer.open(url)
+        try await waitUntil { viewer.readyAssetID == url }
+        #expect(await requests.totalCount == 1)
+
+        try await Task.sleep(for: .milliseconds(10))
+        try Data("second".utf8).write(to: url)
+        viewer.open(url)
+        try await waitUntil { await requests.totalCount == 2 }
+
+        #expect(viewer.readyAssetID == url)
+    }
+
+    @MainActor
     @Test func navigatesEveryPageWithoutChangingTheSelectedFile() async throws {
         let viewer = ViewerModel(
             pipeline: ImagePipeline(decoders: [ViewerTestDecoder(frameCount: 3)])
@@ -58,6 +81,61 @@ struct ViewerModelTests {
         #expect(viewer.frameCount == 3)
         #expect(viewer.canShowPreviousFrame)
         #expect(!viewer.canShowNextFrame)
+    }
+
+    @MainActor
+    @Test func multiOpenRestoresTheRememberedPageOfItsInitialSelection() async throws {
+        let first = URL(fileURLWithPath: "/tmp/remembered-first.pdf")
+        let second = URL(fileURLWithPath: "/tmp/remembered-second.pdf")
+        let viewer = ViewerModel(
+            pipeline: ImagePipeline(decoders: [ViewerTestDecoder(frameCount: 3)])
+        )
+
+        viewer.open(first)
+        try await waitUntil { viewer.readyAssetID == first }
+        viewer.showFrame(at: 2)
+        try await waitUntil { viewer.readyFrameIndex == 2 }
+        viewer.open([first, second])
+        try await waitUntil { viewer.readyAssetID == first && viewer.readyFrameIndex == 2 }
+
+        #expect(viewer.selectedIndex == 0)
+        #expect(viewer.frameIndex == 2)
+    }
+
+    @MainActor
+    @Test func removalRestoresTheRememberedPageOfTheSelectedSibling() async throws {
+        let first = URL(fileURLWithPath: "/tmp/remove-before.pdf")
+        let second = URL(fileURLWithPath: "/tmp/remove-after.pdf")
+        let viewer = ViewerModel(
+            pipeline: ImagePipeline(decoders: [ViewerTestDecoder(frameCount: 3)])
+        )
+
+        viewer.open([first, second])
+        try await waitUntil { viewer.readyAssetID == first }
+        viewer.showNext()
+        try await waitUntil { viewer.readyAssetID == second }
+        viewer.showFrame(at: 2)
+        try await waitUntil { viewer.readyFrameIndex == 2 }
+        viewer.showPrevious()
+        try await waitUntil { viewer.readyAssetID == first }
+        let removed = try #require(viewer.selectedAsset)
+
+        #expect(viewer.acceptRemovedFile(removed))
+        try await waitUntil { viewer.readyAssetID == second && viewer.readyFrameIndex == 2 }
+        #expect(viewer.frameIndex == 2)
+    }
+
+    @MainActor
+    @Test func everyOpenEntryPointPublishesTheWholeRequestedSelection() {
+        var openedSelections: [[URL]] = []
+        let viewer = ViewerModel(documentOpened: { openedSelections.append($0) })
+        let first = URL(fileURLWithPath: "/tmp/open-event-a.png")
+        let second = URL(fileURLWithPath: "/tmp/open-event-b.png")
+
+        viewer.open([first, second])
+        viewer.open(first)
+
+        #expect(openedSelections == [[first, second], [first]])
     }
 
     @MainActor
@@ -344,6 +422,10 @@ private actor DecodeRequests {
 
     func count(maxPixelSize: Int) -> Int {
         maxPixelSizes.count(where: { $0 == maxPixelSize })
+    }
+
+    var totalCount: Int {
+        maxPixelSizes.count
     }
 }
 

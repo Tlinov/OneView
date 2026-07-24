@@ -22,6 +22,8 @@ final class VideoPlaybackController: ObservableObject {
 
     private var timeObserver: VideoObserverToken?
     private var endObserver: VideoObserverToken?
+    private var interruptionObservers: [VideoObserverToken] = []
+    private var timeControlObserver: NSKeyValueObservation?
     private var previewSeekTask: Task<Void, Never>?
     private var isScrubbing = false
 
@@ -67,6 +69,9 @@ final class VideoPlaybackController: ObservableObject {
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver.value)
         }
+        for observer in interruptionObservers {
+            NotificationCenter.default.removeObserver(observer.value)
+        }
     }
 
     func invalidate() {
@@ -82,6 +87,12 @@ final class VideoPlaybackController: ObservableObject {
             NotificationCenter.default.removeObserver(endObserver.value)
             self.endObserver = nil
         }
+        for observer in interruptionObservers {
+            NotificationCenter.default.removeObserver(observer.value)
+        }
+        interruptionObservers.removeAll()
+        timeControlObserver?.invalidate()
+        timeControlObserver = nil
     }
 
     func togglePlayback() {
@@ -97,12 +108,10 @@ final class VideoPlaybackController: ObservableObject {
             seek(to: 0)
         }
         player.play()
-        isPlaying = true
     }
 
     func pause() {
         player.pause()
-        isPlaying = false
     }
 
     func seek(to time: TimeInterval) {
@@ -146,6 +155,14 @@ final class VideoPlaybackController: ObservableObject {
         currentTime = duration
     }
 
+    func acceptPlaybackStatus(_ status: AVPlayer.TimeControlStatus) {
+        isPlaying = status == .playing
+    }
+
+    func acceptPlaybackInterruption() {
+        isPlaying = false
+    }
+
     private func performSeek(to target: TimeInterval, tolerance: CMTime) {
         currentTime = target
         player.currentItem?.cancelPendingSeeks()
@@ -178,6 +195,30 @@ final class VideoPlaybackController: ObservableObject {
                 self?.acceptPlaybackEnded()
             }
         })
+        for name in [
+            AVPlayerItem.playbackStalledNotification,
+            AVPlayerItem.failedToPlayToEndTimeNotification,
+        ] {
+            interruptionObservers.append(VideoObserverToken(
+                NotificationCenter.default.addObserver(
+                    forName: name,
+                    object: player.currentItem,
+                    queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.acceptPlaybackInterruption()
+                    }
+                }
+            ))
+        }
+        timeControlObserver = player.observe(
+            \.timeControlStatus,
+            options: [.initial, .new]
+        ) { [weak self] player, _ in
+            Task { @MainActor [weak self] in
+                self?.acceptPlaybackStatus(player.timeControlStatus)
+            }
+        }
         player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 }

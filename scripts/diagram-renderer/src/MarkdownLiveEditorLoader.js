@@ -17,6 +17,7 @@ export class MarkdownLiveEditorLoader {
   load() {
     if (!this.promise) {
       this.status = "loading";
+      this.error = null;
       this.requests += 1;
       this.promise = this.loadScript().then(() => {
         const asset = globalThis[GLOBAL_NAME];
@@ -29,6 +30,7 @@ export class MarkdownLiveEditorLoader {
       }).catch((error) => {
         this.status = "failed";
         this.error = errorText(error);
+        this.promise = null;
         throw error;
       });
     }

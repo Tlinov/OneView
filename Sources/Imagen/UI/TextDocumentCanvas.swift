@@ -2,17 +2,20 @@ import SwiftUI
 
 struct TextDocumentCanvas: View {
     @ObservedObject var document: EditableTextDocument
+    let markdownViewportMemory: MarkdownDocumentViewportMemory
     let command: ViewerControls.Event?
     let scaleWindow: TextDocumentWindowScaleHandler
     let navigateHorizontally: (NavigationDirection) -> Void
 
     init(
         document: EditableTextDocument,
+        markdownViewportMemory: MarkdownDocumentViewportMemory = MarkdownDocumentViewportMemory(),
         command: ViewerControls.Event? = nil,
         scaleWindow: @escaping TextDocumentWindowScaleHandler = { _ in nil },
         navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in }
     ) {
         self.document = document
+        self.markdownViewportMemory = markdownViewportMemory
         self.command = command
         self.scaleWindow = scaleWindow
         self.navigateHorizontally = navigateHorizontally
@@ -36,6 +39,7 @@ struct TextDocumentCanvas: View {
                 sourceRevision: document.sourceRevision,
                 editingProfile: presentation.editingProfile,
                 documentURL: document.url,
+                viewportMemory: markdownViewportMemory,
                 isEditable: document.acceptsEdits,
                 command: command,
                 scaleWindow: scaleWindow,
@@ -55,7 +59,7 @@ struct TextDocumentCanvas: View {
         command: command,
         scaleWindow: scaleWindow,
         navigateHorizontally: navigateHorizontally)
-            .id(document.url.standardizedFileURL)
+            .id(ObjectIdentifier(document))
     }
 
     private var documentControls: some View {

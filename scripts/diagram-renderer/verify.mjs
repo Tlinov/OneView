@@ -11,11 +11,15 @@ const outFile = resolve(outDir, 'beautiful-mermaid-worker.min.js')
 const metadataFile = resolve(outDir, 'beautiful-mermaid-worker.metadata.json')
 const checksumFile = resolve(outDir, 'beautiful-mermaid-worker.min.js.sha256')
 const editorChecksumFile = resolve(outDir, 'markdown-live-editor.min.js.sha256')
+const markedChecksumFile = resolve(outDir, 'marked.min.js.sha256')
+const officialMermaidChecksumFile = resolve(outDir, 'mermaid.min.js.sha256')
 
 const bytes = await readFile(outFile)
 const metadata = JSON.parse(await readFile(metadataFile, 'utf8'))
 const checksum = await readFile(checksumFile, 'utf8')
 const editorChecksum = await readFile(editorChecksumFile, 'utf8')
+const markedChecksum = await readFile(markedChecksumFile, 'utf8')
+const officialMermaidChecksum = await readFile(officialMermaidChecksumFile, 'utf8')
 const sha256 = createHash('sha256').update(bytes).digest('hex')
 const expectedUpstream = {
   version: '1.1.3',
@@ -26,6 +30,7 @@ const expectedShellArtifacts = [
   'mermaid-diagram-renderer.min.js',
 ]
 const expectedLazyArtifacts = ['markdown-live-editor.min.js']
+const expectedStaticArtifacts = ['marked.min.js', 'mermaid.min.js']
 const expectedSourceArtifacts = [
   'scripts/diagram-renderer/build.mjs',
   'scripts/diagram-renderer/package-lock.json',
@@ -72,6 +77,7 @@ if (!metadata.upstream?.integrity) throw new Error('upstream lockfile integrity 
 
 requireExactArtifacts(metadata.shellArtifacts, expectedShellArtifacts, 'shell')
 requireExactArtifacts(metadata.lazyArtifacts, expectedLazyArtifacts, 'lazy')
+requireExactArtifacts(metadata.staticArtifacts, expectedStaticArtifacts, 'static')
 requireExactArtifacts(metadata.sourceArtifacts, expectedSourceArtifacts, 'source')
 
 for (const artifact of metadata.shellArtifacts ?? []) {
@@ -88,6 +94,18 @@ for (const artifact of metadata.lazyArtifacts ?? []) {
   if (artifact.artifact === 'markdown-live-editor.min.js'
       && !editorChecksum.startsWith(`${artifactHash}  ${artifact.artifact}`)) {
     throw new Error('Markdown live editor checksum file mismatch')
+  }
+}
+for (const artifact of metadata.staticArtifacts ?? []) {
+  const artifactBytes = await readFile(resolve(outDir, artifact.artifact))
+  const artifactHash = createHash('sha256').update(artifactBytes).digest('hex')
+  if (artifact.bytes !== artifactBytes.length) throw new Error(`${artifact.artifact} byte count mismatch`)
+  if (artifact.sha256 !== artifactHash) throw new Error(`${artifact.artifact} checksum mismatch`)
+  const checksum = artifact.artifact === 'marked.min.js'
+    ? markedChecksum
+    : officialMermaidChecksum
+  if (!checksum.startsWith(`${artifactHash}  ${artifact.artifact}`)) {
+    throw new Error(`${artifact.artifact} checksum file mismatch`)
   }
 }
 for (const artifact of metadata.sourceArtifacts ?? []) {

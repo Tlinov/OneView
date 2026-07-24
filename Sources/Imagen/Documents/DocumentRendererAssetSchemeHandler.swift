@@ -8,32 +8,22 @@ final class DocumentRendererAssetSchemeHandler: NSObject, WKURLSchemeHandler, @u
 
     private nonisolated static let assets: [String: Asset] = [
         "beautiful-mermaid-worker.min.js": Asset(
-            resourceName: "beautiful-mermaid-worker.min",
-            resourceExtension: "js",
-            subdirectory: "Resources/DocumentRenderer",
-            runtimePath: "DocumentRenderer/beautiful-mermaid-worker.min.js",
+            fileName: "beautiful-mermaid-worker.min.js",
             mimeType: "application/javascript"
         ),
         "markdown-live-editor.min.js": Asset(
-            resourceName: "markdown-live-editor.min",
-            resourceExtension: "js",
-            subdirectory: "Resources/DocumentRenderer",
-            runtimePath: "DocumentRenderer/markdown-live-editor.min.js",
+            fileName: "markdown-live-editor.min.js",
             mimeType: "application/javascript"
         ),
         "mermaid.min.js": Asset(
-            resourceName: "mermaid.min",
-            resourceExtension: "js",
-            subdirectory: "Resources/DocumentRenderer",
-            runtimePath: "DocumentRenderer/mermaid.min.js",
+            fileName: "mermaid.min.js",
             mimeType: "application/javascript"
         ),
     ]
 
-    private let lock = NSLock()
+    private let activeLoads = URLSchemeLoadRegistry()
     private let queue: DispatchQueue
     private let dataLoader: DataLoader
-    private nonisolated(unsafe) var activeLoads: [ObjectIdentifier: URLSchemeLoad] = [:]
 
     init(
         queue: DispatchQueue = DispatchQueue(
@@ -55,7 +45,7 @@ final class DocumentRendererAssetSchemeHandler: NSObject, WKURLSchemeHandler, @u
             request: task.request,
             consumer: WebKitURLSchemeLoadConsumer(task: task)
         )
-        lock.withLock { activeLoads[taskID] = load }
+        activeLoads.register(load, for: taskID)
         enqueue(load, taskID: taskID)
     }
 
@@ -68,7 +58,7 @@ final class DocumentRendererAssetSchemeHandler: NSObject, WKURLSchemeHandler, @u
 
     func webView(_: WKWebView, stop task: WKURLSchemeTask) {
         let taskID = ObjectIdentifier(task as AnyObject)
-        lock.withLock { activeLoads.removeValue(forKey: taskID) }?.cancel()
+        activeLoads.cancel(taskID: taskID)
     }
 
     private nonisolated func enqueue(_ load: URLSchemeLoad, taskID: ObjectIdentifier?) {
@@ -109,15 +99,11 @@ final class DocumentRendererAssetSchemeHandler: NSObject, WKURLSchemeHandler, @u
     }
 
     private nonisolated func isActiveLoad(_ taskID: ObjectIdentifier, load: URLSchemeLoad) -> Bool {
-        lock.withLock { activeLoads[taskID] === load }
+        activeLoads.contains(load, for: taskID)
     }
 
     private nonisolated func removeActiveLoad(_ taskID: ObjectIdentifier?, matching load: URLSchemeLoad) {
-        guard let taskID else { return }
-        lock.withLock {
-            guard activeLoads[taskID] === load else { return }
-            activeLoads.removeValue(forKey: taskID)
-        }
+        activeLoads.remove(load, for: taskID)
     }
 
     private nonisolated static func asset(for request: URLRequest) throws -> (URL, Asset) {
@@ -131,27 +117,12 @@ final class DocumentRendererAssetSchemeHandler: NSObject, WKURLSchemeHandler, @u
     }
 
     private struct Asset {
-        let resourceName: String
-        let resourceExtension: String
-        let subdirectory: String
-        let runtimePath: String
+        let fileName: String
         let mimeType: String
 
         var url: URL {
             get throws {
-                let bundledURL = Bundle.main.resourceURL?
-                    .appendingPathComponent(runtimePath)
-                let packageURL = Bundle.module.url(
-                    forResource: resourceName,
-                    withExtension: resourceExtension,
-                    subdirectory: subdirectory
-                )
-                guard let url = bundledURL.flatMap({ FileManager.default.fileExists(atPath: $0.path) ? $0 : nil })
-                    ?? packageURL
-                else {
-                    throw URLError(.fileDoesNotExist)
-                }
-                return url
+                try DocumentRendererResource.url(named: fileName)
             }
         }
     }

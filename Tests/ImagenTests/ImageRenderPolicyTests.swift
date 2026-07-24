@@ -12,11 +12,22 @@ struct ImageRenderPolicyTests {
         #expect(budget == 3072)
     }
 
-    @Test func growsWithCanvasMagnificationWithoutExceedingTheMemoryCeiling() {
+    @Test func growsPastLegacyDimensionCapsWithoutExceedingTheMemoryCeiling() {
         let source = ImageSourceGeometry.pixels(CGSize(width: 12000, height: 8000))
 
         #expect(ImageRenderPolicy.decodeBudget(sourceGeometry: source, magnification: 0.2) == 3072)
-        #expect(ImageRenderPolicy.decodeBudget(sourceGeometry: source, magnification: 1) == 8192)
+        let detail = ImageRenderPolicy.decodeBudget(sourceGeometry: source, magnification: 1)
+        #expect(detail > 8192)
+        #expect(detail < 12000)
+    }
+
+    @Test func memoryBudgetAccountsForAspectRatioInsteadOfClampingTheLongestEdge() {
+        let panorama = ImageSourceGeometry.pixels(CGSize(width: 50000, height: 500))
+
+        #expect(ImageRenderPolicy.decodeBudget(
+            sourceGeometry: panorama,
+            magnification: 1
+        ) > 32000)
     }
 
     @Test func neverRequestsMorePixelsThanTheSourceContains() {

@@ -38,6 +38,28 @@ struct PDFImageDecoderTests {
         }
     }
 
+    @Test func rotatedPagePublishesAndRendersItsDisplayedOrientation() async throws {
+        let sourceURL = try makePDF(pages: 1)
+        defer { try? FileManager.default.removeItem(at: sourceURL) }
+        let rotatedURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-rotated-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: rotatedURL) }
+        let document = try #require(PDFDocument(url: sourceURL))
+        let page = try #require(document.page(at: 0))
+        page.rotation = 90
+        #expect(document.write(to: rotatedURL))
+
+        let decoded = try await PDFImageDecoder().decode(
+            rotatedURL,
+            frameIndex: 0,
+            maxPixelSize: 800
+        )
+
+        #expect(decoded.sourceGeometry == .points(CGSize(width: 300, height: 400)))
+        #expect(decoded.image.width == 600)
+        #expect(decoded.image.height == 800)
+    }
+
     @Test func parsesTheDocumentOnceAcrossPagesAndZoomLevels() async throws {
         let url = try makePDF(pages: 2)
         defer { try? FileManager.default.removeItem(at: url) }

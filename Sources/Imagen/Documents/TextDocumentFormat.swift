@@ -43,35 +43,6 @@ enum TextDocumentFormat: Equatable {
         }
     }
 
-    func documentSource(_ source: String) -> String? {
-        markdownPresentation(source)?.source
-    }
-
-    func source(fromDocumentSource documentSource: String) -> String? {
-        switch self {
-        case .markdown:
-            documentSource
-        case .mermaid:
-            Self.unwrapMermaidDocument(documentSource)
-        case .plainText:
-            nil
-        }
-    }
-
-    private static func unwrapMermaidDocument(_ documentSource: String) -> String? {
-        guard let openingEnd = documentSource.firstIndex(of: "\n") else { return nil }
-        let opening = documentSource[..<openingEnd]
-        guard opening.hasSuffix("mermaid") else { return nil }
-        let fence = opening.dropLast("mermaid".count)
-        guard fence.count >= 3, fence.allSatisfy({ $0 == "`" }) else { return nil }
-        let contentStart = documentSource.index(after: openingEnd)
-        let closingMarker = "\n\(fence)"
-        guard let closing = documentSource.range(of: closingMarker, options: .backwards),
-              documentSource[closing.upperBound...].allSatisfy(\.isWhitespace)
-        else { return nil }
-        return String(documentSource[contentStart ..< closing.lowerBound])
-    }
-
     private static func mermaidPresentation(_ source: String) -> MarkdownDocumentPresentation {
         let longestRun = source.split(separator: "`", omittingEmptySubsequences: false)
             .dropLast()

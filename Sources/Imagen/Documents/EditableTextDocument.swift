@@ -3,6 +3,11 @@ import Foundation
 @MainActor
 final class EditableTextDocument: ObservableObject {
     typealias AsyncWriter = @Sendable (_ snapshot: String, _ url: URL) async throws -> Void
+    private typealias PersistenceWriter = @Sendable (
+        _ source: String,
+        _ url: URL,
+        _ fileSnapshot: TextDocumentLoader.FileSnapshot?
+    ) async throws -> TextDocumentLoader.FileSnapshot?
 
     enum SaveState: Equatable {
         case saved
@@ -14,6 +19,7 @@ final class EditableTextDocument: ObservableObject {
     private struct SaveResult {
         let sequence: Int
         let sourceRevision: Int
+        let fileSnapshot: TextDocumentLoader.FileSnapshot?
         let errorDescription: String?
 
         var succeeded: Bool {
@@ -26,30 +32,53 @@ final class EditableTextDocument: ObservableObject {
 
     func acceptRenamedURL(_ renamedURL: URL) {
         url = renamedURL
+        if let fileSnapshot {
+            self.fileSnapshot = TextDocumentLoader.FileSnapshot(
+                encoding: fileSnapshot.encoding,
+                fingerprint: FileContentFingerprint.make(for: renamedURL)
+            )
+        }
     }
 
     @Published private(set) var source: String
     @Published private(set) var saveState: SaveState = .saved
     @Published private(set) var acceptsEdits = true
-    private let writer: AsyncWriter
+    private let writer: PersistenceWriter
+    private var fileSnapshot: TextDocumentLoader.FileSnapshot?
+    private var storedMarkdownPresentation: MarkdownDocumentPresentation?
     private(set) var sourceRevision = 0
     private var saveSequence = 0
     private var saveTask: Task<SaveResult, Never>?
     private var writeTail: Task<SaveResult, Never>?
 
-    init(url: URL, format: TextDocumentFormat, source: String, writer: AsyncWriter? = nil) {
+    init(
+        url: URL,
+        format: TextDocumentFormat,
+        source: String,
+        fileSnapshot: TextDocumentLoader.FileSnapshot? = nil,
+        writer: AsyncWriter? = nil
+    ) {
         self.url = url
         self.format = format
         self.source = source
-        self.writer = writer ?? Self.atomicWriter
+        self.fileSnapshot = fileSnapshot
+        storedMarkdownPresentation = format.markdownPresentation(source)
+        self.writer = if let writer {
+            { source, url, snapshot in
+                try await writer(source, url)
+                return snapshot
+            }
+        } else {
+            Self.atomicWriter
+        }
     }
 
     var documentSource: String? {
-        format.documentSource(source)
+        storedMarkdownPresentation?.source
     }
 
     var markdownPresentation: MarkdownDocumentPresentation? {
-        format.markdownPresentation(source)
+        storedMarkdownPresentation
     }
 
     var isModified: Bool {
@@ -60,18 +89,24 @@ final class EditableTextDocument: ObservableObject {
 
     @discardableResult
     func replaceSource(_ source: String) -> Bool {
-        guard acceptsEdits else { return false }
-        guard self.source != source else { return true }
-        self.source = source
-        sourceRevision += 1
-        saveState = .modified
-        return true
+        replaceSource(
+            source,
+            markdownPresentation: format.markdownPresentation(source)
+        )
     }
 
     @discardableResult
     func replaceDocumentSource(_ documentSource: String) -> Bool {
-        guard let source = format.source(fromDocumentSource: documentSource) else { return false }
-        return replaceSource(source)
+        guard let currentPresentation = storedMarkdownPresentation,
+              let source = currentPresentation.editingProfile.authoredSource(from: documentSource)
+        else { return false }
+        return replaceSource(
+            source,
+            markdownPresentation: MarkdownDocumentPresentation(
+                source: documentSource,
+                editingProfile: currentPresentation.editingProfile
+            )
+        )
     }
 
     func save() {
@@ -115,21 +150,29 @@ final class EditableTextDocument: ObservableObject {
         let snapshotRevision = sourceRevision
         let url = url
         let writer = writer
+        let fileSnapshot = fileSnapshot
         let previous = writeTail
         saveSequence += 1
         let sequence = saveSequence
         saveState = .saving
         let task = Task.detached(priority: .userInitiated) {
-            _ = await previous?.value
+            let previousResult = await previous?.value
+            let expectedFileSnapshot = previousResult?.succeeded == true
+                ? previousResult?.fileSnapshot
+                : fileSnapshot
             do {
-                try await writer(snapshot, url)
+                let savedSnapshot = try await writer(snapshot, url, expectedFileSnapshot)
                 return SaveResult(
-                    sequence: sequence, sourceRevision: snapshotRevision, errorDescription: nil
+                    sequence: sequence,
+                    sourceRevision: snapshotRevision,
+                    fileSnapshot: savedSnapshot,
+                    errorDescription: nil
                 )
             } catch {
                 return SaveResult(
                     sequence: sequence,
                     sourceRevision: snapshotRevision,
+                    fileSnapshot: expectedFileSnapshot,
                     errorDescription: error.localizedDescription
                 )
             }
@@ -150,11 +193,36 @@ final class EditableTextDocument: ObservableObject {
         if let errorDescription = result.errorDescription {
             saveState = .failed(errorDescription)
         } else {
+            fileSnapshot = result.fileSnapshot
             saveState = sourceRevision == result.sourceRevision ? .saved : .modified
         }
     }
 
-    private nonisolated static func atomicWriter(_ snapshot: String, _ url: URL) async throws {
-        try await TextDocumentLoader.save(snapshot, to: url)
+    private func replaceSource(
+        _ source: String,
+        markdownPresentation: MarkdownDocumentPresentation?
+    ) -> Bool {
+        guard acceptsEdits else { return false }
+        guard self.source != source else { return true }
+        storedMarkdownPresentation = markdownPresentation
+        self.source = source
+        sourceRevision += 1
+        saveState = .modified
+        return true
+    }
+
+    private nonisolated static func atomicWriter(
+        _ source: String,
+        _ url: URL,
+        _ fileSnapshot: TextDocumentLoader.FileSnapshot?
+    ) async throws -> TextDocumentLoader.FileSnapshot? {
+        guard let fileSnapshot else {
+            throw TextDocumentPersistenceError.missingFileSnapshot
+        }
+        return try await TextDocumentLoader.save(
+            source,
+            to: url,
+            replacing: fileSnapshot
+        )
     }
 }

@@ -62,7 +62,7 @@ struct DefaultApplicationRegistrar {
 
     func makeDefault(applicationURL: URL) async throws -> DefaultApplicationRegistrationReceipt {
         let applicationURL = applicationURL.standardizedFileURL
-        guard Bundle(url: applicationURL)?.bundleIdentifier == "com.imagen.viewer" else {
+        guard Bundle(url: applicationURL)?.bundleIdentifier == ImagenApplicationIdentity.bundleIdentifier else {
             throw RegistrationError.invalidApplication(applicationURL)
         }
 
@@ -151,7 +151,8 @@ private enum RegistrationError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case let .invalidApplication(url):
-            "В \(url.path) нет приложения Imagen с bundle identifier com.imagen.viewer."
+            "В \(url.path) нет приложения Imagen с bundle identifier "
+                + ImagenApplicationIdentity.bundleIdentifier + "."
         case let .cannotCreateProbe(url):
             "Не удалось создать временный файл \(url.lastPathComponent)."
         case let .missingDefaultHandler(association):

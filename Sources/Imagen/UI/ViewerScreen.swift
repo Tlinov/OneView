@@ -6,14 +6,14 @@ struct ViewerScreen: View {
     @State private var isDropTargeted = false
     let resizeMediaWindow: ViewerWindowZoomHandler
     let scaleTextWindow: TextDocumentWindowScaleHandler
-    let fitPresentedImage: (URL, ImageSourceGeometry) -> CGSize?
+    let fitPresentedImage: (MediaPresentationID, ImageSourceGeometry) -> CGSize?
 
     init(
         viewer: ViewerModel,
         controls: ViewerControls,
         resizeMediaWindow: @escaping ViewerWindowZoomHandler,
         scaleTextWindow: @escaping TextDocumentWindowScaleHandler = { _ in nil },
-        fitPresentedImage: @escaping (URL, ImageSourceGeometry) -> CGSize? = { _, _ in nil }
+        fitPresentedImage: @escaping (MediaPresentationID, ImageSourceGeometry) -> CGSize? = { _, _ in nil }
     ) {
         self.viewer = viewer
         self.controls = controls
@@ -52,8 +52,9 @@ struct ViewerScreen: View {
         }
         .ignoresSafeArea()
         .dropDestination(for: URL.self) { urls, _ in
-            guard let url = urls.first(where: \.isFileURL) else { return false }
-            viewer.open(url)
+            let fileURLs = urls.filter(\.isFileURL)
+            guard !fileURLs.isEmpty else { return false }
+            viewer.open(fileURLs)
             return true
         } isTargeted: {
             isDropTargeted = $0
@@ -88,7 +89,7 @@ struct ViewerScreen: View {
                 },
                 accessibilityName: asset.name
             )
-            .id(asset.id)
+            .id(asset.presentationSessionID)
         case let .video(asset, playback):
             HorizontalMediaNavigationSurface(navigate: navigateHorizontally) {
                 VideoCanvas(
@@ -96,10 +97,11 @@ struct ViewerScreen: View {
                     singleClick: viewer.toggleChrome
                 )
             }
-            .id(asset.id)
+            .id(asset.presentationSessionID)
         case let .text(_, document):
             TextDocumentCanvas(
                 document: document,
+                markdownViewportMemory: viewer.markdownViewportMemory,
                 command: controls.command,
                 scaleWindow: scaleTextWindow,
                 navigateHorizontally: navigateHorizontally
@@ -154,7 +156,7 @@ private struct AnimationAwareImageCanvas: View {
     let presentationID: MediaPresentationID
     let command: ViewerControls.Event?
     let resizeWindow: (CGFloat) -> CGSize?
-    let fitWindow: (URL, ImageSourceGeometry) -> CGSize?
+    let fitWindow: (MediaPresentationID, ImageSourceGeometry) -> CGSize?
     let navigateHorizontally: (NavigationDirection) -> Void
     let navigatePagesVertically: ((NavigationDirection) -> Void)?
     let singleClick: () -> Void

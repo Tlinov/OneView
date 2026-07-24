@@ -103,6 +103,37 @@ struct ViewerWindowSizerIntegrationTests {
 
 extension ViewerWindowSizerIntegrationTests {
     @MainActor
+    @Test func renameKeepsTheFittedSessionAndItsCurrentWindowZoom() {
+        let window = makeWindow()
+        let sizer = ViewerWindowSizer()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 2200, height: 1400),
+            backingScale: 1
+        )
+        let presentationSessionID = UUID()
+        let geometry = ImageSourceGeometry.pixels(CGSize(width: 800, height: 500))
+        sizer.fit(
+            window: window,
+            assetID: URL(fileURLWithPath: "/tmp/before.png"),
+            presentationSessionID: presentationSessionID,
+            sourceGeometry: geometry,
+            display: display
+        )
+        #expect(sizer.zoom(window: window, factor: 1.25, display: display) != nil)
+        let zoomedFrame = window.frame
+
+        sizer.fit(
+            window: window,
+            assetID: URL(fileURLWithPath: "/tmp/after.png"),
+            presentationSessionID: presentationSessionID,
+            sourceGeometry: geometry,
+            display: display
+        )
+
+        #expect(window.frame == zoomedFrame)
+    }
+
+    @MainActor
     @Test func zoomFillsTheSyntheticDisplayUsingARealWindow() {
         let window = makeWindow()
         let sizer = ViewerWindowSizer()
@@ -134,14 +165,15 @@ extension ViewerWindowSizerIntegrationTests {
             visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
             backingScale: 1
         )
+        let frame = window.frame
         sizer.fit(
             window: window,
             assetID: URL(fileURLWithPath: "/tmp/fullscreen.png"),
             sourceGeometry: .pixels(CGSize(width: 800, height: 500)),
             display: display
         )
-        let frame = window.frame
 
+        #expect(window.frame == frame)
         #expect(sizer.zoom(window: window, factor: 1.25, display: display) == nil)
         #expect(window.frame == frame)
     }

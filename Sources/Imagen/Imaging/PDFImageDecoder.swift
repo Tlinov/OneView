@@ -11,29 +11,39 @@ struct PDFImageDecoder: ImageDecoder {
     }
 
     func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
-        guard url.pathExtension.caseInsensitiveCompare("pdf") == .orderedSame else {
+        try await decode(ImageDecodeRequest(
+            url: url,
+            frameIndex: frameIndex,
+            maxPixelSize: maxPixelSize,
+            priority: Task.currentPriority
+        ))
+    }
+
+    func decode(_ request: ImageDecodeRequest) async throws -> DecodedImage {
+        guard request.url.pathExtension.caseInsensitiveCompare("pdf") == .orderedSame else {
             throw ImageDecodingError.unsupported
         }
 
-        return try await store.render(url) { document in
+        return try await store.render(request.url, priority: request.priority) { document in
             guard !document.isLocked else {
                 throw ImageDecodingError.passwordProtected
             }
-            guard frameIndex >= 0, let page = document.page(at: frameIndex) else {
+            guard request.frameIndex >= 0, let page = document.page(at: request.frameIndex) else {
                 throw ImageDecodingError.unreadable
             }
 
             let bounds = page.bounds(for: .mediaBox)
+            let sourceSize = displayedSize(of: bounds.size, rotation: page.rotation)
             let target = ImageRenderPolicy.constrainedSize(
-                source: bounds.size,
-                maxPixelSize: maxPixelSize
+                source: sourceSize,
+                maxPixelSize: request.maxPixelSize
             )
             let scale = min(
-                CGFloat(maxPixelSize) / max(bounds.width, 1),
-                CGFloat(maxPixelSize) / max(bounds.height, 1)
+                CGFloat(request.maxPixelSize) / max(sourceSize.width, 1),
+                CGFloat(request.maxPixelSize) / max(sourceSize.height, 1)
             )
             let renderedSize = scale > 1
-                ? CGSize(width: bounds.width * scale, height: bounds.height * scale)
+                ? CGSize(width: sourceSize.width * scale, height: sourceSize.height * scale)
                 : target
             try Task.checkCancellation()
             let thumbnail = page.thumbnail(of: renderedSize, for: .mediaBox)
@@ -44,12 +54,20 @@ struct PDFImageDecoder: ImageDecoder {
 
             return DecodedImage(
                 image: image,
-                sourceGeometry: .points(bounds.size),
+                sourceGeometry: .points(sourceSize),
                 formatName: "PDF",
-                frameIndex: frameIndex,
+                frameIndex: request.frameIndex,
                 frameCount: document.pageCount,
                 frameDuration: nil
             )
         }
+    }
+
+    private func displayedSize(of mediaBoxSize: CGSize, rotation: Int) -> CGSize {
+        let normalizedRotation = ((rotation % 360) + 360) % 360
+        guard normalizedRotation == 90 || normalizedRotation == 270 else {
+            return mediaBoxSize
+        }
+        return CGSize(width: mediaBoxSize.height, height: mediaBoxSize.width)
     }
 }

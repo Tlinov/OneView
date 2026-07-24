@@ -27,7 +27,7 @@ struct TextDocumentEditor: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = DocumentTextScrollView()
+        let scrollView = DocumentTextScrollView(lastCommandID: command?.id)
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
@@ -40,7 +40,6 @@ struct TextDocumentEditor: NSViewRepresentable {
         textView.delegate = context.coordinator
         textView.isEditable = isEditable
         textView.isRichText = false
-        textView.allowsUndo = false
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
@@ -115,6 +114,25 @@ struct TextDocumentEditor: NSViewRepresentable {
 }
 
 private final class DocumentTextView: NSTextView {
+    private enum ScrollAxis {
+        case horizontal
+        case vertical
+
+        static func dominant(for event: NSEvent) -> ScrollAxis? {
+            let horizontal = abs(event.scrollingDeltaX)
+            let vertical = abs(event.scrollingDeltaY)
+            guard horizontal > 0 || vertical > 0 else { return nil }
+            return horizontal > vertical ? .horizontal : .vertical
+        }
+
+        func displacement(from origin: CGPoint, to destination: CGPoint) -> CGFloat {
+            switch self {
+            case .horizontal: abs(destination.x - origin.x)
+            case .vertical: abs(destination.y - origin.y)
+            }
+        }
+    }
+
     var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
     private var mediaNavigationGesture = MediaNavigationGesture()
     private var didScheduleInitialUndoReset = false
@@ -130,10 +148,71 @@ private final class DocumentTextView: NSTextView {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        guard let scrollView = enclosingScrollView,
+              let axis = ScrollAxis.dominant(for: event),
+              hasUsableScrollRange(in: scrollView, along: axis)
+        else {
+            routeNavigation(event, otherwiseScroll: true)
+            return
+        }
+        guard event.hasPreciseScrollingDeltas else {
+            mediaNavigationGesture.reset()
+            super.scrollWheel(with: event)
+            return
+        }
+
+        let origin = scrollView.contentView.bounds.origin
+        setViewportOrigin(
+            ScrollViewportGeometry.proposedOrigin(
+                for: event,
+                from: origin,
+                magnification: scrollView.magnification,
+                documentIsFlipped: isFlipped
+            ),
+            in: scrollView
+        )
+        let scrolledOrigin = scrollView.contentView.bounds.origin
+        let tolerance = 0.5 / max(window?.backingScaleFactor ?? 1, 1)
+        if axis.displacement(from: origin, to: scrolledOrigin) > tolerance {
+            mediaNavigationGesture.reset()
+            return
+        }
+        if scrolledOrigin != origin {
+            setViewportOrigin(origin, in: scrollView)
+        }
+        routeNavigation(event, otherwiseScroll: false)
+    }
+
+    private func setViewportOrigin(_ origin: CGPoint, in scrollView: NSScrollView) {
+        var bounds = scrollView.contentView.bounds
+        bounds.origin = origin
+        scrollView.contentView.scroll(
+            to: scrollView.contentView.constrainBoundsRect(bounds).origin
+        )
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
+    private func routeNavigation(_ event: NSEvent, otherwiseScroll: Bool) {
         if case let .horizontal(direction) = mediaNavigationGesture.consume(event) {
             navigateHorizontally(direction)
-        } else {
+        } else if otherwiseScroll {
             super.scrollWheel(with: event)
+        }
+    }
+
+    private func hasUsableScrollRange(
+        in scrollView: NSScrollView,
+        along axis: ScrollAxis
+    ) -> Bool {
+        guard let documentView = scrollView.documentView else { return false }
+        let document = documentView.frame.size
+        let viewport = scrollView.documentVisibleRect.size
+        let tolerance = 1 / max(window?.backingScaleFactor ?? 1, 1)
+        switch axis {
+        case .horizontal:
+            return document.width - viewport.width > tolerance
+        case .vertical:
+            return document.height - viewport.height > tolerance
         }
     }
 }
@@ -142,14 +221,25 @@ private final class DocumentTextView: NSTextView {
 /// NSScrollView magnifies that stable layout instead of reflowing it via font changes.
 private final class DocumentTextScrollView: NSScrollView {
     var scaleWindow: TextDocumentWindowScaleHandler = { _ in nil }
-    private let zoomInput = TextZoomInputController()
-    private var logicalPageWidth: CGFloat?
-    private var isApplyingZoom = false
+    private let zoomInput: TextZoomInputController
+    private let viewportState = TextDocumentViewportState()
+
+    init(lastCommandID: UUID?) {
+        zoomInput = TextZoomInputController(lastCommandID: lastCommandID)
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) {
+        zoomInput = TextZoomInputController()
+        super.init(coder: coder)
+    }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        guard !isApplyingZoom, abs(magnification - 1) < 0.001, contentSize.width >= 100 else { return }
-        logicalPageWidth = contentSize.width
+        viewportState.rebaseAfterExternalResize(
+            viewportWidth: contentSize.width,
+            magnification: magnification
+        )
         applyDocumentLayout()
     }
 
@@ -178,29 +268,30 @@ private final class DocumentTextScrollView: NSScrollView {
     }
 
     private func zoom(by factor: CGFloat, centeredAt anchor: CGPoint) {
-        guard factor.isFinite, factor > 0, factor != 1 else { return }
         prepareDocumentLayout()
-        let requested = min(magnification * factor, maxMagnification)
-        isApplyingZoom = true
-        let resolved = scaleWindow(requested)?.documentMagnification ?? max(1, requested)
-        defer { isApplyingZoom = false }
-        guard abs(resolved - magnification) > 0.000_001 else { return }
-        window?.contentView?.layoutSubtreeIfNeeded()
-        setMagnification(resolved, centeredAt: anchor)
-        applyDocumentLayout()
+        viewportState.applyZoom(
+            currentMagnification: magnification,
+            factor: factor,
+            scaleWindow: scaleWindow
+        ) { [self] resolved in
+            window?.contentView?.layoutSubtreeIfNeeded()
+            setMagnification(resolved, centeredAt: anchor)
+            applyDocumentLayout()
+        }
     }
 
     private func prepareDocumentLayout() {
         guard documentView is NSTextView else { return }
-        if logicalPageWidth == nil, contentSize.width > 0 {
-            logicalPageWidth = contentSize.width
-        }
+        viewportState.prepare(
+            viewportWidth: contentSize.width,
+            magnification: magnification
+        )
         applyDocumentLayout()
     }
 
     private func applyDocumentLayout() {
         guard let textView = documentView as? NSTextView,
-              let logicalPageWidth
+              let logicalPageWidth = viewportState.logicalPageWidth
         else { return }
         textView.minSize.width = logicalPageWidth
         textView.maxSize.width = logicalPageWidth

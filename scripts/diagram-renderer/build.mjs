@@ -11,9 +11,13 @@ const outFile = resolve(outDir, 'beautiful-mermaid-worker.min.js')
 const controllerFile = resolve(outDir, 'mermaid-diagram-renderer.min.js')
 const bridgeFile = resolve(outDir, 'markdown-document-bridge.min.js')
 const editorFile = resolve(outDir, 'markdown-live-editor.min.js')
+const markedFile = resolve(outDir, 'marked.min.js')
+const officialMermaidFile = resolve(outDir, 'mermaid.min.js')
 const metadataFile = resolve(outDir, 'beautiful-mermaid-worker.metadata.json')
 const checksumFile = resolve(outDir, 'beautiful-mermaid-worker.min.js.sha256')
 const editorChecksumFile = resolve(outDir, 'markdown-live-editor.min.js.sha256')
+const markedChecksumFile = resolve(outDir, 'marked.min.js.sha256')
+const officialMermaidChecksumFile = resolve(outDir, 'mermaid.min.js.sha256')
 const licenseFile = resolve(outDir, 'Licenses/BeautifulMermaid-LICENSE')
 const editorLicenseFile = resolve(outDir, 'Licenses/CodeMirror-LICENSES.md')
 
@@ -150,6 +154,8 @@ const bytesBuffer = await readFile(outFile)
 const controllerBuffer = await readFile(controllerFile)
 const bridgeBuffer = await readFile(bridgeFile)
 const editorBuffer = await readFile(editorFile)
+const markedBuffer = await readFile(markedFile)
+const officialMermaidBuffer = await readFile(officialMermaidFile)
 const sha256 = createHash('sha256').update(bytesBuffer).digest('hex')
 const editorSHA256 = createHash('sha256').update(editorBuffer).digest('hex')
 const metadata = {
@@ -233,12 +239,34 @@ const metadata = {
       sha256: editorSHA256,
     },
   ],
+  staticArtifacts: [
+    {
+      artifact: 'marked.min.js',
+      version: '4.3.0',
+      bytes: markedBuffer.length,
+      sha256: createHash('sha256').update(markedBuffer).digest('hex'),
+    },
+    {
+      artifact: 'mermaid.min.js',
+      version: '11.12.0',
+      bytes: officialMermaidBuffer.length,
+      sha256: createHash('sha256').update(officialMermaidBuffer).digest('hex'),
+    },
+  ],
   sourceArtifacts,
 }
 
 await writeFile(metadataFile, JSON.stringify(metadata, null, 2) + '\n')
 await writeFile(checksumFile, sha256 + '  beautiful-mermaid-worker.min.js\n')
 await writeFile(editorChecksumFile, editorSHA256 + '  markdown-live-editor.min.js\n')
+await writeFile(
+  markedChecksumFile,
+  createHash('sha256').update(markedBuffer).digest('hex') + '  marked.min.js\n'
+)
+await writeFile(
+  officialMermaidChecksumFile,
+  createHash('sha256').update(officialMermaidBuffer).digest('hex') + '  mermaid.min.js\n'
+)
 await copyFile(resolve(here, 'node_modules/beautiful-mermaid/LICENSE'), licenseFile)
 await copyFile(
   resolve(here, 'node_modules/elkjs/LICENSE.md'),

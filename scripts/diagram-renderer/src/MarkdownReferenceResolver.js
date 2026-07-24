@@ -59,7 +59,7 @@ export function markdownReferenceAtPosition(state, position, definitions) {
     : null;
 }
 
-export function markdownReferenceAction(source) {
+function markdownReferenceAction(source) {
   const presentation = referencePresentation(source);
   if (!presentation) return null;
   if (presentation.kind === "path") return { kind: "path", value: source };

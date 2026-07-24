@@ -31,6 +31,13 @@ actor ImagePipeline {
         let dominanceSafe: Bool
     }
 
+    private struct DecodeRetry {
+        let url: URL
+        let requestedKey: DecodeKey
+        let consumerID: UUID
+        let priority: TaskPriority
+    }
+
     private struct InFlightDecode {
         let id: UUID
         let task: Task<DecodeOutcome, Error>
@@ -54,7 +61,12 @@ actor ImagePipeline {
         cache.totalCostLimit = 280 * 1024 * 1024
     }
 
-    func decode(_ asset: ImageAsset, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+    func decode(
+        _ asset: ImageAsset,
+        frameIndex: Int,
+        maxPixelSize: Int,
+        priority: TaskPriority? = nil
+    ) async throws -> DecodedImage {
         let key = decodeKey(asset: asset, frameIndex: frameIndex, maxPixelSize: maxPixelSize)
         if let cached = cachedDecode(satisfying: key) { return cached }
 
@@ -62,7 +74,8 @@ actor ImagePipeline {
             url: asset.url,
             requestedKey: key,
             consumerID: UUID(),
-            allowsDominatingFlight: true
+            allowsDominatingFlight: true,
+            priority: priority ?? Task.currentPriority
         )
     }
 
@@ -71,7 +84,12 @@ actor ImagePipeline {
         frameIndex: Int = 0,
         maxPixelSize: Int = ImageRenderPolicy.prefetchMaxPixelSize
     ) async {
-        _ = try? await decode(asset, frameIndex: frameIndex, maxPixelSize: maxPixelSize)
+        _ = try? await decode(
+            asset,
+            frameIndex: frameIndex,
+            maxPixelSize: maxPixelSize,
+            priority: .utility
+        )
     }
 
     func cachedPreview(_ asset: ImageAsset, frameIndex: Int = 0) -> DecodedImage? {
@@ -104,14 +122,16 @@ private extension ImagePipeline {
         url: URL,
         requestedKey: DecodeKey,
         consumerID: UUID,
-        allowsDominatingFlight: Bool
+        allowsDominatingFlight: Bool,
+        priority: TaskPriority
     ) async throws -> DecodedImage {
         if let cached = cachedDecode(satisfying: requestedKey) { return cached }
         let acquired = acquireDecode(
             url: url,
             requestedKey: requestedKey,
             consumerID: consumerID,
-            allowsDominatingFlight: allowsDominatingFlight
+            allowsDominatingFlight: allowsDominatingFlight,
+            priority: priority
         )
         return try await withTaskCancellationHandler {
             let outcome: DecodeOutcome
@@ -122,9 +142,12 @@ private extension ImagePipeline {
                 return try await resolveDecodeFailure(
                     error,
                     acquired: acquired,
-                    url: url,
-                    requestedKey: requestedKey,
-                    consumerID: consumerID
+                    retry: DecodeRetry(
+                        url: url,
+                        requestedKey: requestedKey,
+                        consumerID: consumerID,
+                        priority: priority
+                    )
                 )
             }
             completeDecode(
@@ -138,7 +161,8 @@ private extension ImagePipeline {
                     url: url,
                     requestedKey: requestedKey,
                     consumerID: consumerID,
-                    allowsDominatingFlight: false
+                    allowsDominatingFlight: false,
+                    priority: priority
                 )
             }
             return outcome.decoded
@@ -156,30 +180,29 @@ private extension ImagePipeline {
     private func resolveDecodeFailure(
         _ error: Error,
         acquired: AcquiredDecode,
-        url: URL,
-        requestedKey: DecodeKey,
-        consumerID: UUID
+        retry: DecodeRetry
     ) async throws -> DecodedImage {
         let wasCancelled = Task.isCancelled || error is CancellationError
         if wasCancelled {
             releaseConsumer(
                 key: acquired.key,
                 decodeID: acquired.decode.id,
-                consumerID: consumerID
+                consumerID: retry.consumerID
             )
         } else {
             failDecode(key: acquired.key, decodeID: acquired.decode.id)
         }
         guard !wasCancelled,
-              acquired.key != requestedKey
+              acquired.key != retry.requestedKey
         else { throw error }
 
         // A failed larger decode proves nothing about the requested smaller budget.
         return try await resolveDecode(
-            url: url,
-            requestedKey: requestedKey,
-            consumerID: consumerID,
-            allowsDominatingFlight: false
+            url: retry.url,
+            requestedKey: retry.requestedKey,
+            consumerID: retry.consumerID,
+            allowsDominatingFlight: false,
+            priority: retry.priority
         )
     }
 
@@ -187,7 +210,8 @@ private extension ImagePipeline {
         url: URL,
         requestedKey: DecodeKey,
         consumerID: UUID,
-        allowsDominatingFlight: Bool
+        allowsDominatingFlight: Bool,
+        priority: TaskPriority
     ) -> AcquiredDecode {
         if allowsDominatingFlight {
             let dominatingKey = inFlight.keys
@@ -209,17 +233,18 @@ private extension ImagePipeline {
 
         let decode = InFlightDecode(
             id: UUID(),
-            task: Task.detached(priority: Task.currentPriority) { [decoders] in
+            task: Task.detached(priority: priority) { [decoders] in
                 var lastError: Error = ImageDecodingError.unsupported
                 var dominanceSafe = true
                 for decoder in decoders {
                     try Task.checkCancellation()
                     do {
-                        let decoded = try await decoder.decode(
-                            url,
+                        let decoded = try await decoder.decode(ImageDecodeRequest(
+                            url: url,
                             frameIndex: requestedKey.sourceFrame.frameIndex,
-                            maxPixelSize: requestedKey.maxPixelSize
-                        )
+                            maxPixelSize: requestedKey.maxPixelSize,
+                            priority: priority
+                        ))
                         try Task.checkCancellation()
                         return DecodeOutcome(
                             decoded: decoded,

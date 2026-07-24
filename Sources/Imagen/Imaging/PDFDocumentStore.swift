@@ -27,9 +27,13 @@ final class PDFDocumentStore: @unchecked Sendable {
         return completedLoads
     }
 
-    func render<T>(_ url: URL, _ body: (PDFDocument) throws -> T) async throws -> T {
+    func render<T>(
+        _ url: URL,
+        priority: TaskPriority = Task.currentPriority,
+        _ body: (PDFDocument) throws -> T
+    ) async throws -> T {
         let entry = try await entry(for: url)
-        try await entry.renderGate.acquire()
+        try await entry.renderGate.acquire(priority: priority)
         do {
             try Task.checkCancellation()
             let result = try body(entry.document)
@@ -156,7 +160,7 @@ private actor PDFRenderGate {
     private var isHeld = false
     private var waiters: [Waiter] = []
 
-    func acquire() async throws {
+    func acquire(priority: TaskPriority) async throws {
         try Task.checkCancellation()
         guard isHeld else {
             isHeld = true
@@ -164,7 +168,6 @@ private actor PDFRenderGate {
         }
 
         let id = UUID()
-        let priority = Task.currentPriority
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 waiters.append(Waiter(id: id, priority: priority, continuation: continuation))

@@ -8,7 +8,7 @@ import Testing
 )
 struct PerformanceBenchmarkTests {
     private let screenDecodeBudget = 3072
-    private let detailDecodeBudget = ImageRenderPolicy.maximumDecodePixelSize
+    private let detailDecodeBudget = 12000
 
     @Test func recordsDecodeCacheAndFolderPerformance() async throws {
         let environment = ProcessInfo.processInfo.environment

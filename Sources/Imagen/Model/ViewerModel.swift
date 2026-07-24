@@ -2,7 +2,8 @@ import Foundation
 
 @MainActor
 final class ViewerModel: ObservableObject {
-    typealias TextDocumentLoading = @Sendable (URL) async throws -> (TextDocumentFormat, String)
+    typealias TextDocumentLoading = @Sendable (URL) async throws -> TextDocumentLoader.LoadedDocument
+    typealias DocumentOpened = @MainActor ([URL]) -> Void
 
     @Published private(set) var state: State = .empty
     @Published private(set) var pendingAsset: ImageAsset?
@@ -21,6 +22,7 @@ final class ViewerModel: ObservableObject {
     private let pipeline: ImagePipeline
     private let catalogDiscovery: any FolderCatalogDiscovering
     private let textDocumentLoader: TextDocumentLoading
+    private let documentOpened: DocumentOpened
     private let neighborPrefetch: NeighborPrefetchController
     private let documentPagePrefetch: DocumentPagePrefetchController
     private var loadingTask: Task<Void, Never>?
@@ -34,29 +36,32 @@ final class ViewerModel: ObservableObject {
     private var failedImageRequest: ImageRequest?
     private var prefetchedAssetID: URL?
     let pageMemory = SessionPageMemory()
+    let markdownViewportMemory = MarkdownDocumentViewportMemory()
     private(set) var frameTargetIndex = 0
 
     init(
         pipeline: ImagePipeline = ImagePipeline(),
         catalogDiscovery: any FolderCatalogDiscovering = FolderCatalogDiscovery(),
-        textDocumentLoader: @escaping TextDocumentLoading = { try await TextDocumentLoader.load($0) }
+        textDocumentLoader: @escaping TextDocumentLoading = { try await TextDocumentLoader.loadDocument($0) },
+        documentOpened: @escaping DocumentOpened = { _ in }
     ) {
         self.pipeline = pipeline
         documentPagePreviews = DocumentPagePreviewProvider(pipeline: pipeline)
         self.catalogDiscovery = catalogDiscovery
         self.textDocumentLoader = textDocumentLoader
+        self.documentOpened = documentOpened
         neighborPrefetch = NeighborPrefetchController(pipeline: pipeline)
         documentPagePrefetch = DocumentPagePrefetchController(pipeline: pipeline)
     }
 
-    private var currentAsset: ImageAsset? {
+    var selectedAsset: ImageAsset? {
         guard let selectedIndex, catalog.indices.contains(selectedIndex) else { return nil }
         return catalog[selectedIndex]
     }
 
     var navigableFrameCount: Int {
         guard case let .ready(asset, decoded) = state,
-              currentAsset?.id == asset.id
+              selectedAsset?.id == asset.id
         else { return 1 }
         return decoded.frameCount
     }
@@ -64,9 +69,14 @@ final class ViewerModel: ObservableObject {
     func open(_ url: URL) {
         guard url.isFileURL else { return }
         let normalizedURL = url.standardizedFileURL
-        guard normalizedURL != committedAssetURL else { return }
         transitionAfterSavingCurrentDocument { [weak self] in
-            self?.openImmediately(normalizedURL)
+            guard let self else { return }
+            documentOpened([normalizedURL])
+            if normalizedURL == committedAssetURL, selectedAsset?.url == normalizedURL {
+                reloadSelected()
+            } else {
+                openImmediately(normalizedURL)
+            }
         }
     }
 
@@ -80,11 +90,10 @@ final class ViewerModel: ObservableObject {
         }
         transitionAfterSavingCurrentDocument { [weak self] in
             guard let self else { return }
+            documentOpened(fileURLs)
             rememberCurrentPage()
-            catalog = fileURLs.map(ImageAsset.init(url:))
-            selectedIndex = 0
-            resetFrames()
-            loadSelected(presentation: .navigation)
+            catalog = fileURLs.map { ImageAsset(url: $0) }
+            activateSelection(at: 0)
         }
     }
 
@@ -93,7 +102,7 @@ final class ViewerModel: ObservableObject {
     func acceptSelectedAssetMoved(to destinationURL: URL) -> Bool {
         guard let selectedIndex, catalog.indices.contains(selectedIndex) else { return false }
         let previous = catalog[selectedIndex]
-        let movedAsset = ImageAsset(url: destinationURL.standardizedFileURL)
+        let movedAsset = previous.moved(to: destinationURL.standardizedFileURL)
         catalog[selectedIndex] = movedAsset
         pageMemory.rename(from: previous.id, to: movedAsset.id)
         switch state {
@@ -115,7 +124,7 @@ final class ViewerModel: ObservableObject {
     private var committedAssetURL: URL? {
         switch state {
         case let .ready(asset, _), let .video(asset, _), let .text(asset, _):
-            currentAsset?.id == asset.id ? asset.url : nil
+            selectedAsset?.id == asset.id ? asset.url : nil
         case .empty, .failed:
             nil
         }
@@ -125,19 +134,24 @@ final class ViewerModel: ObservableObject {
         rememberCurrentPage()
         let selectedAsset = ImageAsset(url: normalizedURL)
         catalog = [selectedAsset]
-        selectedIndex = 0
-        resetFrames()
-        restoreRememberedPage(for: normalizedURL)
-        loadSelected(presentation: .navigation)
+        activateSelection(at: 0)
         discoverCatalog(containing: normalizedURL, selectedAsset: selectedAsset)
+    }
+
+    private func reloadSelected() {
+        guard let selectedIndex, selectedAsset != nil else { return }
+        rememberCurrentPage()
+        activateSelection(at: selectedIndex)
     }
 
     @discardableResult
     func acceptRemovedFile(_ asset: ImageAsset) -> Bool {
         guard canManageFile(asset), let removedIndex = selectedIndex else { return false }
         currentTextDocument?.freezeForTransition()
+        rememberCurrentPage()
         catalogTask?.cancel()
         catalog.remove(at: removedIndex)
+        pageMemory.forget(asset.id)
 
         guard !catalog.isEmpty else {
             selectedIndex = nil
@@ -146,9 +160,7 @@ final class ViewerModel: ObservableObject {
             return true
         }
 
-        selectedIndex = min(removedIndex, catalog.count - 1)
-        resetFrames()
-        loadSelected(presentation: .navigation)
+        activateSelection(at: min(removedIndex, catalog.count - 1))
         return true
     }
 
@@ -185,17 +197,20 @@ extension ViewerModel {
     }
 
     func requestRender(maxPixelSize: Int) {
-        guard let presentationID = currentImagePresentationID else { return }
-        requestRender(maxPixelSize: maxPixelSize, for: presentationID)
+        requestSelectedFrameRender(maxPixelSize: maxPixelSize)
     }
 
     func requestRender(maxPixelSize: Int, for presentationID: MediaPresentationID) {
         guard currentImagePresentationID == presentationID else { return }
-        let demand = min(max(maxPixelSize, 1), ImageRenderPolicy.maximumDecodePixelSize)
+        requestSelectedFrameRender(maxPixelSize: maxPixelSize)
+    }
+
+    private func requestSelectedFrameRender(maxPixelSize: Int) {
+        let demand = max(maxPixelSize, 1)
         renderMaxPixelSize = demand
-        guard case let .ready(asset, _) = state else {
-            return
-        }
+        guard let asset = selectedAsset,
+              MediaFormatPolicy.kind(for: asset.url) == .image
+        else { return }
         if let failedImageRequest, failedImageRequest.matches(assetID: asset.id, frameIndex: frameTargetIndex) {
             guard failedImageRequest.maxPixelSize != demand else { return }
             self.failedImageRequest = nil
@@ -214,7 +229,7 @@ extension ViewerModel {
 
     private var currentImagePresentationID: MediaPresentationID? {
         guard case let .ready(asset, decoded) = state,
-              currentAsset?.id == asset.id,
+              selectedAsset?.id == asset.id,
               decoded.frameIndex == frameTargetIndex
         else { return nil }
         return MediaPresentationID(asset: asset, decoded: decoded)
@@ -223,7 +238,7 @@ extension ViewerModel {
     func loadSelected(presentation: LoadPresentation) {
         loadingTask?.cancel()
         inFlightImageRequest = nil
-        guard let asset = currentAsset else {
+        guard let asset = selectedAsset else {
             pendingAsset = nil
             if case let .video(_, playback) = state { playback.invalidate() }
             state = .empty
@@ -287,12 +302,12 @@ extension ViewerModel {
                     asset, frameIndex: targetFrameIndex, maxPixelSize: requestedMaxPixelSize
                 )
                 guard let self, !Task.isCancelled,
-                      currentAsset?.id == asset.id,
+                      selectedAsset?.id == asset.id,
                       frameTargetIndex == targetFrameIndex
                 else { return }
                 acceptDecoded(decoded, asset: asset, maxPixelSize: requestedMaxPixelSize)
             } catch {
-                guard let self, !Task.isCancelled, currentAsset?.id == asset.id else { return }
+                guard let self, !Task.isCancelled, selectedAsset?.id == asset.id else { return }
                 if recoverFromFailedImageLoad(asset: asset, request: request) {
                     finishPendingLoad(of: asset)
                 } else if presentation == .navigation, targetFrameIndex > 0 {
@@ -312,13 +327,13 @@ extension ViewerModel {
         loadingTask = Task { [weak self] in
             do {
                 let playback = try await VideoPlaybackController.load(asset.url)
-                guard let self, !Task.isCancelled, currentAsset?.id == asset.id else {
+                guard let self, !Task.isCancelled, selectedAsset?.id == asset.id else {
                     playback.invalidate()
                     return
                 }
                 commit(.video(asset, playback), for: asset)
             } catch {
-                guard let self, !Task.isCancelled, currentAsset?.id == asset.id else { return }
+                guard let self, !Task.isCancelled, selectedAsset?.id == asset.id else { return }
                 commit(.failed(asset, error.localizedDescription), for: asset)
             }
         }
@@ -327,21 +342,26 @@ extension ViewerModel {
     private func loadTextDocument(_ asset: ImageAsset) {
         loadingTask = Task { [weak self, textDocumentLoader] in
             do {
-                let (format, source) = try await textDocumentLoader(asset.url)
-                guard let self, !Task.isCancelled, currentAsset?.id == asset.id else { return }
+                let loaded = try await textDocumentLoader(asset.url)
+                guard let self, !Task.isCancelled, selectedAsset?.id == asset.id else { return }
                 commit(.text(
                     asset,
-                    EditableTextDocument(url: asset.url, format: format, source: source)
+                    EditableTextDocument(
+                        url: asset.url,
+                        format: loaded.format,
+                        source: loaded.source,
+                        fileSnapshot: loaded.fileSnapshot
+                    )
                 ), for: asset)
             } catch {
-                guard let self, !Task.isCancelled, currentAsset?.id == asset.id else { return }
+                guard let self, !Task.isCancelled, selectedAsset?.id == asset.id else { return }
                 commit(.failed(asset, error.localizedDescription), for: asset)
             }
         }
     }
 
     private func acceptDecoded(_ decoded: DecodedImage, asset: ImageAsset, maxPixelSize: Int) {
-        guard currentAsset?.id == asset.id,
+        guard selectedAsset?.id == asset.id,
               decoded.frameIndex == frameTargetIndex
         else { return }
         let visibleDecoded = decodedWithStableInferredGeometry(decoded, asset: asset)
@@ -381,7 +401,7 @@ extension ViewerModel {
     }
 
     private func recoverFromFailedImageLoad(asset: ImageAsset, request: ImageRequest) -> Bool {
-        guard currentAsset?.id == asset.id,
+        guard selectedAsset?.id == asset.id,
               case let .ready(visibleAsset, decoded) = state,
               visibleAsset.id == asset.id
         else { return false }
@@ -407,7 +427,7 @@ extension ViewerModel {
     }
 
     private func commit(_ nextState: State, for asset: ImageAsset) {
-        guard currentAsset?.id == asset.id else { return }
+        guard selectedAsset?.id == asset.id else { return }
         if case let .video(_, playback) = state { playback.invalidate() }
         state = nextState
         finishPendingLoad(of: asset)
@@ -457,12 +477,12 @@ extension ViewerModel {
                     asset, frameIndex: index, maxPixelSize: demand
                 )
                 guard let self, !Task.isCancelled,
-                      currentAsset?.id == asset.id,
+                      selectedAsset?.id == asset.id,
                       frameTargetIndex == index
                 else { return }
                 acceptDecoded(decoded, asset: asset, maxPixelSize: demand)
             } catch {
-                guard let self, !Task.isCancelled, currentAsset?.id == asset.id else { return }
+                guard let self, !Task.isCancelled, selectedAsset?.id == asset.id else { return }
                 _ = recoverFromFailedImageLoad(
                     asset: asset,
                     request: ImageRequest(
@@ -502,7 +522,7 @@ extension ViewerModel {
         catalogTask?.cancel()
         catalogTask = Task { [weak self, catalogDiscovery] in
             guard let discovered = try? await catalogDiscovery.discover(containing: selectedURL) else { return }
-            guard let self, !Task.isCancelled, currentAsset?.url == selectedURL else { return }
+            guard let self, !Task.isCancelled, self.selectedAsset?.url == selectedURL else { return }
 
             var assets = discovered.assets
             if let index = assets.firstIndex(where: { $0.url == selectedURL }) {
@@ -528,11 +548,17 @@ extension ViewerModel {
                   let targetIndex = catalog.firstIndex(where: { $0.id == targetID })
             else { return }
             rememberCurrentPage()
-            selectedIndex = targetIndex
-            resetFrames()
-            restoreRememberedPage(for: targetID)
-            loadSelected(presentation: .navigation)
+            activateSelection(at: targetIndex)
         }
+    }
+
+    private func activateSelection(at index: Int) {
+        guard catalog.indices.contains(index) else { return }
+        selectedIndex = index
+        neighborPrefetch.prepareVisibleLoad(of: catalog[index].id)
+        resetFrames()
+        restoreRememberedPage(for: catalog[index].id)
+        loadSelected(presentation: .navigation)
     }
 
     /// Память сессии: возврат к многостраничному файлу продолжается с той же

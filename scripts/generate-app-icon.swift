@@ -6,7 +6,9 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+let root = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent()
+    .deletingLastPathComponent()
 let iconset = root.appendingPathComponent("Resources/AppIcon.iconset", isDirectory: true)
 let output = root.appendingPathComponent("Resources/AppIcon.icns")
 try? FileManager.default.removeItem(at: iconset)

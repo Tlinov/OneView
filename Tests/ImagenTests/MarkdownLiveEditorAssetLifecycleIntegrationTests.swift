@@ -47,6 +47,24 @@ struct MarkdownEditorAssetLifecycleTests {
     }
 
     @MainActor
+    @Test("A failed local editor load can retry without rebuilding the document shell")
+    func editorAssetFailureCanRetry() async throws {
+        let harness = LazyEditorAssetHarness(editorAvailable: false)
+        defer { harness.close() }
+        _ = try await harness.load("# Retry editor")
+        let failure = try await harness.beginEditingByClick()
+        #expect(failure.contains("Редактор исходника недоступен"))
+
+        harness.makeEditorAvailable()
+        let recovered = try await harness.beginEditing(block: 0)
+
+        #expect(recovered.editorBlockIndex == 0)
+        #expect(recovered.editorAssetLoads == 1)
+        #expect(recovered.editorAssetRequests == 2)
+        #expect(harness.editorAssetRequests == 2)
+    }
+
+    @MainActor
     @Test("A rejected revision stays atomic when its local editor asset is unavailable")
     func rejectedRevisionSurvivesEditorAssetFailure() async throws {
         let harness = LazyEditorAssetHarness(editorAvailable: false)
@@ -151,6 +169,10 @@ private final class LazyEditorAssetHarness {
         return try await MermaidDiagramIntegrationHarness.rendererState(webView)
     }
 
+    func makeEditorAvailable() {
+        rendererAssets.makeAvailable(Self.editorAsset)
+    }
+
     func beginEditingByClick() async throws -> String {
         _ = try await MermaidDiagramIntegrationHarness.evaluate(
             webView,
@@ -233,8 +255,8 @@ private final class LazyEditorAssetHarness {
 
 private final class CountingRendererAssetSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Sendable {
     private let rendererAssets = DocumentRendererAssetSchemeHandler()
-    private let unavailableAssets: Set<String>
     private let lock = NSLock()
+    private var unavailableAssets: Set<String>
     private var requestCounts: [String: Int] = [:]
 
     init(unavailableAssets: Set<String>) {
@@ -243,8 +265,11 @@ private final class CountingRendererAssetSchemeHandler: NSObject, WKURLSchemeHan
 
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         if let asset = urlSchemeTask.request.url?.lastPathComponent {
-            lock.withLock { requestCounts[asset, default: 0] += 1 }
-            if unavailableAssets.contains(asset) {
+            let isUnavailable = lock.withLock {
+                requestCounts[asset, default: 0] += 1
+                return unavailableAssets.contains(asset)
+            }
+            if isUnavailable {
                 urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
                 return
             }
@@ -258,5 +283,9 @@ private final class CountingRendererAssetSchemeHandler: NSObject, WKURLSchemeHan
 
     func requestCount(for asset: String) -> Int {
         lock.withLock { requestCounts[asset, default: 0] }
+    }
+
+    func makeAvailable(_ asset: String) {
+        _ = lock.withLock { unavailableAssets.remove(asset) }
     }
 }

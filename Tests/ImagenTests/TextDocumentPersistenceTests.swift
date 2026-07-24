@@ -89,9 +89,66 @@ struct TextDocumentPersistenceTests {
     }
 
     @MainActor
+    @Test func externallyChangedDocumentIsNotOverwritten() async throws {
+        let url = temporaryFile(named: "external-change.md")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("# Loaded".utf8).write(to: url)
+        let loaded = try await TextDocumentLoader.loadDocument(url)
+        let document = EditableTextDocument(
+            url: url,
+            format: loaded.format,
+            source: loaded.source,
+            fileSnapshot: loaded.fileSnapshot
+        )
+
+        try Data("# External".utf8).write(to: url, options: .atomic)
+        document.replaceSource("# Imagen")
+        document.save()
+        try await waitUntil {
+            if case .failed = document.saveState { return true }
+            return false
+        }
+
+        #expect(try String(contentsOf: url, encoding: .utf8) == "# External")
+        if case let .failed(message) = document.saveState {
+            #expect(message == "Файл изменён другой программой; сохранение отменено")
+        } else {
+            Issue.record("Expected an external-change conflict")
+        }
+    }
+
+    @MainActor
+    @Test func consecutiveProductionSavesAdvanceTheExpectedFileSnapshot() async throws {
+        let url = temporaryFile(named: "consecutive.md")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("# Before".utf8).write(to: url)
+        let loaded = try await TextDocumentLoader.loadDocument(url)
+        let document = EditableTextDocument(
+            url: url,
+            format: loaded.format,
+            source: loaded.source,
+            fileSnapshot: loaded.fileSnapshot
+        )
+
+        document.replaceSource("# First")
+        document.save()
+        document.replaceSource("# Second")
+        document.save()
+
+        #expect(await document.flush())
+        #expect(document.saveState == .saved)
+        #expect(try String(contentsOf: url, encoding: .utf8) == "# Second")
+    }
+
+    @MainActor
     private func edit(_ replacement: String, at url: URL) async throws -> Data {
-        let (format, source) = try await TextDocumentLoader.load(url)
-        let document = EditableTextDocument(url: url, format: format, source: source)
+        let loaded = try await TextDocumentLoader.loadDocument(url)
+        let document = EditableTextDocument(
+            url: url,
+            format: loaded.format,
+            source: loaded.source,
+            fileSnapshot: loaded.fileSnapshot
+        )
         document.replaceSource(replacement)
         document.save()
         try await waitUntil { document.saveState == .saved }

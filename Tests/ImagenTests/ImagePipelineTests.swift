@@ -152,6 +152,32 @@ struct ImagePipelineTests {
         #expect(await counter.value == 2)
     }
 
+    @Test func sameSizeRewriteWithRestoredMTimeInvalidatesTheCachedDecode() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-pipeline-ctime-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("AAAA".utf8).write(to: url)
+        let originalMTime = try #require(
+            FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
+        )
+        let originalFingerprint = FileContentFingerprint.make(for: url)
+        let counter = DecodeCounter()
+        let pipeline = ImagePipeline(decoders: [CountingDecoder(counter: counter)])
+        let asset = ImageAsset(url: url)
+
+        _ = try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 200)
+        try await Task.sleep(for: .milliseconds(10))
+        try Data("BBBB".utf8).write(to: url)
+        try FileManager.default.setAttributes(
+            [.modificationDate: originalMTime],
+            ofItemAtPath: url.path
+        )
+
+        #expect(FileContentFingerprint.make(for: url) != originalFingerprint)
+        _ = try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 200)
+        #expect(await counter.value == 2)
+    }
+
     @Test func changeToASymlinkTargetInvalidatesTheCachedDecode() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("imagen-pipeline-symlink-\(UUID().uuidString)", isDirectory: true)

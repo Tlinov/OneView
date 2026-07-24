@@ -63,27 +63,54 @@ final class DiagramSVGActionController: NSObject {
     @objc private func copySelectedSVG() {
         guard let selectedWebView else { return }
         let blockIndex = selectedBlockIndex
-        Task { try? await copySVG(from: selectedWebView, blockIndex: blockIndex) }
+        Task {
+            do {
+                try await copySVG(from: selectedWebView, blockIndex: blockIndex)
+            } catch {
+                presentError(
+                    title: "Не удалось скопировать SVG",
+                    error: error,
+                    window: selectedWebView.window
+                )
+            }
+        }
     }
 
     @objc private func exportSelectedSVG() {
         guard let selectedWebView else { return }
         let blockIndex = selectedBlockIndex
-        Task {
-            guard let svg = try? await screenSVG(from: selectedWebView, blockIndex: blockIndex) else { return }
-            let panel = NSSavePanel()
-            panel.allowedContentTypes = [.svg]
-            panel.canCreateDirectories = true
-            panel.nameFieldStringValue = "diagram-\(blockIndex + 1).svg"
-            let completion: (NSApplication.ModalResponse) -> Void = { response in
-                guard response == .OK, let url = panel.url else { return }
-                try? Data(svg.utf8).write(to: url, options: .atomic)
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.svg]
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = "diagram-\(blockIndex + 1).svg"
+        let completion: (NSApplication.ModalResponse) -> Void = { [weak self, weak selectedWebView] response in
+            guard response == .OK, let url = panel.url, let self, let selectedWebView else { return }
+            Task {
+                do {
+                    try await exportSVG(from: selectedWebView, blockIndex: blockIndex, to: url)
+                } catch {
+                    presentError(
+                        title: "Не удалось экспортировать SVG",
+                        error: error,
+                        window: selectedWebView.window
+                    )
+                }
             }
-            if let window = selectedWebView.window {
-                panel.beginSheetModal(for: window, completionHandler: completion)
-            } else {
-                completion(panel.runModal())
-            }
+        }
+        if let window = selectedWebView.window {
+            panel.beginSheetModal(for: window, completionHandler: completion)
+        } else {
+            completion(panel.runModal())
+        }
+    }
+
+    private func presentError(title: String, error: Error, window: NSWindow?) {
+        let alert = NSAlert(error: error)
+        alert.messageText = title
+        if let window {
+            alert.beginSheetModal(for: window)
+        } else {
+            alert.runModal()
         }
     }
 
@@ -101,6 +128,10 @@ final class DiagramSVGActionController: NSObject {
     }
 }
 
-private enum DiagramSVGActionError: Error {
+private enum DiagramSVGActionError: LocalizedError {
     case unavailable
+
+    var errorDescription: String? {
+        "SVG этой диаграммы недоступен."
+    }
 }

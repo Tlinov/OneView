@@ -7,14 +7,17 @@ struct MediaFileContextMenu: View {
     let showDetails: () -> Void
 
     var body: some View {
+        let openOptions = actions.openOptions(for: asset)
+
         Button {
-            actions.open(asset)
+            actions.open(asset, using: openOptions)
         } label: {
             Label("Открыть", systemImage: "arrow.up.forward.app")
         }
+        .disabled(openOptions.preferredApplication == nil)
 
         Menu {
-            ForEach(applications) { application in
+            ForEach(openOptions.applications) { application in
                 Button(application.name) {
                     actions.open(asset, with: application)
                 }
@@ -22,7 +25,7 @@ struct MediaFileContextMenu: View {
         } label: {
             Label("Открыть в приложении", systemImage: "app.badge")
         }
-        .disabled(applications.isEmpty)
+        .disabled(openOptions.applications.isEmpty)
 
         Button {
             actions.reveal(asset)
@@ -73,9 +76,5 @@ struct MediaFileContextMenu: View {
         } label: {
             Label("Свойства", systemImage: "info.circle")
         }
-    }
-
-    private var applications: [MediaFileApplication] {
-        actions.applications(for: asset)
     }
 }

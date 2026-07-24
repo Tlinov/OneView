@@ -8,6 +8,19 @@ protocol MediaFileManaging: AnyObject {
 
 extension FileManager: MediaFileManaging {}
 
+protocol MediaFilePasteboardWriting: AnyObject {
+    @discardableResult
+    func clearContents() -> Int
+    @discardableResult
+    func writeObjects(_ objects: [NSPasteboardWriting]) -> Bool
+    @discardableResult
+    func setData(_ data: Data?, forType dataType: NSPasteboard.PasteboardType) -> Bool
+    @discardableResult
+    func setString(_ string: String, forType dataType: NSPasteboard.PasteboardType) -> Bool
+}
+
+extension NSPasteboard: MediaFilePasteboardWriting {}
+
 struct MediaFileApplication: Identifiable, Equatable {
     let url: URL
     let name: String
@@ -15,6 +28,11 @@ struct MediaFileApplication: Identifiable, Equatable {
     var id: URL {
         url
     }
+}
+
+struct MediaFileOpenOptions {
+    let applications: [MediaFileApplication]
+    let preferredApplication: MediaFileApplication?
 }
 
 @MainActor
@@ -28,21 +46,21 @@ final class MediaFileActionController {
 
     private let workspace: any ExternalReferenceWorkspace
     private let fileManager: any MediaFileManaging
-    private let pasteboard: NSPasteboard
+    private let pasteboard: any MediaFilePasteboardWriting
 
     init(
         workspace: any ExternalReferenceWorkspace = NSWorkspace.shared,
         fileManager: any MediaFileManaging = FileManager.default,
-        pasteboard: NSPasteboard = .general
+        pasteboard: any MediaFilePasteboardWriting = NSPasteboard.general
     ) {
         self.workspace = workspace
         self.fileManager = fileManager
         self.pasteboard = pasteboard
     }
 
-    func applications(for asset: ImageAsset) -> [MediaFileApplication] {
+    func openOptions(for asset: ImageAsset) -> MediaFileOpenOptions {
         var seenBundleIdentifiers = Set<String>()
-        return workspace.applicationURLs(for: asset.url)
+        let applications = workspace.applicationURLs(for: asset.url)
             .filter { !Self.isImagen($0) }
             .compactMap { applicationURL -> MediaFileApplication? in
                 let bundle = Bundle(url: applicationURL)
@@ -54,14 +72,22 @@ final class MediaFileActionController {
                 return MediaFileApplication(url: applicationURL, name: name)
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let defaultURL = workspace.defaultApplicationURL(for: asset.url)?
+            .standardizedFileURL
+        let preferred = applications.first {
+            $0.url.standardizedFileURL == defaultURL
+        } ?? applications.first
+        return MediaFileOpenOptions(
+            applications: applications,
+            preferredApplication: preferred
+        )
     }
 
-    func open(_ asset: ImageAsset) {
-        let defaultApplication = workspace.defaultApplicationURL(for: asset.url)
-        let application = defaultApplication.flatMap { Self.isImagen($0) ? nil : $0 }
-            ?? applications(for: asset).first?.url
-        guard let application else { return }
-        workspace.openReference(asset.url, withApplicationAt: application)
+    @discardableResult
+    func open(_ asset: ImageAsset, using options: MediaFileOpenOptions) -> Bool {
+        guard let application = options.preferredApplication else { return false }
+        open(asset, with: application)
+        return true
     }
 
     func open(_ asset: ImageAsset, with application: MediaFileApplication) {
@@ -199,6 +225,6 @@ final class MediaFileActionController {
     }
 
     private static func isImagen(_ applicationURL: URL) -> Bool {
-        Bundle(url: applicationURL)?.bundleIdentifier == "com.imagen.viewer"
+        Bundle(url: applicationURL)?.bundleIdentifier == ImagenApplicationIdentity.bundleIdentifier
     }
 }

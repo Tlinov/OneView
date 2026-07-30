@@ -228,6 +228,43 @@ struct ImagenApplicationLaunchIntegrationTests {
     }
 
     @MainActor
+    @Test func coldOpenOfARealSVGCommitsAMountedCanvasInsteadOfAQuickLookFailure() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-cold-open-\(UUID().uuidString).svg")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(
+            """
+            <svg xmlns="http://www.w3.org/2000/svg"
+                 width="900" height="600" viewBox="0 0 900 600">
+              <rect width="900" height="600" fill="#ff375f"/>
+              <path d="M 80 300 L 820 300" stroke="#ffffff" stroke-width="24"/>
+            </svg>
+            """.utf8
+        ).write(to: url)
+
+        let viewer = ViewerModel()
+        let delegate = ImagenApplicationDelegate(viewer: viewer)
+        let application = NSApplication.shared
+        let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
+
+        delegate.application(application, open: [url])
+        delegate.applicationDidFinishLaunching(
+            Notification(name: NSApplication.didFinishLaunchingNotification)
+        )
+        let window = try #require(application.windows.first {
+            !existingWindows.contains(ObjectIdentifier($0))
+        })
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+
+        try await expectHostedImage(viewer: viewer, window: window)
+        #expect(viewer.readyAssetURLForLaunchTest == url)
+        #expect(viewer.readyFormatForLaunchTest == "SVG")
+    }
+
+    @MainActor
     @Test func coldFailurePresentsACompactReadableResultInsteadOfLeavingTheAppHidden() async throws {
         let url = URL(fileURLWithPath: "/tmp/imagen-cold-failure.unsupported")
         let viewer = ViewerModel(
@@ -312,6 +349,11 @@ private extension ViewerModel {
     var readyAssetURLForLaunchTest: URL? {
         guard case let .ready(asset, _) = state else { return nil }
         return asset.url
+    }
+
+    var readyFormatForLaunchTest: String? {
+        guard case let .ready(_, decoded) = state else { return nil }
+        return decoded.formatName
     }
 
     var failedAssetURLForLaunchTest: URL? {

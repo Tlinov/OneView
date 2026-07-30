@@ -28,8 +28,12 @@ struct QuickLookImageDecoder: ImageDecoder {
         let decoding = Task { [generate] in
             do {
                 try await race.resolve(.success(generate(url, size)))
-            } catch {
+            } catch is CancellationError {
+                race.resolve(.failure(CancellationError()))
+            } catch let error as ImageDecodingError {
                 race.resolve(.failure(error))
+            } catch {
+                race.resolve(.failure(ImageDecodingError.renderingFailed))
             }
         }
         let deadline = Task {

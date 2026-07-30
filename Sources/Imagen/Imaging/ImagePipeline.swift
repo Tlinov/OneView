@@ -53,6 +53,7 @@ actor ImagePipeline {
 
     init(decoders: [any ImageDecoder] = [
         PDFImageDecoder(),
+        SVGImageDecoder(),
         ImageIOImageDecoder(),
         QuickLookImageDecoder(),
     ]) {

@@ -38,6 +38,20 @@ struct QuickLookImageDecoderTests {
 
         #expect(decoded.sourceGeometry == .inferredPoints(CGSize(width: 320, height: 180)))
     }
+
+    @Test func normalizesOpaqueSystemErrorsBeforeTheyReachTheViewer() async {
+        let decoder = QuickLookImageDecoder(responseTimeout: .seconds(1)) { _, _ in
+            throw NSError(domain: "QLThumbnailErrorDomain", code: 0)
+        }
+
+        await #expect(throws: ImageDecodingError.renderingFailed) {
+            _ = try await decoder.decode(
+                URL(fileURLWithPath: "/tmp/system-fallback.psd"),
+                frameIndex: 0,
+                maxPixelSize: 2048
+            )
+        }
+    }
 }
 
 private func makeTestImage(width: Int, height: Int) -> CGImage {

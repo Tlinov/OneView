@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TextDocumentCanvas: View {
     @ObservedObject var document: EditableTextDocument
+    let allowsEditing: Bool
     let markdownViewportMemory: MarkdownDocumentViewportMemory
     let command: ViewerControls.Event?
     let scaleWindow: TextDocumentWindowScaleHandler
@@ -9,12 +10,14 @@ struct TextDocumentCanvas: View {
 
     init(
         document: EditableTextDocument,
+        allowsEditing: Bool = true,
         markdownViewportMemory: MarkdownDocumentViewportMemory = MarkdownDocumentViewportMemory(),
         command: ViewerControls.Event? = nil,
         scaleWindow: @escaping TextDocumentWindowScaleHandler = { _ in nil },
         navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in }
     ) {
         self.document = document
+        self.allowsEditing = allowsEditing
         self.markdownViewportMemory = markdownViewportMemory
         self.command = command
         self.scaleWindow = scaleWindow
@@ -24,9 +27,11 @@ struct TextDocumentCanvas: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             content
-            documentControls
-                .padding(.top, 12)
-                .padding(.trailing, 16)
+            if allowsEditing {
+                documentControls
+                    .padding(.top, 12)
+                    .padding(.trailing, 16)
+            }
         }
         .background(Color(nsColor: .textBackgroundColor))
     }
@@ -40,7 +45,7 @@ struct TextDocumentCanvas: View {
                 editingProfile: presentation.editingProfile,
                 documentURL: document.url,
                 viewportMemory: markdownViewportMemory,
-                isEditable: document.acceptsEdits,
+                isEditable: allowsEditing && document.acceptsEdits,
                 command: command,
                 scaleWindow: scaleWindow,
                 navigateHorizontally: navigateHorizontally,
@@ -55,7 +60,7 @@ struct TextDocumentCanvas: View {
         TextDocumentEditor(source: Binding(
             get: { document.source },
             set: { value in document.replaceSource(value) }
-        ), isEditable: document.acceptsEdits,
+        ), isEditable: allowsEditing && document.acceptsEdits,
         command: command,
         scaleWindow: scaleWindow,
         navigateHorizontally: navigateHorizontally)

@@ -1,0 +1,367 @@
+import AppKit
+import SwiftUI
+import WebKit
+
+public enum ImagenContentMode: String, Sendable {
+    case preview
+    case read
+    case edit
+}
+
+public enum ImagenContentState: Equatable, Sendable {
+    case empty
+    case loading(URL)
+    case ready(URL)
+    case failed(URL, String)
+}
+
+/// A window-free Imagen surface for cards and other native containers.
+/// The host owns activation and sizing; this controller owns exactly one file.
+@MainActor
+public final class ImagenContentController: NSViewController {
+    public private(set) var fileURL: URL?
+    public private(set) var mode: ImagenContentMode
+    public private(set) var state: ImagenContentState = .empty {
+        didSet { stateDidChange?(state) }
+    }
+
+    public var stateDidChange: ((ImagenContentState) -> Void)?
+
+    private let previewService: ImagenPreviewService
+    private var requestID = UUID()
+    private var loadTask: Task<Void, Never>?
+    private var hostedController: NSViewController?
+    private var currentDocument: EditableTextDocument?
+    private var currentDocumentURL: URL?
+    private var videoPlayback: VideoPlaybackController?
+
+    public init(
+        fileURL: URL? = nil,
+        mode: ImagenContentMode = .preview,
+        previewService: ImagenPreviewService = .shared
+    ) {
+        self.fileURL = fileURL?.standardizedFileURL
+        self.mode = mode
+        self.previewService = previewService
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    public required init?(coder _: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override public func loadView() {
+        let view = NSView()
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.clear.cgColor
+        self.view = view
+        beginCurrentRequest()
+    }
+
+    override public func viewDidDisappear() {
+        super.viewDidDisappear()
+        suspend()
+    }
+
+    public func setFileURL(_ fileURL: URL?) {
+        let normalized = fileURL?.standardizedFileURL
+        guard normalized != self.fileURL else { return }
+        self.fileURL = normalized
+        beginCurrentRequest(flushingCurrentDocument: true)
+    }
+
+    public func setMode(_ mode: ImagenContentMode) {
+        guard mode != self.mode else { return }
+        let shouldFlush = self.mode == .edit && mode != .edit
+        self.mode = mode
+        beginCurrentRequest(flushingCurrentDocument: shouldFlush)
+    }
+
+    @discardableResult
+    public func save() async -> Bool {
+        guard let currentDocument else { return true }
+        return await currentDocument.flush()
+    }
+
+    public func suspend() {
+        loadTask?.cancel()
+        loadTask = nil
+        videoPlayback?.pause()
+        stopWebLoading(in: viewIfLoaded)
+    }
+
+    private func beginCurrentRequest(flushingCurrentDocument: Bool = false) {
+        guard isViewLoaded else { return }
+        loadTask?.cancel()
+        videoPlayback?.pause()
+        requestID = UUID()
+        let requestID = requestID
+        let targetURL = fileURL
+        let targetMode = mode
+        if let targetURL {
+            state = .loading(targetURL)
+            presentLoading()
+        } else {
+            state = .empty
+        }
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            if flushingCurrentDocument, let currentDocument, currentDocument.isModified {
+                let saved = await currentDocument.flush()
+                if !saved {
+                    guard requestID == self.requestID else { return }
+                    presentFailure(
+                        for: currentDocument.url,
+                        message: currentDocument.saveFailureDescription
+                            ?? "Не удалось сохранить изменения перед переходом."
+                    )
+                    return
+                }
+            }
+            guard !Task.isCancelled, requestID == self.requestID else { return }
+            await load(targetURL, mode: targetMode, requestID: requestID)
+        }
+    }
+
+    private func load(
+        _ fileURL: URL?,
+        mode: ImagenContentMode,
+        requestID: UUID
+    ) async {
+        guard let fileURL else {
+            clearRepresentation()
+            state = .empty
+            return
+        }
+        do {
+            switch mode {
+            case .preview:
+                let frame = try await previewService.preview(
+                    for: fileURL,
+                    maximumPixelDimension: previewPixelBudget
+                )
+                try Task.checkCancellation()
+                guard requestID == self.requestID else { return }
+                presentPreview(frame, fileURL: fileURL)
+            case .read, .edit:
+                try await loadInteractive(fileURL, mode: mode, requestID: requestID)
+            }
+            guard requestID == self.requestID else { return }
+            state = .ready(fileURL)
+        } catch is CancellationError {
+            return
+        } catch {
+            guard requestID == self.requestID else { return }
+            presentFailure(for: fileURL, message: error.localizedDescription)
+        }
+    }
+
+    private func loadInteractive(
+        _ fileURL: URL,
+        mode: ImagenContentMode,
+        requestID: UUID
+    ) async throws {
+        guard let kind = MediaFormatPolicy.kind(for: fileURL) else {
+            throw ImagenPreviewError.unsupported
+        }
+        switch kind {
+        case .image:
+            let frame = try await previewService.preview(
+                for: fileURL,
+                maximumPixelDimension: interactivePixelBudget
+            )
+            try Task.checkCancellation()
+            guard requestID == self.requestID else { return }
+            presentImageReader(frame, fileURL: fileURL)
+        case .video:
+            let playback = try await VideoPlaybackController.load(fileURL)
+            try Task.checkCancellation()
+            guard requestID == self.requestID else {
+                playback.invalidate()
+                return
+            }
+            presentVideoReader(playback)
+        case let .text(format):
+            let document: EditableTextDocument
+            if currentDocumentURL == fileURL, let currentDocument {
+                document = currentDocument
+            } else {
+                let loaded = try await TextDocumentLoader.loadDocument(fileURL)
+                try Task.checkCancellation()
+                guard requestID == self.requestID else { return }
+                document = EditableTextDocument(
+                    url: fileURL,
+                    format: format,
+                    source: loaded.source,
+                    fileSnapshot: loaded.fileSnapshot
+                )
+                currentDocument = document
+                currentDocumentURL = fileURL
+            }
+            presentTextReader(document, allowsEditing: mode == .edit)
+        }
+    }
+
+    private var previewPixelBudget: Int {
+        pixelBudget(minimum: 512, maximum: 2048)
+    }
+
+    private var interactivePixelBudget: Int {
+        pixelBudget(minimum: 1024, maximum: 4096)
+    }
+
+    private func pixelBudget(minimum: Int, maximum: Int) -> Int {
+        let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
+        let extent = max(view.bounds.width, view.bounds.height) * scale
+        return min(max(Int(ceil(extent)), minimum), maximum)
+    }
+}
+
+private extension ImagenContentController {
+    private func presentPreview(_ frame: ImagenPreviewFrame, fileURL: URL) {
+        discardInteractiveMediaIfNeeded(for: fileURL)
+        let imageView = NSImageView()
+        imageView.image = NSImage(cgImage: frame.image, size: frame.sourceSize)
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.animates = false
+        imageView.setAccessibilityRole(.image)
+        imageView.setAccessibilityLabel(fileURL.lastPathComponent)
+        show(imageView)
+    }
+
+    private func presentImageReader(_ frame: ImagenPreviewFrame, fileURL: URL) {
+        discardInteractiveMediaIfNeeded(for: fileURL)
+        let scrollView = ImageCanvasScrollView()
+        scrollView.drawsBackground = false
+        let imageView = CanvasImageView()
+        imageView.displayedImage = frame.image
+        imageView.assetURL = fileURL
+        imageView.setAccessibilityRole(.image)
+        imageView.setAccessibilityLabel(fileURL.lastPathComponent)
+        scrollView.documentView = imageView
+        show(scrollView)
+        scrollView.updateImagePointSize(frame.sourceSize)
+        scrollView.fitImage()
+    }
+
+    private func presentVideoReader(_ playback: VideoPlaybackController) {
+        videoPlayback?.invalidate()
+        videoPlayback = playback
+        let videoView = VideoSurfaceView()
+        videoView.player = playback.player
+        videoView.singleClick = { [weak playback] in playback?.togglePlayback() }
+        show(videoView)
+    }
+
+    private func presentTextReader(
+        _ document: EditableTextDocument,
+        allowsEditing: Bool
+    ) {
+        videoPlayback?.invalidate()
+        videoPlayback = nil
+        let controller = NSHostingController(
+            rootView: TextDocumentCanvas(
+                document: document,
+                allowsEditing: allowsEditing
+            )
+        )
+        show(controller)
+    }
+
+    private func presentLoading() {
+        let indicator = NSProgressIndicator()
+        indicator.style = .spinning
+        indicator.controlSize = .small
+        indicator.startAnimation(nil)
+        showCentered(indicator)
+    }
+
+    private func presentFailure(for fileURL: URL, message: String) {
+        let label = NSTextField(wrappingLabelWithString: message)
+        label.alignment = .center
+        label.textColor = .secondaryLabelColor
+        label.maximumNumberOfLines = 4
+        label.setAccessibilityLabel("\(fileURL.lastPathComponent): \(message)")
+        showCentered(label, width: 320)
+        state = .failed(fileURL, message)
+    }
+
+    private func show(_ child: NSViewController) {
+        removeHostedController()
+        addChild(child)
+        hostedController = child
+        install(child.view)
+    }
+
+    private func show(_ contentView: NSView) {
+        removeHostedController()
+        install(contentView)
+    }
+
+    private func install(_ contentView: NSView) {
+        view.subviews.forEach { $0.removeFromSuperview() }
+        contentView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(contentView)
+        NSLayoutConstraint.activate([
+            contentView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            contentView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            contentView.topAnchor.constraint(equalTo: view.topAnchor),
+            contentView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    private func showCentered(_ contentView: NSView, width: CGFloat? = nil) {
+        removeHostedController()
+        view.subviews.forEach { $0.removeFromSuperview() }
+        contentView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(contentView)
+        var constraints = [
+            contentView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            contentView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ]
+        if let width {
+            constraints.append(contentView.widthAnchor.constraint(lessThanOrEqualToConstant: width))
+        }
+        NSLayoutConstraint.activate(constraints)
+    }
+
+    private func discardInteractiveMediaIfNeeded(for fileURL: URL) {
+        videoPlayback?.invalidate()
+        videoPlayback = nil
+        if currentDocumentURL != fileURL {
+            currentDocument = nil
+            currentDocumentURL = nil
+        }
+    }
+
+    private func clearRepresentation() {
+        videoPlayback?.invalidate()
+        videoPlayback = nil
+        currentDocument = nil
+        currentDocumentURL = nil
+        removeHostedController()
+        view.subviews.forEach { $0.removeFromSuperview() }
+    }
+
+    private func removeHostedController() {
+        hostedController?.view.removeFromSuperview()
+        hostedController?.removeFromParent()
+        hostedController = nil
+    }
+
+    private func stopWebLoading(in view: NSView?) {
+        guard let view else { return }
+        if let webView = view as? WKWebView {
+            webView.stopLoading()
+        }
+        view.subviews.forEach(stopWebLoading)
+    }
+}
+
+private extension EditableTextDocument {
+    var saveFailureDescription: String? {
+        if case let .failed(message) = saveState { return message }
+        return nil
+    }
+}

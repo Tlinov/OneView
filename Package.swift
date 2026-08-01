@@ -6,6 +6,7 @@ let package = Package(
     name: "Imagen",
     platforms: [.macOS(.v26)],
     products: [
+        .library(name: "ImagenKit", targets: ["Imagen"]),
         .executable(name: "Imagen", targets: ["ImagenApp"]),
     ],
     targets: [

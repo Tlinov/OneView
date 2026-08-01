@@ -1,0 +1,124 @@
+import AppKit
+import ImageIO
+import Imagen
+import Testing
+import UniformTypeIdentifiers
+
+struct ImagenEmbeddingTests {
+    @Test func publicPreviewServiceReturnsABoundedPassiveImageFrame() async throws {
+        let url = try temporaryPNG(width: 640, height: 320)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let service = ImagenPreviewService()
+
+        let first = try await service.preview(for: url, maximumPixelDimension: 128)
+        let cached = try await service.preview(for: url, maximumPixelDimension: 128)
+
+        #expect(first.kind == .image)
+        #expect(first.formatName == "PNG")
+        #expect(first.pixelSize == CGSize(width: 128, height: 64))
+        #expect(first.sourceSize == CGSize(width: 640, height: 320))
+        #expect(first.pageOrFrameCount == 1)
+        #expect(first.image === cached.image)
+    }
+
+    @MainActor
+    @Test func publicContentControllerEditsAndPersistsPlainTextInsideItsOwnView() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-embedding-\(UUID().uuidString).txt")
+        try Data("before".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let controller = ImagenContentController(fileURL: url, mode: .edit)
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        defer { window.orderOut(nil) }
+        window.contentViewController = controller
+        window.orderFrontRegardless()
+        try await waitUntil("editable text surface") {
+            controller.state == .ready(url) && findTextView(in: controller.view) != nil
+        }
+        let textView = try #require(findTextView(in: controller.view))
+        #expect(textView.isEditable)
+
+        textView.string = "after"
+        textView.didChangeText()
+        controller.setMode(.preview)
+        try await waitUntil("saved passive preview") {
+            controller.state == .ready(url) && controller.mode == .preview
+        }
+
+        #expect(try String(contentsOf: url, encoding: .utf8) == "after")
+        #expect(findTextView(in: controller.view) == nil)
+    }
+
+    @MainActor
+    @Test func markdownPreviewUsesThePackagedRendererWithoutAViewerWindow() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-embedding-\(UUID().uuidString).md")
+        try Data("# Embedded\n\nA **rendered** document.".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let frame = try await ImagenPreviewService().preview(
+            for: url,
+            maximumPixelDimension: 320
+        )
+
+        #expect(frame.kind == .markdown)
+        #expect(frame.pixelSize.width > 0)
+        #expect(frame.pixelSize.height > 0)
+        #expect(NSApp.windows.allSatisfy { !($0.contentViewController is ImagenContentController) })
+    }
+
+    private func temporaryPNG(width: Int, height: Int) throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-embedding-\(UUID().uuidString).png")
+        let context = try #require(CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(NSColor.systemIndigo.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let destination = try #require(CGImageDestinationCreateWithURL(
+            url as CFURL,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ))
+        try CGImageDestinationAddImage(destination, #require(context.makeImage()), nil)
+        #expect(CGImageDestinationFinalize(destination))
+        return url
+    }
+
+    @MainActor
+    private func waitUntil(
+        _ description: String,
+        timeout: Duration = .seconds(5),
+        condition: () -> Bool
+    ) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        Issue.record("Timed out waiting for \(description): \(condition())")
+    }
+
+    @MainActor
+    private func findTextView(in view: NSView) -> NSTextView? {
+        if let textView = view as? NSTextView { return textView }
+        for subview in view.subviews {
+            if let textView = findTextView(in: subview) { return textView }
+        }
+        return nil
+    }
+}

@@ -21,7 +21,7 @@ struct EditableTextDocumentLifecycleTests {
         #expect(document.freezeForTransition())
 
         document.replaceSource("# Late NSText callback")
-        document.replaceDocumentSource("# Late WK callback")
+        document.replaceSource("# Late WebKit callback")
         document.save()
 
         #expect(document.source == "# Flushed")

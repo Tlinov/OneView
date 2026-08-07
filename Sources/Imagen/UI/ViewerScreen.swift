@@ -101,7 +101,7 @@ struct ViewerScreen: View {
         case let .text(_, document):
             TextDocumentCanvas(
                 document: document,
-                markdownViewportMemory: viewer.markdownViewportMemory,
+                viewportMemory: viewer.textDocumentViewportMemory,
                 command: controls.command,
                 scaleWindow: scaleTextWindow,
                 navigateHorizontally: navigateHorizontally

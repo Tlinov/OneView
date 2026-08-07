@@ -89,10 +89,10 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
 
     private func editMenu() -> NSMenu {
         let menu = NSMenu(title: "Правка")
-        menu.addItem(responderItem("Отменить", action: Selector(("undo:")), key: "z"))
-        menu.addItem(responderItem(
+        menu.addItem(item("Отменить", action: #selector(undoTextEdit), key: "z"))
+        menu.addItem(item(
             "Повторить",
-            action: Selector(("redo:")),
+            action: #selector(redoTextEdit),
             key: "z",
             modifiers: [.command, .shift]
         ))
@@ -254,7 +254,7 @@ private extension ImagenMenuController {
 
     @objc private func selectAll(_ sender: Any?) {
         let responder = NSApp.keyWindow?.firstResponder
-        guard let webView = Self.markdownWebView(containing: responder) else {
+        guard let webView = Self.textDocumentWebView(containing: responder) else {
             NSApp.sendAction(#selector(NSText.selectAll(_:)), to: responder, from: sender)
             return
         }
@@ -263,6 +263,26 @@ private extension ImagenMenuController {
                 NSApp.sendAction(#selector(NSText.selectAll(_:)), to: responder, from: sender)
             }
         }
+    }
+
+    @objc private func undoTextEdit(_ sender: Any?) {
+        performTextDocumentCommand(
+            sender: sender,
+            fallback: Selector(("undo:")),
+            command: { webView, completion in
+                webView.undoDocumentEdit(completion: completion)
+            }
+        )
+    }
+
+    @objc private func redoTextEdit(_ sender: Any?) {
+        performTextDocumentCommand(
+            sender: sender,
+            fallback: Selector(("redo:")),
+            command: { webView, completion in
+                webView.redoDocumentEdit(completion: completion)
+            }
+        )
     }
 
     @objc private func closeWindow() {
@@ -341,10 +361,27 @@ private extension ImagenMenuController {
         NSApp.keyWindow?.performZoom(nil)
     }
 
-    private static func markdownWebView(containing responder: NSResponder?) -> NavigationAwareMarkdownWebView? {
+    private func performTextDocumentCommand(
+        sender: Any?,
+        fallback: Selector,
+        command: (TextDocumentWebView, @escaping @MainActor (Bool) -> Void) -> Void
+    ) {
+        let responder = NSApp.keyWindow?.firstResponder
+        guard let webView = Self.textDocumentWebView(containing: responder) else {
+            NSApp.sendAction(fallback, to: responder, from: sender)
+            return
+        }
+        command(webView) { handled in
+            if !handled {
+                NSApp.sendAction(fallback, to: responder, from: sender)
+            }
+        }
+    }
+
+    private static func textDocumentWebView(containing responder: NSResponder?) -> TextDocumentWebView? {
         guard let view = responder as? NSView else { return nil }
         return sequence(first: view, next: \.superview)
-            .compactMap { $0 as? NavigationAwareMarkdownWebView }
+            .compactMap { $0 as? TextDocumentWebView }
             .first
     }
 }

@@ -145,12 +145,16 @@ struct MermaidDiagramCompatibilityTests {
         }
         let snapshot = try await harness.evaluateJavaScript("""
         JSON.stringify((() => {
-          const shadow = document.querySelector('.imagen-diagram')?.shadowRoot;
+          const host = document.createElement('div');
+          host.style.cssText = 'position:fixed;left:-10000px;top:-10000px;pointer-events:none';
+          const shadow = host.attachShadow({ mode: 'open' });
+          shadow.innerHTML = window.ImagenDocumentBridge.svgForBlock(0) || '';
+          document.body.append(host);
           const shape = shadow?.querySelector('.node rect,.node polygon,.node circle,.node ellipse');
           const label = shadow?.querySelector('.node text,.node tspan,.node .nodeLabel');
           const edge = shadow?.querySelector('.edgePath path,.flowchart-link,.edge');
           const labelStyle = label ? getComputedStyle(label) : null;
-          return {
+          const result = {
             fill: shape ? getComputedStyle(shape).fill : '',
             stroke: shape ? getComputedStyle(shape).stroke : '',
             textFill: labelStyle?.fill || '',
@@ -158,6 +162,8 @@ struct MermaidDiagramCompatibilityTests {
             edge: edge ? getComputedStyle(edge).stroke : '',
             edgeWidth: edge ? getComputedStyle(edge).strokeWidth : ''
           };
+          host.remove();
+          return result;
         })())
         """)
 
@@ -188,7 +194,7 @@ struct MermaidDiagramCompatibilityTests {
 private extension MermaidDiagramCompatibilityTests {
     private static func expectDocumentContract(_ state: MermaidCompatibilityRendererState) {
         #expect(state.shellLoadCount == 1)
-        #expect(state.navigationCount == 1)
+        #expect(state.navigationCount == 0)
         #expect(state.commitCount == 1)
         #expect(state.officialLoaded)
         #expect(state.officialBundleLoads == 1)

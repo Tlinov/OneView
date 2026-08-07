@@ -41,12 +41,14 @@ final class MermaidCompatibilityHarness {
         )
         window.contentView = webView
         window.orderFrontRegardless()
-        try await navigationWaiter.load(webView, html: MarkdownDocumentHTML.shell())
-        return MermaidCompatibilityHarness(
+        try await navigationWaiter.load(webView, html: TextDocumentHTML.shell())
+        let harness = MermaidCompatibilityHarness(
             window: window,
             webView: webView,
             navigationWaiter: navigationWaiter
         )
+        try await harness.waitForRuntime()
+        return harness
     }
 
     func close() {
@@ -58,10 +60,13 @@ final class MermaidCompatibilityHarness {
 extension MermaidCompatibilityHarness {
     func update(source: String, revision: Int) async throws {
         let payload = try json([
-            "version": MarkdownDocumentBridgeUpdate.protocolVersion,
+            "version": TextDocumentBridgeUpdate.protocolVersion,
             "revision": revision,
             "source": source,
-            "editingProfile": MarkdownDocumentEditingProfile.markdown.bridgePayload,
+            "presentationProfile": TextDocumentPresentationProfile.markdown.bridgePayload,
+            "documentID": "mermaid-compatibility",
+            "documentBaseURL": FileManager.default.temporaryDirectory.absoluteString,
+            "resourceBaseURL": "imagen-document://mermaid-compatibility/",
         ])
         let script = """
         (() => {
@@ -213,6 +218,21 @@ extension MermaidCompatibilityHarness {
 }
 
 private extension MermaidCompatibilityHarness {
+    func waitForRuntime(timeout: Duration = .seconds(3)) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            let version = try? await evaluateString(
+                "String(window.ImagenDocumentBridge?.version || 0)"
+            )
+            if version == String(TextDocumentBridgeUpdate.protocolVersion) {
+                return
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        throw MermaidCompatibilityHarnessError("Text document runtime did not become ready")
+    }
+
     static let workerRevisionSupersessionScript = """
     const workerSource = `globalThis.onmessage = (event) => {
       const request = event.data;
@@ -303,16 +323,19 @@ private extension MermaidCompatibilityHarness {
 
     private static let inspectionScript = """
     JSON.stringify((() => {
-      const state = window.ImagenDocumentBridge.inspect();
-      const hosts = [...document.querySelectorAll('.imagen-diagram')];
-      state.diagrams = hosts.map((host, index) => {
-        const svg = host.shadowRoot?.querySelector('svg') || null;
+      const bridge = window.ImagenDocumentBridge;
+      const state = bridge.inspect();
+      state.diagrams = state.diagrams.map((prepared, index) => {
+        const host = document.querySelector(`.imagen-diagram[data-block-index="${index}"]`);
+        const svgString = bridge.svgForBlock(index) || '';
+        const svg = host?.shadowRoot?.querySelector('svg')
+          || (svgString ? new DOMParser().parseFromString(svgString, 'image/svg+xml').documentElement : null);
         const title = svg ? [...svg.children].find((node) => node.localName === 'title') : null;
         const desc = svg ? [...svg.children].find((node) => node.localName === 'desc') : null;
         return {
           index,
-          engine: host.dataset.engine || 'pending',
-          hasShadowRoot: host.shadowRoot !== null,
+          engine: prepared.engine || 'pending',
+          hasShadowRoot: prepared.hasShadowRoot,
           svgPresent: svg !== null,
           ids: svg ? [...svg.querySelectorAll('[id]')].map((node) => node.id) : [],
           role: svg?.getAttribute('role') || null,
@@ -322,8 +345,8 @@ private extension MermaidCompatibilityHarness {
           text: svg?.textContent || '',
           labels: svg ? [...svg.querySelectorAll('text,tspan,foreignObject span,foreignObject p')]
             .map((node) => node.textContent?.trim()).filter(Boolean) : [],
-          svgString: window.ImagenDocumentBridge.svgForBlock(index) || '',
-          cacheHit: host.dataset.cacheHit || '',
+          svgString,
+          cacheHit: host?.dataset.cacheHit || '',
         };
       });
       return state;
@@ -332,30 +355,46 @@ private extension MermaidCompatibilityHarness {
 
     private static let snapshotScript = """
     JSON.stringify((() => {
-      const state = window.ImagenDocumentBridge.inspect();
-      const hosts = [...document.querySelectorAll('.imagen-diagram')];
-      const official = hosts.find((host) => host.dataset.engine === 'official');
+      const bridge = window.ImagenDocumentBridge;
+      const state = bridge.inspect();
+      const mountPreparedSVG = (index) => {
+        if (index < 0) return null;
+        const svgString = bridge.svgForBlock(index);
+        if (!svgString) return null;
+        const host = document.createElement('div');
+        host.style.cssText = 'position:fixed;left:-10000px;top:-10000px;pointer-events:none';
+        const shadow = host.attachShadow({ mode: 'open' });
+        shadow.innerHTML = svgString;
+        document.body.append(host);
+        return host;
+      };
+      const official = document.querySelector('.imagen-diagram[data-engine="official"]')
+        || mountPreparedSVG(state.engines.indexOf('official'));
       const officialSVG = official?.shadowRoot?.querySelector('svg') || null;
       const officialText = officialSVG?.querySelector('text,tspan') || null;
       const officialShape = officialSVG?.querySelector(
         '.task,[fill]:not([fill="none"]):not([fill="transparent"])'
       ) || null;
-      const beautiful = hosts.find((host) => host.dataset.engine === 'beautiful');
+      const beautiful = document.querySelector('.imagen-diagram[data-engine="beautiful"]')
+        || mountPreparedSVG(state.engines.indexOf('beautiful'));
       const beautifulSVG = beautiful?.shadowRoot?.querySelector('svg') || null;
       const beautifulText = beautifulSVG?.querySelector('text,tspan') || null;
       const beautifulShape = beautifulSVG?.querySelector(
         '.node rect, .node polygon, .node circle, .node ellipse'
       ) || null;
-      return {
+      const snapshot = {
         commitCount: state.commitCount,
         renderCount: state.renderer.renderCount,
         cssPaper: getComputedStyle(document.documentElement).getPropertyValue('--paper').trim(),
-        svgByBlock: state.diagrams.map((_, index) => window.ImagenDocumentBridge.svgForBlock(index) || ''),
+        svgByBlock: state.diagrams.map((_, index) => bridge.svgForBlock(index) || ''),
         officialTextColor: officialText ? getComputedStyle(officialText).fill : '',
         officialShapeColor: officialShape ? getComputedStyle(officialShape).fill : '',
         beautifulTextColor: beautifulText ? getComputedStyle(beautifulText).fill : '',
         beautifulShapeColor: beautifulShape ? getComputedStyle(beautifulShape).fill : ''
       };
+      if (official?.style.left === '-10000px') official.remove();
+      if (beautiful?.style.left === '-10000px') beautiful.remove();
+      return snapshot;
     })())
     """
 }
@@ -367,7 +406,10 @@ private final class MermaidCompatibilityNavigationWaiter: NSObject, WKNavigation
     func load(_ webView: WKWebView, html: String) async throws {
         try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation
-            webView.loadHTMLString(html, baseURL: FileManager.default.temporaryDirectory)
+            webView.loadHTMLString(
+                html,
+                baseURL: URL(string: "imagen-renderer://assets/shell.html")
+            )
         }
     }
 

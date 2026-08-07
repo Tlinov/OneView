@@ -189,13 +189,18 @@ struct DiagramRendererBenchmarkTests {
 
     private func bundleSizes(root: URL) throws -> DiagramBenchmarkBundleSizes {
         let rendererRoot = root.appendingPathComponent("Sources/Imagen/Resources/DocumentRenderer")
-        let shell = try MarkdownDocumentHTML.shell()
+        let shell = try TextDocumentHTML.shell()
         return try DiagramBenchmarkBundleSizes(
             officialMermaidBytes: fileSize(rendererRoot.appendingPathComponent("mermaid.min.js")),
             beautifulWorkerBytes: fileSize(rendererRoot.appendingPathComponent("beautiful-mermaid-worker.min.js")),
             controllerBytes: fileSize(rendererRoot.appendingPathComponent("mermaid-diagram-renderer.min.js")),
-            bridgeBytes: fileSize(rendererRoot.appendingPathComponent("markdown-document-bridge.min.js")),
-            liveEditorBytes: fileSize(rendererRoot.appendingPathComponent("markdown-live-editor.min.js")),
+            textRuntimeEntryBytes: fileSize(rendererRoot.appendingPathComponent("text-document-runtime.min.js")),
+            textRuntimeArtifactsBytes: FileManager.default.contentsOfDirectory(
+                at: rendererRoot,
+                includingPropertiesForKeys: nil
+            )
+            .filter { $0.lastPathComponent.hasPrefix("text-document-") && $0.pathExtension == "js" }
+            .reduce(0) { try $0 + fileSize($1) },
             hybridShellBytes: Int64(shell.utf8.count)
         )
     }

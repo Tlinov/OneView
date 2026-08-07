@@ -3,71 +3,47 @@ import Foundation
 import Testing
 
 struct TextDocumentTests {
-    @Test func detectsRenderedAndSourceTextFormats() {
+    @Test func detectsStableTextSyntaxProfiles() {
         #expect(TextDocumentFormat.detect(URL(fileURLWithPath: "/tmp/readme.md")) == .markdown)
         #expect(TextDocumentFormat.detect(URL(fileURLWithPath: "/tmp/flow.mmd")) == .mermaid)
-        #expect(
-            TextDocumentFormat.detect(URL(fileURLWithPath: "/tmp/data.json"))
-                == .plainText(language: "JSON")
-        )
+        #expect(TextDocumentFormat.detect(URL(fileURLWithPath: "/tmp/data.json")) == .source(.json))
         #expect(
             MediaFormatPolicy.kind(for: URL(fileURLWithPath: "/tmp/source.ts"))
-                == .text(.plainText(language: "TypeScript"))
+                == .text(.source(.typescript))
         )
-        #expect(MediaFormatPolicy.accepts(URL(fileURLWithPath: "/tmp/notes.txt")))
+        #expect(TextDocumentFormat.detect(URL(fileURLWithPath: "/tmp/output.log")) == .source(.log))
+        #expect(TextDocumentSyntax.plain.wrapsLines)
+        #expect(TextDocumentSyntax.log.wrapsLines)
+        #expect(!TextDocumentSyntax.json.wrapsLines)
+        #expect(!TextDocumentSyntax.csv.wrapsLines)
     }
 
     @MainActor
-    @Test func mermaidFilesBecomeRenderedMarkdownDocuments() throws {
+    @Test func mermaidKeepsItsExactSourceWithoutAMarkdownEnvelope() {
+        let source = "graph TD\nA[```] --> B"
         let document = EditableTextDocument(
             url: URL(fileURLWithPath: "/tmp/flow.mmd"),
             format: .mermaid,
-            source: "graph TD; A-->B"
+            source: source
         )
 
-        #expect(try #require(document.documentSource).contains("```mermaid"))
+        #expect(document.source == source)
+        #expect(document.format.presentationProfile == .mermaid)
+        #expect(document.replaceSource("graph LR\nStart --> Done"))
+        #expect(document.source == "graph LR\nStart --> Done")
     }
 
-    @MainActor
-    @Test func renderedMermaidEditsReturnToTheSourceDocument() {
-        let document = EditableTextDocument(
-            url: URL(fileURLWithPath: "/tmp/flow.mmd"),
-            format: .mermaid,
-            source: "graph TD; A-->B"
-        )
+    @Test func documentShellLoadsOneExternalRuntimeWithoutDocumentPayload() throws {
+        let html = try TextDocumentHTML.shell()
 
-        let accepted = document.replaceDocumentSource("```mermaid\ngraph LR; Start-->Done\n```")
-
-        #expect(accepted)
-        #expect(document.source == "graph LR; Start-->Done")
-        #expect(document.isModified)
-    }
-
-    @MainActor
-    @Test func malformedMermaidDocumentEnvelopeIsRejectedWithoutMutation() {
-        let document = EditableTextDocument(
-            url: URL(fileURLWithPath: "/tmp/flow.mmd"),
-            format: .mermaid,
-            source: "graph TD; A-->B"
-        )
-
-        let accepted = document.replaceDocumentSource("```mermaid\ngraph LR; A-->B")
-
-        #expect(!accepted)
-        #expect(document.source == "graph TD; A-->B")
-        #expect(document.saveState == .saved)
-    }
-
-    @Test func documentShellOwnsNoMarkdownPayloadOrEagerOfficialRenderer() throws {
-        let html = try MarkdownDocumentHTML.shell()
-
-        #expect(html.contains("ImagenDocumentBridge"))
-        #expect(html.contains("MermaidDiagramRenderer"))
-        #expect(html.contains("imagen-renderer://assets/beautiful-mermaid-worker.min.js"))
-        #expect(html.contains("imagen-renderer://assets/mermaid.min.js"))
-        #expect(html.utf8.count < 800_000)
+        #expect(html.contains("text-document-runtime.min.js"))
+        #expect(html.contains("mermaid-diagram-renderer.min.js"))
+        #expect(html.contains("connect-src 'none'"))
+        #expect(html.contains("id=\"document-editor\""))
+        #expect(html.utf8.count < 20000)
+        #expect(!html.contains("markdown-document-bridge"))
+        #expect(!html.contains("markdown-live-editor"))
         #expect(!html.contains("mermaid.run"))
-        #expect(!html.contains("window.injected=true"))
     }
 
     @MainActor
@@ -89,24 +65,6 @@ struct TextDocumentTests {
         try await waitUntil { document.saveState == .saved }
 
         #expect(try String(contentsOf: url, encoding: .utf8) == "# After")
-    }
-
-    @MainActor
-    @Test func mermaidEditorReusesItsValidatedEnvelopeInsteadOfRewrappingEveryEdit() throws {
-        let document = EditableTextDocument(
-            url: URL(fileURLWithPath: "/tmp/flow.mmd"),
-            format: .mermaid,
-            source: "graph TD\nA[```] --> B"
-        )
-        let initial = try #require(document.markdownPresentation)
-        let replacement = try #require(initial.editingProfile.bridgePayload["documentPrefix"])
-            + "graph LR\nStart --> Done"
-            + initial.editingProfile.bridgePayload["documentSuffix"]!
-
-        #expect(document.replaceDocumentSource(replacement))
-        #expect(document.source == "graph LR\nStart --> Done")
-        #expect(document.documentSource == replacement)
-        #expect(document.markdownPresentation?.editingProfile == initial.editingProfile)
     }
 
     @MainActor

@@ -27,16 +27,16 @@ struct MarkdownViewportMemoryTests {
         }
 
         let url = URL(fileURLWithPath: "/tmp/remembered-scroll.md")
-        let memory = MarkdownDocumentViewportMemory()
-        var leavingTransition: MarkdownDocumentViewportTransition? =
-            MarkdownDocumentViewportTransition(memory: memory)
+        let memory = TextDocumentViewportMemory()
+        var leavingTransition: TextDocumentViewportTransition? =
+            TextDocumentViewportTransition(memory: memory)
         _ = try await webView.evaluateJavaScript("window.scrollTo(0, 900)")
         leavingTransition?.capture(documentURL: url, in: webView)
         try await waitUntil { memory.offset(for: url) >= 899 }
         leavingTransition = nil
 
         _ = try await webView.evaluateJavaScript("window.scrollTo(0, 0)")
-        let returningTransition = MarkdownDocumentViewportTransition(memory: memory)
+        let returningTransition = TextDocumentViewportTransition(memory: memory)
         returningTransition.prepare(
             documentID: "return",
             arriving: url,

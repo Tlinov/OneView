@@ -6,19 +6,31 @@ enum DocumentRendererResource {
     }
 
     static func url(named fileName: String) throws -> URL {
-        let bundledURL = Bundle.main.resourceURL?
-            .appendingPathComponent("DocumentRenderer/\(fileName)")
-        let file = fileName as NSString
-        let packageURL = Bundle.module.url(
-            forResource: file.deletingPathExtension,
-            withExtension: file.pathExtension,
-            subdirectory: "Resources/DocumentRenderer"
-        )
-        guard let url = bundledURL.flatMap({
-            FileManager.default.fileExists(atPath: $0.path) ? $0 : nil
-        }) ?? packageURL else {
-            throw CocoaError(.fileNoSuchFile)
+        try url(named: fileName, bundledResourceRoot: Bundle.main.resourceURL) {
+            let file = fileName as NSString
+            return Bundle.module.url(
+                forResource: file.deletingPathExtension,
+                withExtension: file.pathExtension,
+                subdirectory: "Resources/DocumentRenderer"
+            )
         }
-        return url
+    }
+
+    static func url(
+        named fileName: String,
+        bundledResourceRoot: URL?,
+        packageResource: () -> URL?
+    ) throws -> URL {
+        let bundledURL = bundledResourceRoot?
+            .appendingPathComponent("DocumentRenderer/\(fileName)")
+        if let bundledURL {
+            if FileManager.default.fileExists(atPath: bundledURL.path) {
+                return bundledURL
+            }
+        }
+        if let packageURL = packageResource() {
+            return packageURL
+        }
+        throw CocoaError(.fileNoSuchFile)
     }
 }

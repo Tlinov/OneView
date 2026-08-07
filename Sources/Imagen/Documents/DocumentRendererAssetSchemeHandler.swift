@@ -6,19 +6,11 @@ final class DocumentRendererAssetSchemeHandler: NSObject, WKURLSchemeHandler, @u
 
     nonisolated static let scheme = "imagen-renderer"
 
-    private nonisolated static let assets: [String: Asset] = [
-        "beautiful-mermaid-worker.min.js": Asset(
-            fileName: "beautiful-mermaid-worker.min.js",
-            mimeType: "application/javascript"
-        ),
-        "markdown-live-editor.min.js": Asset(
-            fileName: "markdown-live-editor.min.js",
-            mimeType: "application/javascript"
-        ),
-        "mermaid.min.js": Asset(
-            fileName: "mermaid.min.js",
-            mimeType: "application/javascript"
-        ),
+    private nonisolated static let exactAssetNames: Set<String> = [
+        "beautiful-mermaid-worker.min.js",
+        "mermaid-diagram-renderer.min.js",
+        "mermaid.min.js",
+        "text-document-runtime.min.js",
     ]
 
     private let activeLoads = URLSchemeLoadRegistry()
@@ -103,7 +95,10 @@ final class DocumentRendererAssetSchemeHandler: NSObject, WKURLSchemeHandler, @u
     }
 
     private nonisolated func removeActiveLoad(_ taskID: ObjectIdentifier?, matching load: URLSchemeLoad) {
-        activeLoads.remove(load, for: taskID)
+        guard taskID != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.activeLoads.remove(load, for: taskID)
+        }
     }
 
     private nonisolated static func asset(for request: URLRequest) throws -> (URL, Asset) {
@@ -111,9 +106,17 @@ final class DocumentRendererAssetSchemeHandler: NSObject, WKURLSchemeHandler, @u
               requestURL.scheme == scheme,
               requestURL.host == "assets",
               requestURL.path == "/\(requestURL.lastPathComponent)",
-              let asset = assets[requestURL.lastPathComponent]
+              isAllowedAssetName(requestURL.lastPathComponent)
         else { throw URLError(.fileDoesNotExist) }
-        return (requestURL, asset)
+        return (
+            requestURL,
+            Asset(fileName: requestURL.lastPathComponent, mimeType: "application/javascript")
+        )
+    }
+
+    private nonisolated static func isAllowedAssetName(_ name: String) -> Bool {
+        exactAssetNames.contains(name)
+            || (name.hasPrefix("text-document-") && name.hasSuffix(".js"))
     }
 
     private struct Asset {

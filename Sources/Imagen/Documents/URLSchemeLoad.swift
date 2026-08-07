@@ -6,29 +6,58 @@ protocol URLSchemeLoadConsumer: AnyObject, Sendable {
     func didReceive(_ data: Data)
     func didFinish()
     func didFailWithError(_ error: Error)
+    func cancel()
+}
+
+extension URLSchemeLoadConsumer {
+    func cancel() {}
 }
 
 final class WebKitURLSchemeLoadConsumer: URLSchemeLoadConsumer, @unchecked Sendable {
-    weak var task: WKURLSchemeTask?
+    private let lock = NSLock()
+    private weak var task: WKURLSchemeTask?
 
     init(task: WKURLSchemeTask) {
         self.task = task
     }
 
     func didReceive(_ response: URLResponse) {
-        task?.didReceive(response)
+        deliver { $0.didReceive(response) }
     }
 
     func didReceive(_ data: Data) {
-        task?.didReceive(data)
+        deliver { $0.didReceive(data) }
     }
 
     func didFinish() {
-        task?.didFinish()
+        complete { $0.didFinish() }
     }
 
     func didFailWithError(_ error: Error) {
-        task?.didFailWithError(error)
+        complete { $0.didFailWithError(error) }
+    }
+
+    func cancel() {
+        lock.withLock { task = nil }
+    }
+
+    private func deliver(_ body: @escaping @MainActor (WKURLSchemeTask) -> Void) {
+        DispatchQueue.main.async { [weak self] in
+            guard let task = self?.lock.withLock({ self?.task }) else { return }
+            body(task)
+        }
+    }
+
+    private func complete(_ body: @escaping @MainActor (WKURLSchemeTask) -> Void) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self,
+                  let task = lock.withLock({ () -> WKURLSchemeTask? in
+                      defer { self.task = nil }
+                      return self.task
+                  })
+            else { return }
+            body(task)
+        }
     }
 }
 
@@ -59,6 +88,7 @@ final class URLSchemeLoad: @unchecked Sendable {
                 state = .cancelled
             }
         }
+        consumer.cancel()
     }
 
     @discardableResult
@@ -82,19 +112,19 @@ final class URLSchemeLoad: @unchecked Sendable {
     }
 
     private func deliver(_ callback: (any URLSchemeLoadConsumer) -> Void) -> Bool {
-        lock.withLock {
-            guard state == .active else { return false }
-            callback(consumer)
-            return true
-        }
+        guard lock.withLock({ state == .active }) else { return false }
+        callback(consumer)
+        return true
     }
 
     private func complete(_ callback: (any URLSchemeLoadConsumer) -> Void) -> Bool {
-        lock.withLock {
+        let shouldComplete = lock.withLock {
             guard state == .active else { return false }
             state = .completed
-            callback(consumer)
             return true
         }
+        guard shouldComplete else { return false }
+        callback(consumer)
+        return true
     }
 }

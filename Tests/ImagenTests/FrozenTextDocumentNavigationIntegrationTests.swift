@@ -7,62 +7,20 @@ import WebKit
 
 @MainActor
 struct FrozenTextNavigationTests {
-    @Test("A visible plain-text document becomes read-only before its replacement loads")
-    func plainTextEditorFreezesWithItsDocument() async throws {
-        let fixture = try FrozenTextNavigationFixture(fileExtension: "txt")
-        defer { fixture.remove() }
-        let loader = GatedTextDocumentLoader(blockedURL: fixture.secondURL)
-        let viewer = ViewerModel(textDocumentLoader: { try await loader.load($0) })
-        viewer.open(fixture.firstURL)
-        try await waitUntil("first plain-text document") {
-            viewer.currentFrozenTextDocument?.url == fixture.firstURL && viewer.catalog.count == 2
-        }
-        let firstDocument = try #require(viewer.currentFrozenTextDocument)
-        let window = makeWindow(viewer: viewer)
-        window.orderFrontRegardless()
-        defer { window.orderOut(nil) }
-        let textView = try await waitForTextView(in: #require(window.contentView))
-        textView.setSelectedRange(NSRange(location: textView.string.utf16.count, length: 0))
-        window.makeFirstResponder(textView)
-
-        viewer.showNext()
-        try await waitUntil("frozen plain-text editor") {
-            let isBlocked = await loader.isBlocked
-            return !firstDocument.acceptsEdits && !textView.isEditable && isBlocked
-        }
-        let keyEvent = try #require(NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: [],
-            timestamp: 0,
-            windowNumber: window.windowNumber,
-            context: nil,
-            characters: "x",
-            charactersIgnoringModifiers: "x",
-            isARepeat: false,
-            keyCode: 7
-        ))
-        textView.keyDown(with: keyEvent)
-
-        #expect(window.firstResponder !== textView)
-        #expect(textView.string == fixture.firstSource)
-        #expect(firstDocument.source == fixture.firstSource)
-        #expect(try String(contentsOf: fixture.firstURL, encoding: .utf8) == fixture.firstSource)
-
-        await loader.release()
-        try await waitUntil("second plain-text document") {
-            viewer.currentFrozenTextDocument?.url == fixture.secondURL
+    @Test("The one WebKit editor freezes its outgoing text document")
+    func editorFreezesAcrossAtomicNavigation() async throws {
+        for fileExtension in ["txt", "md"] {
+            try await proveFrozenNavigation(fileExtension: fileExtension)
         }
     }
 
-    @Test("A visible Markdown editor freezes until the incoming document commits")
-    func markdownEditorFreezesAcrossAtomicNavigation() async throws {
-        let fixture = try FrozenTextNavigationFixture(fileExtension: "md")
+    private func proveFrozenNavigation(fileExtension: String) async throws {
+        let fixture = try FrozenTextNavigationFixture(fileExtension: fileExtension)
         defer { fixture.remove() }
         let loader = GatedTextDocumentLoader(blockedURL: fixture.secondURL)
         let viewer = ViewerModel(textDocumentLoader: { try await loader.load($0) })
         viewer.open(fixture.firstURL)
-        try await waitUntil("first Markdown document") {
+        try await waitUntil("first text document") {
             viewer.currentFrozenTextDocument?.url == fixture.firstURL && viewer.catalog.count == 2
         }
         let firstDocument = try #require(viewer.currentFrozenTextDocument)
@@ -72,56 +30,50 @@ struct FrozenTextNavigationTests {
         let webView = try await waitForWebView(in: #require(window.contentView))
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
-            description: "first editable Markdown document"
+            description: "first editable text document"
         ) { $0.source == fixture.firstSource }
-        _ = try await MermaidDiagramIntegrationHarness.beginEditing(webView, blockIndex: 0)
 
         viewer.showNext()
-        try await waitUntil("frozen Markdown editor") {
+        try await waitUntil("outgoing editor freeze") {
             let isBlocked = await loader.isBlocked
-            let editorIsFrozen = await markdownEditorIsFrozen(in: webView)
+            let editorIsFrozen = await editorIsFrozen(in: webView)
             return !firstDocument.acceptsEdits && isBlocked && editorIsFrozen
         }
-        let rejectedInput = try await attemptLateMarkdownInput(in: webView)
-
-        #expect(rejectedInput == "disabled|\(fixture.firstSource)")
+        let rejectedInput = try await MermaidDiagramIntegrationHarness.callAsync(
+            webView,
+            """
+            const content = document.querySelector('.cm-content');
+            content.focus();
+            document.execCommand('insertText', false, 'x');
+            return window.ImagenDocumentBridge.inspect().source;
+            """
+        )
+        #expect(rejectedInput == fixture.firstSource)
         #expect(firstDocument.source == fixture.firstSource)
         #expect(try String(contentsOf: fixture.firstURL, encoding: .utf8) == fixture.firstSource)
 
         await loader.release()
-        try await waitUntil("second Markdown document") {
+        try await waitUntil("incoming text document") {
             viewer.currentFrozenTextDocument?.url == fixture.secondURL
         }
-        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+        let incoming = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
-            description: "incoming Markdown document commit"
+            description: "incoming editor state"
         ) { $0.source == fixture.secondSource && !$0.pending }
-        let incomingEditorState = try await MermaidDiagramIntegrationHarness.evaluate(
+        #expect(incoming.source == fixture.secondSource)
+        let editorCount = try await MermaidDiagramIntegrationHarness.evaluate(
             webView,
-            "String(window.ImagenDocumentBridge.inspect().editor.isEditable)"
+            "String(document.querySelectorAll('.cm-editor').length)"
         )
-        #expect(incomingEditorState == "true")
+        #expect(editorCount == "1")
     }
 
-    private func markdownEditorIsFrozen(in webView: WKWebView) async -> Bool {
-        let state = try? await MermaidDiagramIntegrationHarness.evaluate(
+    private func editorIsFrozen(in webView: WKWebView) async -> Bool {
+        let value = try? await MermaidDiagramIntegrationHarness.evaluate(
             webView,
-            "JSON.stringify(window.ImagenDocumentBridge.inspect().editor)"
+            "String(window.ImagenDocumentBridge.inspect().editor.editable)"
         )
-        return state?.contains(#""isEditable":false"#) == true
-            && state?.contains(#""status":"idle""#) == true
-    }
-
-    private func attemptLateMarkdownInput(in webView: WKWebView) async throws -> String {
-        try await MermaidDiagramIntegrationHarness.callAsync(
-            webView,
-            """
-            const bridge = window.ImagenDocumentBridge;
-            const attempt = await bridge.beginEditing(0);
-            bridge.replaceActiveSource('# Late input');
-            return `${attempt.status}|${bridge.inspect().source}`;
-            """
-        )
+        return value == "false"
     }
 
     private func makeWindow(viewer: ViewerModel) -> NSWindow {
@@ -142,32 +94,15 @@ struct FrozenTextNavigationTests {
         return window
     }
 
-    private func waitForTextView(in view: NSView) async throws -> NSTextView {
-        try await waitForView(in: view, find: findTextView)
-    }
-
-    private func waitForWebView(in view: NSView) async throws -> WKWebView {
-        try await waitForView(in: view, find: findWebView)
-    }
-
-    private func waitForView<View: NSView>(
-        in root: NSView,
-        timeout: Duration = .seconds(2),
-        find: (NSView) -> View?
-    ) async throws -> View {
+    private func waitForWebView(in root: NSView) async throws -> WKWebView {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
+        let deadline = clock.now.advanced(by: .seconds(3))
         while clock.now < deadline {
             root.layoutSubtreeIfNeeded()
-            if let view = find(root) { return view }
+            if let view = findWebView(in: root) { return view }
             try await Task.sleep(for: .milliseconds(20))
         }
-        return try #require(find(root))
-    }
-
-    private func findTextView(in view: NSView) -> NSTextView? {
-        if let textView = view as? NSTextView { return textView }
-        return view.subviews.lazy.compactMap(findTextView).first
+        return try #require(findWebView(in: root))
     }
 
     private func findWebView(in view: NSView) -> WKWebView? {

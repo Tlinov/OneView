@@ -10,7 +10,7 @@ struct TextDocumentWindowZoomIntegrationTests {
     @Test func markdownZoomExpandsTheWindowBeforeBecomingViewportDetail() async throws {
         let fixture = makeFixture(format: .markdown, source: "# Document\n\nReadable text")
         defer { fixture.window.orderOut(nil) }
-        let webView = try await waitForSubview(NavigationAwareMarkdownWebView.self, in: fixture.window)
+        let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
             description: "command-zoom document"
@@ -28,61 +28,64 @@ struct TextDocumentWindowZoomIntegrationTests {
 
     @MainActor
     @Test func plainTextZoomExpandsTheWindowAndItsEditableType() async throws {
-        let fixture = makeFixture(format: .plainText(language: nil), source: "Editable text")
+        let fixture = makeFixture(format: .source(.plain), source: "Editable text")
         defer { fixture.window.orderOut(nil) }
-        let textView = try await waitForSubview(NSTextView.self, in: fixture.window)
-        let scrollView = try #require(textView.enclosingScrollView)
+        let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "plain-text CodeMirror"
+        ) { $0.commitCount >= 1 }
         let fittedFrame = fixture.window.frame
-        let fittedFontSize = try #require(textView.font?.pointSize)
-        let fittedContainerWidth = try #require(textView.textContainer?.containerSize.width)
+        let before = try await editorGeometry(in: webView)
 
         fixture.controls.perform(.zoomIn)
         try await waitUntil("plain-text window and viewport magnification") {
             fixture.window.frame.width > fittedFrame.width
-                && scrollView.magnification > 1
+                && webView.magnification > 1
         }
 
-        #expect(abs(scrollView.magnification - 1.25) < 0.001)
-        #expect(textView.font?.pointSize == fittedFontSize)
-        #expect(textView.textContainer?.containerSize.width == fittedContainerWidth)
-        #expect(textView.isEditable)
+        let after = try await editorGeometry(in: webView)
+        #expect(abs(webView.magnification - 1.25) < 0.001)
+        #expect(before == after)
+        #expect(try await editorIsEditable(in: webView))
     }
 
     @MainActor
     @Test func plainTextZoomKeepsItsLayoutAndReturnsExactlyFromDetail() async throws {
         let fixture = makeFixture(
-            format: .plainText(language: nil),
+            format: .source(.plain),
             source: String(repeating: "A stable logical line with enough text to expose reflow. ", count: 12)
         )
         defer { fixture.window.orderOut(nil) }
-        let textView = try await waitForSubview(NSTextView.self, in: fixture.window)
-        let scrollView = try #require(textView.enclosingScrollView)
+        let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "stable plain-text layout"
+        ) { $0.commitCount >= 1 }
         let fittedFrame = fixture.window.frame
-        let fontSize = try #require(textView.font?.pointSize)
-        let containerWidth = try #require(textView.textContainer?.containerSize.width)
+        let geometry = try await editorGeometry(in: webView)
 
         for _ in 0 ..< 6 {
-            let previous = scrollView.magnification
+            let previous = webView.magnification
             fixture.controls.perform(.zoomIn)
             try await waitUntil("plain-text detail zoom in") {
-                scrollView.magnification > previous + 0.001
+                webView.magnification > previous + 0.001
             }
         }
-        #expect(scrollView.magnification > 3)
+        #expect(webView.magnification > 3)
         #expect(fixture.window.frame.height == 1400)
-        #expect(textView.font?.pointSize == fontSize)
-        #expect(textView.textContainer?.containerSize.width == containerWidth)
+        #expect(try await (editorGeometry(in: webView)).isApproximatelyEqual(to: geometry))
 
         for _ in 0 ..< 6 {
-            let previous = scrollView.magnification
+            let previous = webView.magnification
             fixture.controls.perform(.zoomOut)
             try await waitUntil("plain-text detail zoom out") {
-                scrollView.magnification < previous - 0.001
+                webView.magnification < previous - 0.001
             }
         }
-        #expect(abs(scrollView.magnification - 1) < 0.000_001)
+        #expect(abs(webView.magnification - 1) < 0.000_001)
         #expect(fixture.window.frame == fittedFrame)
-        #expect(textView.textContainer?.containerSize.width == containerWidth)
+        #expect(try await (editorGeometry(in: webView)).isApproximatelyEqual(to: geometry))
     }
 
     @MainActor
@@ -92,7 +95,7 @@ struct TextDocumentWindowZoomIntegrationTests {
             source: "# Relational Balance Transformation\n\nReadable document structure"
         )
         defer { fixture.window.orderOut(nil) }
-        let webView = try await waitForSubview(NavigationAwareMarkdownWebView.self, in: fixture.window)
+        let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
             description: "A4 zoom document"
@@ -133,7 +136,7 @@ struct TextDocumentWindowZoomIntegrationTests {
             """
         )
         defer { fixture.window.orderOut(nil) }
-        let webView = try await waitForSubview(NavigationAwareMarkdownWebView.self, in: fixture.window)
+        let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
             description: "stable-layout zoom document"
@@ -159,7 +162,7 @@ struct TextDocumentWindowZoomIntegrationTests {
             source: "# Reversible viewport\n\n> Stable content.\n\n## Section\n\nText."
         )
         defer { fixture.window.orderOut(nil) }
-        let webView = try await waitForSubview(NavigationAwareMarkdownWebView.self, in: fixture.window)
+        let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
             description: "reversible zoom document"
@@ -188,7 +191,7 @@ struct TextDocumentWindowZoomIntegrationTests {
     @Test func subpixelZoomStepsDoNotInventWindowAnchorsOrDrift() async throws {
         let fixture = makeFixture(format: .markdown, source: "# Subpixel steps\n\nStable text.")
         defer { fixture.window.orderOut(nil) }
-        let webView = try await waitForSubview(NavigationAwareMarkdownWebView.self, in: fixture.window)
+        let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
             description: "subpixel zoom document"
@@ -206,9 +209,11 @@ struct TextDocumentWindowZoomIntegrationTests {
         #expect(abs(webView.magnification - 1) < 0.000_001)
         #expect(fixture.window.frame == fittedFrame)
     }
+}
 
+private extension TextDocumentWindowZoomIntegrationTests {
     @MainActor
-    private func makeFixture(format: TextDocumentFormat, source: String) -> TextZoomFixture {
+    func makeFixture(format: TextDocumentFormat, source: String) -> TextZoomFixture {
         let document = EditableTextDocument(
             url: FileManager.default.temporaryDirectory
                 .appendingPathComponent("imagen-text-window-zoom-\(UUID().uuidString).txt"),
@@ -254,7 +259,7 @@ struct TextDocumentWindowZoomIntegrationTests {
     }
 
     @MainActor
-    private func waitForSubview<View: NSView>(
+    func waitForSubview<View: NSView>(
         _ type: View.Type,
         in window: NSWindow
     ) async throws -> View {
@@ -271,13 +276,13 @@ struct TextDocumentWindowZoomIntegrationTests {
     }
 
     @MainActor
-    private func findSubview<View: NSView>(_ type: View.Type, in root: NSView) -> View? {
+    func findSubview<View: NSView>(_ type: View.Type, in root: NSView) -> View? {
         if let view = root as? View { return view }
         return root.subviews.lazy.compactMap { findSubview(type, in: $0) }.first
     }
 
     @MainActor
-    private func waitUntil(
+    func waitUntil(
         _ description: String,
         condition: @escaping @MainActor () -> Bool
     ) async throws {
@@ -290,14 +295,14 @@ struct TextDocumentWindowZoomIntegrationTests {
     }
 
     @MainActor
-    private func layoutMetrics(in webView: WKWebView) async throws -> MarkdownLayoutMetrics {
+    func layoutMetrics(in webView: WKWebView) async throws -> MarkdownLayoutMetrics {
         let json = try await MermaidDiagramIntegrationHarness.evaluate(
             webView,
             """
             JSON.stringify((() => {
-              const article = document.querySelector('article').getBoundingClientRect();
-              const heading = document.querySelector('h1').getBoundingClientRect();
-              const quote = document.querySelector('blockquote').getBoundingClientRect();
+              const article = document.querySelector('.cm-content').getBoundingClientRect();
+              const heading = document.querySelector('.imagen-heading-1').getBoundingClientRect();
+              const quote = document.querySelector('.imagen-blockquote').getBoundingClientRect();
               return { articleWidth: article.width, headingWidth: heading.width, quoteY: quote.y };
             })())
             """
@@ -310,12 +315,47 @@ struct TextDocumentWindowZoomIntegrationTests {
             quoteY: #require(object["quoteY"])
         )
     }
+
+    @MainActor
+    func editorGeometry(in webView: WKWebView) async throws -> MarkdownLayoutMetrics {
+        let json = try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            """
+            JSON.stringify((() => {
+              const content = document.querySelector('.cm-content').getBoundingClientRect();
+              const line = document.querySelector('.cm-line').getBoundingClientRect();
+              return { articleWidth: content.width, headingWidth: line.width, quoteY: line.y };
+            })())
+            """
+        )
+        let data = try #require(json.data(using: .utf8))
+        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Double])
+        return try MarkdownLayoutMetrics(
+            articleWidth: #require(object["articleWidth"]),
+            headingWidth: #require(object["headingWidth"]),
+            quoteY: #require(object["quoteY"])
+        )
+    }
+
+    @MainActor
+    func editorIsEditable(in webView: WKWebView) async throws -> Bool {
+        try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            "String(window.ImagenDocumentBridge.inspect().editor.editable)"
+        ) == "true"
+    }
 }
 
 private struct MarkdownLayoutMetrics: Equatable {
     let articleWidth: Double
     let headingWidth: Double
     let quoteY: Double
+
+    func isApproximatelyEqual(to other: Self, tolerance: Double = 0.01) -> Bool {
+        abs(articleWidth - other.articleWidth) < tolerance
+            && abs(headingWidth - other.headingWidth) < tolerance
+            && abs(quoteY - other.quoteY) < tolerance
+    }
 }
 
 struct TextZoomInputControllerTests {

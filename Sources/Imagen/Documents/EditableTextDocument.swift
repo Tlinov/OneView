@@ -45,7 +45,6 @@ final class EditableTextDocument: ObservableObject {
     @Published private(set) var acceptsEdits = true
     private let writer: PersistenceWriter
     private var fileSnapshot: TextDocumentLoader.FileSnapshot?
-    private var storedMarkdownPresentation: MarkdownDocumentPresentation?
     private(set) var sourceRevision = 0
     private var saveSequence = 0
     private var saveTask: Task<SaveResult, Never>?
@@ -62,7 +61,6 @@ final class EditableTextDocument: ObservableObject {
         self.format = format
         self.source = source
         self.fileSnapshot = fileSnapshot
-        storedMarkdownPresentation = format.markdownPresentation(source)
         self.writer = if let writer {
             { source, url, snapshot in
                 try await writer(source, url)
@@ -73,14 +71,6 @@ final class EditableTextDocument: ObservableObject {
         }
     }
 
-    var documentSource: String? {
-        storedMarkdownPresentation?.source
-    }
-
-    var markdownPresentation: MarkdownDocumentPresentation? {
-        storedMarkdownPresentation
-    }
-
     var isModified: Bool {
         if case .modified = saveState { return true }
         if case .failed = saveState { return true }
@@ -89,24 +79,12 @@ final class EditableTextDocument: ObservableObject {
 
     @discardableResult
     func replaceSource(_ source: String) -> Bool {
-        replaceSource(
-            source,
-            markdownPresentation: format.markdownPresentation(source)
-        )
-    }
-
-    @discardableResult
-    func replaceDocumentSource(_ documentSource: String) -> Bool {
-        guard let currentPresentation = storedMarkdownPresentation,
-              let source = currentPresentation.editingProfile.authoredSource(from: documentSource)
-        else { return false }
-        return replaceSource(
-            source,
-            markdownPresentation: MarkdownDocumentPresentation(
-                source: documentSource,
-                editingProfile: currentPresentation.editingProfile
-            )
-        )
+        guard acceptsEdits else { return false }
+        guard self.source != source else { return true }
+        self.source = source
+        sourceRevision += 1
+        saveState = .modified
+        return true
     }
 
     func save() {
@@ -196,19 +174,6 @@ final class EditableTextDocument: ObservableObject {
             fileSnapshot = result.fileSnapshot
             saveState = sourceRevision == result.sourceRevision ? .saved : .modified
         }
-    }
-
-    private func replaceSource(
-        _ source: String,
-        markdownPresentation: MarkdownDocumentPresentation?
-    ) -> Bool {
-        guard acceptsEdits else { return false }
-        guard self.source != source else { return true }
-        storedMarkdownPresentation = markdownPresentation
-        self.source = source
-        sourceRevision += 1
-        saveState = .modified
-        return true
     }
 
     private nonisolated static func atomicWriter(

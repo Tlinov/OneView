@@ -3,6 +3,7 @@ import Foundation
 extension ViewerModel {
     enum LoadPresentation {
         case navigation
+        case reload
         case refinement
     }
 

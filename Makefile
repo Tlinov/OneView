@@ -1,4 +1,4 @@
-.PHONY: format lint test build app install default benchmark diagram-benchmark diagram-renderer-build diagram-renderer-verify verify
+.PHONY: format lint test build app install default benchmark diagram-benchmark text-benchmark diagram-renderer-build diagram-renderer-verify verify
 
 format:
 	swiftformat --swift-version 6.0 Sources Tests scripts/generate-app-icon.swift Package.swift
@@ -46,6 +46,12 @@ diagram-benchmark:
 	IMAGEN_DIAGRAM_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/diagram-renderer-latest.json" \
 	IMAGEN_DIAGRAM_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
 	swift test -c release --filter DiagramRendererBenchmarkTests
+
+text-benchmark:
+	IMAGEN_TEXT_BENCHMARK=1 \
+	IMAGEN_TEXT_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/text-document-latest.json" \
+	IMAGEN_TEXT_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
+	swift test -c release --filter TextDocumentBenchmarkTests
 
 diagram-renderer-build:
 	cd scripts/diagram-renderer && npm ci && npm run build && npm run verify

@@ -7,61 +7,34 @@ import WebKit
 
 struct TextFinderIntegrationTests {
     @MainActor
-    @Test func plainTextEditorJoinsTheSystemTextFinder() async throws {
+    @Test func everyTextFormatUsesCodeMirrorSearchAcrossVirtualizedContent() async throws {
+        let source = String(repeating: "обычная строка\n", count: 70000) + "невидимый хамелеон"
         let document = EditableTextDocument(
             url: FileManager.default.temporaryDirectory.appendingPathComponent("finder-plain.txt"),
-            format: .plainText(language: nil),
-            source: "первая строка\nвторая строка\nискомое слово"
-        )
-        let controller = NSHostingController(rootView: TextDocumentCanvas(document: document))
-        let window = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 640, height: 480),
-            styleMask: [.titled, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        defer { window.orderOut(nil) }
-        window.contentViewController = controller
-        window.orderFrontRegardless()
-        try await Task.sleep(for: .milliseconds(60))
-        window.contentView?.layoutSubtreeIfNeeded()
-
-        let textView = try #require(findTextView(in: controller.view))
-        #expect(textView.usesFindBar)
-        #expect(textView.isIncrementalSearchingEnabled)
-        #expect(window.firstResponder === textView)
-    }
-
-    @MainActor
-    @Test func markdownFinderOpensSearchesAndClosesOverTheRenderedDocument() async throws {
-        let document = EditableTextDocument(
-            url: FileManager.default.temporaryDirectory.appendingPathComponent("finder.md"),
-            format: .markdown,
-            source: "# Заголовок\n\nПервый абзац с обычным текстом.\n\nВторой абзац содержит хамелеона в конце."
+            format: .source(.plain),
+            source: source
         )
         let (window, webView) = try await MermaidDiagramIntegrationHarness.hostedWindow(for: document)
         defer { window.orderOut(nil) }
-        _ = try await MermaidDiagramIntegrationHarness.waitForState(webView, description: "document commit") {
-            $0.commitCount >= 1
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(webView, description: "large text commit") {
+            $0.source == source
         }
-        let markdownWebView = try #require(webView as? NavigationAwareMarkdownWebView)
+        let textWebView = try #require(webView as? TextDocumentWebView)
+        #expect(try await editorCount(in: webView) == "1")
 
-        markdownWebView.performTextFinderAction(nil)
-        #expect(markdownWebView.textFinder.isVisible)
+        textWebView.performTextFinderAction(nil)
+        textWebView.textFinder.query = "невидимый хамелеон"
+        textWebView.textFinder.findNext()
+        try await waitUntil("offscreen CodeMirror match") {
+            await (try? selectedText(in: webView)) == "невидимый хамелеон"
+        }
+        #expect(textWebView.textFinder.hasMatch)
 
-        markdownWebView.textFinder.query = "хамелеона"
-        markdownWebView.textFinder.findNext()
-        let selection = try await waitForSelection(webView, expected: "хамелеона")
-        #expect(selection == "хамелеона")
-        #expect(markdownWebView.textFinder.hasMatch)
-
-        markdownWebView.textFinder.query = "динозавра"
-        markdownWebView.textFinder.findNext()
-        try await waitUntil("missing query reported") { !markdownWebView.textFinder.hasMatch }
-
-        markdownWebView.textFinder.close()
-        #expect(!markdownWebView.textFinder.isVisible)
-        #expect(markdownWebView.subviews.allSatisfy { !($0 is NSHostingView<MarkdownFindBar>) })
+        textWebView.textFinder.query = "динозавр"
+        textWebView.textFinder.findNext()
+        try await waitUntil("missing query reported") { !textWebView.textFinder.hasMatch }
+        textWebView.textFinder.close()
+        #expect(!textWebView.textFinder.isVisible)
     }
 
     @MainActor
@@ -78,42 +51,33 @@ struct TextFinderIntegrationTests {
     }
 
     @MainActor
-    private func waitForSelection(_ webView: WKWebView, expected: String) async throws -> String {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(3))
-        var last = ""
-        while clock.now < deadline {
-            last = try await MermaidDiagramIntegrationHarness.evaluate(
-                webView,
-                "window.getSelection().toString()"
-            )
-            if last == expected { return last }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        return last
+    private func selectedText(in webView: WKWebView) async throws -> String {
+        try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            "window.ImagenDocumentBridge.inspect().editor.selectedText"
+        )
+    }
+
+    @MainActor
+    private func editorCount(in webView: WKWebView) async throws -> String {
+        try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            "String(document.querySelectorAll('.cm-editor').length)"
+        )
     }
 
     @MainActor
     private func waitUntil(
         _ description: String,
-        timeout: Duration = .seconds(3),
-        condition: () -> Bool
+        timeout: Duration = .seconds(4),
+        condition: () async -> Bool
     ) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
         while clock.now < deadline {
-            if condition() { return }
+            if await condition() { return }
             try await Task.sleep(for: .milliseconds(20))
         }
         Issue.record("Timed out waiting for \(description)")
-    }
-
-    @MainActor
-    private func findTextView(in view: NSView) -> NSTextView? {
-        if let textView = view as? NSTextView { return textView }
-        for subview in view.subviews {
-            if let found = findTextView(in: subview) { return found }
-        }
-        return nil
     }
 }

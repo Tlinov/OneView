@@ -19,7 +19,7 @@ struct ViewerTextNavigationTests {
         let window = makeViewerWindow(for: viewer)
         defer { window.orderOut(nil) }
 
-        let firstWebView = try await waitForSubview(WKWebView.self, in: window)
+        let firstWebView = try await waitForSubview(TextDocumentWebView.self, in: window)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             firstWebView,
             description: "first swipable Markdown document"
@@ -29,13 +29,19 @@ struct ViewerTextNavigationTests {
             currentDocumentURL(in: viewer) == fixture.plainTextURL
         }
 
-        let textView = try await waitForSubview(NSTextView.self, in: window)
-        try textView.scrollWheel(with: #require(horizontalScrollEvent(delta: 1)))
+        let textWebView = try await waitForSubview(TextDocumentWebView.self, in: window)
+        #expect(textWebView === firstWebView)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            textWebView,
+            description: "plain-text document in the unified editor"
+        ) { $0.source == fixture.plainTextSource }
+        try textWebView.scrollWheel(with: #require(horizontalScrollEvent(delta: 1)))
         try await waitUntil("second Markdown document after plain-text swipe") {
             currentDocumentURL(in: viewer) == fixture.secondMarkdownURL
         }
 
-        let secondWebView = try await waitForSubview(WKWebView.self, in: window)
+        let secondWebView = try await waitForSubview(TextDocumentWebView.self, in: window)
+        #expect(secondWebView === firstWebView)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             secondWebView,
             description: "second Markdown document"

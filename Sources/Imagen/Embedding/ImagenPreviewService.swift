@@ -146,7 +146,7 @@ public actor ImagenPreviewService {
         switch format {
         case .markdown: .markdown
         case .mermaid: .mermaid
-        case .plainText: .text
+        case .source: .text
         }
     }
 }

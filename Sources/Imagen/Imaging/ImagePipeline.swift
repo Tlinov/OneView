@@ -80,6 +80,23 @@ actor ImagePipeline {
         )
     }
 
+    func reload(
+        _ asset: ImageAsset,
+        frameIndex: Int,
+        maxPixelSize: Int,
+        priority: TaskPriority? = nil
+    ) async throws -> DecodedImage {
+        invalidate(asset)
+        let key = decodeKey(asset: asset, frameIndex: frameIndex, maxPixelSize: maxPixelSize)
+        return try await resolveDecode(
+            url: asset.url,
+            requestedKey: key,
+            consumerID: UUID(),
+            allowsDominatingFlight: false,
+            priority: priority ?? Task.currentPriority
+        )
+    }
+
     func prefetch(
         _ asset: ImageAsset,
         frameIndex: Int = 0,
@@ -119,6 +136,24 @@ actor ImagePipeline {
 }
 
 private extension ImagePipeline {
+    private func invalidate(_ asset: ImageAsset) {
+        let sourcePrefix = "\(asset.url.standardizedFileURL.path)|"
+        let cachedSources = cachedTiers.keys.filter { $0.source.hasPrefix(sourcePrefix) }
+        for sourceFrame in cachedSources {
+            for tier in cachedTiers[sourceFrame] ?? [] {
+                let key = DecodeKey(sourceFrame: sourceFrame, maxPixelSize: tier)
+                cache.removeObject(forKey: key.cacheKey)
+            }
+            removeCacheIndex(for: sourceFrame)
+        }
+        let activeKeys = inFlight.keys.filter {
+            $0.sourceFrame.source.hasPrefix(sourcePrefix)
+        }
+        for key in activeKeys {
+            inFlight.removeValue(forKey: key)?.task.cancel()
+        }
+    }
+
     private func resolveDecode(
         url: URL,
         requestedKey: DecodeKey,

@@ -1,0 +1,442 @@
+{
+  "schemaVersion": 2,
+  "upstream": {
+    "repository": "https://github.com/lukilabs/beautiful-mermaid",
+    "version": "1.1.3",
+    "commit": "65f4e0ab8c289e9691a9e5bc4f9eac7108cf449b",
+    "resolved": "https://github.com/lukilabs/beautiful-mermaid/archive/65f4e0ab8c289e9691a9e5bc4f9eac7108cf449b.tar.gz",
+    "integrity": "sha512-jD25TqZzM1nkD0/JIhgLpkVjh6EYuTIBaFdXUvrjf/OFNZRzICkvnJeFTHVMnzWQ1oHbjg9Z4XZFcJgTorY+yQ=="
+  },
+  "packageVersions": {
+    "@codemirror/autocomplete": "6.20.3",
+    "@codemirror/commands": "6.10.4",
+    "@codemirror/lang-cpp": "6.0.3",
+    "@codemirror/lang-css": "6.3.1",
+    "@codemirror/lang-html": "6.4.11",
+    "@codemirror/lang-java": "6.0.2",
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/lang-markdown": "6.5.1",
+    "@codemirror/lang-php": "6.0.2",
+    "@codemirror/lang-python": "6.2.1",
+    "@codemirror/lang-rust": "6.0.2",
+    "@codemirror/lang-sql": "6.10.0",
+    "@codemirror/lang-xml": "6.1.0",
+    "@codemirror/lang-yaml": "6.1.3",
+    "@codemirror/language": "6.12.4",
+    "@codemirror/legacy-modes": "6.5.3",
+    "@codemirror/search": "6.7.1",
+    "@codemirror/state": "6.7.1",
+    "@codemirror/view": "6.43.6",
+    "@lezer/common": "1.5.2",
+    "@lezer/cpp": "1.1.6",
+    "@lezer/css": "1.3.4",
+    "@lezer/highlight": "1.2.3",
+    "@lezer/html": "1.3.13",
+    "@lezer/java": "1.1.3",
+    "@lezer/javascript": "1.5.4",
+    "@lezer/json": "1.0.3",
+    "@lezer/lr": "1.4.10",
+    "@lezer/markdown": "1.7.2",
+    "@lezer/php": "1.0.5",
+    "@lezer/python": "1.1.19",
+    "@lezer/rust": "1.0.2",
+    "@lezer/xml": "1.0.6",
+    "@lezer/yaml": "1.0.4",
+    "@marijn/find-cluster-break": "1.0.3",
+    "beautiful-mermaid": "1.1.3",
+    "crelt": "1.0.7",
+    "elkjs": "0.11.1",
+    "entities": "7.0.1",
+    "style-mod": "4.1.3",
+    "w3c-keyname": "2.2.8"
+  },
+  "runtime": {
+    "protocolVersion": 4,
+    "entry": "text-document-runtime.min.js",
+    "format": "esm",
+    "splitting": true,
+    "target": "es2022",
+    "artifacts": [
+      {
+        "artifact": "text-document-shell-OFF36Q2Y.js",
+        "bytes": 2569,
+        "sha256": "be07e9940077eb67689c5a287e91a34879711f8836b538027a05da5cd28d91a6",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/legacy-modes/mode/shell.js",
+        "imports": [],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-dist-45A7VSQ5.js",
+        "bytes": 32327,
+        "sha256": "5eef6d654fb093b38263088e008be7d04bc220afe603509b8ad8f8cd70e67631",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-sql/dist/index.js",
+        "imports": [
+          "text-document-chunk-LFOM4PFZ.js",
+          "text-document-chunk-XR4KUGJ7.js"
+        ],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-swift-AAUAHD46.js",
+        "bytes": 3953,
+        "sha256": "d9d4bb028702d1f50aefb526298b719dfef21dfdacb2c7a59ac9a2894aabbe5b",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/legacy-modes/mode/swift.js",
+        "imports": [],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-toml-HKVA3UCO.js",
+        "bytes": 1136,
+        "sha256": "72fc16a5b8910272458e0421cc458c272f12690cade22be62a584ed547e7e5cc",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/legacy-modes/mode/toml.js",
+        "imports": [],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-dist-WZWAMWNB.js",
+        "bytes": 12698,
+        "sha256": "64a7e616ec056deaab53c157337f62b5cfb774fa29a51a21a1f728d008a542df",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-yaml/dist/index.js",
+        "imports": [
+          "text-document-chunk-XR4KUGJ7.js"
+        ],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-dist-QYVYT543.js",
+        "bytes": 2411,
+        "sha256": "d4b4e516515c6a492aea8299ef043dad681f430ca4898843fc9e32c9e591bac3",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-json/dist/index.js",
+        "imports": [
+          "text-document-chunk-XR4KUGJ7.js"
+        ],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-clike-3RKATOSV.js",
+        "bytes": 22304,
+        "sha256": "1db627e00c872aed122f4990f5257f738ed13bcc70d2c1c6da9478a353109de2",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/legacy-modes/mode/clike.js",
+        "imports": [],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-lua-TA65VGBP.js",
+        "bytes": 3405,
+        "sha256": "f9112def38a992796e7a82ee04a7d2b878cef0d83cfe213ffe36cb2c94a67a5c",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/legacy-modes/mode/lua.js",
+        "imports": [],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-dist-6RUHPWMR.js",
+        "bytes": 97935,
+        "sha256": "3b3fe8e8428a61894d8fc56a2b6cdda3f3b42ae5a51a4dce702de9a2cfbc4549",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-php/dist/index.js",
+        "imports": [
+          "text-document-chunk-EBR3W63C.js",
+          "text-document-chunk-5IZHZOOX.js",
+          "text-document-chunk-L6N5644U.js",
+          "text-document-chunk-LFOM4PFZ.js",
+          "text-document-chunk-XR4KUGJ7.js"
+        ],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-dist-WDBLWGFX.js",
+        "bytes": 14686,
+        "sha256": "9b7db3d52d5d44d8df2ac3ecb47f5b1119c796aac89a1b1d18c549d65b72cae1",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-xml/dist/index.js",
+        "imports": [
+          "text-document-chunk-XR4KUGJ7.js"
+        ],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-dist-JSTYOKKP.js",
+        "bytes": 45129,
+        "sha256": "23a625108ba3f8d11b9a7cafe35bcd3f81045cdc419cfcc65acd46a4fac96ddc",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-python/dist/index.js",
+        "imports": [
+          "text-document-chunk-LFOM4PFZ.js",
+          "text-document-chunk-XR4KUGJ7.js"
+        ],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-ruby-NTB34I7K.js",
+        "bytes": 5162,
+        "sha256": "97bf0cb2768e1b7bf4c719184a14b3e02fb2e93c099aca42af0bb7a98909ead0",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/legacy-modes/mode/ruby.js",
+        "imports": [],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-dist-OJKS6ABK.js",
+        "bytes": 70800,
+        "sha256": "f5ab675494747565e664d406761bcd7f9f3022f0bcfa98685ff6f73afe0069d3",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-rust/dist/index.js",
+        "imports": [
+          "text-document-chunk-XR4KUGJ7.js"
+        ],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-runtime.min.js",
+        "bytes": 115186,
+        "sha256": "3f1bf6c10d11e8e93e68daf051d9e7a7c503429c7576abc10a3ce96e21415195",
+        "entryPoint": "scripts/diagram-renderer/src/TextDocumentRuntime.js",
+        "imports": [
+          "text-document-chunk-EBR3W63C.js",
+          "text-document-chunk-5IZHZOOX.js",
+          "text-document-chunk-L6N5644U.js",
+          "text-document-chunk-LFOM4PFZ.js",
+          "text-document-chunk-XR4KUGJ7.js"
+        ],
+        "dynamicImports": [
+          "text-document-dist-72YJZPTF.js",
+          "text-document-dist-72YJZPTF.js",
+          "text-document-dist-YUVN5MXM.js",
+          "text-document-go-QSZQ7CQH.js",
+          "text-document-dist-K4WO3M6K.js",
+          "text-document-properties-VWD3C4WX.js",
+          "text-document-dist-AXQO5SII.js",
+          "text-document-dist-I3PNHHXA.js",
+          "text-document-dist-QYVYT543.js",
+          "text-document-dist-I3PNHHXA.js",
+          "text-document-clike-3RKATOSV.js",
+          "text-document-lua-TA65VGBP.js",
+          "text-document-dist-6RUHPWMR.js",
+          "text-document-dist-WDBLWGFX.js",
+          "text-document-dist-JSTYOKKP.js",
+          "text-document-ruby-NTB34I7K.js",
+          "text-document-dist-OJKS6ABK.js",
+          "text-document-shell-OFF36Q2Y.js",
+          "text-document-dist-45A7VSQ5.js",
+          "text-document-swift-AAUAHD46.js",
+          "text-document-toml-HKVA3UCO.js",
+          "text-document-dist-I3PNHHXA.js",
+          "text-document-dist-I3PNHHXA.js",
+          "text-document-dist-WDBLWGFX.js",
+          "text-document-dist-WZWAMWNB.js"
+        ]
+      },
+      {
+        "artifact": "text-document-dist-YUVN5MXM.js",
+        "bytes": 188,
+        "sha256": "92d11c26380330f351fe9e6fe204cfa3bf00f5295cce5a67a388f695075e6e3a",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-css/dist/index.js",
+        "imports": [
+          "text-document-chunk-5IZHZOOX.js",
+          "text-document-chunk-XR4KUGJ7.js"
+        ],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-dist-I3PNHHXA.js",
+        "bytes": 405,
+        "sha256": "4717534d77efa4a6de71118c9868f1e31a37d981614667394b46137ac3b460a0",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-javascript/dist/index.js",
+        "imports": [
+          "text-document-chunk-L6N5644U.js",
+          "text-document-chunk-LFOM4PFZ.js",
+          "text-document-chunk-XR4KUGJ7.js"
+        ],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-dist-K4WO3M6K.js",
+        "bytes": 337,
+        "sha256": "48ba36082b6199168d5a4be673eac7dd6bb55df42aa57d755fb930c85a8490b4",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-html/dist/index.js",
+        "imports": [
+          "text-document-chunk-EBR3W63C.js",
+          "text-document-chunk-5IZHZOOX.js",
+          "text-document-chunk-L6N5644U.js",
+          "text-document-chunk-LFOM4PFZ.js",
+          "text-document-chunk-XR4KUGJ7.js"
+        ],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-chunk-EBR3W63C.js",
+        "bytes": 28549,
+        "sha256": "6756d1b156d972bff880f24827435d8435cba460c9535f58b4f8cf6d52723af3",
+        "entryPoint": null,
+        "imports": [
+          "text-document-chunk-5IZHZOOX.js",
+          "text-document-chunk-L6N5644U.js",
+          "text-document-chunk-XR4KUGJ7.js"
+        ],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-chunk-5IZHZOOX.js",
+        "bytes": 28028,
+        "sha256": "96c14629742721d15e8dce985f77be9cd82be3b9e2c150a8cb4ecf19878c702f",
+        "entryPoint": null,
+        "imports": [
+          "text-document-chunk-XR4KUGJ7.js"
+        ],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-chunk-L6N5644U.js",
+        "bytes": 86817,
+        "sha256": "419d65ac78da133a0994fd48020b38a0c8720183bf96549532d59bb08eb3d5ca",
+        "entryPoint": null,
+        "imports": [
+          "text-document-chunk-LFOM4PFZ.js",
+          "text-document-chunk-XR4KUGJ7.js"
+        ],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-chunk-LFOM4PFZ.js",
+        "bytes": 8651,
+        "sha256": "f559d4220c3864d898fd3a03f6d7db02c91a89a9a1626211761e2e112b2516b3",
+        "entryPoint": null,
+        "imports": [
+          "text-document-chunk-XR4KUGJ7.js"
+        ],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-dist-72YJZPTF.js",
+        "bytes": 103912,
+        "sha256": "45b467e7007abe699b378bbfc0dd3f7476bccbe2a87a50cec9eb0b36c76a016b",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-cpp/dist/index.js",
+        "imports": [
+          "text-document-chunk-XR4KUGJ7.js"
+        ],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-go-QSZQ7CQH.js",
+        "bytes": 2790,
+        "sha256": "c7ddbc66d366b27fb8a2baf8542a6c1c606b9cf85383b7d6dee600fdf6256781",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/legacy-modes/mode/go.js",
+        "imports": [],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-properties-VWD3C4WX.js",
+        "bytes": 665,
+        "sha256": "f2264c2812350a6af004c2beb7be779e6c40874652c912cf34e7595f3d15a6f8",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/legacy-modes/mode/properties.js",
+        "imports": [],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-dist-AXQO5SII.js",
+        "bytes": 40726,
+        "sha256": "79fe6efa872ef193e92ebc100968bb7c6c8f4b650ff1e73845cf1ae013c6bac5",
+        "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-java/dist/index.js",
+        "imports": [
+          "text-document-chunk-XR4KUGJ7.js"
+        ],
+        "dynamicImports": []
+      },
+      {
+        "artifact": "text-document-chunk-XR4KUGJ7.js",
+        "bytes": 305841,
+        "sha256": "0e90b794a93cffdc2b0a43c96c70dc05115c2275d10bf49978b83166c2d80456",
+        "entryPoint": null,
+        "imports": [],
+        "dynamicImports": []
+      }
+    ]
+  },
+  "rendererArtifacts": [
+    {
+      "artifact": "text-document-shell.html",
+      "bytes": 4943,
+      "sha256": "613633061dd57fd6deb70b3b86e86ed6a4e04c6338b771cbd06d55b9c46c9a87"
+    },
+    {
+      "artifact": "mermaid-diagram-renderer.min.js",
+      "bytes": 28029,
+      "sha256": "32fcd4007802caac0d87c91fe76dea125bc3efdc93ce10a43fb594a5b27afe40"
+    },
+    {
+      "artifact": "beautiful-mermaid-worker.min.js",
+      "bytes": 1576600,
+      "sha256": "4b6cdb1b957e0165a74d1c9e768b72db2bf4a1d3c46c2d64c562cace7f7462e5"
+    },
+    {
+      "artifact": "mermaid.min.js",
+      "bytes": 2748992,
+      "sha256": "07e37dfa97b337ccc85365d57eddf99b9706f09db3b59b260d0333b23b343c4b",
+      "version": "11.12.0"
+    }
+  ],
+  "workerPayloadBytes": 1559363,
+  "sourceArtifacts": [
+    {
+      "artifact": "scripts/diagram-renderer/build.mjs",
+      "bytes": 9722,
+      "sha256": "f11087bcb69e563215e45fcba5c2f8f88e4554032ca2671e0390b30d70130955"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/verify.mjs",
+      "bytes": 14946,
+      "sha256": "6c416db483f82012c577dd2f69f4e855205ad0bf51da2e9626c10b64ae0f1ab5"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/package.json",
+      "bytes": 982,
+      "sha256": "59e7dbe61f2395f02cd18f724c22765b514ba547c4589de0abefe3833781d813"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/package-lock.json",
+      "bytes": 33805,
+      "sha256": "9d5e023799acd5db2212bdce3e9ec214925a67a48d2543248956c2f130a53ef9"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/BeautifulMermaidWorker.js",
+      "bytes": 1534,
+      "sha256": "4cb63293880020332dd3be352c2c148ea785157ed1cdd49b6031f8be1a1c5a0b"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/MarkdownReferencePresentation.js",
+      "bytes": 5381,
+      "sha256": "a2349fd6f4453cda46ed3377c77639f28aa05e09225f5433bf8d596dbc013402"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/MarkdownReferenceResolver.js",
+      "bytes": 5322,
+      "sha256": "d0a955aacf8af119c41b531f425ae138669c85ac1bf4be708ff06234485ff29c"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/MermaidDiagramRenderer.js",
+      "bytes": 47282,
+      "sha256": "55b0bef8f65e692c3004426a1a9101da59b37038ef25fdff4926d180882cf3b8"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/TextDocumentEditor.js",
+      "bytes": 15892,
+      "sha256": "03320ae66d23b1b3abb5ec87be41cec23df60f810867392acfc57243f616def9"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/TextDocumentLivePreview.js",
+      "bytes": 17792,
+      "sha256": "c79263c60a15d29775a474a862875c38e8475aaa58472a28cd8eb3526d224255"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/TextDocumentRuntime.js",
+      "bytes": 4951,
+      "sha256": "b1c897e59f064467038f95a69e38f19ac7933c8311bfe33f29ee8e85b324b48e"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/TextDocumentShell.html",
+      "bytes": 4943,
+      "sha256": "613633061dd57fd6deb70b3b86e86ed6a4e04c6338b771cbd06d55b9c46c9a87"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/TextLanguageRegistry.js",
+      "bytes": 2840,
+      "sha256": "32937f66dd1e388667816242542f5bb148a56782290484e9b046ce5259c1fe3c"
+    }
+  ]
+}

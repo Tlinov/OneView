@@ -9,15 +9,9 @@ struct MarkdownEmbeddedScrollNavigationTests {
     @MainActor
     @Test("Wide code scrolls to its boundary before horizontal file navigation")
     func wideCodeBoundaryOwnsItsAvailableDirection() async throws {
-        let source = """
-        # Wide code
-
-        ```text
-        \(String(repeating: "0123456789", count: 80))
-        ```
-        """
+        let source = "let value = \"\(String(repeating: "0123456789", count: 80))\""
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("imagen-wide-code-\(UUID().uuidString).md")
+            .appendingPathComponent("imagen-wide-code-\(UUID().uuidString).swift")
         try Data(source.utf8).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
         let recorder = MarkdownNavigationRecorder()
@@ -65,9 +59,9 @@ private extension MarkdownEmbeddedScrollNavigationTests {
         url: URL,
         recorder: MarkdownNavigationRecorder
     ) -> NSWindow {
-        let preview = MarkdownDocumentPreview(
+        let preview = TextDocumentPreview(
             source: source,
-            editingProfile: .markdown,
+            presentationProfile: .source(.swift),
             documentURL: url,
             isEditable: true,
             navigateHorizontally: recorder.record,
@@ -86,7 +80,7 @@ private extension MarkdownEmbeddedScrollNavigationTests {
     }
 
     @MainActor
-    func waitForWebView(in window: NSWindow) async throws -> NavigationAwareMarkdownWebView {
+    func waitForWebView(in window: NSWindow) async throws -> TextDocumentWebView {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(3))
         while clock.now < deadline {
@@ -100,8 +94,8 @@ private extension MarkdownEmbeddedScrollNavigationTests {
     }
 
     @MainActor
-    func findWebView(in root: NSView) -> NavigationAwareMarkdownWebView? {
-        if let webView = root as? NavigationAwareMarkdownWebView { return webView }
+    func findWebView(in root: NSView) -> TextDocumentWebView? {
+        if let webView = root as? TextDocumentWebView { return webView }
         return root.subviews.lazy.compactMap(findWebView).first
     }
 
@@ -111,13 +105,14 @@ private extension MarkdownEmbeddedScrollNavigationTests {
             webView,
             """
             (() => {
-              const pre = document.querySelector('#document pre');
-              pre.scrollIntoView({ block: 'center' });
-              const rect = pre.getBoundingClientRect();
+              const scroller = document.querySelector('.cm-scroller');
+              const line = document.querySelector('.cm-line');
+              line.scrollIntoView({ block: 'center' });
+              const rect = line.getBoundingClientRect();
               return JSON.stringify({
                 clientX: rect.left + Math.min(rect.width / 2, 40),
                 clientY: rect.top + rect.height / 2,
-                maximum: pre.scrollWidth - pre.clientWidth
+                maximum: scroller.scrollWidth - scroller.clientWidth
               });
             })()
             """
@@ -131,9 +126,9 @@ private extension MarkdownEmbeddedScrollNavigationTests {
             webView,
             """
             (() => {
-              const pre = document.querySelector('#document pre');
-              pre.scrollLeft = \(offset);
-              return String(pre.scrollLeft);
+              const scroller = document.querySelector('.cm-scroller');
+              scroller.scrollLeft = \(offset);
+              return String(scroller.scrollLeft);
             })()
             """
         )

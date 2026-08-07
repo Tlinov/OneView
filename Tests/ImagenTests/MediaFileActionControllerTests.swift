@@ -124,7 +124,7 @@ struct MediaFileActionControllerTests {
     private func textViewer() -> ViewerModel {
         ViewerModel(textDocumentLoader: { url in
             TextDocumentLoader.LoadedDocument(
-                format: .plainText(language: nil),
+                format: .source(.plain),
                 source: "content",
                 fileSnapshot: TextDocumentLoader.FileSnapshot(
                     encoding: .utf8(hasBOM: false),

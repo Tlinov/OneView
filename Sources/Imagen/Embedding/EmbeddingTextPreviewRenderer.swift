@@ -16,9 +16,7 @@ enum EmbeddingTextPreviewRenderer {
         await renderGate.acquire()
         do {
             let image = switch format {
-            case .plainText:
-                try renderPlainText(source, maximumPixelDimension: maximumPixelDimension)
-            case .markdown, .mermaid:
+            case .markdown, .mermaid, .source:
                 try await renderFormattedText(
                     source,
                     format: format,
@@ -32,49 +30,6 @@ enum EmbeddingTextPreviewRenderer {
             await renderGate.release()
             throw error
         }
-    }
-
-    private static func renderPlainText(
-        _ source: String,
-        maximumPixelDimension: Int
-    ) throws -> CGImage {
-        let size = previewSize(maximumPixelDimension)
-        guard let bitmap = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: Int(size.width),
-            pixelsHigh: Int(size.height),
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ), let context = NSGraphicsContext(bitmapImageRep: bitmap)
-        else { throw ImagenPreviewError.renderingFailed }
-
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = context
-        NSColor.textBackgroundColor.setFill()
-        NSRect(origin: .zero, size: size).fill()
-        let style = NSMutableParagraphStyle()
-        style.lineSpacing = 4
-        let attributed = NSAttributedString(
-            string: source,
-            attributes: [
-                .font: NSFont.monospacedSystemFont(ofSize: 14, weight: .regular),
-                .foregroundColor: NSColor.labelColor,
-                .paragraphStyle: style,
-            ]
-        )
-        attributed.draw(
-            with: NSRect(x: 36, y: 32, width: size.width - 72, height: size.height - 64),
-            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
-        )
-        context.flushGraphics()
-        NSGraphicsContext.restoreGraphicsState()
-        guard let image = bitmap.cgImage else { throw ImagenPreviewError.renderingFailed }
-        return image
     }
 
     private static func renderFormattedText(

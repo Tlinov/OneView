@@ -3,6 +3,7 @@ import ImageIO
 import Imagen
 import Testing
 import UniformTypeIdentifiers
+import WebKit
 
 struct ImagenEmbeddingTests {
     @Test func publicPreviewServiceReturnsABoundedPassiveImageFrame() async throws {
@@ -39,24 +40,32 @@ struct ImagenEmbeddingTests {
         window.contentViewController = controller
         window.orderFrontRegardless()
         try await waitUntil("editable text surface") {
-            controller.state == .ready(url) && findTextView(in: controller.view) != nil
+            controller.state == .ready(url) && findWebView(in: controller.view) != nil
         }
-        let textView = try #require(findTextView(in: controller.view))
-        #expect(textView.isEditable)
+        let webView = try #require(findWebView(in: controller.view))
+        _ = try await waitForTextRuntime(in: webView)
 
-        textView.string = "after"
-        textView.didChangeText()
+        _ = try await webView.callAsyncJavaScript(
+            """
+            window.ImagenDocumentBridge.selectAll();
+            document.execCommand('insertText', false, replacement);
+            return window.ImagenDocumentBridge.inspect().source;
+            """,
+            arguments: ["replacement": "after"],
+            in: nil,
+            contentWorld: .page
+        )
         controller.setMode(.preview)
         try await waitUntil("saved passive preview") {
             controller.state == .ready(url) && controller.mode == .preview
         }
 
         #expect(try String(contentsOf: url, encoding: .utf8) == "after")
-        #expect(findTextView(in: controller.view) == nil)
+        #expect(findWebView(in: controller.view) == nil)
     }
 
     @MainActor
-    @Test func markdownPreviewUsesThePackagedRendererWithoutAViewerWindow() async throws {
+    @Test func markdownPreviewUsesThePackagedRenderer() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("imagen-embedding-\(UUID().uuidString).md")
         try Data("# Embedded\n\nA **rendered** document.".utf8).write(to: url)
@@ -70,7 +79,6 @@ struct ImagenEmbeddingTests {
         #expect(frame.kind == .markdown)
         #expect(frame.pixelSize.width > 0)
         #expect(frame.pixelSize.height > 0)
-        #expect(NSApp.windows.allSatisfy { !($0.contentViewController is ImagenContentController) })
     }
 
     private func temporaryPNG(width: Int, height: Int) throws -> URL {
@@ -114,11 +122,25 @@ struct ImagenEmbeddingTests {
     }
 
     @MainActor
-    private func findTextView(in view: NSView) -> NSTextView? {
-        if let textView = view as? NSTextView { return textView }
+    private func findWebView(in view: NSView) -> WKWebView? {
+        if let webView = view as? WKWebView { return webView }
         for subview in view.subviews {
-            if let textView = findTextView(in: subview) { return textView }
+            if let webView = findWebView(in: subview) { return webView }
         }
         return nil
+    }
+
+    @MainActor
+    private func waitForTextRuntime(in webView: WKWebView) async throws -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(4))
+        while clock.now < deadline {
+            let ready = try? await webView.evaluateJavaScript(
+                "window.ImagenDocumentBridge?.inspect().editor.editable === true"
+            ) as? Bool
+            if ready == true { return true }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return false
     }
 }

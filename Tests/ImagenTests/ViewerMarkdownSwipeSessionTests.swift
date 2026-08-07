@@ -62,7 +62,7 @@ private extension ViewerMarkdownSwipeSessionTests {
     }
 
     @MainActor
-    func waitForWebView(in window: NSWindow) async throws -> NavigationAwareMarkdownWebView {
+    func waitForWebView(in window: NSWindow) async throws -> TextDocumentWebView {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(3))
         while clock.now < deadline {
@@ -74,8 +74,8 @@ private extension ViewerMarkdownSwipeSessionTests {
     }
 
     @MainActor
-    func findWebView(in root: NSView) -> NavigationAwareMarkdownWebView? {
-        if let view = root as? NavigationAwareMarkdownWebView { return view }
+    func findWebView(in root: NSView) -> TextDocumentWebView? {
+        if let view = root as? TextDocumentWebView { return view }
         return root.subviews.lazy.compactMap(findWebView).first
     }
 

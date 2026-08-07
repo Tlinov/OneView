@@ -3,7 +3,7 @@ import SwiftUI
 struct TextDocumentCanvas: View {
     @ObservedObject var document: EditableTextDocument
     let allowsEditing: Bool
-    let markdownViewportMemory: MarkdownDocumentViewportMemory
+    let viewportMemory: TextDocumentViewportMemory
     let command: ViewerControls.Event?
     let scaleWindow: TextDocumentWindowScaleHandler
     let navigateHorizontally: (NavigationDirection) -> Void
@@ -11,14 +11,14 @@ struct TextDocumentCanvas: View {
     init(
         document: EditableTextDocument,
         allowsEditing: Bool = true,
-        markdownViewportMemory: MarkdownDocumentViewportMemory = MarkdownDocumentViewportMemory(),
+        viewportMemory: TextDocumentViewportMemory = TextDocumentViewportMemory(),
         command: ViewerControls.Event? = nil,
         scaleWindow: @escaping TextDocumentWindowScaleHandler = { _ in nil },
         navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in }
     ) {
         self.document = document
         self.allowsEditing = allowsEditing
-        self.markdownViewportMemory = markdownViewportMemory
+        self.viewportMemory = viewportMemory
         self.command = command
         self.scaleWindow = scaleWindow
         self.navigateHorizontally = navigateHorizontally
@@ -36,35 +36,19 @@ struct TextDocumentCanvas: View {
         .background(Color(nsColor: .textBackgroundColor))
     }
 
-    @ViewBuilder
     private var content: some View {
-        if let presentation = document.markdownPresentation {
-            MarkdownDocumentPreview(
-                source: presentation.source,
-                sourceRevision: document.sourceRevision,
-                editingProfile: presentation.editingProfile,
-                documentURL: document.url,
-                viewportMemory: markdownViewportMemory,
-                isEditable: allowsEditing && document.acceptsEdits,
-                command: command,
-                scaleWindow: scaleWindow,
-                navigateHorizontally: navigateHorizontally,
-                replaceSource: document.replaceDocumentSource
-            )
-        } else {
-            editor
-        }
-    }
-
-    private var editor: some View {
-        TextDocumentEditor(source: Binding(
-            get: { document.source },
-            set: { value in document.replaceSource(value) }
-        ), isEditable: allowsEditing && document.acceptsEdits,
-        command: command,
-        scaleWindow: scaleWindow,
-        navigateHorizontally: navigateHorizontally)
-            .id(ObjectIdentifier(document))
+        TextDocumentPreview(
+            source: document.source,
+            sourceRevision: document.sourceRevision,
+            presentationProfile: document.format.presentationProfile,
+            documentURL: document.url,
+            viewportMemory: viewportMemory,
+            isEditable: allowsEditing && document.acceptsEdits,
+            command: command,
+            scaleWindow: scaleWindow,
+            navigateHorizontally: navigateHorizontally,
+            replaceSource: document.replaceSource
+        )
     }
 
     private var documentControls: some View {

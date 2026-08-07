@@ -9,7 +9,7 @@ struct MermaidDiagramRendererIntegrationTests {
     @MainActor
     @Test("A real WKWebView renders a per-block hybrid document atomically")
     func hybridRendererVerticalSlice() async throws {
-        let shell = try MarkdownDocumentHTML.shell()
+        let shell = try TextDocumentHTML.shell()
         #expect(shell.contains("connect-src 'none'"))
         #expect(!shell.contains("mermaid.run"))
 
@@ -46,7 +46,7 @@ struct MermaidDiagramRendererIntegrationTests {
             webView: webView,
             after: flowCheckpoint.state
         )
-        try await Self.proveFailedDocumentRetention(webView, checkpoint: crossEngineCheckpoint)
+        try await Self.proveReadableDiagramFailure(webView, checkpoint: crossEngineCheckpoint)
     }
 
     private static func isLocalResource(_ value: String) -> Bool {
@@ -137,7 +137,7 @@ struct MermaidDiagramRendererIntegrationTests {
     }
 
     @MainActor
-    private static func proveFailedDocumentRetention(
+    private static func proveReadableDiagramFailure(
         _ webView: WKWebView,
         checkpoint: MermaidRevisionCheckpoint
     ) async throws {
@@ -148,38 +148,26 @@ struct MermaidDiagramRendererIntegrationTests {
             revision: checkpoint.revision + 1,
             source: partiallyInvalidSource
         )
-        let preserved = try await MermaidDiagramIntegrationHarness.waitForState(
+        let failed = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
-            description: "multi-block error preserving prior document"
-        ) { $0.lastError != nil }
-        expectPreservedDocument(
-            preserved,
-            previous: checkpoint.state,
-            source: checkpoint.source,
-            revision: checkpoint.revision
-        )
-        let errorAction = try await MermaidDiagramIntegrationHarness.evaluate(
-            webView,
-            "document.querySelector('#document-error:not([hidden]) button')?.textContent || ''"
-        )
-        #expect(errorAction == "Редактировать блок")
-        let editor = try await MermaidDiagramIntegrationHarness.callAsync(
+            description: "readable per-widget Mermaid failure"
+        ) {
+            $0.source == partiallyInvalidSource
+                && $0.committedRevision == checkpoint.revision + 1
+                && $0.lastError != nil
+        }
+        #expect(failed.commitCount == checkpoint.state.commitCount + 1)
+        #expect(failed.engines == ["beautiful", "error"])
+        #expect(failed.diagrams.count == 2)
+        #expect(failed.diagrams[1].hasShadowRoot)
+        let revealed = try await MermaidDiagramIntegrationHarness.callAsync(
             webView,
             """
-            document.querySelector('#document-error:not([hidden]) button')?.click();
-            for (let attempt = 0; attempt < 200 && !document.querySelector('.imagen-block-editor'); attempt += 1) {
-              await new Promise(resolve => setTimeout(resolve, 5));
-            }
-            const editor = document.querySelector('.imagen-block-editor');
-            if (!editor) throw new Error('Error action did not open the rejected Mermaid source');
-            return JSON.stringify({
-              label: editor?.getAttribute('aria-label') || '',
-              source: editor?.value || ''
-            });
+            window.ImagenDocumentBridge.revealSource(\(partiallyInvalidSource.utf16.count - 10));
+            return window.ImagenDocumentBridge.inspect().source;
             """
         )
-        #expect(editor.contains("Редактирование блока Markdown"))
-        #expect(editor.contains("not-a-real-diagram"))
+        #expect(revealed.contains("not-a-real-diagram"))
     }
 
     private static func expectFlowState(_ state: MermaidIntegrationState) throws {
@@ -245,20 +233,6 @@ struct MermaidDiagramRendererIntegrationTests {
         #expect(state.committedRevision == revision)
         #expect(state.commitCount == expected.commitCount)
         #expect(state.workerGeneration == 1)
-    }
-
-    private static func expectPreservedDocument(
-        _ state: MermaidIntegrationState,
-        previous: MermaidIntegrationState,
-        source: String,
-        revision: Int
-    ) {
-        #expect(state.source == source)
-        #expect(state.committedRevision == revision)
-        #expect(state.commitCount == previous.commitCount)
-        #expect(state.engines == previous.engines)
-        #expect(state.diagrams.count == previous.diagrams.count)
-        #expect(state.diagrams.map(\.labels) == previous.diagrams.map(\.labels))
     }
 }
 

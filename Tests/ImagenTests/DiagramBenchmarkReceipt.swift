@@ -22,12 +22,12 @@ struct DiagramBenchmarkBundleSizes: Codable {
     let officialMermaidBytes: Int64
     let beautifulWorkerBytes: Int64
     let controllerBytes: Int64
-    let bridgeBytes: Int64
-    let liveEditorBytes: Int64
+    let textRuntimeEntryBytes: Int64
+    let textRuntimeArtifactsBytes: Int64
     let hybridShellBytes: Int64
 
-    var hybridControllerAndBridgeBytes: Int64 {
-        controllerBytes + bridgeBytes
+    var hybridControllerAndRuntimeEntryBytes: Int64 {
+        controllerBytes + textRuntimeEntryBytes
     }
 }
 

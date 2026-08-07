@@ -17,18 +17,20 @@ struct ImagenMenuControllerTests {
         #expect(editMenu.item(withTitle: "Выбрать все") != nil)
     }
 
-    @Test func editMenuUsesCanonicalResponderActionsAndShortcuts() throws {
+    @Test func editMenuRoutesDocumentHistoryAndKeepsCanonicalClipboardActions() throws {
         let controller = ImagenMenuController(viewer: ViewerModel(), controls: ViewerControls())
         let editMenu = try #require(controller.makeMainMenu().item(withTitle: "Правка")?.submenu)
 
-        try expectItem(editMenu, title: "Отменить", action: Selector(("undo:")), key: "z")
+        try expectItem(editMenu, title: "Отменить", action: NSSelectorFromString("undoTextEdit:"), key: "z")
         try expectItem(
             editMenu,
             title: "Повторить",
-            action: Selector(("redo:")),
+            action: NSSelectorFromString("redoTextEdit:"),
             key: "z",
             modifiers: [.command, .shift]
         )
+        #expect(editMenu.item(withTitle: "Отменить")?.target === controller)
+        #expect(editMenu.item(withTitle: "Повторить")?.target === controller)
         try expectItem(editMenu, title: "Вырезать", action: #selector(NSText.cut(_:)), key: "x")
         try expectItem(editMenu, title: "Копировать", action: #selector(NSText.copy(_:)), key: "c")
         try expectItem(editMenu, title: "Вставить", action: #selector(NSText.paste(_:)), key: "v")
@@ -45,9 +47,10 @@ struct ImagenMenuControllerTests {
         #expect(controlSelectAll.target is ImagenMenuController)
     }
 
-    @Test func editCommandsAreOwnedByResponderChain() throws {
-        let editMenu = try #require(makeMainMenu().item(withTitle: "Правка")?.submenu)
-        let commandTitles = ["Отменить", "Повторить", "Вырезать", "Копировать", "Вставить"]
+    @Test func clipboardCommandsAreOwnedByResponderChain() throws {
+        let controller = ImagenMenuController(viewer: ViewerModel(), controls: ViewerControls())
+        let editMenu = try #require(controller.makeMainMenu().item(withTitle: "Правка")?.submenu)
+        let commandTitles = ["Вырезать", "Копировать", "Вставить"]
 
         for title in commandTitles {
             let item = try #require(editMenu.item(withTitle: title))

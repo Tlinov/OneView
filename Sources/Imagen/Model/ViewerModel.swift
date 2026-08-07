@@ -36,7 +36,7 @@ final class ViewerModel: ObservableObject {
     private var failedImageRequest: ImageRequest?
     private var prefetchedAssetID: URL?
     let pageMemory = SessionPageMemory()
-    let markdownViewportMemory = MarkdownDocumentViewportMemory()
+    let textDocumentViewportMemory = TextDocumentViewportMemory()
     private(set) var frameTargetIndex = 0
 
     init(
@@ -141,7 +141,7 @@ final class ViewerModel: ObservableObject {
     private func reloadSelected() {
         guard let selectedIndex, selectedAsset != nil else { return }
         rememberCurrentPage()
-        activateSelection(at: selectedIndex)
+        activateSelection(at: selectedIndex, presentation: .reload)
     }
 
     @discardableResult
@@ -244,7 +244,7 @@ extension ViewerModel {
             state = .empty
             return
         }
-        if presentation == .navigation { pendingAsset = asset }
+        if presentation != .refinement { pendingAsset = asset }
         switch MediaFormatPolicy.kind(for: asset.url) {
         case .video:
             loadVideo(asset)
@@ -291,16 +291,26 @@ extension ViewerModel {
         loadingTask = Task { [weak self, pipeline] in
             defer { self?.clearImageRequest(id: requestID) }
             do {
-                if presentation != .refinement {
+                if presentation == .navigation {
                     let satisfied = await self?.presentCachedFrame(
                         asset, frameIndex: targetFrameIndex, demand: requestedMaxPixelSize
                     ) == true
                     if satisfied { return }
                 }
 
-                let decoded = try await pipeline.decode(
-                    asset, frameIndex: targetFrameIndex, maxPixelSize: requestedMaxPixelSize
-                )
+                let decoded = if presentation == .reload {
+                    try await pipeline.reload(
+                        asset,
+                        frameIndex: targetFrameIndex,
+                        maxPixelSize: requestedMaxPixelSize
+                    )
+                } else {
+                    try await pipeline.decode(
+                        asset,
+                        frameIndex: targetFrameIndex,
+                        maxPixelSize: requestedMaxPixelSize
+                    )
+                }
                 guard let self, !Task.isCancelled,
                       selectedAsset?.id == asset.id,
                       frameTargetIndex == targetFrameIndex
@@ -310,7 +320,7 @@ extension ViewerModel {
                 guard let self, !Task.isCancelled, selectedAsset?.id == asset.id else { return }
                 if recoverFromFailedImageLoad(asset: asset, request: request) {
                     finishPendingLoad(of: asset)
-                } else if presentation == .navigation, targetFrameIndex > 0 {
+                } else if presentation != .refinement, targetFrameIndex > 0 {
                     // Запомненная страница исчезла из файла — честный фолбэк к первой.
                     pageMemory.forget(asset.id)
                     frameTargetIndex = 0
@@ -552,13 +562,16 @@ extension ViewerModel {
         }
     }
 
-    private func activateSelection(at index: Int) {
+    private func activateSelection(
+        at index: Int,
+        presentation: LoadPresentation = .navigation
+    ) {
         guard catalog.indices.contains(index) else { return }
         selectedIndex = index
         neighborPrefetch.prepareVisibleLoad(of: catalog[index].id)
         resetFrames()
         restoreRememberedPage(for: catalog[index].id)
-        loadSelected(presentation: .navigation)
+        loadSelected(presentation: presentation)
     }
 
     /// Память сессии: возврат к многостраничному файлу продолжается с той же

@@ -22,7 +22,7 @@ struct MarkdownShellFailureIntegrationTests {
         coordinator.update(
             webView,
             source: "# Broken shell",
-            editingProfile: .markdown,
+            presentationProfile: .markdown,
             documentURL: documentURL,
             isEditable: true
         )
@@ -38,7 +38,7 @@ struct MarkdownShellFailureIntegrationTests {
         coordinator.update(
             webView,
             source: "# Recovered shell",
-            editingProfile: .markdown,
+            presentationProfile: .markdown,
             documentURL: documentURL,
             isEditable: true
         )
@@ -74,7 +74,7 @@ struct MarkdownShellFailureIntegrationTests {
         coordinator.update(
             webView,
             source: "# Durable shell",
-            editingProfile: .markdown,
+            presentationProfile: .markdown,
             documentURL: documentURL,
             isEditable: true
         )
@@ -108,8 +108,8 @@ struct MarkdownShellFailureIntegrationTests {
     private func makeCoordinator(
         shellProvider: FailableShellProvider,
         configuration: WKWebViewConfiguration
-    ) -> MarkdownDocumentPreview.Coordinator {
-        let coordinator = MarkdownDocumentPreview.Coordinator(
+    ) -> TextDocumentPreview.Coordinator {
+        let coordinator = TextDocumentPreview.Coordinator(
             replaceSource: { _ in true },
             shellProvider: shellProvider.callAsFunction
         )
@@ -119,14 +119,14 @@ struct MarkdownShellFailureIntegrationTests {
         )
         configuration.userContentController.add(
             coordinator,
-            name: MarkdownDocumentPreview.Coordinator.messageHandlerName
+            name: TextDocumentPreview.Coordinator.messageHandlerName
         )
         return coordinator
     }
 
     private func tearDown(webView: WKWebView, configuration: WKWebViewConfiguration) {
         configuration.userContentController.removeScriptMessageHandler(
-            forName: MarkdownDocumentPreview.Coordinator.messageHandlerName
+            forName: TextDocumentPreview.Coordinator.messageHandlerName
         )
         webView.navigationDelegate = nil
     }
@@ -161,7 +161,7 @@ private final class FailableShellProvider {
     func callAsFunction() throws -> String {
         loadAttempts += 1
         if shouldFail { throw ShellFailure() }
-        return try MarkdownDocumentHTML.shell()
+        return try TextDocumentHTML.shell()
     }
 
     private struct ShellFailure: LocalizedError {

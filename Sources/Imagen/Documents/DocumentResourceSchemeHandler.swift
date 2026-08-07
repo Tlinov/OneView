@@ -100,30 +100,27 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     private nonisolated func finish(taskID: ObjectIdentifier?, load: URLSchemeLoad) {
         guard taskID.map({ isActiveLoad($0, load: load) }) ?? true else { return }
         load.finish()
-        if let taskID {
-            _ = removeActiveLoad(taskID, matching: load)
-        }
+        scheduleActiveLoadRemoval(taskID, matching: load)
     }
 
     private nonisolated func fail(taskID: ObjectIdentifier?, load: URLSchemeLoad, error: Error) {
         guard taskID.map({ isActiveLoad($0, load: load) }) ?? true else { return }
         load.fail(with: error)
-        if let taskID {
-            _ = removeActiveLoad(taskID, matching: load)
-        }
+        scheduleActiveLoadRemoval(taskID, matching: load)
     }
 
     private nonisolated func isActiveLoad(_ taskID: ObjectIdentifier, load: URLSchemeLoad) -> Bool {
         activeLoads.contains(load, for: taskID)
     }
 
-    private nonisolated func removeActiveLoad(
-        _ taskID: ObjectIdentifier,
+    private nonisolated func scheduleActiveLoadRemoval(
+        _ taskID: ObjectIdentifier?,
         matching load: URLSchemeLoad
-    ) -> URLSchemeLoad? {
-        guard activeLoads.contains(load, for: taskID) else { return nil }
-        activeLoads.remove(load, for: taskID)
-        return load
+    ) {
+        guard taskID != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.activeLoads.remove(load, for: taskID)
+        }
     }
 
     private nonisolated func response(for url: URL, resource: Resource, range: ResourceRange) -> URLResponse {

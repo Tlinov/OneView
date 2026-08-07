@@ -21,7 +21,7 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
         )
         configuration.userContentController.add(
             messageSink,
-            name: MarkdownDocumentPreviewCoordinator.messageHandlerName
+            name: TextDocumentPreviewCoordinator.messageHandlerName
         )
 
         let frame = CGRect(x: 0, y: 0, width: 900, height: 640)
@@ -44,7 +44,7 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
     func close() {
         webView.navigationDelegate = nil
         webView.configuration.userContentController.removeScriptMessageHandler(
-            forName: MarkdownDocumentPreviewCoordinator.messageHandlerName
+            forName: TextDocumentPreviewCoordinator.messageHandlerName
         )
         shellContinuation = nil
         window.orderOut(nil)
@@ -56,36 +56,53 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
     }
 
     func loadShellAndRender(_ source: String, revision: Int) async throws -> Double {
+        try await loadShellAndUpdate(source, profile: .markdown, revision: revision)
+    }
+
+    func loadShellAndUpdate(
+        _ source: String,
+        profile: TextDocumentPresentationProfile,
+        revision: Int
+    ) async throws -> Double {
         let started = DispatchTime.now().uptimeNanoseconds
         try await loadShell()
-        let state = try await render(source, revision: revision)
+        let state = try await update(source, profile: profile, revision: revision)
         let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
         return max(elapsed, state.elapsedMilliseconds)
     }
 
     func loadShell() async throws {
-        let shell = try MarkdownDocumentHTML.shell()
+        let shell = try TextDocumentHTML.shell()
         try await withCheckedThrowingContinuation { continuation in
             shellContinuation = continuation
             webView.loadHTMLString(
                 shell,
-                baseURL: URL(string: "imagen-renderer://shell/")
+                baseURL: URL(string: "imagen-renderer://assets/shell.html")
             )
         }
+        try await waitForRuntimeBridge()
     }
 
     func render(_ source: String, revision: Int) async throws -> DiagramRenderState {
-        let update = MarkdownDocumentBridgeUpdate(
+        try await update(source, profile: .markdown, revision: revision)
+    }
+
+    func update(
+        _ source: String,
+        profile: TextDocumentPresentationProfile,
+        revision: Int
+    ) async throws -> DiagramRenderState {
+        let update = TextDocumentBridgeUpdate(
             documentID: "benchmark-document",
             revision: revision,
             source: source,
-            editingProfile: .markdown,
+            presentationProfile: profile,
             documentBaseURL: URL(fileURLWithPath: "/tmp/"),
             resourceBaseURL: URL(string: "imagen-document://resource/benchmark-document/")!
         )
         let started = DispatchTime.now().uptimeNanoseconds
         _ = try await webView.callAsyncJavaScript(
-            MarkdownDocumentBridgeUpdate.invocationScript,
+            TextDocumentBridgeUpdate.invocationScript,
             arguments: ["payload": update.bridgePayload],
             in: nil,
             contentWorld: .page
@@ -94,6 +111,36 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
         var state = try await inspect()
         state.elapsedMilliseconds = elapsed
         return state
+    }
+
+    func setEditingEnabled(_ enabled: Bool) async throws {
+        _ = try await evaluate(
+            "String(window.ImagenDocumentBridge.setEditingEnabled(\(enabled)))"
+        )
+    }
+
+    func insertText(_ text: String) async throws -> Double {
+        let before = try await inspect().sourceLength
+        _ = try await webView.callAsyncJavaScript(
+            "window.ImagenDocumentBridge.revealSource(position); return 'focused';",
+            arguments: ["position": before],
+            in: nil,
+            contentWorld: .page
+        )
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(webView)
+        let event = try requireEvent(text)
+        let started = DispatchTime.now().uptimeNanoseconds
+        webView.keyDown(with: event)
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(2))
+        while clock.now < deadline {
+            if try await inspect().sourceLength == before + text.utf16.count {
+                return Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
+            }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        throw DiagramBenchmarkError.inputDidNotCommit
     }
 
     func inspect() async throws -> DiagramRenderState {
@@ -139,6 +186,34 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
         }
     }
 
+    private func waitForRuntimeBridge() async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(3))
+        while clock.now < deadline {
+            if try await evaluate("String(typeof window.ImagenDocumentBridge)") == "object" {
+                return
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        throw DiagramBenchmarkError.runtimeDidNotBecomeReady
+    }
+
+    private func requireEvent(_ text: String) throws -> NSEvent {
+        guard let event = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: text,
+            charactersIgnoringModifiers: text,
+            isARepeat: false,
+            keyCode: 0
+        ) else { throw DiagramBenchmarkError.keyEventCreationFailed }
+        return event
+    }
+
     private var webProcessIdentifier: pid_t {
         (webView.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value ?? 0
     }
@@ -153,6 +228,8 @@ struct DiagramRenderState {
     let cacheEntries: Int
     let cacheHits: Int
     let cacheMisses: Int
+    let sourceLength: Int
+    let loadedLanguages: [String]
 
     init(json: String) throws {
         guard let data = json.data(using: .utf8),
@@ -171,6 +248,10 @@ struct DiagramRenderState {
         cacheEntries = cache["entries"] as? Int ?? 0
         cacheHits = cache["hits"] as? Int ?? 0
         cacheMisses = cache["misses"] as? Int ?? 0
+        let editor = inspect["editor"] as? [String: Any] ?? [:]
+        sourceLength = editor["sourceLength"] as? Int ?? 0
+        let language = inspect["language"] as? [String: Any] ?? [:]
+        loadedLanguages = language["loadedLanguages"] as? [String] ?? []
     }
 }
 
@@ -184,6 +265,9 @@ enum DiagramBenchmarkError: LocalizedError {
     case invalidConfiguration(String)
     case invalidReceipt(String)
     case unexpectedEngine(lane: String, expected: String, actual: [String])
+    case inputDidNotCommit
+    case keyEventCreationFailed
+    case runtimeDidNotBecomeReady
 
     var errorDescription: String? {
         switch self {
@@ -195,6 +279,12 @@ enum DiagramBenchmarkError: LocalizedError {
             "Diagram benchmark receipt failed the \(engine) engine or local-resource contract."
         case let .unexpectedEngine(lane, expected, actual):
             "\(lane) expected \(expected), got \(actual)"
+        case .inputDidNotCommit:
+            "The CodeMirror input benchmark did not commit its real key event."
+        case .keyEventCreationFailed:
+            "Could not create the CodeMirror input benchmark key event."
+        case .runtimeDidNotBecomeReady:
+            "The versioned text runtime did not become ready before the benchmark timeout."
         }
     }
 }

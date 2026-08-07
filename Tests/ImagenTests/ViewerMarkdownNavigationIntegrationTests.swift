@@ -44,7 +44,7 @@ struct ViewerMarkdownNavigationIntegrationTests {
         try await waitForLocalImage(in: webView)
         let imageSource = try await MermaidDiagramIntegrationHarness.evaluate(
             webView,
-            "document.querySelector('#document img')?.src || ''"
+            "document.querySelector('.imagen-image-widget img')?.src || ''"
         )
         try await postStaleSourceChanged(
             in: webView,
@@ -111,7 +111,7 @@ struct ViewerMarkdownNavigationIntegrationTests {
 
         let heading = try await MermaidDiagramIntegrationHarness.evaluate(
             webView,
-            "document.querySelector('#document h1')?.textContent || ''"
+            "(document.querySelector('.imagen-heading-1')?.textContent || '').replace(/^#\\s*/, '').trim()"
         )
         #expect(heading == "Second document")
     }
@@ -169,7 +169,7 @@ struct ViewerMarkdownNavigationIntegrationTests {
         while clock.now < deadline {
             let value = try await MermaidDiagramIntegrationHarness.evaluate(
                 webView,
-                "String(document.querySelector('#document img')?.naturalWidth || 0)"
+                "String(document.querySelector('.imagen-image-widget img')?.naturalWidth || 0)"
             )
             if value == "1" { return }
             try await Task.sleep(for: .milliseconds(20))
@@ -281,9 +281,9 @@ private struct MarkdownPreviewHarness: View {
     @ObservedObject var input: MarkdownPreviewInput
 
     var body: some View {
-        MarkdownDocumentPreview(
+        TextDocumentPreview(
             source: input.document.source,
-            editingProfile: .markdown,
+            presentationProfile: .markdown,
             documentURL: input.document.url,
             isEditable: true,
             replaceSource: input.receive

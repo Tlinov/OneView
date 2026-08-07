@@ -68,16 +68,19 @@ enum MermaidDiagramIntegrationHarness {
         source: String
     ) async throws -> MermaidSameTurnState {
         let payload = try json([
-            "version": MarkdownDocumentBridgeUpdate.protocolVersion,
+            "version": TextDocumentBridgeUpdate.protocolVersion,
             "revision": revision,
             "source": source,
-            "editingProfile": MarkdownDocumentEditingProfile.markdown.bridgePayload,
+            "presentationProfile": TextDocumentPresentationProfile.markdown.bridgePayload,
         ])
         let script = """
         JSON.stringify((() => {
           const bridge = window.ImagenDocumentBridge;
           const before = bridge.inspect();
-          window.__imagenPendingUpdate = bridge.update(\(payload)).catch(error => ({ error: String(error) }));
+          const current = bridge.inspect();
+          const request = { ...\(payload), documentID: current.documentID,
+            documentBaseURL: current.documentBaseURL, resourceBaseURL: current.resourceBaseURL };
+          window.__imagenPendingUpdate = bridge.update(request).catch(error => ({ error: String(error) }));
           const during = bridge.inspect();
           return { before, during };
         })())
@@ -100,14 +103,18 @@ enum MermaidDiagramIntegrationHarness {
         source: String
     ) async throws {
         let payload = try json([
-            "version": MarkdownDocumentBridgeUpdate.protocolVersion,
+            "version": TextDocumentBridgeUpdate.protocolVersion,
             "revision": revision,
             "source": source,
-            "editingProfile": MarkdownDocumentEditingProfile.markdown.bridgePayload,
+            "presentationProfile": TextDocumentPresentationProfile.markdown.bridgePayload,
         ])
         let script = """
         (() => {
-          window.__imagenRejectedUpdate = window.ImagenDocumentBridge.update(\(payload)).catch(() => null);
+          const bridge = window.ImagenDocumentBridge;
+          const current = bridge.inspect();
+          const request = { ...\(payload), documentID: current.documentID,
+            documentBaseURL: current.documentBaseURL, resourceBaseURL: current.resourceBaseURL };
+          window.__imagenRejectedUpdate = bridge.update(request).catch(() => null);
           return 'started';
         })()
         """
@@ -123,22 +130,25 @@ enum MermaidDiagramIntegrationHarness {
         newSource: String
     ) async throws {
         let oldPayload = try json([
-            "version": MarkdownDocumentBridgeUpdate.protocolVersion,
+            "version": TextDocumentBridgeUpdate.protocolVersion,
             "revision": oldRevision,
             "source": oldSource,
-            "editingProfile": MarkdownDocumentEditingProfile.markdown.bridgePayload,
+            "presentationProfile": TextDocumentPresentationProfile.markdown.bridgePayload,
         ])
         let newPayload = try json([
-            "version": MarkdownDocumentBridgeUpdate.protocolVersion,
+            "version": TextDocumentBridgeUpdate.protocolVersion,
             "revision": newRevision,
             "source": newSource,
-            "editingProfile": MarkdownDocumentEditingProfile.markdown.bridgePayload,
+            "presentationProfile": TextDocumentPresentationProfile.markdown.bridgePayload,
         ])
         let script = """
         (() => {
           const bridge = window.ImagenDocumentBridge;
-          window.__imagenObsoleteUpdate = bridge.update(\(oldPayload)).catch(() => null);
-          window.__imagenNewestUpdate = bridge.update(\(newPayload)).catch(() => null);
+          const current = bridge.inspect();
+          const context = { documentID: current.documentID,
+            documentBaseURL: current.documentBaseURL, resourceBaseURL: current.resourceBaseURL };
+          window.__imagenObsoleteUpdate = bridge.update({ ...\(oldPayload), ...context }).catch(() => null);
+          window.__imagenNewestUpdate = bridge.update({ ...\(newPayload), ...context }).catch(() => null);
           return 'started';
         })()
         """
@@ -171,25 +181,6 @@ enum MermaidDiagramIntegrationHarness {
             contentWorld: .page
         )
         return value as? String ?? ""
-    }
-
-    @MainActor
-    static func beginEditing(
-        _ webView: WKWebView,
-        blockIndex: Int,
-        selectionOffset: Int? = nil
-    ) async throws -> String {
-        try await callAsync(
-            webView,
-            """
-            const result = await window.ImagenDocumentBridge.beginEditing(blockIndex, selectionOffset);
-            return JSON.stringify(result);
-            """,
-            arguments: [
-                "blockIndex": blockIndex,
-                "selectionOffset": selectionOffset ?? NSNull(),
-            ]
-        )
     }
 
     private static func json(_ object: [String: Any]) throws -> String {

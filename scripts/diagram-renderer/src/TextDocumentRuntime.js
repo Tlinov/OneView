@@ -1,0 +1,129 @@
+import { TextDocumentEditor } from "./TextDocumentEditor.js";
+
+const BRIDGE_VERSION = 4;
+const root = document.getElementById("document-editor");
+const assets = Object.freeze({
+  beautifulWorkerURL: new URL("./beautiful-mermaid-worker.min.js", import.meta.url).href,
+  officialMermaidURL: new URL("./mermaid.min.js", import.meta.url).href,
+});
+
+if (!root || !globalThis.MermaidDiagramRenderer || !assets) {
+  throw new Error("Imagen text runtime shell is incomplete");
+}
+
+const postMessage = (message) => {
+  globalThis.webkit?.messageHandlers?.imagenDocument?.postMessage(message);
+};
+const renderer = new globalThis.MermaidDiagramRenderer(assets);
+const editor = new TextDocumentEditor({ parent: root, diagramRenderer: renderer, postMessage });
+
+async function update(rawPayload) {
+  const payload = validate(rawPayload);
+  return editor.update(payload);
+}
+
+function validate(payload) {
+  if (!payload || payload.version !== BRIDGE_VERSION) {
+    throw new TypeError(`Unsupported ImagenDocumentBridge version; expected ${BRIDGE_VERSION}`);
+  }
+  if (!Number.isSafeInteger(payload.revision) || payload.revision <= 0) {
+    throw new TypeError("Document revision must be a positive safe integer");
+  }
+  if (typeof payload.documentID !== "string" || payload.documentID.length === 0) {
+    throw new TypeError("Document ID is required");
+  }
+  if (typeof payload.source !== "string") {
+    throw new TypeError("Document source must be a string");
+  }
+  let documentBase;
+  let resourceBase;
+  try {
+    documentBase = new URL(payload.documentBaseURL);
+    resourceBase = new URL(payload.resourceBaseURL);
+  } catch {
+    throw new TypeError("Document resource context contains an invalid URL");
+  }
+  if (documentBase.protocol !== "file:" || resourceBase.protocol !== "imagen-document:") {
+    throw new TypeError("Document resource context uses an unsupported scheme");
+  }
+  return payload;
+}
+
+function inspect() {
+  const editorState = editor.inspect();
+  const rendererState = renderer.inspect();
+  return {
+    version: BRIDGE_VERSION,
+    shellLoadCount: 1,
+    navigationCount: performance.getEntriesByType("navigation").length,
+    documentID: editor.context?.documentID || "",
+    documentBaseURL: editor.context?.documentBaseURL || "",
+    resourceBaseURL: editor.context?.resourceBaseURL || "",
+    visibleDocumentID: editor.context?.documentID || "",
+    visibleGeneration: editor.visibleGeneration,
+    revision: editor.pendingRevision,
+    pendingRevision: editor.pendingRevision,
+    committedRevision: editor.committedRevision,
+    commitCount: editor.commitCount,
+    source: editor.source,
+    pending: editor.pendingRevision !== editor.committedRevision,
+    engines: editor.engines,
+    diagrams: editor.diagramBlocks.map((block) => {
+      const host = root.querySelector(`.imagen-diagram[data-block-index="${block.index}"]`);
+      const prepared = editor.diagramResults.get(`${block.from}:${block.to}`)?.result;
+      const detached = prepared?.svg
+        ? new DOMParser().parseFromString(prepared.svg, "image/svg+xml").documentElement
+        : null;
+      const svg = host?.shadowRoot?.querySelector("svg") || detached;
+      return {
+        index: block.index,
+        from: block.from,
+        to: block.to,
+        engine: prepared?.engine || "error",
+        hasShadowRoot: Boolean(host?.shadowRoot || prepared || editor.diagramResults.get(`${block.from}:${block.to}`)?.error),
+        svgPresent: Boolean(svg),
+        ids: svg ? [...svg.querySelectorAll("[id]")].map((node) => node.id) : [],
+        labels: svg ? [...svg.querySelectorAll("text")].map((node) => node.textContent || "") : [],
+        role: svg?.getAttribute("role") || null,
+        ariaLabelledBy: svg?.getAttribute("aria-labelledby") || null,
+      };
+    }),
+    officialLoaded: rendererState.officialLoaded,
+    renderer: rendererState,
+    editor: editorState,
+    language: editor.languageRegistry.inspect(),
+    cmEditorCount: root.querySelectorAll(".cm-editor").length,
+    lastError: editor.lastError,
+    resourceURLs: performance.getEntriesByType("resource").map((entry) => entry.name),
+  };
+}
+
+function svgForBlock(index) {
+  const block = editor.diagramBlocks[index];
+  return block
+    ? editor.diagramResults.get(`${block.from}:${block.to}`)?.result?.svg || null
+    : null;
+}
+
+const bridge = Object.freeze({
+  version: BRIDGE_VERSION,
+  update,
+  inspect,
+  selectAll: () => editor.selectAll(),
+  undo: () => editor.undo(),
+  redo: () => editor.redo(),
+  setEditingEnabled: (enabled) => editor.setEditingEnabled(enabled),
+  find: (query, backwards = false) => editor.find(query, backwards),
+  revealSource: (position) => editor.revealSource(position),
+  svgForBlock,
+  analyzeDiagram: (source) => renderer.analyze(source),
+});
+
+Object.defineProperty(globalThis, "ImagenDocumentBridge", {
+  value: bridge,
+  configurable: false,
+  enumerable: true,
+  writable: false,
+});
+
+postMessage({ kind: "runtimeReady", version: BRIDGE_VERSION });

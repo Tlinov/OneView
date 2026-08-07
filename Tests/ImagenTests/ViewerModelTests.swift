@@ -44,9 +44,11 @@ struct ViewerModelTests {
 
     @MainActor
     @Test func reopeningTheVisibleFileReloadsItsCurrentDiskVersion() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("imagen-reopen-\(UUID().uuidString).png")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-reopen-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("asset.png")
         try Data("first".utf8).write(to: url)
         let requests = DecodeRequests()
         let viewer = ViewerModel(

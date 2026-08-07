@@ -77,14 +77,8 @@ struct MarkdownWebGestureTests {
     @MainActor
     @Test("Scaled WebKit coordinates still hit a nested wide code scroller")
     func scaledNestedScrollerHitTestUsesCSSCoordinates() async throws {
-        let source = """
-        # Scaled document
-
-        ```text
-        \(String(repeating: "0123456789", count: 80))
-        ```
-        """
-        let input = try MarkdownGestureInput(source: source)
+        let source = "let value = \"\(String(repeating: "0123456789", count: 80))\""
+        let input = try MarkdownGestureInput(source: source, profile: .source(.swift))
         defer { input.removeFixture() }
         let window = makeWindow(input: input)
         defer { window.orderOut(nil) }
@@ -127,7 +121,7 @@ private extension MarkdownWebGestureTests {
     func readyWebView(
         input: MarkdownGestureInput,
         in window: NSWindow
-    ) async throws -> NavigationAwareMarkdownWebView {
+    ) async throws -> TextDocumentWebView {
         let webView = try await waitForWebView(in: window)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
@@ -137,7 +131,7 @@ private extension MarkdownWebGestureTests {
     }
 
     @MainActor
-    func waitForWebView(in window: NSWindow) async throws -> NavigationAwareMarkdownWebView {
+    func waitForWebView(in window: NSWindow) async throws -> TextDocumentWebView {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(3))
         while clock.now < deadline {
@@ -149,8 +143,8 @@ private extension MarkdownWebGestureTests {
     }
 
     @MainActor
-    func findWebView(in root: NSView) -> NavigationAwareMarkdownWebView? {
-        if let view = root as? NavigationAwareMarkdownWebView { return view }
+    func findWebView(in root: NSView) -> TextDocumentWebView? {
+        if let view = root as? TextDocumentWebView { return view }
         return root.subviews.lazy.compactMap(findWebView).first
     }
 
@@ -182,13 +176,14 @@ private extension MarkdownWebGestureTests {
             webView,
             """
             (() => {
-              const pre = document.querySelector('#document pre');
-              pre.scrollIntoView({ block: 'center' });
-              const rect = pre.getBoundingClientRect();
+              const scroller = document.querySelector('.cm-scroller');
+              const line = document.querySelector('.cm-line');
+              line.scrollIntoView({ block: 'center' });
+              const rect = line.getBoundingClientRect();
               return JSON.stringify({
                 clientX: rect.left + 40,
                 clientY: rect.top + rect.height / 2,
-                maximum: pre.scrollWidth - pre.clientWidth
+                maximum: scroller.scrollWidth - scroller.clientWidth
               });
             })()
             """
@@ -202,9 +197,9 @@ private extension MarkdownWebGestureTests {
             webView,
             """
             (() => {
-              const pre = document.querySelector('#document pre');
-              pre.scrollLeft = \(offset);
-              return String(pre.scrollLeft);
+              const scroller = document.querySelector('.cm-scroller');
+              scroller.scrollLeft = \(offset);
+              return String(scroller.scrollLeft);
             })()
             """
         )
@@ -304,15 +299,21 @@ private extension MarkdownWebGestureTests {
 @MainActor
 private final class MarkdownGestureInput: ObservableObject {
     @Published private(set) var source: String
+    let profile: TextDocumentPresentationProfile
     let url: URL
     private(set) var directions: [NavigationDirection] = []
     private(set) var revision = 0
     private(set) var renderedRevision = 0
 
-    init(source: String) throws {
+    init(
+        source: String,
+        profile: TextDocumentPresentationProfile = .markdown
+    ) throws {
         self.source = source
+        self.profile = profile
+        let fileExtension = profile == .source(.swift) ? "swift" : "md"
         url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("imagen-gesture-\(UUID().uuidString).md")
+            .appendingPathComponent("imagen-gesture-\(UUID().uuidString).\(fileExtension)")
         try Data(source.utf8).write(to: url)
     }
 
@@ -338,9 +339,9 @@ private struct MarkdownGestureHarness: View {
     @ObservedObject var input: MarkdownGestureInput
 
     var body: some View {
-        MarkdownDocumentPreview(
+        TextDocumentPreview(
             source: input.source,
-            editingProfile: .markdown,
+            presentationProfile: input.profile,
             documentURL: input.url,
             isEditable: true,
             navigateHorizontally: input.record,

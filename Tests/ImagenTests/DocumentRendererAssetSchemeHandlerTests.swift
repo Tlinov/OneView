@@ -3,6 +3,29 @@ import Foundation
 import Testing
 
 struct DocumentRendererAssetSchemeHandlerTests {
+    @Test("Packaged resources win without touching the SwiftPM fallback")
+    func packagedResourceLookupIsLazy() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-renderer-resource-\(UUID().uuidString)", isDirectory: true)
+        let rendererRoot = root.appendingPathComponent("DocumentRenderer", isDirectory: true)
+        try FileManager.default.createDirectory(at: rendererRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundled = rendererRoot.appendingPathComponent("runtime.js")
+        try Data("runtime".utf8).write(to: bundled)
+        var packageLookups = 0
+
+        let resolved = try DocumentRendererResource.url(
+            named: "runtime.js",
+            bundledResourceRoot: root
+        ) {
+            packageLookups += 1
+            return URL(fileURLWithPath: "/should-not-be-used")
+        }
+
+        #expect(resolved == bundled)
+        #expect(packageLookups == 0)
+    }
+
     @MainActor
     @Test func readsLazyAssetsAwayFromTheWebKitMainThread() {
         let loader = RendererAssetLoaderProbe(data: Data("renderer".utf8))
@@ -36,7 +59,7 @@ struct DocumentRendererAssetSchemeHandlerTests {
     }
 
     private static var assetRequest: URLRequest {
-        URLRequest(url: URL(string: "imagen-renderer://assets/markdown-live-editor.min.js")!)
+        URLRequest(url: URL(string: "imagen-renderer://assets/text-document-runtime.min.js")!)
     }
 }
 

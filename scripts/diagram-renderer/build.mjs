@@ -1,85 +1,38 @@
 import { build } from 'esbuild'
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, writeFile, copyFile } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
+import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '../..')
 const outDir = resolve(repoRoot, 'Sources/Imagen/Resources/DocumentRenderer')
-const outFile = resolve(outDir, 'beautiful-mermaid-worker.min.js')
+const metadataFile = resolve(outDir, 'document-renderer.metadata.json')
+const workerFile = resolve(outDir, 'beautiful-mermaid-worker.min.js')
 const controllerFile = resolve(outDir, 'mermaid-diagram-renderer.min.js')
-const bridgeFile = resolve(outDir, 'markdown-document-bridge.min.js')
-const editorFile = resolve(outDir, 'markdown-live-editor.min.js')
-const markedFile = resolve(outDir, 'marked.min.js')
+const runtimeEntry = resolve(outDir, 'text-document-runtime.min.js')
+const shellSourceFile = resolve(here, 'src/TextDocumentShell.html')
+const shellFile = resolve(outDir, 'text-document-shell.html')
 const officialMermaidFile = resolve(outDir, 'mermaid.min.js')
-const metadataFile = resolve(outDir, 'beautiful-mermaid-worker.metadata.json')
-const checksumFile = resolve(outDir, 'beautiful-mermaid-worker.min.js.sha256')
-const editorChecksumFile = resolve(outDir, 'markdown-live-editor.min.js.sha256')
-const markedChecksumFile = resolve(outDir, 'marked.min.js.sha256')
-const officialMermaidChecksumFile = resolve(outDir, 'mermaid.min.js.sha256')
-const licenseFile = resolve(outDir, 'Licenses/BeautifulMermaid-LICENSE')
-const editorLicenseFile = resolve(outDir, 'Licenses/CodeMirror-LICENSES.md')
-
-const editorPackageNames = [
-  '@codemirror/autocomplete',
-  '@codemirror/commands',
-  '@codemirror/lang-css',
-  '@codemirror/lang-html',
-  '@codemirror/lang-javascript',
-  '@codemirror/lang-markdown',
-  '@codemirror/language',
-  '@codemirror/lint',
-  '@codemirror/state',
-  '@codemirror/view',
-  '@lezer/common',
-  '@lezer/css',
-  '@lezer/highlight',
-  '@lezer/html',
-  '@lezer/javascript',
-  '@lezer/lr',
-  '@lezer/markdown',
-  '@marijn/find-cluster-break',
-  'crelt',
-  'style-mod',
-  'w3c-keyname',
-]
-
-const esbuildPkg = JSON.parse(await readFile(resolve(here, 'node_modules/esbuild/package.json'), 'utf8'))
-const beautifulPkg = JSON.parse(await readFile(resolve(here, 'node_modules/beautiful-mermaid/package.json'), 'utf8'))
-const elkPkg = JSON.parse(await readFile(resolve(here, 'node_modules/elkjs/package.json'), 'utf8'))
-const entitiesPkg = JSON.parse(await readFile(resolve(here, 'node_modules/entities/package.json'), 'utf8'))
-const packageLock = JSON.parse(await readFile(resolve(here, 'package-lock.json'), 'utf8'))
-const beautifulLock = packageLock.packages?.['node_modules/beautiful-mermaid']
-const editorPackages = await Promise.all(editorPackageNames.map(async name => {
-  const packageRoot = resolve(here, 'node_modules', name)
-  const manifest = JSON.parse(await readFile(resolve(packageRoot, 'package.json'), 'utf8'))
-  const license = await readFile(resolve(packageRoot, 'LICENSE'), 'utf8')
-  return { name, version: manifest.version, license }
-}))
-const sourceArtifacts = await Promise.all([
+const sourceFiles = [
   'build.mjs',
   'verify.mjs',
   'package.json',
   'package-lock.json',
   'src/BeautifulMermaidWorker.js',
-  'src/MarkdownBlockEditor.js',
   'src/MarkdownReferencePresentation.js',
   'src/MarkdownReferenceResolver.js',
-  'src/MarkdownLiveEditor.js',
-  'src/MarkdownLiveEditorAsset.js',
-  'src/MarkdownLiveEditorLoader.js',
-  'src/MarkdownDocumentBridge.js',
   'src/MermaidDiagramRenderer.js',
-].map(async artifact => {
-  const buffer = await readFile(resolve(here, artifact))
-  return {
-    artifact: `scripts/diagram-renderer/${artifact}`,
-    bytes: buffer.length,
-    sha256: createHash('sha256').update(buffer).digest('hex'),
-  }
-}))
+  'src/TextDocumentEditor.js',
+  'src/TextDocumentLivePreview.js',
+  'src/TextDocumentRuntime.js',
+  'src/TextDocumentShell.html',
+  'src/TextLanguageRegistry.js',
+]
 
+const packageLock = JSON.parse(await readFile(resolve(here, 'package-lock.json'), 'utf8'))
+const beautifulPkg = JSON.parse(await readFile(resolve(here, 'node_modules/beautiful-mermaid/package.json'), 'utf8'))
+const beautifulLock = packageLock.packages?.['node_modules/beautiful-mermaid']
 const upstream = {
   repository: 'https://github.com/lukilabs/beautiful-mermaid',
   version: '1.1.3',
@@ -87,7 +40,6 @@ const upstream = {
   resolved: beautifulLock?.resolved,
   integrity: beautifulLock?.integrity,
 }
-
 if (beautifulPkg.version !== upstream.version) {
   throw new Error(`beautiful-mermaid version mismatch: ${beautifulPkg.version} != ${upstream.version}`)
 }
@@ -97,35 +49,34 @@ if (!upstream.resolved?.includes(upstream.commit) || !upstream.integrity) {
 
 await mkdir(outDir, { recursive: true })
 await mkdir(resolve(outDir, 'Licenses'), { recursive: true })
-
-for (const [entry, outfile] of [
-  ['src/MermaidDiagramRenderer.js', controllerFile],
-  ['src/MarkdownDocumentBridge.js', bridgeFile],
-  ['src/MarkdownLiveEditorAsset.js', editorFile],
-]) {
-  const result = await build({
-    entryPoints: [resolve(here, entry)],
-    outfile,
-    bundle: true,
-    minify: true,
-    format: 'iife',
-    platform: 'browser',
-    target: 'es2022',
-    legalComments: 'none',
-    sourcemap: false,
-    logLevel: 'info',
-    metafile: true,
-  })
-  const inputs = Object.keys(result.metafile.inputs)
-  if (entry === 'src/MarkdownDocumentBridge.js') {
-    const eagerEditorInput = inputs.find(input =>
-      input.includes('/node_modules/@codemirror/') || input.endsWith('/src/MarkdownLiveEditor.js')
-    )
-    if (eagerEditorInput) {
-      throw new Error(`Markdown document bridge eagerly bundles the live editor: ${eagerEditorInput}`)
-    }
-  }
+await copyFile(shellSourceFile, shellFile)
+for (const name of await readdir(outDir)) {
+  if (name.startsWith('text-document-') && name.endsWith('.js')) await rm(resolve(outDir, name))
 }
+for (const obsolete of [
+  'markdown-document-bridge.min.js',
+  'markdown-live-editor.min.js',
+  'markdown-live-editor.min.js.sha256',
+  'marked.min.js',
+  'marked.min.js.sha256',
+  'beautiful-mermaid-worker.metadata.json',
+]) {
+  await rm(resolve(outDir, obsolete), { force: true })
+}
+
+const controllerBuild = await build({
+  entryPoints: [resolve(here, 'src/MermaidDiagramRenderer.js')],
+  outfile: controllerFile,
+  bundle: true,
+  minify: true,
+  format: 'iife',
+  platform: 'browser',
+  target: 'es2022',
+  legalComments: 'none',
+  sourcemap: false,
+  logLevel: 'info',
+  metafile: true,
+})
 
 const workerBuild = await build({
   entryPoints: [resolve(here, 'src/BeautifulMermaidWorker.js')],
@@ -140,145 +91,167 @@ const workerBuild = await build({
   treeShaking: true,
   write: false,
   conditions: ['bun'],
-  // elk-worker.min.js otherwise mistakes the outer Web Worker for its own
-  // dispatcher and exports no FakeWorker constructor. The vendored upstream
-  // sync layout needs that in-process FakeWorker so ELK stays in this worker.
   define: { self: 'undefined', global: 'globalThis' },
+  metafile: true,
 })
-
 const workerSource = new TextDecoder().decode(workerBuild.outputFiles[0].contents)
 const workerLoader = `(()=>{const key="__ImagenBeautifulMermaidWorkerSource";if(typeof globalThis[key]!=="string")Object.defineProperty(globalThis,key,{value:${JSON.stringify(workerSource)},configurable:true,enumerable:false,writable:false})})();\n`
-await writeFile(outFile, workerLoader)
+await writeFile(workerFile, workerLoader)
 
-const bytesBuffer = await readFile(outFile)
-const controllerBuffer = await readFile(controllerFile)
-const bridgeBuffer = await readFile(bridgeFile)
-const editorBuffer = await readFile(editorFile)
-const markedBuffer = await readFile(markedFile)
-const officialMermaidBuffer = await readFile(officialMermaidFile)
-const sha256 = createHash('sha256').update(bytesBuffer).digest('hex')
-const editorSHA256 = createHash('sha256').update(editorBuffer).digest('hex')
-const metadata = {
-  artifact: 'beautiful-mermaid-worker.min.js',
-  upstream,
-  packageVersions: {
-    'beautiful-mermaid': beautifulPkg.version,
-    elkjs: elkPkg.version,
-    entities: entitiesPkg.version,
-    esbuild: esbuildPkg.version,
-    ...Object.fromEntries(editorPackages.map(pkg => [pkg.name, pkg.version])),
-  },
-  build: {
-    entry: 'scripts/diagram-renderer/src/BeautifulMermaidWorker.js',
-    command: 'npm ci && npm run build',
-    format: 'lazy source loader + iife worker',
-    platform: 'browser',
-    target: 'es2022',
-    minify: true,
-    legalComments: 'none',
-  },
-  workerProtocol: {
-    input: {
-      requestID: 'string | number',
-      revision: 'string | number',
-      source: 'string',
-      options: 'RenderOptions',
-    },
-    outputSuccess: {
-      requestID: 'string | number',
-      revision: 'string | number',
-      ok: true,
-      svg: 'string',
-    },
-    outputFailure: {
-      requestID: 'string | number | null',
-      revision: 'string | number | null',
-      ok: false,
-      error: 'string',
-    },
-  },
-  renderOptions: {
-    bg: 'string?',
-    fg: 'string?',
-    line: 'string?',
-    accent: 'string?',
-    muted: 'string?',
-    surface: 'string?',
-    border: 'string?',
-    font: 'string?',
-    padding: 'number?',
-    nodeSpacing: 'number?',
-    layerSpacing: 'number?',
-    componentSpacing: 'number?',
-    transparent: 'boolean?',
-    interactive: 'boolean?',
-  },
-  bytes: bytesBuffer.length,
-  workerPayloadBytes: new TextEncoder().encode(workerSource).length,
-  sha256,
-  shellArtifacts: [
-    {
-      artifact: 'mermaid-diagram-renderer.min.js',
-      entry: 'scripts/diagram-renderer/src/MermaidDiagramRenderer.js',
-      bytes: controllerBuffer.length,
-      sha256: createHash('sha256').update(controllerBuffer).digest('hex'),
-    },
-    {
-      artifact: 'markdown-document-bridge.min.js',
-      entry: 'scripts/diagram-renderer/src/MarkdownDocumentBridge.js',
-      bytes: bridgeBuffer.length,
-      sha256: createHash('sha256').update(bridgeBuffer).digest('hex'),
-    },
-  ],
-  lazyArtifacts: [
-    {
-      artifact: 'markdown-live-editor.min.js',
-      entry: 'scripts/diagram-renderer/src/MarkdownLiveEditorAsset.js',
-      protocolVersion: 1,
-      bytes: editorBuffer.length,
-      sha256: editorSHA256,
-    },
-  ],
-  staticArtifacts: [
-    {
-      artifact: 'marked.min.js',
-      version: '4.3.0',
-      bytes: markedBuffer.length,
-      sha256: createHash('sha256').update(markedBuffer).digest('hex'),
-    },
-    {
-      artifact: 'mermaid.min.js',
-      version: '11.12.0',
-      bytes: officialMermaidBuffer.length,
-      sha256: createHash('sha256').update(officialMermaidBuffer).digest('hex'),
-    },
-  ],
-  sourceArtifacts,
+const runtimeBuild = await build({
+  entryPoints: { 'text-document-runtime.min': resolve(here, 'src/TextDocumentRuntime.js') },
+  outdir: outDir,
+  bundle: true,
+  splitting: true,
+  minify: true,
+  format: 'esm',
+  platform: 'browser',
+  target: 'es2022',
+  supported: { 'template-literal': false },
+  entryNames: '[name]',
+  chunkNames: 'text-document-[name]-[hash]',
+  legalComments: 'none',
+  sourcemap: false,
+  logLevel: 'info',
+  treeShaking: true,
+  metafile: true,
+})
+
+const runtimeOutputs = Object.entries(runtimeBuild.metafile.outputs)
+  .filter(([path]) => path.endsWith('.js'))
+  .map(([path, output]) => ({ path: resolve(path), output }))
+const runtimeArtifacts = await Promise.all(runtimeOutputs.map(async ({ path, output }) => {
+  const data = await readFile(path)
+  return {
+    artifact: relative(outDir, path),
+    bytes: data.length,
+    sha256: hash(data),
+    entryPoint: output.entryPoint ? relative(repoRoot, resolve(output.entryPoint)) : null,
+    imports: output.imports.filter(item => item.kind !== 'dynamic-import')
+      .map(item => relative(outDir, resolve(item.path))),
+    dynamicImports: output.imports.filter(item => item.kind === 'dynamic-import')
+      .map(item => relative(outDir, resolve(item.path))),
+  }
+}))
+if (!runtimeArtifacts.some(item => resolve(outDir, item.artifact) === runtimeEntry)) {
+  throw new Error('text document runtime entry was not generated')
 }
 
-await writeFile(metadataFile, JSON.stringify(metadata, null, 2) + '\n')
-await writeFile(checksumFile, sha256 + '  beautiful-mermaid-worker.min.js\n')
-await writeFile(editorChecksumFile, editorSHA256 + '  markdown-live-editor.min.js\n')
-await writeFile(
-  markedChecksumFile,
-  createHash('sha256').update(markedBuffer).digest('hex') + '  marked.min.js\n'
-)
-await writeFile(
-  officialMermaidChecksumFile,
-  createHash('sha256').update(officialMermaidBuffer).digest('hex') + '  mermaid.min.js\n'
-)
-await copyFile(resolve(here, 'node_modules/beautiful-mermaid/LICENSE'), licenseFile)
-await copyFile(
-  resolve(here, 'node_modules/elkjs/LICENSE.md'),
-  resolve(outDir, 'Licenses/ELK-LICENSE.md')
-)
-await copyFile(
-  resolve(here, 'node_modules/entities/LICENSE'),
-  resolve(outDir, 'Licenses/Entities-LICENSE')
-)
-await writeFile(
-  editorLicenseFile,
-  editorPackages.map(pkg => `# ${pkg.name} ${pkg.version}\n\n${pkg.license.trim()}\n`).join('\n')
-)
+const allInputs = new Set([
+  ...Object.keys(controllerBuild.metafile.inputs),
+  ...Object.keys(workerBuild.metafile.inputs),
+  ...Object.keys(runtimeBuild.metafile.inputs),
+])
+const packageNames = [...new Set([...allInputs].map(packageNameForInput).filter(Boolean))].sort()
+const packageVersions = Object.fromEntries(packageNames.map(name => {
+  const item = packageLock.packages?.[`node_modules/${name}`]
+  if (!item?.version) throw new Error(`locked package version missing: ${name}`)
+  return [name, item.version]
+}))
+await writeLicenseReceipt(packageNames)
 
-console.log(JSON.stringify({ outFile, bytes: bytesBuffer.length, sha256 }, null, 2))
+const sourceArtifacts = await Promise.all(sourceFiles.map(async artifact => {
+  const data = await readFile(resolve(here, artifact))
+  return { artifact: `scripts/diagram-renderer/${artifact}`, bytes: data.length, sha256: hash(data) }
+}))
+const workerData = await readFile(workerFile)
+const controllerData = await readFile(controllerFile)
+const officialData = await readFile(officialMermaidFile)
+const shellData = await readFile(shellFile)
+const metadata = {
+  schemaVersion: 2,
+  upstream,
+  packageVersions,
+  runtime: {
+    protocolVersion: 4,
+    entry: 'text-document-runtime.min.js',
+    format: 'esm',
+    splitting: true,
+    target: 'es2022',
+    artifacts: runtimeArtifacts,
+  },
+  rendererArtifacts: [
+    receipt('text-document-shell.html', shellData),
+    receipt('mermaid-diagram-renderer.min.js', controllerData),
+    receipt('beautiful-mermaid-worker.min.js', workerData),
+    { ...receipt('mermaid.min.js', officialData), version: '11.12.0' },
+  ],
+  workerPayloadBytes: new TextEncoder().encode(workerSource).length,
+  sourceArtifacts,
+}
+await writeFile(metadataFile, JSON.stringify(metadata, null, 2) + '\n')
+await writeFile(
+  resolve(outDir, 'document-renderer.sha256'),
+  [...runtimeArtifacts, ...metadata.rendererArtifacts]
+    .sort((a, b) => a.artifact.localeCompare(b.artifact))
+    .map(item => `${item.sha256}  ${item.artifact}`)
+    .join('\n') + '\n'
+)
+await writeFile(
+  resolve(outDir, 'beautiful-mermaid-worker.min.js.sha256'),
+  `${hash(workerData)}  beautiful-mermaid-worker.min.js\n`
+)
+await writeFile(
+  resolve(outDir, 'mermaid.min.js.sha256'),
+  `${hash(officialData)}  mermaid.min.js\n`
+)
+await copyFile(resolve(here, 'node_modules/beautiful-mermaid/LICENSE'), resolve(outDir, 'Licenses/BeautifulMermaid-LICENSE'))
+await copyFile(resolve(here, 'node_modules/elkjs/LICENSE.md'), resolve(outDir, 'Licenses/ELK-LICENSE.md'))
+await copyFile(resolve(here, 'node_modules/entities/LICENSE'), resolve(outDir, 'Licenses/Entities-LICENSE'))
+
+const eagerBytes = eagerRuntimeBytes(runtimeArtifacts)
+console.log(JSON.stringify({
+  runtimeEntry,
+  eagerRuntimeBytes: eagerBytes,
+  runtimeArtifacts: runtimeArtifacts.length,
+  workerBytes: workerData.length,
+}, null, 2))
+
+function receipt(artifact, data) {
+  return { artifact, bytes: data.length, sha256: hash(data) }
+}
+
+function hash(data) {
+  return createHash('sha256').update(data).digest('hex')
+}
+
+function packageNameForInput(input) {
+  const marker = 'node_modules/'
+  const index = input.lastIndexOf(marker)
+  if (index < 0) return null
+  const rest = input.slice(index + marker.length).split('/')
+  return rest[0]?.startsWith('@') ? `${rest[0]}/${rest[1]}` : rest[0]
+}
+
+async function writeLicenseReceipt(names) {
+  const sections = []
+  for (const name of names) {
+    const root = resolve(here, 'node_modules', name)
+    const manifest = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'))
+    let license = ''
+    for (const candidate of ['LICENSE', 'LICENSE.md', 'LICENSE.txt']) {
+      try {
+        license = await readFile(resolve(root, candidate), 'utf8')
+        break
+      } catch {}
+    }
+    if (!license.trim()) throw new Error(`license file missing for ${name}`)
+    sections.push(`# ${name} ${manifest.version}\n\n${license.trim()}\n`)
+  }
+  await writeFile(resolve(outDir, 'Licenses/TextDocumentRuntime-LICENSES.md'), sections.join('\n'))
+  await rm(resolve(outDir, 'Licenses/CodeMirror-LICENSES.md'), { force: true })
+  await rm(resolve(outDir, 'Licenses/Marked-LICENSE.md'), { force: true })
+}
+
+function eagerRuntimeBytes(artifacts) {
+  const byName = new Map(artifacts.map(item => [item.artifact, item]))
+  const visited = new Set()
+  const visit = name => {
+    if (visited.has(name)) return 0
+    visited.add(name)
+    const item = byName.get(name)
+    if (!item) return 0
+    return item.bytes + item.imports.reduce((sum, child) => sum + visit(child), 0)
+  }
+  return visit('text-document-runtime.min.js')
+}

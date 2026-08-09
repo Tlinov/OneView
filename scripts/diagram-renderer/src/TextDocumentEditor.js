@@ -60,6 +60,10 @@ export class TextDocumentEditor {
       parent,
       state: this.createState("", this.profile, [], false),
     });
+    this.preparedViewport = null;
+    this.appliedViewportRevision = 0;
+    this.cameraRemainder = { x: 0, y: 0 };
+    this.initializeViewport();
   }
 
   async update(payload) {
@@ -138,6 +142,207 @@ export class TextDocumentEditor {
         editorTheme,
       ],
     });
+  }
+
+  prepareViewport(rawPayload) {
+    const payload = validateViewportPayload(rawPayload);
+    if (payload.revision <= this.appliedViewportRevision) {
+      return { status: "stale", ...this.viewportState() };
+    }
+    if (this.preparedViewport?.revision > payload.revision) {
+      return { status: "stale", ...this.viewportState() };
+    }
+    this.discardPreparedViewport();
+
+    const scroller = this.view.scrollDOM;
+    const content = this.view.contentDOM;
+    const scrollerRect = scroller.getBoundingClientRect();
+    const contentRect = content.getBoundingClientRect();
+    const visualViewport = globalThis.visualViewport;
+    const viewportWidth = visualViewport?.width || scrollerRect.width;
+    const viewportHeight = visualViewport?.height || scrollerRect.height;
+    const contentLeft = contentRect.left - scrollerRect.left + scroller.scrollLeft;
+    const contentTop = contentRect.top - scrollerRect.top + scroller.scrollTop;
+    const prepared = {
+      ...payload,
+      contentX: scroller.scrollLeft + payload.anchorX * viewportWidth - contentLeft,
+      contentY: scroller.scrollTop + payload.anchorY * viewportHeight - contentTop,
+      started: false,
+      measureCompleted: false,
+      resolve: null,
+      promise: null,
+    };
+    prepared.promise = new Promise((resolve) => { prepared.resolve = resolve; });
+    this.preparedViewport = prepared;
+    return { status: "prepared", ...this.viewportState() };
+  }
+
+  async commitViewport(revision) {
+    if (!Number.isSafeInteger(revision) || revision <= 0) {
+      throw new TypeError("Viewport revision must be a positive safe integer");
+    }
+    if (revision <= this.appliedViewportRevision) {
+      return { status: "applied", ...this.viewportState() };
+    }
+    const prepared = this.preparedViewport;
+    if (!prepared || prepared.revision !== revision) {
+      return { status: "stale", ...this.viewportState() };
+    }
+    this.applyPreparedViewport(prepared);
+    return prepared.promise;
+  }
+
+  viewportState() {
+    const scroller = this.view.scrollDOM;
+    const content = this.view.contentDOM;
+    const visualViewport = globalThis.visualViewport;
+    return {
+      appliedRevision: this.appliedViewportRevision,
+      preparedRevision: this.preparedViewport?.revision || 0,
+      viewportWidth: scroller.clientWidth,
+      viewportHeight: scroller.clientHeight,
+      pageWidth: content.offsetWidth,
+      scrollLeft: scroller.scrollLeft,
+      scrollTop: scroller.scrollTop,
+      scrollWidth: scroller.scrollWidth,
+      scrollHeight: scroller.scrollHeight,
+      visualWidth: visualViewport?.width || this.parent.clientWidth,
+      visualHeight: visualViewport?.height || this.parent.clientHeight,
+      scrollRemainderX: this.cameraRemainder.x,
+      scrollRemainderY: this.cameraRemainder.y,
+    };
+  }
+
+  initializeViewport() {
+    const width = Math.max(1, globalThis.visualViewport?.width || this.parent.clientWidth || 1);
+    const height = Math.max(1, globalThis.visualViewport?.height || this.parent.clientHeight || 1);
+    document.documentElement.style.setProperty("--imagen-page-width", `${width}px`);
+    this.view.dom.style.width = `${width}px`;
+    this.view.dom.style.height = `${height}px`;
+  }
+
+  applyPreparedViewport(prepared) {
+    if (prepared.started || this.preparedViewport !== prepared) return;
+    prepared.started = true;
+    const root = document.documentElement;
+    root.style.setProperty("--imagen-page-width", `${prepared.pageWidth}px`);
+    root.classList.toggle("imagen-compact-page", prepared.pageWidth <= 620);
+    this.view.dom.style.width = `${prepared.viewportWidth}px`;
+    this.view.dom.style.height = `${prepared.viewportHeight}px`;
+    if (prepared.resetsCamera) this.setCameraRemainder(0, 0);
+
+    const measureRequest = {
+      read: () => {
+        const scroller = this.view.scrollDOM;
+        const content = this.view.contentDOM;
+        const scrollerRect = scroller.getBoundingClientRect();
+        const contentRect = content.getBoundingClientRect();
+        const contentLeft = contentRect.left - scrollerRect.left + scroller.scrollLeft;
+        const contentTop = contentRect.top - scrollerRect.top + scroller.scrollTop;
+        if (prepared.resetsCamera) {
+          return {
+            left: contentLeft + content.offsetWidth / 2 - scrollerRect.width / 2,
+            top: prepared.restoredScrollTop || 0,
+          };
+        }
+        return {
+          left: contentLeft + prepared.contentX - prepared.anchorX * prepared.viewportWidth,
+          top: contentTop + prepared.contentY - prepared.anchorY * prepared.viewportHeight,
+        };
+      },
+      write: ({ left, top }) => {
+        if (this.preparedViewport !== prepared) return;
+        prepared.measureCompleted = true;
+        const scroller = this.view.scrollDOM;
+        scroller.scrollLeft = clamp(left, 0, Math.max(0, scroller.scrollWidth - scroller.clientWidth));
+        scroller.scrollTop = clamp(top, 0, Math.max(0, scroller.scrollHeight - scroller.clientHeight));
+        setTimeout(() => {
+          if (this.preparedViewport !== prepared) return;
+          if (!prepared.resetsCamera) this.correctViewportCamera(prepared);
+          this.appliedViewportRevision = prepared.revision;
+          this.preparedViewport = null;
+          prepared.resolve({ status: "applied", ...this.viewportState() });
+        }, 0);
+      },
+    };
+    this.scheduleViewportMeasure(prepared, measureRequest);
+  }
+
+  scheduleViewportMeasure(prepared, measureRequest, attempt = 0) {
+    if (this.preparedViewport !== prepared) return;
+    this.view.requestMeasure(measureRequest);
+    this.view.elementAtHeight(0);
+    queueMicrotask(() => {
+      if (this.preparedViewport !== prepared || prepared.measureCompleted) return;
+      if (attempt < 7) {
+        this.scheduleViewportMeasure(prepared, measureRequest, attempt + 1);
+        return;
+      }
+      this.preparedViewport = null;
+      prepared.resolve({ status: "failed", ...this.viewportState() });
+    });
+  }
+
+  correctViewportCamera(prepared) {
+    const scroller = this.view.scrollDOM;
+    for (let pass = 0; pass < 2; pass += 1) {
+      const scrollerRect = scroller.getBoundingClientRect();
+      const contentRect = this.view.contentDOM.getBoundingClientRect();
+      const correctionX = contentRect.left - scrollerRect.left + prepared.contentX
+        - prepared.anchorX * prepared.viewportWidth;
+      const correctionY = contentRect.top - scrollerRect.top + prepared.contentY
+        - prepared.anchorY * prepared.viewportHeight;
+      scroller.scrollLeft = clamp(
+        scroller.scrollLeft + correctionX,
+        0,
+        Math.max(0, scroller.scrollWidth - scroller.clientWidth),
+      );
+      scroller.scrollTop = clamp(
+        scroller.scrollTop + correctionY,
+        0,
+        Math.max(0, scroller.scrollHeight - scroller.clientHeight),
+      );
+    }
+    const scrollerRect = scroller.getBoundingClientRect();
+    const contentRect = this.view.contentDOM.getBoundingClientRect();
+    const remainderX = contentRect.left - scrollerRect.left + prepared.contentX
+      - prepared.anchorX * prepared.viewportWidth;
+    const remainderY = contentRect.top - scrollerRect.top + prepared.contentY
+      - prepared.anchorY * prepared.viewportHeight;
+    const candidateX = this.cameraRemainder.x - remainderX;
+    const candidateY = this.cameraRemainder.y - remainderY;
+    const previousScrollLeft = scroller.scrollLeft;
+    const previousScrollTop = scroller.scrollTop;
+    scroller.scrollLeft = clamp(
+      previousScrollLeft - Math.round(candidateX),
+      0,
+      Math.max(0, scroller.scrollWidth - scroller.clientWidth),
+    );
+    scroller.scrollTop = clamp(
+      previousScrollTop - Math.round(candidateY),
+      0,
+      Math.max(0, scroller.scrollHeight - scroller.clientHeight),
+    );
+    this.setCameraRemainder(
+      candidateX + scroller.scrollLeft - previousScrollLeft,
+      candidateY + scroller.scrollTop - previousScrollTop,
+    );
+  }
+
+  setCameraRemainder(x, y) {
+    this.cameraRemainder = {
+      x: Number.isFinite(x) ? x : 0,
+      y: Number.isFinite(y) ? y : 0,
+    };
+    this.view.dom.style.setProperty("--imagen-camera-x", `${this.cameraRemainder.x}px`);
+    this.view.dom.style.setProperty("--imagen-camera-y", `${this.cameraRemainder.y}px`);
+  }
+
+  discardPreparedViewport() {
+    const prepared = this.preparedViewport;
+    if (!prepared) return;
+    this.preparedViewport = null;
+    prepared.resolve({ status: "stale", ...this.viewportState() });
   }
 
   async languageExtension(profile) {
@@ -355,6 +560,7 @@ export class TextDocumentEditor {
       editorCount: this.parent.querySelectorAll(".cm-editor").length,
       editable: this.isEditable,
       profile: this.profile,
+      viewport: this.viewportState(),
     };
   }
 
@@ -383,10 +589,14 @@ const editorTheme = EditorView.theme({
     overflow: "auto",
   },
   ".cm-content": {
-    width: "var(--imagen-page-width, 100%)",
+    flexGrow: "0 !important",
+    flexShrink: "0 !important",
+    flexBasis: "min(var(--imagen-page-width, 100%), 844px) !important",
+    width: "min(var(--imagen-page-width, 100%), 844px) !important",
     maxWidth: "none",
     minHeight: "100%",
     margin: "0 auto",
+    transform: "translate3d(var(--imagen-camera-x, 0px), var(--imagen-camera-y, 0px), 0)",
     padding: [
       "clamp(72px, calc(var(--imagen-page-width, 680px) * 0.1556), 118px)",
       "clamp(24px, calc(var(--imagen-page-width, 680px) * 0.08), 72px)",
@@ -455,6 +665,43 @@ function validateProfile(profile) {
     };
   }
   throw new TypeError("Document presentation profile is invalid");
+}
+
+function validateViewportPayload(payload) {
+  if (!payload || payload.version !== 5) {
+    throw new TypeError("Unsupported viewport protocol version");
+  }
+  const numbers = [
+    payload.revision,
+    payload.pageWidth,
+    payload.viewportWidth,
+    payload.viewportHeight,
+    payload.anchorX,
+    payload.anchorY,
+  ];
+  if (!Number.isSafeInteger(payload.revision) || payload.revision <= 0
+      || numbers.slice(1).some((value) => !Number.isFinite(value))
+      || payload.pageWidth <= 0 || payload.viewportWidth <= 0 || payload.viewportHeight <= 0
+      || payload.anchorX < 0 || payload.anchorX > 1
+      || payload.anchorY < 0 || payload.anchorY > 1
+      || (payload.restoredScrollTop !== undefined
+          && (!Number.isFinite(payload.restoredScrollTop) || payload.restoredScrollTop < 0))) {
+    throw new TypeError("Viewport payload is invalid");
+  }
+  return {
+    revision: payload.revision,
+    pageWidth: payload.pageWidth,
+    viewportWidth: payload.viewportWidth,
+    viewportHeight: payload.viewportHeight,
+    anchorX: payload.anchorX,
+    anchorY: payload.anchorY,
+    resetsCamera: payload.resetsCamera === true,
+    restoredScrollTop: payload.restoredScrollTop,
+  };
+}
+
+function clamp(value, minimum, maximum) {
+  return Math.min(Math.max(Number.isFinite(value) ? value : minimum, minimum), maximum);
 }
 
 function profileWrapsLines(profile) {

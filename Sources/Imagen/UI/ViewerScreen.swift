@@ -5,20 +5,20 @@ struct ViewerScreen: View {
     @ObservedObject var controls: ViewerControls
     @State private var isDropTargeted = false
     let resizeMediaWindow: ViewerWindowZoomHandler
-    let scaleTextWindow: TextDocumentWindowScaleHandler
+    let textWindowScaler: TextDocumentWindowScaler
     let fitPresentedImage: (MediaPresentationID, ImageSourceGeometry) -> CGSize?
 
     init(
         viewer: ViewerModel,
         controls: ViewerControls,
         resizeMediaWindow: @escaping ViewerWindowZoomHandler,
-        scaleTextWindow: @escaping TextDocumentWindowScaleHandler = { _ in nil },
+        textWindowScaler: TextDocumentWindowScaler = .inert,
         fitPresentedImage: @escaping (MediaPresentationID, ImageSourceGeometry) -> CGSize? = { _, _ in nil }
     ) {
         self.viewer = viewer
         self.controls = controls
         self.resizeMediaWindow = resizeMediaWindow
-        self.scaleTextWindow = scaleTextWindow
+        self.textWindowScaler = textWindowScaler
         self.fitPresentedImage = fitPresentedImage
     }
 
@@ -103,7 +103,7 @@ struct ViewerScreen: View {
                 document: document,
                 viewportMemory: viewer.textDocumentViewportMemory,
                 command: controls.command,
-                scaleWindow: scaleTextWindow,
+                windowScaler: textWindowScaler,
                 navigateHorizontally: navigateHorizontally
             )
         case let .failed(asset, message):

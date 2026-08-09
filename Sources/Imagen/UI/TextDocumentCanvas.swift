@@ -5,7 +5,7 @@ struct TextDocumentCanvas: View {
     let allowsEditing: Bool
     let viewportMemory: TextDocumentViewportMemory
     let command: ViewerControls.Event?
-    let scaleWindow: TextDocumentWindowScaleHandler
+    let windowScaler: TextDocumentWindowScaler
     let navigateHorizontally: (NavigationDirection) -> Void
 
     init(
@@ -13,14 +13,14 @@ struct TextDocumentCanvas: View {
         allowsEditing: Bool = true,
         viewportMemory: TextDocumentViewportMemory = TextDocumentViewportMemory(),
         command: ViewerControls.Event? = nil,
-        scaleWindow: @escaping TextDocumentWindowScaleHandler = { _ in nil },
+        windowScaler: TextDocumentWindowScaler = .inert,
         navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in }
     ) {
         self.document = document
         self.allowsEditing = allowsEditing
         self.viewportMemory = viewportMemory
         self.command = command
-        self.scaleWindow = scaleWindow
+        self.windowScaler = windowScaler
         self.navigateHorizontally = navigateHorizontally
     }
 
@@ -45,7 +45,7 @@ struct TextDocumentCanvas: View {
             viewportMemory: viewportMemory,
             isEditable: allowsEditing && document.acceptsEdits,
             command: command,
-            scaleWindow: scaleWindow,
+            windowScaler: windowScaler,
             navigateHorizontally: navigateHorizontally,
             replaceSource: document.replaceSource
         )

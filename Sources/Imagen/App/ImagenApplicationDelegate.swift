@@ -160,13 +160,19 @@ private extension ImagenApplicationDelegate {
                 guard let self, let window = self.window else { return nil }
                 return windowSizer.zoom(window: window, factor: factor)
             },
-            scaleTextWindow: { [weak self] magnification in
-                guard let self, let window = self.window else { return nil }
-                return windowSizer.scaleTextDocument(
-                    window: window,
-                    magnification: magnification
-                )
-            },
+            textWindowScaler: TextDocumentWindowScaler(
+                plan: { [weak self] magnification in
+                    guard let self, let window = self.window else { return nil }
+                    return windowSizer.planTextDocumentScale(
+                        window: window,
+                        magnification: magnification
+                    )
+                },
+                commit: { [weak self] plan in
+                    guard let self, let window = self.window else { return nil }
+                    return windowSizer.commitTextDocumentScale(window: window, plan: plan)
+                }
+            ),
             fitPresentedImage: { [weak self] presentationID, sourceGeometry in
                 guard let self, let window = self.window else { return nil }
                 return windowSizer.fit(

@@ -4,7 +4,7 @@ All renderer code is local; the document shell denies network connections.
 
 - `text-document-shell.html`: the constant renderer page. It loads once and
   owns the CSP, shared document tokens and runtime diagnostics.
-- `text-document-runtime.min.js`: version 4 ESM entry for the one persistent
+- `text-document-runtime.min.js`: version 5 ESM entry for the one persistent
   CodeMirror editor. Its hashed sibling chunks contain shared code and lazy
   language modes.
 - `mermaid.min.js`: official Mermaid 11.12.0, MIT; loaded only on the first

@@ -14,7 +14,7 @@ struct TextDocumentBridgeUpdateTests {
             resourceBaseURL: #require(URL(string: "imagen-document://resource/document-id/"))
         )
 
-        #expect(TextDocumentBridgeUpdate.protocolVersion == 4)
+        #expect(TextDocumentBridgeUpdate.protocolVersion == 5)
         #expect(!TextDocumentBridgeUpdate.invocationScript.contains(source))
         #expect(update.bridgePayload["source"] as? String == source)
         #expect(update.bridgePayload["documentID"] as? String == "document-id")

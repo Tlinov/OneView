@@ -35,7 +35,7 @@ requireValue(metadata.upstream?.version === expectedUpstream.version, 'beautiful
 requireValue(metadata.upstream?.commit === expectedUpstream.commit, 'beautiful-mermaid commit drifted')
 requireValue(metadata.upstream?.resolved?.includes(expectedUpstream.commit), 'pinned upstream URL drifted')
 requireValue(Boolean(metadata.upstream?.integrity), 'pinned upstream integrity is missing')
-requireValue(metadata.runtime?.protocolVersion === 4, 'text bridge protocol is not version 4')
+requireValue(metadata.runtime?.protocolVersion === 5, 'text bridge protocol is not version 5')
 requireValue(metadata.runtime?.entry === 'text-document-runtime.min.js', 'runtime entry is wrong')
 requireValue(metadata.runtime?.format === 'esm' && metadata.runtime?.splitting === true, 'runtime is not split ESM')
 requireValue(metadata.runtime?.target === 'es2022', 'runtime browser target drifted')

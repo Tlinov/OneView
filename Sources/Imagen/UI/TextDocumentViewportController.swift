@@ -1,12 +1,31 @@
 import AppKit
 import WebKit
 
-/// Owns the complete rendered-Markdown viewport: its stable logical page,
-/// real WebKit magnification, gesture anchor, and window/detail transition.
+/// Owns the ordered native transaction for one text viewport. The window sizer
+/// plans and commits only NSWindow geometry; CodeMirror applies the prepared
+/// logical viewport and is the only owner of document scroll offsets.
 @MainActor
 final class TextDocumentViewportController {
+    private struct Camera {
+        let anchor: CGPoint
+        let resetsCamera: Bool
+        let restoredScrollTop: CGFloat?
+    }
+
+    private struct Request {
+        let revision: Int
+        let magnification: CGFloat
+        let camera: Camera
+        let windowScaler: TextDocumentWindowScaler
+        let retryCount: Int
+    }
+
     private let input: TextZoomInputController
     private let viewportState = TextDocumentViewportState()
+    private var transitionRevision = 0
+    private var pendingRequest: Request?
+    private var transitionTask: Task<Void, Never>?
+    private var managedFrameSize: CGSize?
 
     var isApplyingZoom: Bool {
         viewportState.isApplyingZoom
@@ -16,73 +35,102 @@ final class TextDocumentViewportController {
         input = TextZoomInputController(lastCommandID: lastCommandID)
     }
 
-    func reset(in webView: WKWebView) {
+    func reset(in webView: TextDocumentWebView, restoredScrollTop: CGFloat = 0) {
         input.reset()
+        transitionTask?.cancel()
+        pendingRequest = nil
         viewportState.reset()
-        if abs(webView.magnification - 1) > 0.000_001 {
-            webView.setMagnification(1, centeredAt: viewportCenter(in: webView))
-        }
-        prepareDocumentLayout(in: webView)
+        _ = viewportState.prepare(viewportWidth: webView.bounds.width, magnification: 1)
+        guard let magnification = viewportState.requestMagnification(1) else { return }
+        enqueue(
+            magnification: magnification,
+            camera: Camera(
+                anchor: CGPoint(x: 0.5, y: 0.5),
+                resetsCamera: true,
+                restoredScrollTop: restoredScrollTop
+            ),
+            windowScaler: webView.windowScaler,
+            in: webView
+        )
     }
 
-    func prepareDocumentLayout(in webView: WKWebView) {
+    func prepareDocumentLayout(in webView: TextDocumentWebView) {
         viewportState.prepare(
             viewportWidth: webView.bounds.width,
             magnification: webView.magnification
         )
-        applyDocumentLayout(in: webView)
+        enqueue(
+            magnification: webView.magnification,
+            camera: Camera(
+                anchor: CGPoint(x: 0.5, y: 0.5),
+                resetsCamera: transitionRevision == 0,
+                restoredScrollTop: transitionRevision == 0 ? 0 : nil
+            ),
+            windowScaler: .inert,
+            in: webView
+        )
     }
 
-    func rebaseDocumentLayoutAfterExternalResize(in webView: WKWebView) {
+    func rebaseDocumentLayoutAfterExternalResize(in webView: TextDocumentWebView) {
+        guard !viewportState.isApplyingZoom else { return }
+        if let managedFrameSize {
+            let tolerance = 0.5 / max(webView.window?.backingScaleFactor ?? 1, 1)
+            let widthMatches = abs(webView.bounds.width - managedFrameSize.width) <= tolerance
+            let heightMatches = abs(webView.bounds.height - managedFrameSize.height) <= tolerance
+            if widthMatches, heightMatches {
+                return
+            }
+            self.managedFrameSize = nil
+        }
         viewportState.rebaseAfterExternalResize(
             viewportWidth: webView.bounds.width,
             magnification: webView.magnification
         )
-        applyDocumentLayout(in: webView)
-    }
-
-    private func applyDocumentLayout(in webView: WKWebView) {
-        guard let logicalPageWidth = viewportState.logicalPageWidth else { return }
-        let width = String(
-            format: "%.6f",
-            locale: Locale(identifier: "en_US_POSIX"),
-            logicalPageWidth
+        viewportState.prepare(
+            viewportWidth: webView.bounds.width,
+            magnification: webView.magnification
         )
-        webView.evaluateJavaScript(
-            """
-            (() => {
-              const root = document.documentElement;
-              root.style.setProperty('--imagen-page-width','\(width)px');
-              root.classList.toggle('imagen-compact-page', \(logicalPageWidth <= 620));
-            })()
-            """
+        enqueue(
+            magnification: webView.magnification,
+            camera: Camera(
+                anchor: CGPoint(x: 0.5, y: 0.5),
+                resetsCamera: false,
+                restoredScrollTop: nil
+            ),
+            windowScaler: .inert,
+            in: webView
         )
     }
 
     func consume(
-        _ command: ViewerControls.Event?,
-        in webView: WKWebView,
-        scaleWindow: TextDocumentWindowScaleHandler
+        _ event: ViewerControls.Event?,
+        in webView: TextDocumentWebView,
+        windowScaler: TextDocumentWindowScaler
     ) {
-        guard let command = input.command(for: command) else { return }
+        guard let command = input.command(for: event) else { return }
         switch command {
         case .fit, .actualSize:
-            setMagnification(1, viewportAnchorY: 0.5, in: webView, scaleWindow: scaleWindow)
+            setMagnification(
+                1,
+                viewportAnchor: CGPoint(x: 0.5, y: 0.5),
+                in: webView,
+                windowScaler: windowScaler
+            )
         case .zoomIn, .zoomOut:
             guard let factor = command.zoomFactor else { return }
             zoom(
                 by: factor,
                 viewportAnchor: CGPoint(x: 0.5, y: 0.5),
                 in: webView,
-                scaleWindow: scaleWindow
+                windowScaler: windowScaler
             )
         }
     }
 
     func magnify(
         with event: NSEvent,
-        in webView: WKWebView,
-        scaleWindow: TextDocumentWindowScaleHandler
+        in webView: TextDocumentWebView,
+        windowScaler: TextDocumentWindowScaler
     ) {
         let localPoint = event.window == nil
             ? CGPoint(x: webView.bounds.midX, y: webView.bounds.midY)
@@ -97,59 +145,162 @@ final class TextDocumentViewportController {
             by: step.factor,
             viewportAnchor: step.viewportAnchor,
             in: webView,
-            scaleWindow: scaleWindow
+            windowScaler: windowScaler
         )
     }
 
     func zoom(
         by factor: CGFloat,
         viewportAnchor: CGPoint = CGPoint(x: 0.5, y: 0.5),
-        in webView: WKWebView,
-        scaleWindow: TextDocumentWindowScaleHandler
+        in webView: TextDocumentWebView,
+        windowScaler: TextDocumentWindowScaler
     ) {
-        prepareDocumentLayout(in: webView)
-        viewportState.applyZoom(
+        viewportState.prepare(
+            viewportWidth: webView.bounds.width,
+            magnification: webView.magnification
+        )
+        guard let requested = viewportState.requestZoom(
             currentMagnification: webView.magnification,
-            factor: factor,
-            scaleWindow: scaleWindow
-        ) { resolved in
-            apply(
-                resolved,
-                viewportAnchorY: viewportAnchor.y,
-                in: webView
-            )
-        }
+            factor: factor
+        ) else { return }
+        enqueue(
+            magnification: requested,
+            camera: Camera(
+                anchor: viewportAnchor,
+                resetsCamera: false,
+                restoredScrollTop: nil
+            ),
+            windowScaler: windowScaler,
+            in: webView
+        )
     }
 
     private func setMagnification(
         _ magnification: CGFloat,
-        viewportAnchorY: CGFloat,
-        in webView: WKWebView,
-        scaleWindow: TextDocumentWindowScaleHandler
+        viewportAnchor: CGPoint,
+        in webView: TextDocumentWebView,
+        windowScaler: TextDocumentWindowScaler
     ) {
-        prepareDocumentLayout(in: webView)
-        viewportState.applyMagnification(
-            currentMagnification: webView.magnification,
-            requestedMagnification: magnification,
-            scaleWindow: scaleWindow
-        ) { resolved in
-            apply(resolved, viewportAnchorY: viewportAnchorY, in: webView)
+        viewportState.prepare(
+            viewportWidth: webView.bounds.width,
+            magnification: webView.magnification
+        )
+        guard let requested = viewportState.requestMagnification(magnification) else { return }
+        enqueue(
+            magnification: requested,
+            camera: Camera(
+                anchor: viewportAnchor,
+                resetsCamera: false,
+                restoredScrollTop: nil
+            ),
+            windowScaler: windowScaler,
+            in: webView
+        )
+    }
+}
+
+private extension TextDocumentViewportController {
+    private func enqueue(
+        magnification: CGFloat,
+        camera: Camera,
+        windowScaler: TextDocumentWindowScaler,
+        retryCount: Int = 0,
+        in webView: TextDocumentWebView
+    ) {
+        transitionRevision += 1
+        pendingRequest = Request(
+            revision: transitionRevision,
+            magnification: magnification,
+            camera: Camera(
+                anchor: CGPoint(
+                    x: min(max(camera.anchor.x, 0), 1),
+                    y: min(max(camera.anchor.y, 0), 1)
+                ),
+                resetsCamera: camera.resetsCamera,
+                restoredScrollTop: camera.restoredScrollTop
+            ),
+            windowScaler: windowScaler,
+            retryCount: retryCount
+        )
+        startDriver(in: webView)
+    }
+
+    private func startDriver(in webView: TextDocumentWebView) {
+        guard transitionTask == nil else { return }
+        transitionTask = Task { @MainActor [weak self, weak webView] in
+            guard let self, let webView else { return }
+            await drive(in: webView)
+            transitionTask = nil
+            if pendingRequest != nil {
+                startDriver(in: webView)
+            }
         }
     }
 
-    private func apply(
-        _ magnification: CGFloat,
-        viewportAnchorY: CGFloat,
-        in webView: WKWebView
-    ) {
-        webView.window?.contentView?.layoutSubtreeIfNeeded()
-        // A fixed-width reading page may follow the gesture vertically, but a
-        // horizontal gesture anchor can push the whole column off screen.
-        let center = CGPoint(
-            x: webView.bounds.midX,
-            y: webView.bounds.minY + webView.bounds.height * min(max(viewportAnchorY, 0), 1)
+    private func drive(in webView: TextDocumentWebView) async {
+        while !Task.isCancelled, let request = pendingRequest {
+            pendingRequest = nil
+            guard let pageWidth = viewportState.logicalPageWidth else { continue }
+
+            let currentViewport = await webView.captureViewport()
+            guard !Task.isCancelled, request.revision == transitionRevision else { continue }
+            let plan = request.windowScaler.plan(request.magnification)
+            let projectedFrameSize = projectedWebViewFrameSize(for: plan, in: webView)
+            let documentMagnification = plan?.documentMagnification
+                ?? request.magnification
+            let contentSize = projectedWebViewSize(
+                for: plan,
+                currentViewport: currentViewport,
+                in: webView
+            )
+            let logicalViewport = CGSize(
+                width: contentSize.width / max(documentMagnification, 0.01),
+                height: contentSize.height / max(documentMagnification, 0.01)
+            )
+            let update = TextDocumentViewportUpdate(
+                revision: request.revision,
+                pageWidth: pageWidth,
+                viewportSize: logicalViewport,
+                anchor: request.camera.anchor,
+                resetsCamera: request.camera.resetsCamera,
+                restoredScrollTop: request.camera.restoredScrollTop
+            )
+            guard await webView.prepareViewport(update) else { continue }
+            guard !Task.isCancelled, request.revision == transitionRevision else { continue }
+
+            viewportState.beginApplyingZoom()
+            defer { viewportState.endApplyingZoom() }
+            managedFrameSize = projectedFrameSize
+            let committedScale = plan.flatMap(request.windowScaler.commit)
+            if plan != nil, committedScale == nil {
+                managedFrameSize = nil
+                retry(request, in: webView)
+                continue
+            }
+            webView.window?.contentView?.layoutSubtreeIfNeeded()
+            let appliedMagnification = committedScale?.documentMagnification
+                ?? documentMagnification
+            if abs(webView.magnification - appliedMagnification) > 0.000_001 {
+                webView.magnification = appliedMagnification
+            }
+
+            let didCommitViewport = await webView.commitViewport(revision: request.revision)
+            guard !Task.isCancelled, request.revision == transitionRevision else { continue }
+            if !didCommitViewport {
+                retry(request, in: webView)
+            }
+        }
+    }
+
+    private func retry(_ request: Request, in webView: TextDocumentWebView) {
+        guard request.retryCount == 0, request.revision == transitionRevision else { return }
+        enqueue(
+            magnification: request.magnification,
+            camera: request.camera,
+            windowScaler: request.windowScaler,
+            retryCount: 1,
+            in: webView
         )
-        webView.setMagnification(magnification, centeredAt: center)
     }
 
     private func normalized(_ point: CGPoint, in bounds: CGRect) -> CGPoint {
@@ -160,7 +311,35 @@ final class TextDocumentViewportController {
         )
     }
 
-    private func viewportCenter(in webView: WKWebView) -> CGPoint {
-        CGPoint(x: webView.bounds.midX, y: webView.bounds.midY)
+    private func projectedWebViewSize(
+        for plan: TextDocumentWindowScalePlan?,
+        currentViewport: TextDocumentViewportSnapshot?,
+        in webView: TextDocumentWebView
+    ) -> CGSize {
+        let currentMagnification = max(webView.magnification, 0.01)
+        let currentVisibleSize = currentViewport.map {
+            CGSize(
+                width: $0.visualViewportSize.width * currentMagnification,
+                height: $0.visualViewportSize.height * currentMagnification
+            )
+        } ?? webView.bounds.size
+        guard let plan, let window = webView.window else { return currentVisibleSize }
+        let sourceContentSize = window.contentRect(forFrameRect: plan.sourceFrame).size
+        return CGSize(
+            width: max(1, currentVisibleSize.width + plan.contentSize.width - sourceContentSize.width),
+            height: max(1, currentVisibleSize.height + plan.contentSize.height - sourceContentSize.height)
+        )
+    }
+
+    private func projectedWebViewFrameSize(
+        for plan: TextDocumentWindowScalePlan?,
+        in webView: TextDocumentWebView
+    ) -> CGSize? {
+        guard let plan, let window = webView.window else { return nil }
+        let sourceContentSize = window.contentRect(forFrameRect: plan.sourceFrame).size
+        return CGSize(
+            width: max(1, webView.bounds.width + plan.contentSize.width - sourceContentSize.width),
+            height: max(1, webView.bounds.height + plan.contentSize.height - sourceContentSize.height)
+        )
     }
 }

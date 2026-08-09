@@ -12,7 +12,7 @@ final class TextDocumentWebView: WKWebView {
     }
 
     let textFinder = TextDocumentFinder()
-    var scaleWindow: TextDocumentWindowScaleHandler = { _ in nil }
+    var windowScaler: TextDocumentWindowScaler = .inert
     private var didClaimInitialFocus = false
     private var representedDocumentURL: URL?
     private var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
@@ -29,7 +29,11 @@ final class TextDocumentWebView: WKWebView {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        let previousSize = frame.size
         super.setFrameSize(newSize)
+        guard abs(previousSize.width - frame.width) > 0.000_001
+            || abs(previousSize.height - frame.height) > 0.000_001
+        else { return }
         viewportController.rebaseDocumentLayoutAfterExternalResize(in: self)
     }
 
@@ -46,11 +50,7 @@ final class TextDocumentWebView: WKWebView {
     }
 
     func acceptDocumentViewportCommit(scrollOffset: CGFloat) {
-        viewportController.reset(in: self)
-        evaluateJavaScript(
-            "window.scrollTo(0, \(Int(scrollOffset)))",
-            completionHandler: nil
-        )
+        viewportController.reset(in: self, restoredScrollTop: scrollOffset)
     }
 
     override func viewDidMoveToWindow() {
@@ -65,11 +65,11 @@ final class TextDocumentWebView: WKWebView {
     }
 
     override func magnify(with event: NSEvent) {
-        viewportController.magnify(with: event, in: self, scaleWindow: scaleWindow)
+        viewportController.magnify(with: event, in: self, windowScaler: windowScaler)
     }
 
     func consume(_ command: ViewerControls.Event?) {
-        viewportController.consume(command, in: self, scaleWindow: scaleWindow)
+        viewportController.consume(command, in: self, windowScaler: windowScaler)
     }
 
     func prepareDocumentViewport() {
@@ -81,7 +81,7 @@ final class TextDocumentWebView: WKWebView {
             by: factor,
             viewportAnchor: viewportAnchor,
             in: self,
-            scaleWindow: scaleWindow
+            windowScaler: windowScaler
         )
     }
 
@@ -297,5 +297,52 @@ final class TextDocumentWebView: WKWebView {
           return false;
         })()
         """
+    }
+}
+
+extension TextDocumentWebView {
+    func prepareViewport(_ update: TextDocumentViewportUpdate) async -> Bool {
+        do {
+            let value = try await callAsyncJavaScript(
+                TextDocumentViewportUpdate.prepareScript,
+                arguments: ["payload": update.bridgePayload],
+                in: nil,
+                contentWorld: .page
+            )
+            guard let result = value as? [String: Any],
+                  let status = result["status"] as? String
+            else { return false }
+            return status == "prepared" || status == "applied"
+        } catch {
+            return false
+        }
+    }
+
+    func commitViewport(revision: Int) async -> Bool {
+        do {
+            let value = try await callAsyncJavaScript(
+                TextDocumentViewportUpdate.commitScript,
+                arguments: ["revision": revision],
+                in: nil,
+                contentWorld: .page
+            )
+            return (value as? [String: Any])?["status"] as? String == "applied"
+        } catch {
+            return false
+        }
+    }
+
+    func captureViewport() async -> TextDocumentViewportSnapshot? {
+        do {
+            let value = try await callAsyncJavaScript(
+                TextDocumentViewportUpdate.stateScript,
+                arguments: [:],
+                in: nil,
+                contentWorld: .page
+            )
+            return TextDocumentViewportSnapshot(bridgeValue: value)
+        } catch {
+            return nil
+        }
     }
 }

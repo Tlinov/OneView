@@ -21,6 +21,7 @@ struct TextDocumentBenchmarkTests {
         try await measureLanguageCold(counts.languageCold, corpus: corpus, samples: &samples)
         try await measureLanguageWarm(counts.languageWarm, corpus: corpus, samples: &samples)
         try await measureInput(counts.input, corpus: corpus, samples: &samples)
+        try await measureViewport(counts.viewport, corpus: corpus, samples: &samples)
         let bundleAnalysis = try Self.bundleAnalysis(root: root)
         let receipt = Self.makeReceipt(
             environment: environment,
@@ -40,7 +41,8 @@ struct TextDocumentBenchmarkTests {
             warmSwitch: envInt("IMAGEN_TEXT_BENCHMARK_WARM_SAMPLES", default: 20),
             languageCold: envInt("IMAGEN_TEXT_BENCHMARK_LANGUAGE_COLD_SAMPLES", default: 10),
             languageWarm: envInt("IMAGEN_TEXT_BENCHMARK_LANGUAGE_WARM_SAMPLES", default: 20),
-            input: envInt("IMAGEN_TEXT_BENCHMARK_INPUT_SAMPLES", default: 50)
+            input: envInt("IMAGEN_TEXT_BENCHMARK_INPUT_SAMPLES", default: 50),
+            viewport: envInt("IMAGEN_TEXT_BENCHMARK_VIEWPORT_SAMPLES", default: 50)
         )
     }
 
@@ -156,6 +158,25 @@ struct TextDocumentBenchmarkTests {
         record(host, peak: &samples.peakResidentBytes)
     }
 
+    @MainActor
+    private func measureViewport(
+        _ count: Int,
+        corpus: TextBenchmarkCorpus,
+        samples: inout TextBenchmarkSamples
+    ) async throws {
+        let host = WebViewBenchmarkHost()
+        defer { host.close() }
+        _ = try await host.loadShellAndUpdate(corpus.markdown100KB, profile: .markdown, revision: 1)
+        try await host.prepareViewportBenchmark()
+        for sample in 0 ..< count {
+            let factor: CGFloat = sample.isMultiple(of: 2) ? 1.01 : 1 / 1.01
+            try await samples.viewport.append(host.zoomDocument(by: factor))
+        }
+        record(host, peak: &samples.peakResidentBytes)
+    }
+}
+
+private extension TextDocumentBenchmarkTests {
     private static func makeReceipt(
         environment: [String: String],
         counts: TextDocumentBenchmarkSampleCounts,
@@ -164,6 +185,7 @@ struct TextDocumentBenchmarkTests {
     ) -> TextDocumentBenchmarkReceipt {
         let input100Metric = TextDocumentBenchmarkMetric(samples.input100KB)
         let input1MBMetric = TextDocumentBenchmarkMetric(samples.input1MB)
+        let viewportMetric = TextDocumentBenchmarkMetric(samples.viewport)
         let baselineRSS = environment["IMAGEN_TEXT_BENCHMARK_BASELINE_RSS_BYTES"].flatMap(UInt64.init)
         let rssRatio = baselineRSS.map {
             Double(samples.peakResidentBytes) / Double(max($0, 1))
@@ -173,10 +195,12 @@ struct TextDocumentBenchmarkTests {
             input1MBP95Milliseconds: 33,
             mainRuntimeBytes: 650 * 1024,
             oneLanguageBytes: 350 * 1024,
-            rssRegressionRatio: 1.15
+            rssRegressionRatio: 1.15,
+            warmViewportP95Milliseconds: 16
         )
         #expect(input100Metric.p95Milliseconds <= budgets.input100KBP95Milliseconds)
         #expect(input1MBMetric.p95Milliseconds <= budgets.input1MBP95Milliseconds)
+        #expect(viewportMetric.p95Milliseconds <= budgets.warmViewportP95Milliseconds)
         #expect(bundleAnalysis.sizes.baseLoadedBytes <= budgets.mainRuntimeBytes)
         #expect(bundleAnalysis.sizes.jsonIncrementalLoadedBytes <= budgets.oneLanguageBytes)
         if baselineRSS != nil { #expect(rssRatio <= budgets.rssRegressionRatio) }
@@ -192,6 +216,7 @@ struct TextDocumentBenchmarkTests {
             languageWarm: TextDocumentBenchmarkMetric(samples.languageWarm),
             input100KB: input100Metric,
             input1MB: input1MBMetric,
+            warmViewport: viewportMetric,
             peakResidentBytes: samples.peakResidentBytes,
             baselinePeakResidentBytes: baselineRSS,
             bundleSizes: bundleAnalysis.sizes,
@@ -340,5 +365,6 @@ private struct TextBenchmarkSamples {
     var languageWarm: [Double] = []
     var input100KB: [Double] = []
     var input1MB: [Double] = []
+    var viewport: [Double] = []
     var peakResidentBytes: UInt64 = 0
 }

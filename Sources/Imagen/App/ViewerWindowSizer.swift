@@ -29,7 +29,22 @@ struct TextDocumentWindowScale: Equatable {
     let windowMagnification: CGFloat
 }
 
-typealias TextDocumentWindowScaleHandler = (_ magnification: CGFloat) -> TextDocumentWindowScale?
+struct TextDocumentWindowScalePlan: Equatable {
+    let sourceFrame: CGRect
+    let targetFrame: CGRect
+    let contentSize: CGSize
+    let documentMagnification: CGFloat
+    let windowMagnification: CGFloat
+    let anchor: CGPoint
+}
+
+@MainActor
+struct TextDocumentWindowScaler {
+    let plan: (_ magnification: CGFloat) -> TextDocumentWindowScalePlan?
+    let commit: (_ plan: TextDocumentWindowScalePlan) -> TextDocumentWindowScale?
+
+    static let inert = Self(plan: { _ in nil }, commit: { _ in nil })
+}
 
 @MainActor
 final class ViewerWindowSizer {
@@ -312,11 +327,11 @@ extension ViewerWindowSizer {
         return ViewerWindowZoomTransition(contentSize: contentSize)
     }
 
-    func scaleTextDocument(
+    func planTextDocumentScale(
         window: NSWindow,
         magnification requestedMagnification: CGFloat,
         display: ViewerDisplayContext? = nil
-    ) -> TextDocumentWindowScale? {
+    ) -> TextDocumentWindowScalePlan? {
         guard fittedRequest?.subject.isTextDocument == true,
               !window.styleMask.contains(.fullScreen),
               requestedMagnification.isFinite, requestedMagnification > 0,
@@ -339,19 +354,43 @@ extension ViewerWindowSizer {
             magnification: windowMagnification
         )
 
-        if targetFrame != currentFrame {
-            window.setFrame(targetFrame, display: false)
+        return TextDocumentWindowScalePlan(
+            sourceFrame: currentFrame,
+            targetFrame: targetFrame,
+            contentSize: window.contentRect(forFrameRect: targetFrame).size,
+            documentMagnification: documentMagnification,
+            windowMagnification: windowMagnification,
+            anchor: anchor
+        )
+    }
+
+    func commitTextDocumentScale(
+        window: NSWindow,
+        plan: TextDocumentWindowScalePlan,
+        display: ViewerDisplayContext? = nil
+    ) -> TextDocumentWindowScale? {
+        guard fittedRequest?.subject.isTextDocument == true,
+              !window.styleMask.contains(.fullScreen),
+              let display = display ?? ViewerDisplayContext(window: window)
+        else { return nil }
+
+        let pixelTolerance = 0.5 / max(display.backingScale, 1)
+        guard framesMatch(window.frame, plan.sourceFrame, tolerance: pixelTolerance) else {
+            return nil
+        }
+        if plan.targetFrame != plan.sourceFrame {
+            window.setFrame(plan.targetFrame, display: false)
         }
         let actualFrame = window.frame
         zoomState = WindowZoomState(
-            magnification: windowMagnification,
+            magnification: plan.windowMagnification,
             frame: actualFrame,
-            anchor: anchor
+            anchor: plan.anchor
         )
         return TextDocumentWindowScale(
             contentSize: window.contentRect(forFrameRect: actualFrame).size,
-            documentMagnification: documentMagnification,
-            windowMagnification: windowMagnification
+            documentMagnification: plan.documentMagnification,
+            windowMagnification: plan.windowMagnification
         )
     }
 
@@ -406,6 +445,13 @@ extension ViewerWindowSizer {
               abs(zoomState.frame.height - frame.height) <= pixelTolerance
         else { return nil }
         return zoomState
+    }
+
+    private func framesMatch(_ lhs: CGRect, _ rhs: CGRect, tolerance: CGFloat) -> Bool {
+        abs(lhs.minX - rhs.minX) <= tolerance
+            && abs(lhs.minY - rhs.minY) <= tolerance
+            && abs(lhs.width - rhs.width) <= tolerance
+            && abs(lhs.height - rhs.height) <= tolerance
     }
 
     private func currentFrameMagnification(_ frame: CGRect) -> CGFloat {

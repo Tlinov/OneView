@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 @testable import Imagen
+import SwiftUI
 import Testing
 import WebKit
 
@@ -8,34 +9,49 @@ import WebKit
 struct MarkdownViewportMemoryTests {
     @MainActor
     @Test func readingPositionOutlivesTheDestroyedViewportTransition() async throws {
-        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 520, height: 320))
+        let url = URL(fileURLWithPath: "/tmp/remembered-scroll.md")
+        let document = EditableTextDocument(
+            url: url,
+            format: .markdown,
+            source: String(repeating: "A real CodeMirror reading line.\n\n", count: 400)
+        )
+        let memory = TextDocumentViewportMemory()
+        let hostingView = NSHostingView(rootView: TextDocumentCanvas(
+            document: document,
+            viewportMemory: memory
+        ))
+        hostingView.sizingOptions = []
         let window = NSWindow(
-            contentRect: webView.frame,
-            styleMask: [.titled],
+            contentRect: CGRect(x: 0, y: 0, width: 520, height: 320),
+            styleMask: [.titled, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        window.contentView = webView
-        window.orderFront(nil)
+        let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
+        hostingView.frame = container.bounds
+        hostingView.autoresizingMask = [.width, .height]
+        container.addSubview(hostingView)
+        window.contentView = container
+        window.makeKeyAndOrderFront(nil)
         defer { window.orderOut(nil) }
-        webView.loadHTMLString(
-            "<body style='margin:0;height:4000px'><p>Document</p></body>",
-            baseURL: nil
-        )
-        try await waitUntil {
-            await (try? webView.evaluateJavaScript("document.readyState") as? String) == "complete"
-        }
+        let webView = try await waitForWebView(in: hostingView)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "viewport-memory document"
+        ) { $0.commitCount >= 1 }
 
-        let url = URL(fileURLWithPath: "/tmp/remembered-scroll.md")
-        let memory = TextDocumentViewportMemory()
         var leavingTransition: TextDocumentViewportTransition? =
             TextDocumentViewportTransition(memory: memory)
-        _ = try await webView.evaluateJavaScript("window.scrollTo(0, 900)")
+        _ = try await webView.evaluateJavaScript(
+            "document.querySelector('.cm-scroller').scrollTop = 900"
+        )
         leavingTransition?.capture(documentURL: url, in: webView)
         try await waitUntil { memory.offset(for: url) >= 899 }
         leavingTransition = nil
 
-        _ = try await webView.evaluateJavaScript("window.scrollTo(0, 0)")
+        _ = try await webView.evaluateJavaScript(
+            "document.querySelector('.cm-scroller').scrollTop = 0"
+        )
         let returningTransition = TextDocumentViewportTransition(memory: memory)
         returningTransition.prepare(
             documentID: "return",
@@ -45,9 +61,26 @@ struct MarkdownViewportMemoryTests {
         )
         returningTransition.acceptCommit(documentID: "return")
         try await waitUntil {
-            let offset = try? await webView.evaluateJavaScript("window.scrollY") as? Double
-            return (offset ?? 0) >= 899
+            await webView.captureViewport()?.scrollOffset.y ?? 0 >= 899
         }
+    }
+
+    @MainActor
+    private func waitForWebView(in root: NSView) async throws -> TextDocumentWebView {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(3))
+        while clock.now < deadline {
+            root.layoutSubtreeIfNeeded()
+            if let webView = findWebView(in: root) { return webView }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return try #require(findWebView(in: root))
+    }
+
+    @MainActor
+    private func findWebView(in root: NSView) -> TextDocumentWebView? {
+        if let webView = root as? TextDocumentWebView { return webView }
+        return root.subviews.lazy.compactMap(findWebView).first
     }
 
     @MainActor

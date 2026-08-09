@@ -1,24 +1,28 @@
 import AppKit
 
-/// Shared text-document geometry invariant. Renderers still own their native
-/// viewport, while this state owns one logical page width and one window/detail
-/// magnification transaction.
+/// Pure state for the native side of one text viewport. It keeps the stable
+/// logical page and accumulates zoom input while a WebKit transaction is in flight.
 @MainActor
 final class TextDocumentViewportState {
     private static let maximumMagnification: CGFloat = 16
 
     private(set) var logicalPageWidth: CGFloat?
     private(set) var isApplyingZoom = false
+    private var desiredMagnification: CGFloat?
 
     func reset() {
         logicalPageWidth = nil
         isApplyingZoom = false
+        desiredMagnification = 1
     }
 
     @discardableResult
     func prepare(viewportWidth: CGFloat, magnification: CGFloat) -> CGFloat? {
         if logicalPageWidth == nil, viewportWidth >= 100 {
             logicalPageWidth = viewportWidth / max(magnification, 0.01)
+        }
+        if desiredMagnification == nil {
+            desiredMagnification = magnification
         }
         return logicalPageWidth
     }
@@ -35,34 +39,28 @@ final class TextDocumentViewportState {
         return logicalPageWidth
     }
 
-    func applyZoom(
+    func requestZoom(
         currentMagnification: CGFloat,
-        factor: CGFloat,
-        scaleWindow: TextDocumentWindowScaleHandler,
-        apply: (CGFloat) -> Void
-    ) {
-        guard factor.isFinite, factor > 0, factor != 1 else { return }
-        applyMagnification(
-            currentMagnification: currentMagnification,
-            requestedMagnification: currentMagnification * factor,
-            scaleWindow: scaleWindow,
-            apply: apply
+        factor: CGFloat
+    ) -> CGFloat? {
+        guard factor.isFinite, factor > 0, factor != 1 else { return nil }
+        return requestMagnification(
+            (desiredMagnification ?? currentMagnification) * factor
         )
     }
 
-    func applyMagnification(
-        currentMagnification: CGFloat,
-        requestedMagnification: CGFloat,
-        scaleWindow: TextDocumentWindowScaleHandler,
-        apply: (CGFloat) -> Void
-    ) {
-        guard requestedMagnification.isFinite, requestedMagnification > 0 else { return }
+    func requestMagnification(_ requestedMagnification: CGFloat) -> CGFloat? {
+        guard requestedMagnification.isFinite, requestedMagnification > 0 else { return nil }
         let requested = min(requestedMagnification, Self.maximumMagnification)
+        desiredMagnification = requested
+        return requested
+    }
+
+    func beginApplyingZoom() {
         isApplyingZoom = true
-        defer { isApplyingZoom = false }
-        let resolved = scaleWindow(requested)?.documentMagnification
-            ?? max(1, requested)
-        guard abs(resolved - currentMagnification) > 0.000_001 else { return }
-        apply(resolved)
+    }
+
+    func endApplyingZoom() {
+        isApplyingZoom = false
     }
 }

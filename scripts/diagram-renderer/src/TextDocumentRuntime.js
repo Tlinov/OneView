@@ -1,6 +1,6 @@
 import { TextDocumentEditor } from "./TextDocumentEditor.js";
 
-const BRIDGE_VERSION = 4;
+const BRIDGE_VERSION = 5;
 const root = document.getElementById("document-editor");
 const assets = Object.freeze({
   beautifulWorkerURL: new URL("./beautiful-mermaid-worker.min.js", import.meta.url).href,
@@ -112,6 +112,9 @@ const bridge = Object.freeze({
   selectAll: () => editor.selectAll(),
   undo: () => editor.undo(),
   redo: () => editor.redo(),
+  prepareViewport: (payload) => editor.prepareViewport(payload),
+  commitViewport: (revision) => editor.commitViewport(revision),
+  viewportState: () => editor.viewportState(),
   setEditingEnabled: (enabled) => editor.setEditingEnabled(enabled),
   find: (query, backwards = false) => editor.find(query, backwards),
   revealSource: (position) => editor.revealSource(position),

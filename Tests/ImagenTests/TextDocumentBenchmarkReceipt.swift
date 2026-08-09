@@ -6,6 +6,7 @@ struct TextDocumentBenchmarkSampleCounts: Codable {
     let languageCold: Int
     let languageWarm: Int
     let input: Int
+    let viewport: Int
 }
 
 struct TextDocumentBenchmarkMetric: Codable {
@@ -33,6 +34,7 @@ struct TextDocumentBenchmarkBudgets: Codable {
     let mainRuntimeBytes: Int64
     let oneLanguageBytes: Int64
     let rssRegressionRatio: Double
+    let warmViewportP95Milliseconds: Double
 }
 
 struct TextDocumentBenchmarkReceipt: Codable {
@@ -47,6 +49,7 @@ struct TextDocumentBenchmarkReceipt: Codable {
     let languageWarm: TextDocumentBenchmarkMetric
     let input100KB: TextDocumentBenchmarkMetric
     let input1MB: TextDocumentBenchmarkMetric
+    let warmViewport: TextDocumentBenchmarkMetric
     let peakResidentBytes: UInt64
     let baselinePeakResidentBytes: UInt64?
     let bundleSizes: TextDocumentBenchmarkBundleSizes

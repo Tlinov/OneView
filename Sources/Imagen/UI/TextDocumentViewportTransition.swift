@@ -44,11 +44,10 @@ final class TextDocumentViewportTransition {
 
     func capture(documentURL: URL, in webView: WKWebView) {
         let memory = memory
-        webView.evaluateJavaScript("window.scrollY") { value, _ in
-            guard let offset = value as? Double else { return }
-            Task { @MainActor in
-                memory.remember(offset, for: documentURL)
-            }
+        guard let webView = webView as? TextDocumentWebView else { return }
+        Task { @MainActor [weak webView] in
+            guard let offset = await webView?.captureViewport()?.scrollOffset.y else { return }
+            memory.remember(offset, for: documentURL)
         }
     }
 
@@ -60,11 +59,7 @@ final class TextDocumentViewportTransition {
         if let webView = webView as? TextDocumentWebView {
             webView.acceptDocumentViewportCommit(scrollOffset: offset)
         } else {
-            webView?.setMagnification(1, centeredAt: .zero)
-            webView?.evaluateJavaScript(
-                "window.scrollTo(0, \(Int(offset)))",
-                completionHandler: nil
-            )
+            webView?.magnification = 1
         }
     }
 }

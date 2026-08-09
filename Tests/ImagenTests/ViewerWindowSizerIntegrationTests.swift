@@ -340,18 +340,29 @@ extension ViewerWindowSizerIntegrationTests {
         )
         let fittedFrame = window.frame
 
-        let detailed = try #require(sizer.scaleTextDocument(
+        let detailedPlan = try #require(sizer.planTextDocumentScale(
             window: window,
             magnification: 1.8,
+            display: display
+        ))
+        #expect(window.frame == fittedFrame)
+        let detailed = try #require(sizer.commitTextDocumentScale(
+            window: window,
+            plan: detailedPlan,
             display: display
         ))
         #expect(detailed.documentMagnification == 1.8)
         #expect(detailed.windowMagnification < detailed.documentMagnification)
         #expect(window.frame.height == display.visibleFrame.height)
 
-        let restored = try #require(sizer.scaleTextDocument(
+        let restoredPlan = try #require(sizer.planTextDocumentScale(
             window: window,
             magnification: 1,
+            display: display
+        ))
+        let restored = try #require(sizer.commitTextDocumentScale(
+            window: window,
+            plan: restoredPlan,
             display: display
         ))
         #expect(restored.documentMagnification == 1)

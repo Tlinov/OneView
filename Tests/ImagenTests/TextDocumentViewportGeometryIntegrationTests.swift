@@ -1,0 +1,181 @@
+import AppKit
+import Darwin
+@testable import Imagen
+import Testing
+import WebKit
+
+extension TextDocumentWindowZoomIntegrationTests {
+    @MainActor
+    @Test func sixPointerAnchoredZoomsKeepOnePageAndARealCodeMirrorViewport() async throws {
+        let anchorToken = "ANCHOR-TEXT-UNDER-POINTER"
+        let beforeAnchor = String(repeating: "Readable paragraph before the anchor.\n\n", count: 12)
+        let fixture = makeFixture(
+            format: .markdown,
+            source: "# Stable anchor\n\n" + beforeAnchor + anchorToken + " stays fixed.\n\n"
+                + String(repeating: "Readable paragraph after the anchor.\n\n", count: 140)
+        )
+        defer { fixture.window.orderOut(nil) }
+        let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "strict viewport zoom document"
+        ) { $0.commitCount >= 1 }
+        try await waitForSettledViewport(
+            in: webView,
+            magnification: 1,
+            description: "initial strict viewport"
+        )
+        _ = try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            "document.querySelector('.cm-scroller').scrollTop = 200; 'scrolled'"
+        )
+        try await waitUntil("anchor text is visible") {
+            await (try? textPoint(anchorToken, in: webView))?.isInsideViewport == true
+        }
+
+        let initial = try await viewportGeometry(in: webView)
+        let pageWidth = initial.pageWidth
+        var expectedMagnification: CGFloat = 1
+
+        for step in 0 ..< 6 {
+            let before = try await textPoint(anchorToken, in: webView)
+            let anchor = CGPoint(
+                x: before.screenX / before.viewportWidth,
+                y: before.screenY / before.viewportHeight
+            )
+            expectedMagnification *= 1.25
+            webView.zoomDocument(by: 1.25, viewportAnchor: anchor)
+            try await waitForSettledViewport(
+                in: webView,
+                magnification: expectedMagnification,
+                description: "strict zoom step \(step + 1)"
+            )
+
+            let geometry = try await viewportGeometry(in: webView)
+            let after = try await textPoint(anchorToken, in: webView)
+            let physicalScale = Double(webView.magnification * fixture.window.backingScaleFactor)
+            expectStableGeometry(geometry, pageWidth: pageWidth, physicalScale: physicalScale)
+            #expect(after.isInsideViewport)
+            #expect(after.physicalAnchorError(from: before, anchor: anchor, scale: physicalScale) <= 1)
+        }
+
+        let detail = try await viewportGeometry(in: webView)
+        #expect(detail.scrollWidth > detail.clientWidth)
+        #expect(detail.horizontalScrollRange > 0)
+    }
+
+    @MainActor
+    @Test func oneHundredRapidZoomEventsCommitOnlyTheNewestViewport() async throws {
+        let fixture = makeFixture(
+            format: .markdown,
+            source: String(repeating: "Rapid zoom keeps this text visible.\n\n", count: 120)
+        )
+        defer { fixture.window.orderOut(nil) }
+        let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "rapid viewport revision document"
+        ) { $0.commitCount >= 1 }
+
+        let factor: CGFloat = 1.002
+        for _ in 0 ..< 100 {
+            webView.zoomDocument(by: factor, viewportAnchor: CGPoint(x: 0.37, y: 0.44))
+        }
+        let expectedMagnification = CGFloat(Darwin.pow(Double(factor), 100))
+        try await waitForSettledViewport(
+            in: webView,
+            magnification: expectedMagnification,
+            description: "newest of 100 viewport revisions"
+        )
+        let settled = try await viewportGeometry(in: webView)
+
+        let stale = try await MermaidDiagramIntegrationHarness.callAsync(
+            webView,
+            """
+            const current = window.ImagenDocumentBridge.viewportState();
+            const result = await window.ImagenDocumentBridge.prepareViewport({
+              version: 5,
+              revision: Math.max(1, current.appliedRevision - 1),
+              pageWidth: current.pageWidth * 0.5,
+              viewportWidth: current.viewportWidth * 0.5,
+              viewportHeight: current.viewportHeight * 0.5,
+              anchorX: 0.5,
+              anchorY: 0.5,
+              resetsCamera: false
+            });
+            return JSON.stringify(result);
+            """
+        )
+        let afterStale = try await viewportGeometry(in: webView)
+        #expect(stale.contains("stale"))
+        #expect(afterStale == settled)
+    }
+
+    @MainActor
+    @Test func jsonAndLongCodeUseTheSameStableUnwrappedViewport() async throws {
+        let cases: [(TextDocumentFormat, String)] = [
+            (
+                .source(.json),
+                "{\"items\":[\"" + String(repeating: "json-value-", count: 180) + "\"]}"
+            ),
+            (
+                .source(.swift),
+                "let longLine = \"" + String(repeating: "swift-value-", count: 180) + "\""
+            ),
+        ]
+
+        for (format, source) in cases {
+            let fixture = makeFixture(format: format, source: source)
+            defer { fixture.window.orderOut(nil) }
+            let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
+            _ = try await MermaidDiagramIntegrationHarness.waitForState(
+                webView,
+                description: "unwrapped \(format.displayName) viewport"
+            ) { $0.commitCount >= 1 }
+            let initial = try await viewportGeometry(in: webView)
+
+            for _ in 0 ..< 4 {
+                webView.zoomDocument(by: 1.25, viewportAnchor: CGPoint(x: 0.5, y: 0.5))
+            }
+            try await waitForSettledViewport(
+                in: webView,
+                magnification: CGFloat(Darwin.pow(1.25, 4)),
+                description: "unwrapped \(format.displayName) zoom"
+            )
+            let zoomed = try await viewportGeometry(in: webView)
+            let wrapsLines = try await MermaidDiagramIntegrationHarness.evaluate(
+                webView,
+                "String(window.ImagenDocumentBridge.inspect().editor.profile.wrapsLines)"
+            )
+
+            #expect(wrapsLines == "false")
+            #expect(abs(zoomed.pageWidth - initial.pageWidth) < 0.01)
+            #expect(zoomed.pageIntersectsViewport)
+            #expect(zoomed.scrollWidth > zoomed.clientWidth)
+        }
+    }
+
+    private func expectStableGeometry(
+        _ geometry: TextViewportGeometry,
+        pageWidth: Double,
+        physicalScale: Double
+    ) {
+        #expect(abs(geometry.scrollerWidth - geometry.visualWidth) * physicalScale <= 1)
+        #expect(abs(geometry.scrollerHeight - geometry.visualHeight) * physicalScale <= 1)
+        #expect(abs(geometry.pageWidth - pageWidth) < 0.01)
+        #expect(geometry.pageIntersectsViewport)
+        #expect(abs(geometry.scrollRemainderX) < 1)
+        #expect(abs(geometry.scrollRemainderY) < 1)
+    }
+}
+
+private extension TextViewportPoint {
+    func physicalAnchorError(from previous: Self, anchor: CGPoint, scale: Double) -> Double {
+        let preservedX = screenX + previous.documentX - documentX
+        let preservedY = screenY + previous.documentY - documentY
+        return hypot(
+            preservedX - Double(anchor.x) * viewportWidth,
+            preservedY - Double(anchor.y) * viewportHeight
+        ) * scale
+    }
+}

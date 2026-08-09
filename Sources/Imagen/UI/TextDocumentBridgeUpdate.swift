@@ -1,7 +1,7 @@
 import Foundation
 
 struct TextDocumentBridgeUpdate {
-    static let protocolVersion = 4
+    static let protocolVersion = 5
     static let invocationScript = """
     const bridge = window.ImagenDocumentBridge;
     if (!bridge || typeof bridge.update !== 'function') {

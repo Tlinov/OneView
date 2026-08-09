@@ -9,7 +9,7 @@ struct TextDocumentPreview: NSViewRepresentable {
     let viewportMemory: TextDocumentViewportMemory
     let isEditable: Bool
     let command: ViewerControls.Event?
-    let scaleWindow: TextDocumentWindowScaleHandler
+    let windowScaler: TextDocumentWindowScaler
     let navigateHorizontally: (NavigationDirection) -> Void
     let replaceSource: (String) -> Bool
 
@@ -21,7 +21,7 @@ struct TextDocumentPreview: NSViewRepresentable {
         viewportMemory: TextDocumentViewportMemory = TextDocumentViewportMemory(),
         isEditable: Bool,
         command: ViewerControls.Event? = nil,
-        scaleWindow: @escaping TextDocumentWindowScaleHandler = { _ in nil },
+        windowScaler: TextDocumentWindowScaler = .inert,
         navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in },
         replaceSource: @escaping (String) -> Bool
     ) {
@@ -32,7 +32,7 @@ struct TextDocumentPreview: NSViewRepresentable {
         self.viewportMemory = viewportMemory
         self.isEditable = isEditable
         self.command = command
-        self.scaleWindow = scaleWindow
+        self.windowScaler = windowScaler
         self.navigateHorizontally = navigateHorizontally
         self.replaceSource = replaceSource
     }
@@ -62,7 +62,7 @@ struct TextDocumentPreview: NSViewRepresentable {
         view.navigationDelegate = context.coordinator
         view.allowsMagnification = true
         view.setValue(false, forKey: "drawsBackground")
-        view.scaleWindow = scaleWindow
+        view.windowScaler = windowScaler
         view.updateRepresentation(
             documentURL: documentURL,
             navigateHorizontally: navigateHorizontally
@@ -76,7 +76,7 @@ struct TextDocumentPreview: NSViewRepresentable {
             documentURL: documentURL,
             navigateHorizontally: navigateHorizontally
         )
-        webView.scaleWindow = scaleWindow
+        webView.windowScaler = windowScaler
         webView.consume(command)
         context.coordinator.replaceSource = replaceSource
         context.coordinator.update(

@@ -246,7 +246,7 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
         let deadline = clock.now.advanced(by: .seconds(2))
         while clock.now < deadline {
             let magnificationMatches = abs(webView.magnification - magnification) < 0.000_01
-            if magnificationMatches {
+            if magnificationMatches, webView.isDocumentViewportSettled {
                 if let viewport = await webView.captureViewport(), viewport.appliedRevision > revision {
                     return
                 }

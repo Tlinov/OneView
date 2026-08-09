@@ -311,7 +311,7 @@ struct ImagenApplicationLaunchIntegrationTests {
     }
 
     @MainActor
-    private func waitUntil(
+    func waitUntil(
         timeout: Duration = .seconds(5),
         _ condition: @escaping @MainActor () -> Bool
     ) async throws {
@@ -329,6 +329,13 @@ private func findLaunchImageView(in view: NSView?) -> CanvasImageView? {
     guard let view else { return nil }
     if let imageView = view as? CanvasImageView { return imageView }
     return view.subviews.lazy.compactMap { findLaunchImageView(in: $0) }.first
+}
+
+@MainActor
+func findLaunchTextWebView(in view: NSView?) -> TextDocumentWebView? {
+    guard let view else { return nil }
+    if let webView = view as? TextDocumentWebView { return webView }
+    return view.subviews.lazy.compactMap { findLaunchTextWebView(in: $0) }.first
 }
 
 private extension ViewerModel {

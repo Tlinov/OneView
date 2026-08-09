@@ -26,9 +26,17 @@ final class TextDocumentViewportController {
     private var pendingRequest: Request?
     private var transitionTask: Task<Void, Never>?
     private var managedFrameSize: CGSize?
+    private var needsFrameReconciliation = false
 
     var isApplyingZoom: Bool {
         viewportState.isApplyingZoom
+    }
+
+    var isSettled: Bool {
+        transitionTask == nil
+            && pendingRequest == nil
+            && !viewportState.isApplyingZoom
+            && !needsFrameReconciliation
     }
 
     init(lastCommandID: UUID? = nil) {
@@ -39,6 +47,8 @@ final class TextDocumentViewportController {
         input.reset()
         transitionTask?.cancel()
         pendingRequest = nil
+        managedFrameSize = nil
+        needsFrameReconciliation = false
         viewportState.reset()
         _ = viewportState.prepare(viewportWidth: webView.bounds.width, magnification: 1)
         guard let magnification = viewportState.requestMagnification(1) else { return }
@@ -72,16 +82,22 @@ final class TextDocumentViewportController {
     }
 
     func rebaseDocumentLayoutAfterExternalResize(in webView: TextDocumentWebView) {
-        guard !viewportState.isApplyingZoom else { return }
-        if let managedFrameSize {
-            let tolerance = 0.5 / max(webView.window?.backingScaleFactor ?? 1, 1)
-            let widthMatches = abs(webView.bounds.width - managedFrameSize.width) <= tolerance
-            let heightMatches = abs(webView.bounds.height - managedFrameSize.height) <= tolerance
-            if widthMatches, heightMatches {
-                return
-            }
-            self.managedFrameSize = nil
+        if consumesManagedFrame(in: webView) {
+            needsFrameReconciliation = false
+            return
         }
+        if viewportState.isApplyingZoom {
+            needsFrameReconciliation = true
+            return
+        }
+        managedFrameSize = nil
+        reconcileFrame(in: webView)
+    }
+
+    private func reconcileFrame(
+        in webView: TextDocumentWebView,
+        enqueuesTransaction: Bool = true
+    ) {
         viewportState.rebaseAfterExternalResize(
             viewportWidth: webView.bounds.width,
             magnification: webView.magnification
@@ -90,6 +106,7 @@ final class TextDocumentViewportController {
             viewportWidth: webView.bounds.width,
             magnification: webView.magnification
         )
+        guard enqueuesTransaction else { return }
         enqueue(
             magnification: webView.magnification,
             camera: Camera(
@@ -269,7 +286,7 @@ private extension TextDocumentViewportController {
             guard !Task.isCancelled, request.revision == transitionRevision else { continue }
 
             viewportState.beginApplyingZoom()
-            defer { viewportState.endApplyingZoom() }
+            defer { finishApplyingViewport(in: webView) }
             managedFrameSize = projectedFrameSize
             let committedScale = plan.flatMap(request.windowScaler.commit)
             if plan != nil, committedScale == nil {
@@ -301,6 +318,25 @@ private extension TextDocumentViewportController {
             retryCount: 1,
             in: webView
         )
+    }
+
+    private func finishApplyingViewport(in webView: TextDocumentWebView) {
+        viewportState.endApplyingZoom()
+        guard needsFrameReconciliation else { return }
+        needsFrameReconciliation = false
+        if consumesManagedFrame(in: webView) { return }
+        managedFrameSize = nil
+        reconcileFrame(in: webView, enqueuesTransaction: pendingRequest == nil)
+    }
+
+    private func consumesManagedFrame(in webView: TextDocumentWebView) -> Bool {
+        guard let managedFrameSize else { return false }
+        let tolerance = 0.5 / max(webView.window?.backingScaleFactor ?? 1, 1)
+        let widthMatches = abs(webView.bounds.width - managedFrameSize.width) <= tolerance
+        let heightMatches = abs(webView.bounds.height - managedFrameSize.height) <= tolerance
+        guard widthMatches, heightMatches else { return false }
+        self.managedFrameSize = nil
+        return true
     }
 
     private func normalized(_ point: CGPoint, in bounds: CGRect) -> CGPoint {

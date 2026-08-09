@@ -347,7 +347,8 @@ extension TextDocumentWindowZoomIntegrationTests {
         description: String
     ) async throws {
         try await waitUntil(description) {
-            guard abs(webView.magnification - magnification) < 0.000_01,
+            guard webView.isDocumentViewportSettled,
+                  abs(webView.magnification - magnification) < 0.000_01,
                   let geometry = try? await viewportGeometry(in: webView)
             else { return false }
             let physicalScale = Double(

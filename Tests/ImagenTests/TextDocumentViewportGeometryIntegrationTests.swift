@@ -6,6 +6,66 @@ import WebKit
 
 extension TextDocumentWindowZoomIntegrationTests {
     @MainActor
+    @Test func resizeInsideViewportCommitKeepsTheNewestZoom() async throws {
+        let fixture = makeFixture(
+            format: .markdown,
+            source: String(repeating: "Every word must remain reachable after resize.\n\n", count: 80)
+        )
+        defer { fixture.window.orderOut(nil) }
+        let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "resize-during-commit document"
+        ) { $0.commitCount >= 1 }
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1800, height: 1400),
+            backingScale: 2
+        )
+        let sizer = ViewerWindowSizer()
+        sizer.fitTextDocument(
+            window: fixture.window,
+            assetID: URL(fileURLWithPath: "/tmp/resize-during-commit.md"),
+            display: display,
+            force: true
+        )
+        var didResizeInsideCommit = false
+        webView.windowScaler = TextDocumentWindowScaler(
+            plan: { magnification in
+                sizer.planTextDocumentScale(
+                    window: fixture.window,
+                    magnification: magnification,
+                    display: display
+                )
+            },
+            commit: { plan in
+                let scale = sizer.commitTextDocumentScale(
+                    window: fixture.window,
+                    plan: plan,
+                    display: display
+                )
+                if !didResizeInsideCommit {
+                    didResizeInsideCommit = true
+                    let size = fixture.window.contentRect(forFrameRect: fixture.window.frame).size
+                    fixture.window.setContentSize(CGSize(width: size.width + 120, height: size.height))
+                    webView.zoomDocument(by: 1.25)
+                }
+                return scale
+            }
+        )
+
+        webView.zoomDocument(by: 1.25)
+        try await waitUntil("resize-during-commit viewport") {
+            guard abs(webView.magnification - 1.5625) < 0.001,
+                  let viewport = await webView.captureViewport()
+            else { return false }
+            let physicalScale = webView.magnification * fixture.window.backingScaleFactor
+            return viewport.appliedRevision > 0
+                && abs(viewport.editorViewportSize.width - viewport.visualViewportSize.width)
+                * physicalScale <= 1
+        }
+    }
+
+    @MainActor
     @Test func sixPointerAnchoredZoomsKeepOnePageAndARealCodeMirrorViewport() async throws {
         let anchorToken = "ANCHOR-TEXT-UNDER-POINTER"
         let beforeAnchor = String(repeating: "Readable paragraph before the anchor.\n\n", count: 12)

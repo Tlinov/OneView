@@ -76,6 +76,10 @@ final class TextDocumentWebView: WKWebView {
         viewportController.prepareDocumentLayout(in: self)
     }
 
+    var isDocumentViewportSettled: Bool {
+        viewportController.isSettled
+    }
+
     func zoomDocument(by factor: CGFloat, viewportAnchor: CGPoint = CGPoint(x: 0.5, y: 0.5)) {
         viewportController.zoom(
             by: factor,

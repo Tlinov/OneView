@@ -27,7 +27,7 @@ struct TextDocumentCanvas: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             content
-            if allowsEditing {
+            if allowsEditing, Self.showsSaveControl(for: document.saveState) {
                 documentControls
                     .padding(.top, 12)
                     .padding(.trailing, 16)
@@ -80,5 +80,9 @@ struct TextDocumentCanvas: View {
             return message
         }
         return document.isModified ? "Сохранить" : "Сохранено"
+    }
+
+    static func showsSaveControl(for state: EditableTextDocument.SaveState) -> Bool {
+        state != .saved
     }
 }

@@ -54,6 +54,7 @@ struct TextDocumentViewportUpdate: Equatable {
 struct TextDocumentViewportSnapshot: Equatable {
     let appliedRevision: Int
     let scrollOffset: CGPoint
+    let editorViewportSize: CGSize
     let visualViewportSize: CGSize
 
     init?(bridgeValue: Any?) {
@@ -61,11 +62,14 @@ struct TextDocumentViewportSnapshot: Equatable {
               let appliedRevision = (value["appliedRevision"] as? NSNumber)?.intValue,
               let scrollLeft = (value["scrollLeft"] as? NSNumber)?.doubleValue,
               let scrollTop = (value["scrollTop"] as? NSNumber)?.doubleValue,
+              let viewportWidth = (value["viewportWidth"] as? NSNumber)?.doubleValue,
+              let viewportHeight = (value["viewportHeight"] as? NSNumber)?.doubleValue,
               let visualWidth = (value["visualWidth"] as? NSNumber)?.doubleValue,
               let visualHeight = (value["visualHeight"] as? NSNumber)?.doubleValue
         else { return nil }
         self.appliedRevision = appliedRevision
         scrollOffset = CGPoint(x: scrollLeft, y: scrollTop)
+        editorViewportSize = CGSize(width: viewportWidth, height: viewportHeight)
         visualViewportSize = CGSize(width: visualWidth, height: visualHeight)
     }
 }

@@ -21,10 +21,10 @@ final class TextZoomInputController {
         gestureViewportAnchor = nil
     }
 
-    func factor(for command: ViewerControls.Event?) -> CGFloat? {
-        guard let command, command.id != lastCommandID else { return nil }
-        lastCommandID = command.id
-        return command.command.zoomFactor
+    func command(for event: ViewerControls.Event?) -> ViewerControls.Command? {
+        guard let event, event.id != lastCommandID else { return nil }
+        lastCommandID = event.id
+        return event.command
     }
 
     func step(

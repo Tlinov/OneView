@@ -64,13 +64,19 @@ final class TextDocumentViewportController {
         in webView: WKWebView,
         scaleWindow: TextDocumentWindowScaleHandler
     ) {
-        guard let factor = input.factor(for: command) else { return }
-        zoom(
-            by: factor,
-            viewportAnchor: CGPoint(x: 0.5, y: 0.5),
-            in: webView,
-            scaleWindow: scaleWindow
-        )
+        guard let command = input.command(for: command) else { return }
+        switch command {
+        case .fit, .actualSize:
+            setMagnification(1, viewportAnchorY: 0.5, in: webView, scaleWindow: scaleWindow)
+        case .zoomIn, .zoomOut:
+            guard let factor = command.zoomFactor else { return }
+            zoom(
+                by: factor,
+                viewportAnchor: CGPoint(x: 0.5, y: 0.5),
+                in: webView,
+                scaleWindow: scaleWindow
+            )
+        }
     }
 
     func magnify(
@@ -107,13 +113,43 @@ final class TextDocumentViewportController {
             factor: factor,
             scaleWindow: scaleWindow
         ) { resolved in
-            webView.window?.contentView?.layoutSubtreeIfNeeded()
-            let center = CGPoint(
-                x: webView.bounds.minX + webView.bounds.width * min(max(viewportAnchor.x, 0), 1),
-                y: webView.bounds.minY + webView.bounds.height * min(max(viewportAnchor.y, 0), 1)
+            apply(
+                resolved,
+                viewportAnchorY: viewportAnchor.y,
+                in: webView
             )
-            webView.setMagnification(resolved, centeredAt: center)
         }
+    }
+
+    private func setMagnification(
+        _ magnification: CGFloat,
+        viewportAnchorY: CGFloat,
+        in webView: WKWebView,
+        scaleWindow: TextDocumentWindowScaleHandler
+    ) {
+        prepareDocumentLayout(in: webView)
+        viewportState.applyMagnification(
+            currentMagnification: webView.magnification,
+            requestedMagnification: magnification,
+            scaleWindow: scaleWindow
+        ) { resolved in
+            apply(resolved, viewportAnchorY: viewportAnchorY, in: webView)
+        }
+    }
+
+    private func apply(
+        _ magnification: CGFloat,
+        viewportAnchorY: CGFloat,
+        in webView: WKWebView
+    ) {
+        webView.window?.contentView?.layoutSubtreeIfNeeded()
+        // A fixed-width reading page may follow the gesture vertically, but a
+        // horizontal gesture anchor can push the whole column off screen.
+        let center = CGPoint(
+            x: webView.bounds.midX,
+            y: webView.bounds.minY + webView.bounds.height * min(max(viewportAnchorY, 0), 1)
+        )
+        webView.setMagnification(magnification, centeredAt: center)
     }
 
     private func normalized(_ point: CGPoint, in bounds: CGRect) -> CGPoint {

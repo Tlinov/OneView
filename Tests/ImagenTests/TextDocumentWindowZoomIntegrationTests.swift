@@ -209,6 +209,77 @@ struct TextDocumentWindowZoomIntegrationTests {
         #expect(abs(webView.magnification - 1) < 0.000_001)
         #expect(fixture.window.frame == fittedFrame)
     }
+
+    @MainActor
+    @Test func edgeAnchoredDetailZoomKeepsTheReadingColumnVisible() async throws {
+        let fixture = makeFixture(
+            format: .markdown,
+            source: String(repeating: "Readable text remains on screen through detail zoom.\n\n", count: 120)
+        )
+        defer { fixture.window.orderOut(nil) }
+        let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "edge-anchored detail zoom document"
+        ) { $0.commitCount >= 1 }
+
+        for _ in 0 ..< 40 {
+            webView.zoomDocument(by: 1.04, viewportAnchor: CGPoint(x: 0.05, y: 0.5))
+        }
+        fixture.window.contentView?.layoutSubtreeIfNeeded()
+        let snapshot = try await webView.takeSnapshot(configuration: nil)
+        #expect(visibleInkPixelCount(in: snapshot) > 100)
+    }
+
+    @MainActor
+    @Test func fitCommandRestoresTextFromDetailZoom() async throws {
+        let fixture = makeFixture(format: .markdown, source: "# Recoverable zoom\n\nReadable text.")
+        defer { fixture.window.orderOut(nil) }
+        let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "recoverable zoom document"
+        ) { $0.commitCount >= 1 }
+        let fittedFrame = fixture.window.frame
+
+        for _ in 0 ..< 8 {
+            fixture.controls.perform(.zoomIn)
+        }
+        try await waitUntil("detail zoom") { webView.magnification > 1.001 }
+        fixture.controls.perform(.fit)
+        try await waitUntil("fitted text document") {
+            abs(webView.magnification - 1) < 0.000_001 && fixture.window.frame == fittedFrame
+        }
+
+        #expect(abs(webView.magnification - 1) < 0.000_001)
+        #expect(fixture.window.frame == fittedFrame)
+    }
+
+    @MainActor
+    @Test func repeatedCommandZoomKeepsTheReadingColumnVisible() async throws {
+        let fixture = makeFixture(
+            format: .markdown,
+            source: String(repeating: "Command zoom keeps this text visible.\n\n", count: 120)
+        )
+        defer { fixture.window.orderOut(nil) }
+        let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "repeated command zoom document"
+        ) { $0.commitCount >= 1 }
+
+        for step in 0 ..< 6 {
+            let previous = webView.magnification
+            fixture.controls.perform(.zoomIn)
+            try await waitUntil("command zoom step \(step + 1)") {
+                webView.magnification > previous + 0.001
+            }
+            try await Task.sleep(for: .milliseconds(80))
+        }
+
+        let snapshot = try await webView.takeSnapshot(configuration: nil)
+        #expect(visibleInkPixelCount(in: snapshot) > 100)
+    }
 }
 
 private extension TextDocumentWindowZoomIntegrationTests {
@@ -344,6 +415,26 @@ private extension TextDocumentWindowZoomIntegrationTests {
             "String(window.ImagenDocumentBridge.inspect().editor.editable)"
         ) == "true"
     }
+
+    func visibleInkPixelCount(in image: NSImage) -> Int {
+        guard let representation = image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)) else {
+            return 0
+        }
+        var count = 0
+        for pixelY in stride(from: 0, to: representation.pixelsHigh, by: 3) {
+            for pixelX in stride(from: 0, to: representation.pixelsWide, by: 3) {
+                guard let color = representation.colorAt(x: pixelX, y: pixelY)?
+                    .usingColorSpace(.deviceRGB)
+                else {
+                    continue
+                }
+                if max(color.redComponent, color.greenComponent, color.blueComponent) > 0.55 {
+                    count += 1
+                }
+            }
+        }
+        return count
+    }
 }
 
 private struct MarkdownLayoutMetrics: Equatable {
@@ -366,9 +457,9 @@ struct TextZoomInputControllerTests {
         let command = try #require(controls.command)
         let controller = TextZoomInputController(lastCommandID: command.id)
 
-        #expect(controller.factor(for: command) == nil)
+        #expect(controller.command(for: command) == nil)
         controls.perform(.zoomOut)
-        #expect(controller.factor(for: controls.command) == 0.8)
+        #expect(controller.command(for: controls.command) == .zoomOut)
     }
 
     @Test func magnificationGestureKeepsOneScreenAnchorUntilItEnds() throws {

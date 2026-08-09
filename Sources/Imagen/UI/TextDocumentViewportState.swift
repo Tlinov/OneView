@@ -42,10 +42,22 @@ final class TextDocumentViewportState {
         apply: (CGFloat) -> Void
     ) {
         guard factor.isFinite, factor > 0, factor != 1 else { return }
-        let requested = min(
-            currentMagnification * factor,
-            Self.maximumMagnification
+        applyMagnification(
+            currentMagnification: currentMagnification,
+            requestedMagnification: currentMagnification * factor,
+            scaleWindow: scaleWindow,
+            apply: apply
         )
+    }
+
+    func applyMagnification(
+        currentMagnification: CGFloat,
+        requestedMagnification: CGFloat,
+        scaleWindow: TextDocumentWindowScaleHandler,
+        apply: (CGFloat) -> Void
+    ) {
+        guard requestedMagnification.isFinite, requestedMagnification > 0 else { return }
+        let requested = min(requestedMagnification, Self.maximumMagnification)
         isApplyingZoom = true
         defer { isApplyingZoom = false }
         let resolved = scaleWindow(requested)?.documentMagnification

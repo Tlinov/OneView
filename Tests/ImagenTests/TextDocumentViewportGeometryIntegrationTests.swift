@@ -6,6 +6,51 @@ import WebKit
 
 extension TextDocumentWindowZoomIntegrationTests {
     @MainActor
+    @Test func zoomOutKeepsTheEditorCoupledToTheNativeWebViewAfterWebKitSettles() async throws {
+        let fixture = makeFixture(
+            format: .source(.plain),
+            source: String(repeating: "The whole viewport must remain visible after zooming out.\n", count: 80),
+            display: ViewerDisplayContext(
+                visibleFrame: CGRect(x: 0, y: 25, width: 520, height: 736),
+                backingScale: 2
+            )
+        )
+        defer { fixture.window.orderOut(nil) }
+        let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "delayed WebKit zoom document"
+        ) { $0.commitCount >= 1 }
+
+        webView.zoomDocument(by: 1.625)
+        try await waitUntil("detail zoom-in viewport") {
+            webView.isDocumentViewportSettled
+                && abs(webView.magnification - 1.625) < 0.000_01
+        }
+
+        webView.zoomDocument(by: 0.8)
+        try await waitUntil("zoom-out viewport") {
+            webView.isDocumentViewportSettled
+                && abs(webView.magnification - 1.3) < 0.000_01
+        }
+        try await Task.sleep(for: .milliseconds(250))
+
+        let viewport = try #require(await webView.captureViewport())
+        let insets = webView.safeAreaInsets
+        let expected = CGSize(
+            width: (webView.bounds.width - insets.left - insets.right) / webView.magnification,
+            height: (webView.bounds.height - insets.top - insets.bottom) / webView.magnification
+        )
+        let physicalScale = webView.magnification * fixture.window.backingScaleFactor
+        #expect(
+            abs(viewport.editorViewportSize.width - expected.width) * physicalScale <= 1
+        )
+        #expect(
+            abs(viewport.editorViewportSize.height - expected.height) * physicalScale <= 1
+        )
+    }
+
+    @MainActor
     @Test func resizeInsideViewportCommitKeepsTheNewestZoom() async throws {
         let fixture = makeFixture(
             format: .markdown,

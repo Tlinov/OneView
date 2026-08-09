@@ -322,7 +322,7 @@ extension TextDocumentWebView {
         }
     }
 
-    func commitViewport(revision: Int) async -> Bool {
+    func commitViewport(revision: Int) async -> TextDocumentViewportSnapshot? {
         do {
             let value = try await callAsyncJavaScript(
                 TextDocumentViewportUpdate.commitScript,
@@ -330,9 +330,12 @@ extension TextDocumentWebView {
                 in: nil,
                 contentWorld: .page
             )
-            return (value as? [String: Any])?["status"] as? String == "applied"
+            guard (value as? [String: Any])?["status"] as? String == "applied" else {
+                return nil
+            }
+            return TextDocumentViewportSnapshot(bridgeValue: value)
         } catch {
-            return false
+            return nil
         }
     }
 

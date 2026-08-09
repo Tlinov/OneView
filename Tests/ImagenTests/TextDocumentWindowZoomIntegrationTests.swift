@@ -91,7 +91,8 @@ struct TextDocumentWindowZoomIntegrationTests {
         )
         #expect(abs(webView.magnification - 1) < 0.000_001)
         #expect(fixture.window.frame == fittedFrame)
-        #expect(try await (editorGeometry(in: webView)).isApproximatelyEqual(to: geometry))
+        let returnedGeometry = try await editorGeometry(in: webView)
+        #expect(returnedGeometry.isApproximatelyEqual(to: geometry, tolerance: 0.5))
     }
 
     @MainActor
@@ -248,7 +249,14 @@ struct TextDocumentWindowZoomIntegrationTests {
 
 extension TextDocumentWindowZoomIntegrationTests {
     @MainActor
-    func makeFixture(format: TextDocumentFormat, source: String) -> TextZoomFixture {
+    func makeFixture(
+        format: TextDocumentFormat,
+        source: String,
+        display: ViewerDisplayContext = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1800, height: 1400),
+            backingScale: 2
+        )
+    ) -> TextZoomFixture {
         let document = EditableTextDocument(
             url: FileManager.default.temporaryDirectory
                 .appendingPathComponent("imagen-text-window-zoom-\(UUID().uuidString).txt"),
@@ -261,10 +269,6 @@ extension TextDocumentWindowZoomIntegrationTests {
             styleMask: [.titled, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
-        )
-        let display = ViewerDisplayContext(
-            visibleFrame: CGRect(x: 0, y: 25, width: 1800, height: 1400),
-            backingScale: 2
         )
         let sizer = ViewerWindowSizer()
         let windowScaler = TextDocumentWindowScaler(

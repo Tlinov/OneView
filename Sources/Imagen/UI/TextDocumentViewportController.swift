@@ -259,20 +259,14 @@ private extension TextDocumentViewportController {
             pendingRequest = nil
             guard let pageWidth = viewportState.logicalPageWidth else { continue }
 
-            let currentViewport = await webView.captureViewport()
-            guard !Task.isCancelled, request.revision == transitionRevision else { continue }
             let plan = request.windowScaler.plan(request.magnification)
+            let projectedViewportSize = projectedNativeViewportSize(for: plan, in: webView)
             let projectedFrameSize = projectedWebViewFrameSize(for: plan, in: webView)
             let documentMagnification = plan?.documentMagnification
                 ?? request.magnification
-            let contentSize = projectedWebViewSize(
-                for: plan,
-                currentViewport: currentViewport,
-                in: webView
-            )
             let logicalViewport = CGSize(
-                width: contentSize.width / max(documentMagnification, 0.01),
-                height: contentSize.height / max(documentMagnification, 0.01)
+                width: projectedViewportSize.width / max(documentMagnification, 0.01),
+                height: projectedViewportSize.height / max(documentMagnification, 0.01)
             )
             let update = TextDocumentViewportUpdate(
                 revision: request.revision,
@@ -301,9 +295,9 @@ private extension TextDocumentViewportController {
                 webView.magnification = appliedMagnification
             }
 
-            let didCommitViewport = await webView.commitViewport(revision: request.revision)
+            let committedViewport = await webView.commitViewport(revision: request.revision)
             guard !Task.isCancelled, request.revision == transitionRevision else { continue }
-            if !didCommitViewport {
+            if committedViewport.map({ viewportMatches($0, expected: logicalViewport) }) != true {
                 retry(request, in: webView)
             }
         }
@@ -347,23 +341,20 @@ private extension TextDocumentViewportController {
         )
     }
 
-    private func projectedWebViewSize(
+    private func projectedNativeViewportSize(
         for plan: TextDocumentWindowScalePlan?,
-        currentViewport: TextDocumentViewportSnapshot?,
         in webView: TextDocumentWebView
     ) -> CGSize {
-        let currentMagnification = max(webView.magnification, 0.01)
-        let currentVisibleSize = currentViewport.map {
-            CGSize(
-                width: $0.visualViewportSize.width * currentMagnification,
-                height: $0.visualViewportSize.height * currentMagnification
-            )
-        } ?? webView.bounds.size
-        guard let plan, let window = webView.window else { return currentVisibleSize }
+        let insets = webView.safeAreaInsets
+        let currentSize = CGSize(
+            width: max(1, webView.bounds.width - insets.left - insets.right),
+            height: max(1, webView.bounds.height - insets.top - insets.bottom)
+        )
+        guard let plan, let window = webView.window else { return currentSize }
         let sourceContentSize = window.contentRect(forFrameRect: plan.sourceFrame).size
         return CGSize(
-            width: max(1, currentVisibleSize.width + plan.contentSize.width - sourceContentSize.width),
-            height: max(1, currentVisibleSize.height + plan.contentSize.height - sourceContentSize.height)
+            width: max(1, currentSize.width + plan.contentSize.width - sourceContentSize.width),
+            height: max(1, currentSize.height + plan.contentSize.height - sourceContentSize.height)
         )
     }
 
@@ -371,11 +362,21 @@ private extension TextDocumentViewportController {
         for plan: TextDocumentWindowScalePlan?,
         in webView: TextDocumentWebView
     ) -> CGSize? {
-        guard let plan, let window = webView.window else { return nil }
+        guard let plan, plan.targetFrame != plan.sourceFrame,
+              let window = webView.window
+        else { return nil }
         let sourceContentSize = window.contentRect(forFrameRect: plan.sourceFrame).size
         return CGSize(
             width: max(1, webView.bounds.width + plan.contentSize.width - sourceContentSize.width),
             height: max(1, webView.bounds.height + plan.contentSize.height - sourceContentSize.height)
         )
+    }
+
+    private func viewportMatches(
+        _ viewport: TextDocumentViewportSnapshot,
+        expected: CGSize
+    ) -> Bool {
+        abs(viewport.editorViewportSize.width - expected.width) <= 1
+            && abs(viewport.editorViewportSize.height - expected.height) <= 1
     }
 }

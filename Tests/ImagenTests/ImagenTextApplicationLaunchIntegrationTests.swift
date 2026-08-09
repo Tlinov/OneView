@@ -5,6 +5,51 @@ import Testing
 
 extension ImagenApplicationLaunchIntegrationTests {
     @MainActor
+    @Test func liveTextMaximumZoomOutKeepsTheWebAreaFillingTheWindow() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-live-minimum-zoom-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try String(repeating: "The minimum text viewport must stay fully covered.\n", count: 80)
+            .write(to: url, atomically: true, encoding: .utf8)
+        let viewer = ViewerModel()
+        let delegate = ImagenApplicationDelegate(viewer: viewer)
+        let application = NSApplication.shared
+        let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
+
+        delegate.application(application, open: [url])
+        delegate.applicationDidFinishLaunching(
+            Notification(name: NSApplication.didFinishLaunchingNotification)
+        )
+        let window = try #require(application.windows.first {
+            !existingWindows.contains(ObjectIdentifier($0))
+        })
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+        try await waitUntil {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return window.isVisible && findLaunchTextWebView(in: window.contentView) != nil
+        }
+        let webView = try #require(findLaunchTextWebView(in: window.contentView))
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "live minimum zoom editor"
+        ) { $0.commitCount >= 1 }
+        _ = try await waitForAppliedViewport(in: webView)
+
+        for _ in 0 ..< 2 {
+            let previousMagnification = webView.magnification
+            delegate.controls.perform(.zoomOut)
+            try await waitUntil {
+                webView.isDocumentViewportSettled
+                    && webView.magnification < previousMagnification - 0.001
+            }
+        }
+        try await expectViewportFillsWindow(webView, window: window)
+    }
+
+    @MainActor
     @Test func liveTextZoomRoundTripKeepsTheWebViewFillingItsWindow() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("imagen-live-zoom-\(UUID().uuidString)", isDirectory: true)
@@ -111,6 +156,7 @@ extension ImagenApplicationLaunchIntegrationTests {
         )
         let webViewFrame = webView.convert(webView.bounds, to: window.contentView)
         let contentBounds = try #require(window.contentView?.bounds)
+        let surface = try await viewportSurfaceGeometry(in: webView)
 
         #expect(
             abs(viewport.editorViewportSize.width - nativeViewport.width)
@@ -124,6 +170,10 @@ extension ImagenApplicationLaunchIntegrationTests {
         #expect(abs(webViewFrame.minY - contentBounds.minY) * window.backingScaleFactor <= 1)
         #expect(abs(webViewFrame.width - contentBounds.width) * window.backingScaleFactor <= 1)
         #expect(abs(webViewFrame.height - contentBounds.height) * window.backingScaleFactor <= 1)
+        #expect(abs(surface.width - surface.editorWidth) * physicalScale <= 1)
+        #expect(abs(surface.height - surface.editorHeight) * physicalScale <= 1)
+        #expect(surface.backgroundColor == surface.bodyBackgroundColor)
+        #expect(surface.backgroundColor != "rgba(0, 0, 0, 0)")
     }
 
     @MainActor

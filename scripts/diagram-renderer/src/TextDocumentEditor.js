@@ -217,8 +217,7 @@ export class TextDocumentEditor {
     const width = Math.max(1, globalThis.visualViewport?.width || this.parent.clientWidth || 1);
     const height = Math.max(1, globalThis.visualViewport?.height || this.parent.clientHeight || 1);
     document.documentElement.style.setProperty("--imagen-page-width", `${width}px`);
-    this.view.dom.style.width = `${width}px`;
-    this.view.dom.style.height = `${height}px`;
+    this.setViewportSurfaceSize(width, height);
   }
 
   applyPreparedViewport(prepared) {
@@ -227,8 +226,7 @@ export class TextDocumentEditor {
     const root = document.documentElement;
     root.style.setProperty("--imagen-page-width", `${prepared.pageWidth}px`);
     root.classList.toggle("imagen-compact-page", prepared.pageWidth <= 620);
-    this.view.dom.style.width = `${prepared.viewportWidth}px`;
-    this.view.dom.style.height = `${prepared.viewportHeight}px`;
+    this.setViewportSurfaceSize(prepared.viewportWidth, prepared.viewportHeight);
     if (prepared.resetsCamera) this.setCameraRemainder(0, 0);
 
     const measureRequest = {
@@ -266,6 +264,11 @@ export class TextDocumentEditor {
       },
     };
     this.scheduleViewportMeasure(prepared, measureRequest);
+  }
+
+  setViewportSurfaceSize(width, height) {
+    this.parent.style.width = `${width}px`;
+    this.parent.style.height = `${height}px`;
   }
 
   scheduleViewportMeasure(prepared, measureRequest, attempt = 0) {

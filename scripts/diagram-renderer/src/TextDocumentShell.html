@@ -8,10 +8,10 @@
     :root { color-scheme:light dark; --paper:#f7f7f5; --ink:#202124; --muted:#6c7076;
       --line:rgba(30,32,36,.12); --soft:rgba(30,32,36,.055); --accent:#317d98; }
     * { box-sizing:border-box; }
-    html,body,#document-editor { width:100%; height:100%; min-height:100%; }
+    html,body { width:100%; height:100%; min-height:100%; }
     html,body { margin:0; overflow:hidden; background:var(--paper); color:var(--ink); }
     body { text-rendering:optimizeLegibility; }
-    #document-editor { position:relative; }
+    #document-editor { position:relative; width:100%; height:100%; background:var(--paper); }
     .cm-editor { outline:0; }
     .cm-focused { outline:0!important; }
     .cm-scroller { overscroll-behavior:none; }

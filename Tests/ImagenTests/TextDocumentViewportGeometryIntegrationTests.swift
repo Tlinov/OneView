@@ -6,6 +6,54 @@ import WebKit
 
 extension TextDocumentWindowZoomIntegrationTests {
     @MainActor
+    @Test func maximumZoomOutKeepsTheEditorCoupledToTheMinimumWindow() async throws {
+        let fixture = makeFixture(
+            format: .source(.plain),
+            source: String(repeating: "The minimum viewport must remain fully covered.\n", count: 80)
+        )
+        defer { fixture.window.orderOut(nil) }
+        let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "minimum-window document"
+        ) { $0.commitCount >= 1 }
+
+        for _ in 0 ..< 8 {
+            fixture.controls.perform(.zoomOut)
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        try await waitUntil("minimum-window viewport") {
+            webView.isDocumentViewportSettled && webView.magnification < 0.999
+        }
+        try await Task.sleep(for: .milliseconds(250))
+
+        let viewport = try #require(await webView.captureViewport())
+        let insets = webView.safeAreaInsets
+        let expected = CGSize(
+            width: (webView.bounds.width - insets.left - insets.right) / webView.magnification,
+            height: (webView.bounds.height - insets.top - insets.bottom) / webView.magnification
+        )
+        let physicalScale = webView.magnification * fixture.window.backingScaleFactor
+        #expect(
+            abs(viewport.editorViewportSize.width - expected.width) * physicalScale <= 1
+        )
+        #expect(
+            abs(viewport.editorViewportSize.height - expected.height) * physicalScale <= 1
+        )
+        let webViewFrame = webView.convert(webView.bounds, to: fixture.window.contentView)
+        let contentBounds = try #require(fixture.window.contentView?.bounds)
+        #expect(abs(webViewFrame.minX - contentBounds.minX) * fixture.window.backingScaleFactor <= 1)
+        #expect(abs(webViewFrame.minY - contentBounds.minY) * fixture.window.backingScaleFactor <= 1)
+        #expect(abs(webViewFrame.width - contentBounds.width) * fixture.window.backingScaleFactor <= 1)
+        #expect(abs(webViewFrame.height - contentBounds.height) * fixture.window.backingScaleFactor <= 1)
+        let surface = try await viewportSurfaceGeometry(in: webView)
+        #expect(abs(surface.width - surface.editorWidth) * physicalScale <= 1)
+        #expect(abs(surface.height - surface.editorHeight) * physicalScale <= 1)
+        #expect(surface.backgroundColor == surface.bodyBackgroundColor)
+        #expect(surface.backgroundColor != "rgba(0, 0, 0, 0)")
+    }
+
+    @MainActor
     @Test func zoomOutKeepsTheEditorCoupledToTheNativeWebViewAfterWebKitSettles() async throws {
         let fixture = makeFixture(
             format: .source(.plain),
@@ -283,4 +331,38 @@ private extension TextViewportPoint {
             preservedY - Double(anchor.y) * viewportHeight
         ) * scale
     }
+}
+
+@MainActor
+func viewportSurfaceGeometry(in webView: WKWebView) async throws -> TextViewportSurfaceGeometry {
+    let json = try await MermaidDiagramIntegrationHarness.evaluate(
+        webView,
+        """
+        JSON.stringify((() => {
+          const surface = document.getElementById('document-editor').getBoundingClientRect();
+          const editor = document.querySelector('.cm-editor').getBoundingClientRect();
+          return {
+            width: surface.width,
+            height: surface.height,
+            editorWidth: editor.width,
+            editorHeight: editor.height,
+            backgroundColor: getComputedStyle(document.getElementById('document-editor')).backgroundColor,
+            bodyBackgroundColor: getComputedStyle(document.body).backgroundColor
+          };
+        })())
+        """
+    )
+    return try JSONDecoder().decode(
+        TextViewportSurfaceGeometry.self,
+        from: #require(json.data(using: .utf8))
+    )
+}
+
+struct TextViewportSurfaceGeometry: Codable {
+    let width: Double
+    let height: Double
+    let editorWidth: Double
+    let editorHeight: Double
+    let backgroundColor: String
+    let bodyBackgroundColor: String
 }

@@ -21,6 +21,7 @@ final class ViewerPresentationGeometryController {
     }
 
     private let policy: ViewerWindowSizingPolicy
+    private let morphTimingPolicy: ViewerWindowMorphTimingPolicy
     private let preferences: ImagenPreferences
     private let shouldReduceMotion: () -> Bool
     private weak var window: NSWindow?
@@ -33,12 +34,14 @@ final class ViewerPresentationGeometryController {
     init(
         preferences: ImagenPreferences = ImagenPreferences(),
         policy: ViewerWindowSizingPolicy = ViewerWindowSizingPolicy(),
+        morphTimingPolicy: ViewerWindowMorphTimingPolicy = ViewerWindowMorphTimingPolicy(),
         shouldReduceMotion: @escaping () -> Bool = {
             NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         }
     ) {
         self.preferences = preferences
         self.policy = policy
+        self.morphTimingPolicy = morphTimingPolicy
         self.shouldReduceMotion = shouldReduceMotion
     }
 
@@ -308,7 +311,6 @@ extension ViewerPresentationGeometryController {
                 around: CGPoint(x: window.frame.midX, y: window.frame.midY),
                 visibleFrame: geometry.visibleFrame
             )
-            fittedFrameSize = preservedFrame.size
             return applyWindowFrame(
                 preservedFrame,
                 to: window,
@@ -320,7 +322,6 @@ extension ViewerPresentationGeometryController {
         let fittedFrameSize = window.frameRect(
             forContentRect: CGRect(origin: .zero, size: geometry.contentSize)
         ).size
-        self.fittedFrameSize = fittedFrameSize
         let fittedFrame = policy.constrainedFrame(
             size: fittedFrameSize,
             around: CGPoint(x: window.frame.midX, y: window.frame.midY),
@@ -354,7 +355,8 @@ extension ViewerPresentationGeometryController {
         )
         let achievedFrame: CGRect
         if shouldMorph {
-            NSAnimationContext.animate(.smooth(duration: 0.18)) {
+            let duration = morphTimingPolicy.duration(from: window.frame, to: targetFrame)
+            NSAnimationContext.animate(.smooth(duration: duration)) {
                 window.animator().setFrame(targetFrame, display: true)
             }
             achievedFrame = targetFrame

@@ -21,6 +21,11 @@ struct ViewerWindowMorphIntegrationTests {
             window: fixture.window,
             visibleFrame: fixture.visibleFrame
         )
+        let expectedDuration = ViewerWindowMorphTimingPolicy().duration(
+            from: sourceFrame,
+            to: targetFrame
+        )
+        #expect(expectedDuration > 0.24)
 
         runMainLoop(for: 0.055)
         let intermediateFrame = fixture.window.frame
@@ -28,6 +33,9 @@ struct ViewerWindowMorphIntegrationTests {
         #expect(!framesMatch(intermediateFrame, targetFrame, tolerance: fixture.pixelTolerance))
         #expect(abs(intermediateFrame.midX - sourceFrame.midX) <= fixture.pixelTolerance)
         #expect(abs(intermediateFrame.midY - sourceFrame.midY) <= fixture.pixelTolerance)
+
+        runMainLoop(for: expectedDuration * 0.72 - 0.055)
+        #expect(!framesMatch(fixture.window.frame, targetFrame, tolerance: fixture.pixelTolerance))
 
         runMainLoop(for: 1.2)
         #expect(framesMatch(fixture.window.frame, targetFrame, tolerance: fixture.pixelTolerance))

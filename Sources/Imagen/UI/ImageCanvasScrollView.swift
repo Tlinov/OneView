@@ -6,6 +6,11 @@ final class ImageCanvasScrollView: NSScrollView {
         case custom
     }
 
+    private struct WindowTarget {
+        let viewport: CGSize
+        let visibleFrame: CGRect?
+    }
+
     var imagePointSize: CGSize = .zero
     var resizeWindow: (CGFloat) -> CGSize? = { _ in nil }
     var magnificationChanged: (CGFloat) -> Void = { _ in }
@@ -20,8 +25,7 @@ final class ImageCanvasScrollView: NSScrollView {
 
     private var fittedMagnification: CGFloat = 1
     private var magnificationMode: MagnificationMode = .fitted
-    private var windowTargetViewport: CGSize?
-    private var windowTargetVisibleFrame: CGRect?
+    private var windowTarget: WindowTarget?
     private var magnificationGesture = MagnificationGestureAccumulator()
     private var scrollGestureRouter = MediaScrollGestureRouter()
     private var pendingMagnificationNotification = false
@@ -38,6 +42,10 @@ final class ImageCanvasScrollView: NSScrollView {
 
     var allowsScrollPanning: Bool {
         hasUsableScrollRange(along: .horizontal) || hasUsableScrollRange(along: .vertical)
+    }
+
+    private var windowTargetViewport: CGSize? {
+        windowTarget?.viewport
     }
 
     override var mouseDownCanMoveWindow: Bool {
@@ -219,27 +227,28 @@ extension ImageCanvasScrollView {
     }
 
     private func reconcileWindowTargetViewport() {
-        guard let windowTargetViewport else { return }
-        let displayChanged = windowTargetVisibleFrame != nil
-            && window?.screen?.visibleFrame != windowTargetVisibleFrame
+        guard let windowTarget else { return }
+        let displayChanged = windowTarget.visibleFrame != nil
+            && window?.screen?.visibleFrame != windowTarget.visibleFrame
         if displayChanged {
             setWindowTargetViewport(nil)
             return
         }
-        if viewportMatchesContentSize(windowTargetViewport) {
+        if viewportMatchesContentSize(windowTarget.viewport) {
             setWindowTargetViewport(nil)
         }
     }
 
     private func setWindowTargetViewport(_ viewport: CGSize?) {
-        windowTargetViewport = viewport
-        windowTargetVisibleFrame = viewport == nil ? nil : window?.screen?.visibleFrame
+        windowTarget = viewport.map {
+            WindowTarget(viewport: $0, visibleFrame: window?.screen?.visibleFrame)
+        }
     }
 
     private func updateDocumentFrameForWindowTransition() {
         guard let documentView, imagePointSize.width > 0, imagePointSize.height > 0 else { return }
         let frameSize: CGSize
-        if windowTargetViewport != nil, contentSize.width > 0, contentSize.height > 0 {
+        if windowTarget != nil, contentSize.width > 0, contentSize.height > 0 {
             let scale = max(magnification, 0.001)
             frameSize = CGSize(
                 width: contentSize.width / scale,
@@ -311,7 +320,7 @@ extension ImageCanvasScrollView {
 
 private extension ImageCanvasScrollView {
     private func hasUsableScrollRange(along axis: MediaScrollAxis) -> Bool {
-        guard windowTargetViewport == nil,
+        guard windowTarget == nil,
               imagePointSize.width > 0,
               imagePointSize.height > 0
         else { return false }

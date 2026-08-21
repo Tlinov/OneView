@@ -31,7 +31,7 @@ struct MediaGestureIntent: Equatable {
 }
 
 struct MediaGestureProgress {
-    private static let preciseNavigationThreshold: CGFloat = 56
+    private static let preciseNavigationThreshold: CGFloat = 48
     private static let preciseViewportOwnershipThreshold: CGFloat = 8
 
     let horizontalDistance: CGFloat

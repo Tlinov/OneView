@@ -7,12 +7,12 @@ struct MediaScrollGestureRouterTests {
         var router = MediaScrollGestureRouter()
 
         let beginning = try router.route(
-            scrollEvent(horizontal: 30, phase: .began),
+            scrollEvent(horizontal: 47, phase: .began),
             viewportCanConsume: { _ in false },
             navigationIsAvailable: { _ in true }
         )
         let threshold = try router.route(
-            scrollEvent(horizontal: 30, phase: .changed),
+            scrollEvent(horizontal: 1, phase: .changed),
             viewportCanConsume: { _ in false },
             navigationIsAvailable: { _ in true }
         )

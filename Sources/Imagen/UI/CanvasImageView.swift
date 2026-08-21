@@ -1,11 +1,22 @@
 import AppKit
 
-final class CanvasImageView: NSView {
-    private var isPointerInteractionActive = false
-    private var didDrag = false
-
+final class CanvasImageView: NSView, NSGestureRecognizerDelegate {
     var singleClick: () -> Void = {}
+    var performWindowDrag: (NSEvent) -> Void = { event in
+        event.window?.performDrag(with: event)
+    }
+
     var assetURL: URL?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        configurePointerGestures()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        configurePointerGestures()
+    }
 
     var displayedImage: CGImage? {
         didSet {
@@ -30,6 +41,10 @@ final class CanvasImageView: NSView {
         true
     }
 
+    override var mouseDownCanMoveWindow: Bool {
+        true
+    }
+
     private var didClaimInitialFocus = false
     private var didConfigureLayer = false
 
@@ -42,6 +57,10 @@ final class CanvasImageView: NSView {
 
     override func acceptsFirstMouse(for _: NSEvent?) -> Bool {
         true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        performWindowDrag(event)
     }
 
     @objc func copy(_: Any?) {
@@ -61,43 +80,15 @@ final class CanvasImageView: NSView {
         pasteboard.writeObjects(objects)
     }
 
-    override func mouseDown(with event: NSEvent) {
-        guard let scrollView = enclosingScrollView as? ImageCanvasScrollView else { return }
-        if event.clickCount == 2 {
-            resetPointerInteraction()
-            scrollView.toggleActualSize()
-            return
-        }
-        guard event.clickCount == 1 else {
-            resetPointerInteraction()
-            return
-        }
-
-        didDrag = false
-        isPointerInteractionActive = true
-        scrollView.beginPointerPan(at: event.locationInWindow)
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard let scrollView = enclosingScrollView as? ImageCanvasScrollView,
-              isPointerInteractionActive
-        else { return }
-        didDrag = true
-        scrollView.updatePointerPan(to: event.locationInWindow)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        let isSingleClick = isPointerInteractionActive && !didDrag && event.clickCount == 1
-        (enclosingScrollView as? ImageCanvasScrollView)?.endPointerPan()
-        resetPointerInteraction()
-        if isSingleClick {
+    func performClickAction(count: Int) {
+        switch count {
+        case 1:
             singleClick()
+        case 2:
+            (enclosingScrollView as? ImageCanvasScrollView)?.toggleActualSize()
+        default:
+            break
         }
-    }
-
-    private func resetPointerInteraction() {
-        isPointerInteractionActive = false
-        didDrag = false
     }
 
     private func configureLayerIfNeeded() {
@@ -108,5 +99,45 @@ final class CanvasImageView: NSView {
         layer?.magnificationFilter = .linear
         layer?.minificationFilter = .trilinear
         layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    private func configurePointerGestures() {
+        let doubleClick = NSClickGestureRecognizer(
+            target: self,
+            action: #selector(handleDoubleClick)
+        )
+        doubleClick.numberOfClicksRequired = 2
+        doubleClick.delaysPrimaryMouseButtonEvents = false
+        doubleClick.delegate = self
+
+        let singleClick = NSClickGestureRecognizer(
+            target: self,
+            action: #selector(handleSingleClick)
+        )
+        singleClick.numberOfClicksRequired = 1
+        singleClick.delaysPrimaryMouseButtonEvents = false
+        singleClick.delegate = self
+
+        addGestureRecognizer(singleClick)
+        addGestureRecognizer(doubleClick)
+    }
+
+    @objc private func handleSingleClick() {
+        performClickAction(count: 1)
+    }
+
+    @objc private func handleDoubleClick() {
+        performClickAction(count: 2)
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: NSGestureRecognizer,
+        shouldRequireFailureOf otherGestureRecognizer: NSGestureRecognizer
+    ) -> Bool {
+        guard let click = gestureRecognizer as? NSClickGestureRecognizer,
+              let otherClick = otherGestureRecognizer as? NSClickGestureRecognizer
+        else { return false }
+        return click.numberOfClicksRequired == 1
+            && otherClick.numberOfClicksRequired == 2
     }
 }

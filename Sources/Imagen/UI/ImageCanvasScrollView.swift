@@ -6,13 +6,6 @@ final class ImageCanvasScrollView: NSScrollView {
         case custom
     }
 
-    private struct PointerPan {
-        let locationInWindow: CGPoint
-        let viewportOrigin: CGPoint
-        let magnification: CGFloat
-        let documentIsFlipped: Bool
-    }
-
     var imagePointSize: CGSize = .zero
     var resizeWindow: (CGFloat) -> CGSize? = { _ in nil }
     var magnificationChanged: (CGFloat) -> Void = { _ in }
@@ -30,7 +23,6 @@ final class ImageCanvasScrollView: NSScrollView {
     private var magnificationGesture = MagnificationGestureAccumulator()
     private var scrollGestureRouter = MediaScrollGestureRouter()
     private var pendingMagnificationNotification = false
-    private var pointerPan: PointerPan?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -44,6 +36,10 @@ final class ImageCanvasScrollView: NSScrollView {
 
     var allowsScrollPanning: Bool {
         hasUsableScrollRange(along: .horizontal) || hasUsableScrollRange(along: .vertical)
+    }
+
+    override var mouseDownCanMoveWindow: Bool {
+        true
     }
 
     override func layout() {
@@ -94,42 +90,6 @@ final class ImageCanvasScrollView: NSScrollView {
                 self?.navigationIsAvailable(swipe) == true
             }
         )
-    }
-}
-
-extension ImageCanvasScrollView {
-    func beginPointerPan(at locationInWindow: CGPoint) {
-        pointerPan = PointerPan(
-            locationInWindow: locationInWindow,
-            viewportOrigin: contentView.bounds.origin,
-            magnification: max(magnification, 0.01),
-            documentIsFlipped: documentView?.isFlipped ?? false
-        )
-        scrollGestureRouter.reset()
-    }
-
-    func updatePointerPan(to locationInWindow: CGPoint) {
-        guard let pointerPan else { return }
-        let delta = CGPoint(
-            x: (locationInWindow.x - pointerPan.locationInWindow.x) / pointerPan.magnification,
-            y: (locationInWindow.y - pointerPan.locationInWindow.y) / pointerPan.magnification
-        )
-        let verticalDirection: CGFloat = pointerPan.documentIsFlipped ? 1 : -1
-        setViewportOrigin(CGPoint(
-            x: pointerPan.viewportOrigin.x - delta.x,
-            y: pointerPan.viewportOrigin.y + delta.y * verticalDirection
-        ))
-    }
-
-    func endPointerPan() {
-        pointerPan = nil
-    }
-
-    private func setViewportOrigin(_ origin: CGPoint) {
-        var bounds = contentView.bounds
-        bounds.origin = origin
-        contentView.scroll(to: contentView.constrainBoundsRect(bounds).origin)
-        reflectScrolledClipView(contentView)
     }
 }
 
@@ -369,6 +329,10 @@ private extension ImageCanvasScrollView {
 }
 
 private final class ImageCenteringClipView: NSClipView {
+    override var mouseDownCanMoveWindow: Bool {
+        true
+    }
+
     override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
         var bounds = super.constrainBoundsRect(proposedBounds)
         guard let documentView else { return bounds }

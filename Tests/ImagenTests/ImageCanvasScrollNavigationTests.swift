@@ -2,52 +2,7 @@ import AppKit
 @testable import Imagen
 import Testing
 
-struct ImageCanvasPanTests {
-    @MainActor
-    @Test func pointerPanHasTheSameScreenDisplacementAtEveryMagnification() {
-        for magnification: CGFloat in [1, 4, 8] {
-            let scrollView = makePointerCanvas(magnification: magnification)
-            let origin = scrollView.contentView.bounds.origin
-
-            scrollView.beginPointerPan(at: CGPoint(x: 100, y: 100))
-            scrollView.updatePointerPan(to: CGPoint(x: 120, y: 110))
-            scrollView.endPointerPan()
-
-            let destination = scrollView.contentView.bounds.origin
-            #expect(abs((destination.x - origin.x) * magnification + 20) < 0.001)
-            #expect(abs((destination.y - origin.y) * magnification - 10) < 0.001)
-        }
-    }
-
-    @MainActor
-    @Test func pointerPanNeverExposesSpaceOutsideTheDocument() {
-        let scrollView = makePointerCanvas(magnification: 4)
-        scrollView.contentView.scroll(to: .zero)
-        scrollView.reflectScrolledClipView(scrollView.contentView)
-
-        scrollView.beginPointerPan(at: CGPoint(x: 100, y: 100))
-        scrollView.updatePointerPan(to: CGPoint(x: 200, y: 0))
-        scrollView.endPointerPan()
-
-        #expect(scrollView.contentView.bounds.minX >= 0)
-        #expect(scrollView.contentView.bounds.minY >= 0)
-
-        var maximumBounds = scrollView.contentView.bounds
-        maximumBounds.origin = CGPoint(
-            x: scrollView.imagePointSize.width - maximumBounds.width,
-            y: scrollView.imagePointSize.height - maximumBounds.height
-        )
-        scrollView.contentView.scroll(to: maximumBounds.origin)
-        scrollView.reflectScrolledClipView(scrollView.contentView)
-        let maximumOrigin = scrollView.contentView.bounds.origin
-
-        scrollView.beginPointerPan(at: CGPoint(x: 100, y: 100))
-        scrollView.updatePointerPan(to: CGPoint(x: 0, y: 200))
-        scrollView.endPointerPan()
-
-        #expect(scrollView.contentView.bounds.origin == maximumOrigin)
-    }
-
+struct ImageCanvasScrollNavigationTests {
     @MainActor
     @Test func pageNavigationFollowsTheVerticalScrollOutcome() throws {
         let scrollView = makeScrollView(
@@ -138,16 +93,6 @@ struct ImageCanvasPanTests {
 
         #expect(scrollView.contentView.bounds.origin == origin)
         #expect(route == .navigate(.horizontal(.next)))
-    }
-
-    @MainActor
-    private func makePointerCanvas(magnification: CGFloat) -> ImageCanvasScrollView {
-        let scrollView = makeScrollView(
-            imageSize: CGSize(width: 1600, height: 1600),
-            viewportSize: CGSize(width: 200, height: 200)
-        )
-        scrollView.changeMagnification(by: magnification / scrollView.magnification)
-        return scrollView
     }
 
     @MainActor

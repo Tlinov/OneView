@@ -2,40 +2,60 @@ import AppKit
 @testable import Imagen
 import Testing
 
+@Suite(.serialized)
 struct CanvasImageViewTests {
     @MainActor
-    @Test func singleClickIsReportedByTheImageSurface() throws {
+    @Test func singleClickIsReportedByTheImageSurface() {
         let (_, imageView) = makeCanvas()
         var clickCount = 0
         imageView.singleClick = { clickCount += 1 }
 
-        try imageView.mouseDown(with: #require(mouseEvent(type: .leftMouseDown, location: .zero)))
-        try imageView.mouseUp(with: #require(mouseEvent(type: .leftMouseUp, location: .zero)))
+        imageView.performClickAction(count: 1)
 
         #expect(clickCount == 1)
     }
 
     @MainActor
-    @Test func panningDoesNotReportAClick() throws {
-        let (_, imageView) = makeCanvas()
-        var clickCount = 0
-        imageView.singleClick = { clickCount += 1 }
+    @Test func imageHandsTheOriginalPressToNativeWindowDragAndSeparatesClicks() throws {
+        let (scrollView, imageView) = makeCanvas()
+        var dragEvents: [NSEvent] = []
+        imageView.performWindowDrag = { dragEvents.append($0) }
+        let clickRecognizers = imageView.gestureRecognizers.compactMap {
+            $0 as? NSClickGestureRecognizer
+        }
+        let singleClick = try #require(clickRecognizers.first {
+            $0.numberOfClicksRequired == 1
+        })
+        let doubleClick = try #require(clickRecognizers.first {
+            $0.numberOfClicksRequired == 2
+        })
+        let mouseDown = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: CGPoint(x: 100, y: 100),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 0
+        ))
 
-        try imageView.mouseDown(with: #require(mouseEvent(type: .leftMouseDown, location: .zero)))
-        try imageView.mouseDragged(with: #require(mouseEvent(
-            type: .leftMouseDragged,
-            location: CGPoint(x: 20, y: 10)
-        )))
-        try imageView.mouseUp(with: #require(mouseEvent(
-            type: .leftMouseUp,
-            location: CGPoint(x: 20, y: 10)
-        )))
+        imageView.mouseDown(with: mouseDown)
 
-        #expect(clickCount == 0)
+        #expect(imageView.mouseDownCanMoveWindow)
+        #expect(scrollView.mouseDownCanMoveWindow)
+        #expect(scrollView.contentView.mouseDownCanMoveWindow)
+        #expect(dragEvents.count == 1)
+        #expect(dragEvents.first === mouseDown)
+        #expect(clickRecognizers.map(\.numberOfClicksRequired).sorted() == [1, 2])
+        #expect(clickRecognizers.allSatisfy { !$0.delaysPrimaryMouseButtonEvents })
+        #expect(imageView.gestureRecognizer(singleClick, shouldRequireFailureOf: doubleClick))
+        #expect(!imageView.gestureRecognizer(doubleClick, shouldRequireFailureOf: singleClick))
     }
 
     @MainActor
-    @Test func doubleClickKeepsItsActualSizeBehavior() throws {
+    @Test func doubleClickKeepsItsActualSizeBehavior() {
         let (scrollView, imageView) = makeCanvas()
         scrollView.imagePointSize = imageView.frame.size
         scrollView.fitImage()
@@ -43,16 +63,7 @@ struct CanvasImageViewTests {
         var clickCount = 0
         imageView.singleClick = { clickCount += 1 }
 
-        try imageView.mouseDown(with: #require(mouseEvent(
-            type: .leftMouseDown,
-            location: .zero,
-            clickCount: 2
-        )))
-        try imageView.mouseUp(with: #require(mouseEvent(
-            type: .leftMouseUp,
-            location: .zero,
-            clickCount: 2
-        )))
+        imageView.performClickAction(count: 2)
 
         #expect(abs(scrollView.magnification - 1) < 0.001)
         #expect(clickCount == 0)
@@ -108,23 +119,5 @@ struct CanvasImageViewTests {
         let imageView = CanvasImageView(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
         scrollView.documentView = imageView
         return (scrollView, imageView)
-    }
-
-    private func mouseEvent(
-        type: NSEvent.EventType,
-        location: CGPoint,
-        clickCount: Int = 1
-    ) -> NSEvent? {
-        NSEvent.mouseEvent(
-            with: type,
-            location: location,
-            modifierFlags: [],
-            timestamp: 0,
-            windowNumber: 0,
-            context: nil,
-            eventNumber: 0,
-            clickCount: clickCount,
-            pressure: 0
-        )
     }
 }

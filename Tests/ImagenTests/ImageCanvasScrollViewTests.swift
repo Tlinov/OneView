@@ -345,7 +345,7 @@ struct ImageCanvasScrollViewTests {
 
 extension ImageCanvasScrollViewTests {
     @MainActor
-    @Test func windowMorphKeepsOneTargetMagnificationAcrossIntermediateViewports() {
+    @Test func windowMorphStretchesOneRasterWithoutRenderChurn() throws {
         let imageSize = CGSize(width: 600, height: 1200)
         let targetViewport = CGSize(width: 450, height: 900)
         let scrollView = makeScrollView(
@@ -359,6 +359,11 @@ extension ImageCanvasScrollViewTests {
         RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         renderedMagnifications.removeAll()
         let targetMagnification = scrollView.magnification
+        var directions: [NavigationDirection] = []
+        scrollView.navigateHorizontally = { directions.append($0) }
+        try scrollView.scrollWheel(with: #require(horizontalScrollEvent(delta: 1)))
+        #expect(directions == [.next])
+        #expect(!scrollView.allowsScrollPanning)
 
         for viewport in [
             CGSize(width: 800, height: 500),
@@ -370,6 +375,13 @@ extension ImageCanvasScrollViewTests {
             scrollView.frame.size = viewport
             scrollView.layoutSubtreeIfNeeded()
             #expect(abs(scrollView.magnification - targetMagnification) < 0.001)
+            let documentView = try #require(scrollView.documentView)
+            let renderedSize = CGSize(
+                width: documentView.frame.width * scrollView.magnification,
+                height: documentView.frame.height * scrollView.magnification
+            )
+            #expect(abs(renderedSize.width - scrollView.contentSize.width) < 0.001)
+            #expect(abs(renderedSize.height - scrollView.contentSize.height) < 0.001)
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         #expect(renderedMagnifications.isEmpty)

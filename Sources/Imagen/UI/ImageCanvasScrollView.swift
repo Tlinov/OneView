@@ -20,7 +20,8 @@ final class ImageCanvasScrollView: NSScrollView {
 
     private var fittedMagnification: CGFloat = 1
     private var magnificationMode: MagnificationMode = .fitted
-    private var windowZoomViewport: CGSize?
+    private var windowTargetViewport: CGSize?
+    private var windowTargetVisibleFrame: CGRect?
     private var magnificationGesture = MagnificationGestureAccumulator()
     private var scrollGestureRouter = MediaScrollGestureRouter()
     private var pendingMagnificationNotification = false
@@ -45,12 +46,11 @@ final class ImageCanvasScrollView: NSScrollView {
 
     override func layout() {
         super.layout()
-        if let windowZoomViewport, viewportMatchesContentSize(windowZoomViewport) {
-            self.windowZoomViewport = nil
-        }
+        reconcileWindowTargetViewport()
         if magnificationMode == .fitted, imagePointSize != .zero {
-            applyFittedMagnification(viewport: windowZoomViewport)
+            applyFittedMagnification(viewport: windowTargetViewport)
         }
+        updateDocumentFrameForWindowTransition()
     }
 
     override func viewDidChangeBackingProperties() {
@@ -96,9 +96,11 @@ final class ImageCanvasScrollView: NSScrollView {
 
 extension ImageCanvasScrollView {
     func fitImage(viewport: CGSize? = nil) {
-        windowZoomViewport = viewport
+        setWindowTargetViewport(viewport)
+        reconcileWindowTargetViewport()
         magnificationMode = .fitted
-        applyFittedMagnification(viewport: viewport)
+        applyFittedMagnification(viewport: windowTargetViewport)
+        updateDocumentFrameForWindowTransition()
     }
 
     func showActualSize() {
@@ -118,7 +120,7 @@ extension ImageCanvasScrollView {
         let center = point ?? CGPoint(x: documentVisibleRect.midX, y: documentVisibleRect.midY)
         let coupledMagnification = ImageDisplayGeometry.coveringMagnification(
             imageSize: imagePointSize,
-            viewport: windowZoomViewport ?? contentSize
+            viewport: windowTargetViewport ?? contentSize
         )
         let coupledTolerance = magnificationTolerance(for: coupledMagnification)
 
@@ -138,7 +140,8 @@ extension ImageCanvasScrollView {
         }
 
         if let viewport = resizeWindow(factor) {
-            windowZoomViewport = viewport
+            setWindowTargetViewport(viewport)
+            reconcileWindowTargetViewport()
             updateFittedMagnification(viewport: viewport)
             let targetMagnification = ImageDisplayGeometry.coveringMagnification(
                 imageSize: imagePointSize,
@@ -150,6 +153,7 @@ extension ImageCanvasScrollView {
                 constrainedMagnification(targetMagnification),
                 centeredAt: center
             )
+            updateDocumentFrameForWindowTransition()
         } else if factor > 1 {
             changeMagnification(by: factor, centeredAt: center)
         }
@@ -165,12 +169,12 @@ extension ImageCanvasScrollView {
         let safeSize = CGSize(width: max(size.width, 1), height: max(size.height, 1))
         guard imagePointSize != safeSize else { return }
         imagePointSize = safeSize
-        documentView?.frame.size = safeSize
         if magnificationMode == .fitted {
-            applyFittedMagnification(viewport: windowZoomViewport)
+            applyFittedMagnification(viewport: windowTargetViewport)
         } else {
             setCanvasMagnification(magnification, centeredAt: imageCenter)
         }
+        updateDocumentFrameForWindowTransition()
     }
 
     @discardableResult
@@ -212,6 +216,41 @@ extension ImageCanvasScrollView {
         let tolerance = 0.5 / max(window?.backingScaleFactor ?? 1, 1)
         return abs(viewport.width - contentSize.width) <= tolerance
             && abs(viewport.height - contentSize.height) <= tolerance
+    }
+
+    private func reconcileWindowTargetViewport() {
+        guard let windowTargetViewport else { return }
+        let displayChanged = windowTargetVisibleFrame != nil
+            && window?.screen?.visibleFrame != windowTargetVisibleFrame
+        if displayChanged {
+            setWindowTargetViewport(nil)
+            return
+        }
+        if viewportMatchesContentSize(windowTargetViewport) {
+            setWindowTargetViewport(nil)
+        }
+    }
+
+    private func setWindowTargetViewport(_ viewport: CGSize?) {
+        windowTargetViewport = viewport
+        windowTargetVisibleFrame = viewport == nil ? nil : window?.screen?.visibleFrame
+    }
+
+    private func updateDocumentFrameForWindowTransition() {
+        guard let documentView, imagePointSize.width > 0, imagePointSize.height > 0 else { return }
+        let frameSize: CGSize
+        if windowTargetViewport != nil, contentSize.width > 0, contentSize.height > 0 {
+            let scale = max(magnification, 0.001)
+            frameSize = CGSize(
+                width: contentSize.width / scale,
+                height: contentSize.height / scale
+            )
+        } else {
+            frameSize = imagePointSize
+        }
+        if documentView.frame.size != frameSize {
+            documentView.frame.size = frameSize
+        }
     }
 
     private func configureCanvas() {
@@ -272,7 +311,10 @@ extension ImageCanvasScrollView {
 
 private extension ImageCanvasScrollView {
     private func hasUsableScrollRange(along axis: MediaScrollAxis) -> Bool {
-        guard imagePointSize.width > 0, imagePointSize.height > 0 else { return false }
+        guard windowTargetViewport == nil,
+              imagePointSize.width > 0,
+              imagePointSize.height > 0
+        else { return false }
         let visibleSize = documentVisibleRect.size
         switch axis {
         case .horizontal:

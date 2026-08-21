@@ -51,6 +51,8 @@ struct ViewerWindowCanvasSyncIntegrationTests {
         }
 
         #expect(!fittedAroundOutgoingCanvas)
+        try await Task.sleep(for: .milliseconds(45))
+        #expect(canvasFillsWindow(window))
         try await waitUntil { canvasMatchesWindow(window) }
         try expectCanvasMatchesWindow(window)
     }
@@ -89,6 +91,7 @@ struct ViewerWindowCanvasSyncIntegrationTests {
                 && findImageViews(in: window.contentView).count == 1
         }
         try await Task.sleep(for: .milliseconds(45))
+        #expect(canvasFillsWindow(window))
         viewer.showNext()
         try await waitUntil {
             viewer.readyAssetID == fixture.thirdURL
@@ -134,6 +137,20 @@ struct ViewerWindowCanvasSyncIntegrationTests {
                 abs(renderedSize.width - canvas.contentSize.width) < 1
                     || abs(renderedSize.height - canvas.contentSize.height) < 1
             )
+    }
+
+    @MainActor
+    private func canvasFillsWindow(_ window: NSWindow) -> Bool {
+        guard let imageView = findImageView(in: window.contentView),
+              imageView.layer?.contentsGravity == .resize,
+              let canvas = imageView.enclosingScrollView as? ImageCanvasScrollView
+        else { return false }
+        let renderedSize = CGSize(
+            width: imageView.frame.width * canvas.magnification,
+            height: imageView.frame.height * canvas.magnification
+        )
+        return abs(renderedSize.width - canvas.contentSize.width) < 1
+            && abs(renderedSize.height - canvas.contentSize.height) < 1
     }
 
     @MainActor

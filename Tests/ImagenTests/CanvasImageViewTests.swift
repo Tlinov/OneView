@@ -98,6 +98,21 @@ struct CanvasImageViewTests {
         #expect(urls == [URL(fileURLWithPath: "/tmp/imagen-copy-source.png")])
     }
 
+    @MainActor
+    @Test func copyKeepsTheSourceSizeWhileTheWindowStretchesTheCanvas() throws {
+        let (scrollView, imageView) = makeCanvas()
+        scrollView.imagePointSize = CGSize(width: 400, height: 300)
+        imageView.frame.size = CGSize(width: 900, height: 200)
+        imageView.displayedImage = try sdrImage()
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("imagen-copy-size-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+
+        imageView.copyContent(to: pasteboard)
+
+        let images = pasteboard.readObjects(forClasses: [NSImage.self]) as? [NSImage]
+        #expect(try #require(images?.first).size == scrollView.imagePointSize)
+    }
+
     private func sdrImage() throws -> CGImage {
         let context = try #require(CGContext(
             data: nil,

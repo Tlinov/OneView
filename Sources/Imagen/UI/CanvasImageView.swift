@@ -70,7 +70,11 @@ final class CanvasImageView: NSView, NSGestureRecognizerDelegate {
     func copyContent(to pasteboard: NSPasteboard) {
         var objects: [any NSPasteboardWriting] = []
         if let displayedImage {
-            objects.append(NSImage(cgImage: displayedImage, size: frame.size))
+            let sourceSize = (enclosingScrollView as? ImageCanvasScrollView)?.imagePointSize ?? .zero
+            objects.append(NSImage(
+                cgImage: displayedImage,
+                size: sourceSize == .zero ? frame.size : sourceSize
+            ))
         }
         if let assetURL {
             objects.append(assetURL as NSURL)

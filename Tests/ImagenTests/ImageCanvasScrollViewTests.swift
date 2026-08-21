@@ -345,6 +345,41 @@ struct ImageCanvasScrollViewTests {
 
 extension ImageCanvasScrollViewTests {
     @MainActor
+    @Test func windowMorphKeepsOneTargetMagnificationAcrossIntermediateViewports() {
+        let imageSize = CGSize(width: 600, height: 1200)
+        let targetViewport = CGSize(width: 450, height: 900)
+        let scrollView = makeScrollView(
+            imageSize: imageSize,
+            viewportSize: CGSize(width: 900, height: 400)
+        )
+        var renderedMagnifications: [CGFloat] = []
+        scrollView.magnificationChanged = { renderedMagnifications.append($0) }
+
+        scrollView.fitImage(viewport: targetViewport)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        renderedMagnifications.removeAll()
+        let targetMagnification = scrollView.magnification
+
+        for viewport in [
+            CGSize(width: 800, height: 500),
+            CGSize(width: 700, height: 600),
+            CGSize(width: 600, height: 700),
+            CGSize(width: 500, height: 800),
+            targetViewport,
+        ] {
+            scrollView.frame.size = viewport
+            scrollView.layoutSubtreeIfNeeded()
+            #expect(abs(scrollView.magnification - targetMagnification) < 0.001)
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        #expect(renderedMagnifications.isEmpty)
+
+        scrollView.frame.size = CGSize(width: 300, height: 600)
+        scrollView.layoutSubtreeIfNeeded()
+        #expect(abs(scrollView.magnification - 0.5) < 0.001)
+    }
+
+    @MainActor
     @Test func subpixelFitAfterZoomRoundTripNavigatesWithoutMovingTheCanvas() throws {
         let viewport = CGSize(width: 360, height: 510)
         let window = NSWindow(

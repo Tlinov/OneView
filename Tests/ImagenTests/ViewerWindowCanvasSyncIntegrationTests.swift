@@ -30,7 +30,7 @@ struct ViewerWindowCanvasSyncIntegrationTests {
         }
         try await waitUntil {
             viewer.readyAssetID == fixture.firstURL
-                && viewer.catalog.count == 2
+                && viewer.catalog.count == 3
                 && findImageView(in: window.contentView)?.assetURL == fixture.firstURL
         }
 
@@ -51,6 +51,55 @@ struct ViewerWindowCanvasSyncIntegrationTests {
         }
 
         #expect(!fittedAroundOutgoingCanvas)
+        try await waitUntil { canvasMatchesWindow(window) }
+        try expectCanvasMatchesWindow(window)
+    }
+
+    @MainActor
+    @Test func rapidShapeChangesKeepOneCanvasAndFinishAtTheLatestImage() async throws {
+        let fixture = try WindowCanvasNavigationFixture()
+        defer { fixture.remove() }
+        let viewer = ViewerModel(
+            pipeline: ImagePipeline(decoders: [WindowCanvasTransitionDecoder(fixture: fixture)])
+        )
+        let delegate = ImagenApplicationDelegate(viewer: viewer)
+        let application = NSApplication.shared
+        let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
+        delegate.application(application, open: [fixture.firstURL])
+        delegate.applicationDidFinishLaunching(
+            Notification(name: NSApplication.didFinishLaunchingNotification)
+        )
+        let window = try #require(application.windows.first {
+            !existingWindows.contains(ObjectIdentifier($0))
+        })
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+        try await waitUntil {
+            viewer.readyAssetID == fixture.firstURL
+                && viewer.catalog.count == 3
+                && findImageViews(in: window.contentView).count == 1
+        }
+
+        viewer.showNext()
+        try await waitUntil {
+            viewer.readyAssetID == fixture.secondURL
+                && findImageView(in: window.contentView)?.assetURL == fixture.secondURL
+                && findImageViews(in: window.contentView).count == 1
+        }
+        try await Task.sleep(for: .milliseconds(45))
+        viewer.showNext()
+        try await waitUntil {
+            viewer.readyAssetID == fixture.thirdURL
+                && findImageView(in: window.contentView)?.assetURL == fixture.thirdURL
+                && findImageViews(in: window.contentView).count == 1
+        }
+        try await waitUntil { canvasMatchesWindow(window) }
+
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(viewer.readyAssetID == fixture.thirdURL)
+        #expect(findImageViews(in: window.contentView).count == 1)
         try expectCanvasMatchesWindow(window)
     }
 
@@ -68,6 +117,23 @@ struct ViewerWindowCanvasSyncIntegrationTests {
             abs(renderedSize.width - canvas.contentSize.width) < 1
                 || abs(renderedSize.height - canvas.contentSize.height) < 1
         )
+    }
+
+    @MainActor
+    private func canvasMatchesWindow(_ window: NSWindow) -> Bool {
+        guard let imageView = findImageView(in: window.contentView),
+              let canvas = imageView.enclosingScrollView as? ImageCanvasScrollView
+        else { return false }
+        let renderedSize = CGSize(
+            width: canvas.imagePointSize.width * canvas.magnification,
+            height: canvas.imagePointSize.height * canvas.magnification
+        )
+        return renderedSize.width <= canvas.contentSize.width + 1
+            && renderedSize.height <= canvas.contentSize.height + 1
+            && (
+                abs(renderedSize.width - canvas.contentSize.width) < 1
+                    || abs(renderedSize.height - canvas.contentSize.height) < 1
+            )
     }
 
     @MainActor
@@ -91,6 +157,13 @@ private func findImageView(in view: NSView?) -> CanvasImageView? {
     return view.subviews.lazy.compactMap { findImageView(in: $0) }.first
 }
 
+@MainActor
+private func findImageViews(in view: NSView?) -> [CanvasImageView] {
+    guard let view else { return [] }
+    return (view as? CanvasImageView).map { [$0] }
+        ?? view.subviews.flatMap(findImageViews)
+}
+
 private extension ViewerModel {
     var readyAssetID: URL? {
         guard case let .ready(asset, _) = state else { return nil }
@@ -102,6 +175,7 @@ private struct WindowCanvasNavigationFixture {
     let directory: URL
     let firstURL: URL
     let secondURL: URL
+    let thirdURL: URL
 
     init() throws {
         directory = FileManager.default.temporaryDirectory
@@ -109,8 +183,10 @@ private struct WindowCanvasNavigationFixture {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         firstURL = directory.appendingPathComponent("01.png")
         secondURL = directory.appendingPathComponent("02.png")
+        thirdURL = directory.appendingPathComponent("03.png")
         FileManager.default.createFile(atPath: firstURL.path, contents: Data())
         FileManager.default.createFile(atPath: secondURL.path, contents: Data())
+        FileManager.default.createFile(atPath: thirdURL.path, contents: Data())
     }
 
     func remove() {
@@ -124,8 +200,9 @@ private struct WindowCanvasTransitionDecoder: ImageDecoder {
     func decode(_ url: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> DecodedImage {
         let size: CGSize
         switch url {
-        case fixture.firstURL: size = CGSize(width: 600, height: 400)
-        case fixture.secondURL: size = CGSize(width: 1800, height: 160)
+        case fixture.firstURL: size = CGSize(width: 1200, height: 500)
+        case fixture.secondURL: size = CGSize(width: 480, height: 1200)
+        case fixture.thirdURL: size = CGSize(width: 800, height: 800)
         default: throw ImageDecodingError.unsupported
         }
         let context = CGContext(

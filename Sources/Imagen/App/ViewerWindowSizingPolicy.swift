@@ -129,6 +129,38 @@ struct ViewerWindowSizingPolicy {
         )
     }
 
+    func pixelAlignedFrame(_ frame: CGRect, backingScale: CGFloat) -> CGRect {
+        let scale = max(backingScale, 1)
+        let minX = (frame.minX * scale).rounded() / scale
+        let minY = (frame.minY * scale).rounded() / scale
+        let maxX = (frame.maxX * scale).rounded() / scale
+        let maxY = (frame.maxY * scale).rounded() / scale
+        return CGRect(
+            x: minX,
+            y: minY,
+            width: max(maxX - minX, 1 / scale),
+            height: max(maxY - minY, 1 / scale)
+        )
+    }
+
+    func snappedMagnification(
+        _ magnification: CGFloat,
+        fittedFrameSize: CGSize,
+        minimum: CGFloat,
+        maximum: CGFloat,
+        backingScale: CGFloat
+    ) -> CGFloat {
+        let referenceLength = max(
+            min(fittedFrameSize.width, fittedFrameSize.height) * max(backingScale, 1),
+            1
+        )
+        let tolerance = 1 / referenceLength
+        if abs(magnification - minimum) <= tolerance { return minimum }
+        if abs(magnification - 1) <= tolerance { return 1 }
+        if abs(magnification - maximum) <= tolerance { return maximum }
+        return magnification
+    }
+
     private func constrainedFrame(_ frame: CGRect, visibleFrame: CGRect) -> CGRect {
         let origin = CGPoint(
             x: min(

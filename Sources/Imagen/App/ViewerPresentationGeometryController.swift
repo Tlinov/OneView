@@ -21,8 +21,6 @@ struct ViewerWindowZoomTransition: Equatable {
     let contentSize: CGSize
 }
 
-typealias ViewerWindowZoomHandler = (_ factor: CGFloat) -> ViewerWindowZoomTransition?
-
 struct TextDocumentWindowScale: Equatable {
     let contentSize: CGSize
     let documentMagnification: CGFloat
@@ -47,7 +45,7 @@ struct TextDocumentWindowScaler {
 }
 
 @MainActor
-final class ViewerWindowSizer {
+final class ViewerPresentationGeometryController {
     static let emptyContentSize = CGSize(width: 360, height: 360)
 
     private enum FitSubject: Equatable {
@@ -66,6 +64,11 @@ final class ViewerWindowSizer {
             case .empty, .failureURL, .failureSession, .mediaURL, .mediaSession:
                 false
             }
+        }
+
+        var representsFile: Bool {
+            if case .empty = self { return false }
+            return true
         }
     }
 
@@ -94,17 +97,64 @@ final class ViewerWindowSizer {
     }
 
     private let policy: ViewerWindowSizingPolicy
+    private let preferences: ImagenPreferences
+    private weak var window: NSWindow?
     private var fittedRequest: FitRequest?
+    private var activeBrowsingSessionID: UUID?
     private var fittedFrameSize: CGSize = .zero
     private var minimumContentSize: CGSize = .zero
     private var zoomState: WindowZoomState?
 
-    init(policy: ViewerWindowSizingPolicy = ViewerWindowSizingPolicy()) {
+    init(
+        preferences: ImagenPreferences = ImagenPreferences(),
+        policy: ViewerWindowSizingPolicy = ViewerWindowSizingPolicy()
+    ) {
+        self.preferences = preferences
         self.policy = policy
+    }
+
+    func attach(to window: NSWindow) {
+        self.window = window
+    }
+
+    func zoom(by factor: CGFloat) -> ViewerWindowZoomTransition? {
+        guard let window else { return nil }
+        return zoom(window: window, factor: factor)
+    }
+
+    var textWindowScaler: TextDocumentWindowScaler {
+        TextDocumentWindowScaler(
+            plan: { [weak self] magnification in
+                guard let self, let window else { return nil }
+                return planTextDocumentScale(
+                    window: window,
+                    magnification: magnification
+                )
+            },
+            commit: { [weak self] plan in
+                guard let self, let window else { return nil }
+                return commitTextDocumentScale(window: window, plan: plan)
+            }
+        )
+    }
+
+    func fitPresentedImage(
+        _ presentationID: MediaPresentationID,
+        sourceGeometry: ImageSourceGeometry,
+        browsingSessionID: UUID
+    ) -> CGSize? {
+        guard let window else { return nil }
+        return fit(
+            window: window,
+            assetID: presentationID.assetID,
+            presentationSessionID: presentationID.presentationSessionID,
+            browsingSessionID: browsingSessionID,
+            sourceGeometry: sourceGeometry
+        )
     }
 }
 
-extension ViewerWindowSizer {
+extension ViewerPresentationGeometryController {
     func fitEmpty(
         window: NSWindow,
         display: ViewerDisplayContext? = nil,
@@ -137,6 +187,7 @@ extension ViewerWindowSizer {
         window: NSWindow,
         assetID: URL,
         presentationSessionID: UUID? = nil,
+        browsingSessionID: UUID? = nil,
         sourceGeometry: ImageSourceGeometry,
         display: ViewerDisplayContext? = nil,
         force: Bool = false
@@ -160,7 +211,8 @@ extension ViewerWindowSizer {
                 visibleFrame: display.visibleFrame
             ),
             to: window,
-            force: force
+            force: force,
+            preserveCurrentFrame: shouldPreserveFileFrame(in: browsingSessionID)
         )
     }
 
@@ -168,6 +220,7 @@ extension ViewerWindowSizer {
         window: NSWindow,
         assetID: URL,
         presentationSessionID: UUID? = nil,
+        browsingSessionID: UUID? = nil,
         display: ViewerDisplayContext? = nil,
         force: Bool = false
     ) {
@@ -190,7 +243,8 @@ extension ViewerWindowSizer {
                 visibleFrame: display.visibleFrame
             ),
             to: window,
-            force: force
+            force: force,
+            preserveCurrentFrame: shouldPreserveFileFrame(in: browsingSessionID)
         )
     }
 
@@ -198,10 +252,14 @@ extension ViewerWindowSizer {
         window: NSWindow,
         assetID: URL,
         presentationSessionID: UUID? = nil,
+        browsingSessionID: UUID? = nil,
         display: ViewerDisplayContext? = nil,
         force: Bool = false
     ) {
         let display = placeholderDisplay(for: window, explicit: display)
+        if let browsingSessionID {
+            activeBrowsingSessionID = browsingSessionID
+        }
         let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
         let contentSize = CGSize(
             width: min(Self.emptyContentSize.width, availableContentSize.width),
@@ -220,8 +278,22 @@ extension ViewerWindowSizer {
                 visibleFrame: display.visibleFrame
             ),
             to: window,
-            force: force
+            force: force,
+            preserveCurrentFrame: fittedRequest?.subject.representsFile == true
         )
+    }
+
+    private func shouldPreserveFileFrame(in browsingSessionID: UUID?) -> Bool {
+        defer {
+            if let browsingSessionID {
+                activeBrowsingSessionID = browsingSessionID
+            }
+        }
+        guard let browsingSessionID,
+              activeBrowsingSessionID == browsingSessionID,
+              preferences.windowBrowsingBehavior == .keepSize
+        else { return false }
+        return fittedRequest?.subject.representsFile == true
     }
 
     private func placeholderDisplay(
@@ -241,7 +313,8 @@ extension ViewerWindowSizer {
         _ request: FitRequest,
         geometry: FitGeometry,
         to window: NSWindow,
-        force: Bool
+        force: Bool,
+        preserveCurrentFrame: Bool = false
     ) -> CGSize {
         guard !window.styleMask.contains(.fullScreen) else {
             return window.contentRect(forFrameRect: window.frame).size
@@ -249,13 +322,44 @@ extension ViewerWindowSizer {
         if request == fittedRequest, !force {
             return window.contentRect(forFrameRect: window.frame).size
         }
+        let preservesExistingFileFrame = preserveCurrentFrame
+            && fittedRequest?.subject.representsFile == true
         fittedRequest = request
-        let minimumContentSize = CGSize(
+        var minimumContentSize = CGSize(
             width: min(geometry.minimumContentSize.width, geometry.contentSize.width),
             height: min(geometry.minimumContentSize.height, geometry.contentSize.height)
         )
+        if preservesExistingFileFrame {
+            let currentContentSize = window.contentRect(forFrameRect: window.frame).size
+            minimumContentSize = CGSize(
+                width: min(minimumContentSize.width, currentContentSize.width),
+                height: min(minimumContentSize.height, currentContentSize.height)
+            )
+        }
         self.minimumContentSize = minimumContentSize
         window.contentMinSize = minimumContentSize
+
+        if preservesExistingFileFrame {
+            let preservedSize = CGSize(
+                width: min(window.frame.width, geometry.visibleFrame.width),
+                height: min(window.frame.height, geometry.visibleFrame.height)
+            )
+            let preservedFrame = policy.constrainedFrame(
+                size: preservedSize,
+                around: CGPoint(x: window.frame.midX, y: window.frame.midY),
+                visibleFrame: geometry.visibleFrame
+            )
+            if window.frame != preservedFrame {
+                window.setFrame(preservedFrame, display: true)
+            }
+            fittedFrameSize = window.frame.size
+            zoomState = WindowZoomState(
+                magnification: 1,
+                frame: window.frame,
+                anchor: CGPoint(x: window.frame.midX, y: window.frame.midY)
+            )
+            return window.contentRect(forFrameRect: window.frame).size
+        }
 
         let fittedFrameSize = window.frameRect(
             forContentRect: CGRect(origin: .zero, size: geometry.contentSize)
@@ -276,13 +380,14 @@ extension ViewerWindowSizer {
     }
 }
 
-extension ViewerWindowSizer {
+extension ViewerPresentationGeometryController {
     func zoom(
         window: NSWindow,
         factor: CGFloat,
         display: ViewerDisplayContext? = nil
     ) -> ViewerWindowZoomTransition? {
-        guard fittedRequest != nil,
+        guard preferences.zoomBehavior == .windowThenCanvas,
+              fittedRequest != nil,
               !window.styleMask.contains(.fullScreen),
               factor.isFinite, factor > 0,
               let display = display ?? ViewerDisplayContext(window: window)
@@ -332,7 +437,8 @@ extension ViewerWindowSizer {
         magnification requestedMagnification: CGFloat,
         display: ViewerDisplayContext? = nil
     ) -> TextDocumentWindowScalePlan? {
-        guard fittedRequest?.subject.isTextDocument == true,
+        guard preferences.zoomBehavior == .windowThenCanvas,
+              fittedRequest?.subject.isTextDocument == true,
               !window.styleMask.contains(.fullScreen),
               requestedMagnification.isFinite, requestedMagnification > 0,
               let display = display ?? ViewerDisplayContext(window: window)
@@ -369,7 +475,8 @@ extension ViewerWindowSizer {
         plan: TextDocumentWindowScalePlan,
         display: ViewerDisplayContext? = nil
     ) -> TextDocumentWindowScale? {
-        guard fittedRequest?.subject.isTextDocument == true,
+        guard preferences.zoomBehavior == .windowThenCanvas,
+              fittedRequest?.subject.isTextDocument == true,
               !window.styleMask.contains(.fullScreen),
               let display = display ?? ViewerDisplayContext(window: window)
         else { return nil }
@@ -478,5 +585,15 @@ extension ViewerWindowSizer {
         if abs(magnification - 1) <= tolerance { return 1 }
         if abs(magnification - maximum) <= tolerance { return maximum }
         return magnification
+    }
+
+    func noteManualResize(of window: NSWindow) {
+        guard fittedRequest != nil, !window.styleMask.contains(.fullScreen) else { return }
+        fittedFrameSize = window.frame.size
+        zoomState = WindowZoomState(
+            magnification: 1,
+            frame: window.frame,
+            anchor: CGPoint(x: window.frame.midX, y: window.frame.midY)
+        )
     }
 }

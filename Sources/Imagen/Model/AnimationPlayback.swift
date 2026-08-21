@@ -26,9 +26,9 @@ final class AnimationPlayback: ObservableObject {
         isPlaying = playing
     }
 
-    func reset() {
+    func reset(isPlaying: Bool = true) {
         frame = nil
         targetFrameIndex = 0
-        isPlaying = true
+        self.isPlaying = isPlaying
     }
 }

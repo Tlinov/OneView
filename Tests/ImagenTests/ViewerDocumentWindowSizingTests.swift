@@ -6,7 +6,7 @@ struct ViewerDocumentWindowSizingTests {
     @MainActor
     @Test func equalPageGeometryPreservesTheWindowAcrossNavigation() {
         let window = makeWindow()
-        let sizer = ViewerWindowSizer()
+        let sizer = ViewerPresentationGeometryController()
         let display = ViewerDisplayContext(
             visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
             backingScale: 1
@@ -39,7 +39,7 @@ struct ViewerDocumentWindowSizingTests {
     @MainActor
     @Test func differentPageGeometryPreservesTheWindow() {
         let window = makeWindow()
-        let sizer = ViewerWindowSizer()
+        let sizer = ViewerPresentationGeometryController()
         let display = ViewerDisplayContext(
             visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
             backingScale: 1

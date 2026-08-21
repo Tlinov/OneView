@@ -291,7 +291,7 @@ struct ImagenApplicationLaunchIntegrationTests {
         }
         #expect(
             window.contentRect(forFrameRect: window.frame).size
-                == ViewerWindowSizer.emptyContentSize
+                == ViewerPresentationGeometryController.emptyContentSize
         )
     }
 

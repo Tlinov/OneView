@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 @MainActor
 final class ViewerModel: ObservableObject {
@@ -8,11 +9,13 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var state: State = .empty
     @Published private(set) var pendingAsset: ImageAsset?
     @Published private(set) var catalog: [ImageAsset] = []
-    @Published private(set) var selectedIndex: Int?
-    @Published private(set) var pageTargetIndex = 0
-    @Published private(set) var showsChrome = true
+    @Published var selectedIndex: Int?
+    @Published var pageTargetIndex = 0
+    @Published var showsChrome = true
+    @Published private(set) var browsingSessionID = UUID()
 
     let animation = AnimationPlayback()
+    let preferences: ImagenPreferences
 
     var isAnimationPlaying: Bool {
         animation.isPlaying
@@ -23,8 +26,14 @@ final class ViewerModel: ObservableObject {
     private let catalogDiscovery: any FolderCatalogDiscovering
     private let textDocumentLoader: TextDocumentLoading
     private let documentOpened: DocumentOpened
-    private let neighborPrefetch: NeighborPrefetchController
+    let neighborPrefetch: NeighborPrefetchController
     private let documentPagePrefetch: DocumentPagePrefetchController
+    private enum CatalogScope {
+        case folder
+        case explicitSelection
+    }
+
+    private var catalogScope = CatalogScope.folder
     private var loadingTask: Task<Void, Never>?
     private var catalogTask: Task<Void, Never>?
     let textDocumentTransitions = TextDocumentTransitionGate()
@@ -37,33 +46,26 @@ final class ViewerModel: ObservableObject {
     private var prefetchedAssetID: URL?
     let pageMemory = SessionPageMemory()
     let textDocumentViewportMemory = TextDocumentViewportMemory()
-    private(set) var frameTargetIndex = 0
+    var frameTargetIndex = 0
+    private var observedBehavior: ViewerBehaviorSnapshot
 
     init(
         pipeline: ImagePipeline = ImagePipeline(),
         catalogDiscovery: any FolderCatalogDiscovering = FolderCatalogDiscovery(),
+        preferences: ImagenPreferences = ImagenPreferences(),
         textDocumentLoader: @escaping TextDocumentLoading = { try await TextDocumentLoader.loadDocument($0) },
         documentOpened: @escaping DocumentOpened = { _ in }
     ) {
         self.pipeline = pipeline
+        self.preferences = preferences
+        observedBehavior = preferences.snapshot
         documentPagePreviews = DocumentPagePreviewProvider(pipeline: pipeline)
         self.catalogDiscovery = catalogDiscovery
         self.textDocumentLoader = textDocumentLoader
         self.documentOpened = documentOpened
         neighborPrefetch = NeighborPrefetchController(pipeline: pipeline)
         documentPagePrefetch = DocumentPagePrefetchController(pipeline: pipeline)
-    }
-
-    var selectedAsset: ImageAsset? {
-        guard let selectedIndex, catalog.indices.contains(selectedIndex) else { return nil }
-        return catalog[selectedIndex]
-    }
-
-    var navigableFrameCount: Int {
-        guard case let .ready(asset, decoded) = state,
-              selectedAsset?.id == asset.id
-        else { return 1 }
-        return decoded.frameCount
+        observePreferences()
     }
 
     func open(_ url: URL) {
@@ -92,6 +94,9 @@ final class ViewerModel: ObservableObject {
             guard let self else { return }
             documentOpened(fileURLs)
             rememberCurrentPage()
+            catalogTask?.cancel()
+            beginBrowsingSession()
+            catalogScope = .explicitSelection
             catalog = fileURLs.map { ImageAsset(url: $0) }
             activateSelection(at: 0)
         }
@@ -132,6 +137,8 @@ final class ViewerModel: ObservableObject {
 
     private func openImmediately(_ normalizedURL: URL) {
         rememberCurrentPage()
+        beginBrowsingSession()
+        catalogScope = .folder
         let selectedAsset = ImageAsset(url: normalizedURL)
         catalog = [selectedAsset]
         activateSelection(at: 0)
@@ -142,6 +149,10 @@ final class ViewerModel: ObservableObject {
         guard let selectedIndex, selectedAsset != nil else { return }
         rememberCurrentPage()
         activateSelection(at: selectedIndex, presentation: .reload)
+    }
+
+    private func beginBrowsingSession() {
+        browsingSessionID = UUID()
     }
 
     @discardableResult
@@ -334,6 +345,7 @@ extension ViewerModel {
     }
 
     private func loadVideo(_ asset: ImageAsset) {
+        let shouldAutoplay = preferences.autoplayVideos
         loadingTask = Task { [weak self] in
             do {
                 let playback = try await VideoPlaybackController.load(asset.url)
@@ -342,6 +354,9 @@ extension ViewerModel {
                     return
                 }
                 commit(.video(asset, playback), for: asset)
+                if shouldAutoplay {
+                    playback.play()
+                }
             } catch {
                 guard let self, !Task.isCancelled, selectedAsset?.id == asset.id else { return }
                 commit(.failed(asset, error.localizedDescription), for: asset)
@@ -520,7 +535,7 @@ extension ViewerModel {
         documentPagePrefetch.cancel()
         frameTargetIndex = 0
         pageTargetIndex = 0
-        animation.reset()
+        animation.reset(isPlaying: preferences.autoplayAnimations)
         loadedMaxPixelSize = 0
         inFlightImageRequest = nil
         failedImageRequest = nil
@@ -531,8 +546,16 @@ extension ViewerModel {
     private func discoverCatalog(containing selectedURL: URL, selectedAsset: ImageAsset) {
         catalogTask?.cancel()
         catalogTask = Task { [weak self, catalogDiscovery] in
-            guard let discovered = try? await catalogDiscovery.discover(containing: selectedURL) else { return }
-            guard let self, !Task.isCancelled, self.selectedAsset?.url == selectedURL else { return }
+            guard let self else { return }
+            let behavior = preferences.snapshot
+            guard let discovered = try? await catalogDiscovery.discover(
+                containing: selectedURL,
+                behavior: behavior
+            ) else { return }
+            guard !Task.isCancelled,
+                  self.selectedAsset?.url == selectedURL,
+                  preferences.folderNavigationMode == behavior.folderNavigationMode
+            else { return }
 
             var assets = discovered.assets
             if let index = assets.firstIndex(where: { $0.url == selectedURL }) {
@@ -543,47 +566,25 @@ extension ViewerModel {
             }
         }
     }
-}
 
-extension ViewerModel {
-    func toggleChrome() {
-        showsChrome.toggle()
+    func refreshFolderCatalog() {
+        guard catalogScope == .folder, let selectedAsset else { return }
+        discoverCatalog(containing: selectedAsset.url, selectedAsset: selectedAsset)
     }
 
-    func selectAssetAfterSaving(at index: Int) {
-        guard catalog.indices.contains(index) else { return }
-        let targetID = catalog[index].id
-        transitionAfterSavingCurrentDocument { [weak self] in
-            guard let self,
-                  let targetIndex = catalog.firstIndex(where: { $0.id == targetID })
-            else { return }
-            rememberCurrentPage()
-            activateSelection(at: targetIndex)
+    private func observePreferences() {
+        withObservationTracking {
+            _ = preferences.snapshot
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let previous = observedBehavior
+                observedBehavior = preferences.snapshot
+                observePreferences()
+                if previous.folderNavigationMode != observedBehavior.folderNavigationMode {
+                    refreshFolderCatalog()
+                }
+            }
         }
-    }
-
-    private func activateSelection(
-        at index: Int,
-        presentation: LoadPresentation = .navigation
-    ) {
-        guard catalog.indices.contains(index) else { return }
-        selectedIndex = index
-        neighborPrefetch.prepareVisibleLoad(of: catalog[index].id)
-        resetFrames()
-        restoreRememberedPage(for: catalog[index].id)
-        loadSelected(presentation: presentation)
-    }
-
-    /// Память сессии: возврат к многостраничному файлу продолжается с той же
-    /// страницы, а не с первой.
-    func rememberCurrentPage() {
-        guard case let .ready(asset, decoded) = state, decoded.isPaginated else { return }
-        pageMemory.remember(frameTargetIndex, for: asset.id)
-    }
-
-    private func restoreRememberedPage(for assetID: URL) {
-        guard let page = pageMemory.page(for: assetID), page > 0 else { return }
-        frameTargetIndex = page
-        pageTargetIndex = page
     }
 }

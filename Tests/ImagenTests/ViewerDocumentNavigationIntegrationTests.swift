@@ -130,7 +130,7 @@ struct ViewerDocumentNavigationIntegrationTests {
         try await waitUntil("the first stable PDF page") { viewer.readyFrameIndex == 0 }
         let (window, scrollView) = try await makeViewerWindow(for: viewer)
         defer { window.orderOut(nil) }
-        let sizer = ViewerWindowSizer()
+        let sizer = ViewerPresentationGeometryController()
         let display = ViewerDisplayContext(
             visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
             backingScale: 1
@@ -178,8 +178,7 @@ struct ViewerDocumentNavigationIntegrationTests {
     ) async throws -> (NSWindow, ImageCanvasScrollView) {
         let rootView = ViewerScreen(
             viewer: viewer,
-            controls: ViewerControls(),
-            resizeMediaWindow: { _ in nil }
+            controls: ViewerControls()
         )
         .environmentObject(viewer)
         let window = NSWindow(

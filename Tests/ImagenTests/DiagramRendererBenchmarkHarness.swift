@@ -43,7 +43,7 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
             visibleFrame: CGRect(x: 0, y: 25, width: 1800, height: 1400),
             backingScale: 2
         )
-        let windowSizer = ViewerWindowSizer()
+        let windowSizer = ViewerPresentationGeometryController()
         windowSizer.fitTextDocument(
             window: benchmarkWindow,
             assetID: URL(fileURLWithPath: "/tmp/imagen-text-benchmark.md"),

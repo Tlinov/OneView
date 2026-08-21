@@ -114,7 +114,7 @@ extension TextDocumentWindowZoomIntegrationTests {
             visibleFrame: CGRect(x: 0, y: 25, width: 1800, height: 1400),
             backingScale: 2
         )
-        let sizer = ViewerWindowSizer()
+        let sizer = ViewerPresentationGeometryController()
         sizer.fitTextDocument(
             window: fixture.window,
             assetID: URL(fileURLWithPath: "/tmp/resize-during-commit.md"),

@@ -24,8 +24,7 @@ struct ViewerZoomWindowIntegrationTests {
 
         let rootView = ViewerScreen(
             viewer: viewer,
-            controls: controls,
-            resizeMediaWindow: { _ in nil }
+            controls: controls
         )
         .environmentObject(viewer)
         let window = NSWindow(
@@ -75,7 +74,7 @@ struct ViewerZoomWindowIntegrationTests {
         scrollView.imagePointSize = imageSize
         window.contentView = scrollView
 
-        let sizer = ViewerWindowSizer()
+        let sizer = ViewerPresentationGeometryController()
         let display = ViewerDisplayContext(
             visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
             backingScale: 1
@@ -118,7 +117,7 @@ struct ViewerZoomWindowIntegrationTests {
         scrollView.imagePointSize = imageSize
         window.contentView = scrollView
 
-        let sizer = ViewerWindowSizer()
+        let sizer = ViewerPresentationGeometryController()
         let display = ViewerDisplayContext(
             visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
             backingScale: 1

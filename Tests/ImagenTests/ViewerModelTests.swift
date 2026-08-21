@@ -388,7 +388,10 @@ private actor ControlledCatalogDiscovery: FolderCatalogDiscovering {
     private var isReleased = false
     private var continuations: [CheckedContinuation<Void, Never>] = []
 
-    func discover(containing selectedURL: URL) async -> FolderCatalog {
+    func discover(
+        containing selectedURL: URL,
+        behavior _: ViewerBehaviorSnapshot
+    ) async -> FolderCatalog {
         await waitUntilReleased()
         return FolderCatalog(containing: selectedURL)
     }

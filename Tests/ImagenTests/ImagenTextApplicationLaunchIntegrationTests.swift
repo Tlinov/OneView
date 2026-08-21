@@ -137,7 +137,10 @@ extension ImagenApplicationLaunchIntegrationTests {
         ) { $0.commitCount >= 1 }
         _ = try await waitForAppliedViewport(in: webView)
 
-        #expect(window.contentRect(forFrameRect: window.frame).width > ViewerWindowSizer.emptyContentSize.width)
+        #expect(
+            window.contentRect(forFrameRect: window.frame).width
+                > ViewerPresentationGeometryController.emptyContentSize.width
+        )
         try await expectViewportFillsWindow(webView, window: window)
     }
 

@@ -20,21 +20,22 @@ struct TextFinderIntegrationTests {
             $0.source == source
         }
         let textWebView = try #require(webView as? TextDocumentWebView)
+        let finder = try #require(textWebView.textFinder)
         #expect(try await editorCount(in: webView) == "1")
 
         textWebView.performTextFinderAction(nil)
-        textWebView.textFinder.query = "невидимый хамелеон"
-        textWebView.textFinder.findNext()
+        finder.query = "невидимый хамелеон"
+        finder.findNext()
         try await waitUntil("offscreen CodeMirror match") {
             await (try? selectedText(in: webView)) == "невидимый хамелеон"
         }
-        #expect(textWebView.textFinder.hasMatch)
+        #expect(finder.hasMatch)
 
-        textWebView.textFinder.query = "динозавр"
-        textWebView.textFinder.findNext()
-        try await waitUntil("missing query reported") { !textWebView.textFinder.hasMatch }
-        textWebView.textFinder.close()
-        #expect(!textWebView.textFinder.isVisible)
+        finder.query = "динозавр"
+        finder.findNext()
+        try await waitUntil("missing query reported") { !finder.hasMatch }
+        finder.close()
+        #expect(!finder.isVisible)
     }
 
     @MainActor

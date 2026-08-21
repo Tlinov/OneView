@@ -30,7 +30,7 @@ private final class ViewerHostedZoomHarness {
     private let directory: URL
     private let viewer: ViewerModel
     private let controls: ViewerControls
-    private let sizer = ViewerWindowSizer()
+    private let sizer = ViewerPresentationGeometryController()
     private let display = ViewerDisplayContext(
         visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
         backingScale: 2
@@ -171,14 +171,7 @@ private final class ViewerHostedZoomHarness {
         let rootView = ViewerScreen(
             viewer: viewer,
             controls: controls,
-            resizeMediaWindow: { [weak self] factor in
-                guard let self else { return nil }
-                return sizer.zoom(
-                    window: window,
-                    factor: factor,
-                    display: display
-                )
-            }
+            presentationGeometry: sizer
         )
         .environmentObject(viewer)
 
@@ -189,6 +182,7 @@ private final class ViewerHostedZoomHarness {
         hostingView.autoresizingMask = [.width, .height]
         container.addSubview(hostingView)
         window.contentView = container
+        sizer.attach(to: window)
         sizer.fit(
             window: window,
             assetID: asset.id,

@@ -6,27 +6,62 @@ import SwiftUI
 final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     let viewer: ViewerModel
     let controls = ViewerControls()
+    private let associations: DefaultApplicationAssociationService
     private var window: NSWindow?
     private var menuController: ImagenMenuController?
     private var observations = Set<AnyCancellable>()
-    private let windowSizer = ViewerWindowSizer()
+    private lazy var presentationGeometry = ViewerPresentationGeometryController(
+        preferences: viewer.preferences
+    )
     private var pendingOpenURLs: [URL] = []
     private var pendingWindowPresentationAssetID: URL?
     private var windowPresentationTask: Task<Void, Never>?
     private var terminationTask: Task<Void, Never>?
+    private lazy var settingsWindowController = ImagenSettingsWindowController(
+        preferences: viewer.preferences,
+        associations: associations,
+        associationsDidChange: { [weak self] in
+            self?.viewer.refreshFolderCatalog()
+        }
+    )
 
-    init(viewer: ViewerModel? = nil) {
-        self.viewer = viewer ?? ViewerModel(documentOpened: { urls in
-            for url in urls where url.isFileURL {
-                RecentDocumentsStore.shared.note(url)
-            }
-        })
+    init(
+        viewer: ViewerModel? = nil,
+        preferences: ImagenPreferences? = nil,
+        associations: DefaultApplicationAssociationService? = nil
+    ) {
+        let associationService = associations ?? DefaultApplicationAssociationService()
+        self.associations = associationService
+        if let viewer {
+            self.viewer = viewer
+        } else {
+            let preferences = preferences ?? ImagenPreferences(defaults: .standard)
+            let discovery = FolderCatalogDiscovery(resolveAssignments: { [weak associationService] urls in
+                guard let associationService else { return [] }
+                return await associationService.assignedExtensions(for: urls)
+            })
+            self.viewer = ViewerModel(
+                catalogDiscovery: discovery,
+                preferences: preferences,
+                documentOpened: { urls in
+                    for url in urls where url.isFileURL {
+                        RecentDocumentsStore.shared.note(url)
+                    }
+                }
+            )
+        }
     }
 }
 
 extension ImagenApplicationDelegate {
     func applicationWillFinishLaunching(_: Notification) {
-        let menuController = ImagenMenuController(viewer: viewer, controls: controls)
+        let menuController = ImagenMenuController(
+            viewer: viewer,
+            controls: controls,
+            presentSettings: { [weak self] in
+                self?.settingsWindowController.present()
+            }
+        )
         self.menuController = menuController
         NSApp.mainMenu = menuController.makeMainMenu()
     }
@@ -156,44 +191,20 @@ private extension ImagenApplicationDelegate {
         let rootView = ViewerScreen(
             viewer: viewer,
             controls: controls,
-            resizeMediaWindow: { [weak self] factor in
-                guard let self, let window = self.window else { return nil }
-                return windowSizer.zoom(window: window, factor: factor)
-            },
-            textWindowScaler: TextDocumentWindowScaler(
-                plan: { [weak self] magnification in
-                    guard let self, let window = self.window else { return nil }
-                    return windowSizer.planTextDocumentScale(
-                        window: window,
-                        magnification: magnification
-                    )
-                },
-                commit: { [weak self] plan in
-                    guard let self, let window = self.window else { return nil }
-                    return windowSizer.commitTextDocumentScale(window: window, plan: plan)
-                }
-            ),
-            fitPresentedImage: { [weak self] presentationID, sourceGeometry in
-                guard let self, let window = self.window else { return nil }
-                return windowSizer.fit(
-                    window: window,
-                    assetID: presentationID.assetID,
-                    presentationSessionID: presentationID.presentationSessionID,
-                    sourceGeometry: sourceGeometry
-                )
-            }
+            presentationGeometry: presentationGeometry
         )
         .environmentObject(viewer)
         .environmentObject(controls)
         let hostingView = NSHostingView(rootView: rootView)
         hostingView.sizingOptions = []
         let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: ViewerWindowSizer.emptyContentSize),
+            contentRect: NSRect(origin: .zero, size: ViewerPresentationGeometryController.emptyContentSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         configure(window, contentView: hostingView)
+        presentationGeometry.attach(to: window)
         observe(window)
         updateDisplay(for: window)
         return window
@@ -218,12 +229,15 @@ private extension ImagenApplicationDelegate {
     }
 
     private func configure(_ window: NSWindow, contentView: NSView) {
-        let container = NSView(frame: CGRect(origin: .zero, size: ViewerWindowSizer.emptyContentSize))
+        let container = NSView(frame: CGRect(
+            origin: .zero,
+            size: ViewerPresentationGeometryController.emptyContentSize
+        ))
         contentView.frame = container.bounds
         contentView.autoresizingMask = [.width, .height]
         container.addSubview(contentView)
         window.contentView = container
-        window.setContentSize(ViewerWindowSizer.emptyContentSize)
+        window.setContentSize(ViewerPresentationGeometryController.emptyContentSize)
         window.title = "Imagen"
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
@@ -266,6 +280,13 @@ private extension ImagenApplicationDelegate {
                 .store(in: &observations)
         }
 
+        NotificationCenter.default.publisher(for: NSWindow.didEndLiveResizeNotification, object: window)
+            .sink { [weak self, weak window] _ in
+                guard let self, let window else { return }
+                presentationGeometry.noteManualResize(of: window)
+            }
+            .store(in: &observations)
+
         for name in [NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification] {
             NotificationCenter.default.publisher(for: name, object: window)
                 .sink { [weak self] _ in self?.viewer.suspendPlayback() }
@@ -275,6 +296,15 @@ private extension ImagenApplicationDelegate {
         NotificationCenter.default.publisher(for: NSApplication.didHideNotification)
             .sink { [weak self] _ in self?.viewer.suspendPlayback() }
             .store(in: &observations)
+
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in
+                guard let self,
+                      viewer.preferences.folderNavigationMode == .systemAssignments
+                else { return }
+                viewer.refreshFolderCatalog()
+            }
+            .store(in: &observations)
     }
 
     private func updateDisplay(for window: NSWindow) {
@@ -282,10 +312,11 @@ private extension ImagenApplicationDelegate {
         let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
         viewer.updateRenderViewport(size: availableContentSize, backingScale: display.backingScale)
         if case let .ready(asset, decoded) = viewer.state {
-            windowSizer.fit(
+            presentationGeometry.fit(
                 window: window,
                 assetID: asset.id,
                 presentationSessionID: asset.presentationSessionID,
+                browsingSessionID: viewer.browsingSessionID,
                 sourceGeometry: decoded.sourceGeometry,
                 display: display
             )
@@ -302,39 +333,43 @@ private extension ImagenApplicationDelegate {
     ) {
         switch state {
         case .empty:
-            windowSizer.fitEmpty(window: window, display: display, force: force)
+            presentationGeometry.fitEmpty(window: window, display: display, force: force)
         case let .ready(asset, decoded):
             guard force else { break }
-            windowSizer.fit(
+            presentationGeometry.fit(
                 window: window,
                 assetID: asset.id,
                 presentationSessionID: asset.presentationSessionID,
+                browsingSessionID: viewer.browsingSessionID,
                 sourceGeometry: decoded.sourceGeometry,
                 display: display,
                 force: true
             )
         case let .video(asset, playback):
-            windowSizer.fit(
+            presentationGeometry.fit(
                 window: window,
                 assetID: asset.id,
                 presentationSessionID: asset.presentationSessionID,
+                browsingSessionID: viewer.browsingSessionID,
                 sourceGeometry: .pixels(playback.pixelSize),
                 display: display,
                 force: force
             )
         case let .text(asset, _):
-            windowSizer.fitTextDocument(
+            presentationGeometry.fitTextDocument(
                 window: window,
                 assetID: asset.id,
                 presentationSessionID: asset.presentationSessionID,
+                browsingSessionID: viewer.browsingSessionID,
                 display: display,
                 force: force
             )
         case let .failed(asset, _):
-            windowSizer.fitFailure(
+            presentationGeometry.fitFailure(
                 window: window,
                 assetID: asset.id,
                 presentationSessionID: asset.presentationSessionID,
+                browsingSessionID: viewer.browsingSessionID,
                 display: display,
                 force: force
             )

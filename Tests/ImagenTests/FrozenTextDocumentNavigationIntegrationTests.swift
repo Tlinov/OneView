@@ -86,8 +86,7 @@ struct FrozenTextNavigationTests {
         window.contentViewController = NSHostingController(
             rootView: ViewerScreen(
                 viewer: viewer,
-                controls: ViewerControls(),
-                resizeMediaWindow: { _ in nil }
+                controls: ViewerControls()
             )
             .environmentObject(viewer)
         )

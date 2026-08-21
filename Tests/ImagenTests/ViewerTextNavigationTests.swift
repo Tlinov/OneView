@@ -54,8 +54,7 @@ private extension ViewerTextNavigationTests {
     func makeViewerWindow(for viewer: ViewerModel) -> NSWindow {
         let rootView = ViewerScreen(
             viewer: viewer,
-            controls: ViewerControls(),
-            resizeMediaWindow: { _ in nil }
+            controls: ViewerControls()
         )
         .environmentObject(viewer)
         let window = NSWindow(

@@ -270,7 +270,7 @@ extension TextDocumentWindowZoomIntegrationTests {
             backing: .buffered,
             defer: false
         )
-        let sizer = ViewerWindowSizer()
+        let sizer = ViewerPresentationGeometryController()
         let windowScaler = TextDocumentWindowScaler(
             plan: { magnification in
                 sizer.planTextDocumentScale(

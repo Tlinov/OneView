@@ -9,7 +9,11 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     let resizeWindow: (CGFloat) -> CGSize?
     let fitWindow: (MediaPresentationID, ImageSourceGeometry) -> CGSize?
     let navigateHorizontally: (NavigationDirection) -> Void
+    var canNavigateHorizontally: (NavigationDirection) -> Bool = { _ in true }
     let navigatePagesVertically: ((NavigationDirection) -> Void)?
+    var canNavigatePagesVertically: (NavigationDirection) -> Bool = { _ in true }
+    let horizontalNavigationEnabled: Bool
+    let verticalPageNavigationEnabled: Bool
     let singleClick: () -> Void
     let requestRender: (Int) -> Void
     let accessibilityName: String
@@ -22,7 +26,11 @@ struct ZoomableImageCanvas: NSViewRepresentable {
         let scrollView = ImageCanvasScrollView()
         scrollView.resizeWindow = resizeWindow
         scrollView.navigateHorizontally = navigateHorizontally
+        scrollView.canNavigateHorizontally = canNavigateHorizontally
         scrollView.navigatePagesVertically = navigatePagesVertically
+        scrollView.canNavigatePagesVertically = canNavigatePagesVertically
+        scrollView.horizontalNavigationEnabled = horizontalNavigationEnabled
+        scrollView.verticalPageNavigationEnabled = verticalPageNavigationEnabled
 
         let imageView = CanvasImageView()
         imageView.singleClick = singleClick
@@ -34,7 +42,11 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     func updateNSView(_ scrollView: ImageCanvasScrollView, context: Context) {
         scrollView.resizeWindow = resizeWindow
         scrollView.navigateHorizontally = navigateHorizontally
+        scrollView.canNavigateHorizontally = canNavigateHorizontally
         scrollView.navigatePagesVertically = navigatePagesVertically
+        scrollView.canNavigatePagesVertically = canNavigatePagesVertically
+        scrollView.horizontalNavigationEnabled = horizontalNavigationEnabled
+        scrollView.verticalPageNavigationEnabled = verticalPageNavigationEnabled
         scrollView.backingScaleChanged = { [weak scrollView] backingScale in
             scrollView?.updateImagePointSize(
                 sourceGeometry.naturalPointSize(backingScale: backingScale)

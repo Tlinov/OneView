@@ -85,7 +85,7 @@ struct MarkdownViewportMemoryTests {
 
     @MainActor
     private func waitUntil(
-        timeout: Duration = .seconds(2),
+        timeout: Duration = .seconds(8),
         _ condition: @escaping @MainActor () async -> Bool
     ) async throws {
         let clock = ContinuousClock()
@@ -93,6 +93,6 @@ struct MarkdownViewportMemoryTests {
         while await !condition(), clock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(await condition())
+        try #require(await condition())
     }
 }

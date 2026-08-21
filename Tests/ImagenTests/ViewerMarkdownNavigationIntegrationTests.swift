@@ -202,8 +202,7 @@ struct ViewerMarkdownNavigationIntegrationTests {
     private func makeViewerWindow(for viewer: ViewerModel) async throws -> (NSWindow, WKWebView) {
         let rootView = ViewerScreen(
             viewer: viewer,
-            controls: ViewerControls(),
-            resizeMediaWindow: { _ in nil }
+            controls: ViewerControls()
         )
         .environmentObject(viewer)
         let window = NSWindow(

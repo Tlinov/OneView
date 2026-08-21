@@ -20,9 +20,7 @@ package enum ImagenApplication {
     @MainActor
     private static func makeDefault() async {
         do {
-            let receipt = try await DefaultApplicationRegistrar().makeDefault(
-                applicationURL: Bundle.main.bundleURL
-            )
+            let receipt = try await DefaultApplicationAssociationService().makeDefault()
             print(
                 "Imagen назначен по умолчанию для \(receipt.contentTypeCount) типов "
                     + "и \(receipt.filenameExtensionCount) расширений."

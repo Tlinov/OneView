@@ -1,3 +1,8 @@
+enum DefaultFileAssociation: Hashable {
+    case contentType(String)
+    case filenameExtension(String)
+}
+
 enum DefaultFileAssociationPolicy {
     static let mediaContentTypeIdentifiers: Set<String> = [
         "com.adobe.pdf",
@@ -28,4 +33,35 @@ enum DefaultFileAssociationPolicy {
         .union(["com.imagen.mermaid"])
 
     static let defaultExtensions = allExtensions.subtracting(["html"])
+
+    static func associations(for category: FileCategory) -> Set<DefaultFileAssociation> {
+        let contentTypeIdentifiers: Set<String>
+        let extensions: Set<String>
+
+        switch category {
+        case .images:
+            contentTypeIdentifiers = [
+                "public.camera-raw-image",
+                "public.image",
+                "public.svg-image",
+            ]
+            extensions = MediaFormatPolicy.explicitImageExtensions.subtracting(["pdf"])
+        case .pdf:
+            contentTypeIdentifiers = ["com.adobe.pdf"]
+            extensions = ["pdf"]
+        case .video:
+            contentTypeIdentifiers = ["public.movie"]
+            extensions = MediaFormatPolicy.explicitVideoExtensions
+        case .text:
+            contentTypeIdentifiers = ["com.imagen.mermaid"]
+            extensions = TextDocumentFormat.explicitFilenameExtensions.subtracting(["html"])
+        }
+
+        return Set(contentTypeIdentifiers.map(DefaultFileAssociation.contentType))
+            .union(extensions.map(DefaultFileAssociation.filenameExtension))
+    }
+
+    static let defaultAssociations = Set(
+        FileCategory.allCases.flatMap { associations(for: $0) }
+    )
 }

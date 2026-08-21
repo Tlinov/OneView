@@ -167,9 +167,23 @@ struct PerformanceBenchmarkTests {
     private func measureFolder(_ corpus: BenchmarkCorpus) async throws -> FolderBenchmarkMeasurement {
         var samples: [Double] = []
         var discoveredFiles = 0
+        let defaults = ViewerBehaviorSnapshot.defaults
+        let behavior = ViewerBehaviorSnapshot(
+            folderNavigationMode: .allSupported,
+            windowBrowsingBehavior: defaults.windowBrowsingBehavior,
+            zoomBehavior: defaults.zoomBehavior,
+            autoplayAnimations: defaults.autoplayAnimations,
+            autoplayVideos: defaults.autoplayVideos,
+            singleClickTogglesChrome: defaults.singleClickTogglesChrome,
+            horizontalSwipeNavigation: defaults.horizontalSwipeNavigation,
+            verticalPageSwipeNavigation: defaults.verticalPageSwipeNavigation
+        )
         for _ in 0 ..< 5 {
             let measured = try await measure {
-                try await FolderCatalogDiscovery().discover(containing: corpus.folderSelection)
+                try await FolderCatalogDiscovery().discover(
+                    containing: corpus.folderSelection,
+                    behavior: behavior
+                )
             }
             discoveredFiles = measured.value.assets.count
             samples.append(measured.milliseconds)

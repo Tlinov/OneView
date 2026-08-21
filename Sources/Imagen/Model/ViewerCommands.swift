@@ -1,6 +1,18 @@
 import AppKit
 
 extension ViewerModel {
+    var selectedAsset: ImageAsset? {
+        guard let selectedIndex, catalog.indices.contains(selectedIndex) else { return nil }
+        return catalog[selectedIndex]
+    }
+
+    var navigableFrameCount: Int {
+        guard case let .ready(asset, decoded) = state,
+              selectedAsset?.id == asset.id
+        else { return 1 }
+        return decoded.frameCount
+    }
+
     var frameIndex: Int {
         guard let visibleDecoded else { return 0 }
         return visibleDecoded.isAnimated ? animation.frameIndex : visibleDecoded.frameIndex
@@ -93,5 +105,49 @@ extension ViewerModel {
     private var visibleDecoded: DecodedImage? {
         guard case let .ready(_, decoded) = state else { return nil }
         return decoded
+    }
+
+    func toggleChrome() {
+        showsChrome.toggle()
+    }
+
+    func handlePrimaryMediaClick() {
+        guard preferences.singleClickTogglesChrome else { return }
+        toggleChrome()
+    }
+
+    func selectAssetAfterSaving(at index: Int) {
+        guard catalog.indices.contains(index) else { return }
+        let targetID = catalog[index].id
+        transitionAfterSavingCurrentDocument { [weak self] in
+            guard let self,
+                  let targetIndex = catalog.firstIndex(where: { $0.id == targetID })
+            else { return }
+            rememberCurrentPage()
+            activateSelection(at: targetIndex)
+        }
+    }
+
+    func activateSelection(
+        at index: Int,
+        presentation: LoadPresentation = .navigation
+    ) {
+        guard catalog.indices.contains(index) else { return }
+        selectedIndex = index
+        neighborPrefetch.prepareVisibleLoad(of: catalog[index].id)
+        resetFrames()
+        restoreRememberedPage(for: catalog[index].id)
+        loadSelected(presentation: presentation)
+    }
+
+    func rememberCurrentPage() {
+        guard case let .ready(asset, decoded) = state, decoded.isPaginated else { return }
+        pageMemory.remember(frameTargetIndex, for: asset.id)
+    }
+
+    func restoreRememberedPage(for assetID: URL) {
+        guard let page = pageMemory.page(for: assetID), page > 0 else { return }
+        frameTargetIndex = page
+        pageTargetIndex = page
     }
 }

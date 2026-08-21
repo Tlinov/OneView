@@ -24,11 +24,11 @@ struct ImageCanvasScrollViewTests {
     }
 
     @MainActor
-    @Test func singleMediaCanvasDoesNotRubberBandAtItsEdges() {
+    @Test func canvasUsesNativeElasticityAtItsEdges() {
         let scrollView = ImageCanvasScrollView()
 
-        #expect(scrollView.horizontalScrollElasticity == .none)
-        #expect(scrollView.verticalScrollElasticity == .none)
+        #expect(scrollView.horizontalScrollElasticity == .automatic)
+        #expect(scrollView.verticalScrollElasticity == .automatic)
         #expect(scrollView.allowsMagnification)
     }
 
@@ -83,6 +83,28 @@ struct ImageCanvasScrollViewTests {
         try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
 
         #expect(directions.isEmpty)
+    }
+
+    @MainActor
+    @Test func fileAndPageSwipeSettingsAreIndependent() throws {
+        let scrollView = makeScrollView()
+        var fileDirections: [NavigationDirection] = []
+        var pageDirections: [NavigationDirection] = []
+        scrollView.navigateHorizontally = { fileDirections.append($0) }
+        scrollView.navigatePagesVertically = { pageDirections.append($0) }
+
+        scrollView.horizontalNavigationEnabled = false
+        try scrollView.scrollWheel(with: #require(horizontalScrollEvent(delta: 1)))
+        try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
+        #expect(fileDirections.isEmpty)
+        #expect(pageDirections == [.next])
+
+        scrollView.horizontalNavigationEnabled = true
+        scrollView.verticalPageNavigationEnabled = false
+        try scrollView.scrollWheel(with: #require(horizontalScrollEvent(delta: -1)))
+        try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: -1)))
+        #expect(fileDirections == [.previous])
+        #expect(pageDirections == [.next])
     }
 
     @MainActor

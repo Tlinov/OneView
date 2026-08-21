@@ -2,10 +2,13 @@ import SwiftUI
 
 struct TextDocumentCanvas: View {
     @ObservedObject var document: EditableTextDocument
+    @StateObject private var finder = TextDocumentFinder()
     let allowsEditing: Bool
     let viewportMemory: TextDocumentViewportMemory
     let command: ViewerControls.Event?
     let windowScaler: TextDocumentWindowScaler
+    let horizontalNavigationEnabled: Bool
+    let canNavigateHorizontally: (NavigationDirection) -> Bool
     let navigateHorizontally: (NavigationDirection) -> Void
 
     init(
@@ -14,6 +17,8 @@ struct TextDocumentCanvas: View {
         viewportMemory: TextDocumentViewportMemory = TextDocumentViewportMemory(),
         command: ViewerControls.Event? = nil,
         windowScaler: TextDocumentWindowScaler = .inert,
+        horizontalNavigationEnabled: Bool = true,
+        canNavigateHorizontally: @escaping (NavigationDirection) -> Bool = { _ in true },
         navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in }
     ) {
         self.document = document
@@ -21,16 +26,18 @@ struct TextDocumentCanvas: View {
         self.viewportMemory = viewportMemory
         self.command = command
         self.windowScaler = windowScaler
+        self.horizontalNavigationEnabled = horizontalNavigationEnabled
+        self.canNavigateHorizontally = canNavigateHorizontally
         self.navigateHorizontally = navigateHorizontally
     }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
             content
-            if allowsEditing, Self.showsSaveControl(for: document.saveState) {
-                documentControls
+            if finder.isVisible || showsSaveControl {
+                topBar
                     .padding(.top, 12)
-                    .padding(.trailing, 16)
+                    .padding(.horizontal, 16)
             }
         }
         .background(Color(nsColor: .textBackgroundColor))
@@ -43,12 +50,31 @@ struct TextDocumentCanvas: View {
             presentationProfile: document.format.presentationProfile,
             documentURL: document.url,
             viewportMemory: viewportMemory,
+            finder: finder,
             isEditable: allowsEditing && document.acceptsEdits,
             command: command,
             windowScaler: windowScaler,
+            horizontalNavigationEnabled: horizontalNavigationEnabled,
+            canNavigateHorizontally: canNavigateHorizontally,
             navigateHorizontally: navigateHorizontally,
             replaceSource: document.replaceSource
         )
+    }
+
+    private var topBar: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Spacer(minLength: 0)
+            TextDocumentFindBar(finder: finder)
+                .layoutPriority(1)
+            if showsSaveControl {
+                documentControls
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var showsSaveControl: Bool {
+        allowsEditing && Self.showsSaveControl(for: document.saveState)
     }
 
     private var documentControls: some View {

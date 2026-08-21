@@ -5,16 +5,19 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
     private let viewer: ViewerModel
     private let controls: ViewerControls
     private let recentDocuments: RecentDocumentsStore
+    private let presentSettings: @MainActor () -> Void
     private var recentMenuItem: NSMenuItem?
 
     init(
         viewer: ViewerModel,
         controls: ViewerControls,
-        recentDocuments: RecentDocumentsStore = .shared
+        recentDocuments: RecentDocumentsStore = .shared,
+        presentSettings: @escaping @MainActor () -> Void = {}
     ) {
         self.viewer = viewer
         self.controls = controls
         self.recentDocuments = recentDocuments
+        self.presentSettings = presentSettings
     }
 
     func makeMainMenu() -> NSMenu {
@@ -47,6 +50,8 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
     private func applicationMenu() -> NSMenu {
         let menu = NSMenu(title: "Imagen")
         menu.addItem(item("Об Imagen", action: #selector(showAbout)))
+        menu.addItem(.separator())
+        menu.addItem(item("Настройки…", action: #selector(showSettings), key: ","))
         menu.addItem(.separator())
         menu.addItem(item("Скрыть Imagen", action: #selector(NSApplication.hide(_:)), key: "h"))
         let hideOthers = item(
@@ -242,6 +247,10 @@ final class ImagenMenuController: NSObject, NSMenuItemValidation {
 private extension ImagenMenuController {
     @objc private func showAbout() {
         NSApp.orderFrontStandardAboutPanel(nil)
+    }
+
+    @objc private func showSettings() {
+        presentSettings()
     }
 
     @objc private func open() {

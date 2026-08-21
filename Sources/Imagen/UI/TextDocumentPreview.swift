@@ -7,9 +7,12 @@ struct TextDocumentPreview: NSViewRepresentable {
     let presentationProfile: TextDocumentPresentationProfile
     let documentURL: URL
     let viewportMemory: TextDocumentViewportMemory
+    let finder: TextDocumentFinder
     let isEditable: Bool
     let command: ViewerControls.Event?
     let windowScaler: TextDocumentWindowScaler
+    let horizontalNavigationEnabled: Bool
+    let canNavigateHorizontally: (NavigationDirection) -> Bool
     let navigateHorizontally: (NavigationDirection) -> Void
     let replaceSource: (String) -> Bool
 
@@ -19,9 +22,12 @@ struct TextDocumentPreview: NSViewRepresentable {
         presentationProfile: TextDocumentPresentationProfile,
         documentURL: URL,
         viewportMemory: TextDocumentViewportMemory = TextDocumentViewportMemory(),
+        finder: TextDocumentFinder = TextDocumentFinder(),
         isEditable: Bool,
         command: ViewerControls.Event? = nil,
         windowScaler: TextDocumentWindowScaler = .inert,
+        horizontalNavigationEnabled: Bool = true,
+        canNavigateHorizontally: @escaping (NavigationDirection) -> Bool = { _ in true },
         navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in },
         replaceSource: @escaping (String) -> Bool
     ) {
@@ -30,9 +36,12 @@ struct TextDocumentPreview: NSViewRepresentable {
         self.presentationProfile = presentationProfile
         self.documentURL = documentURL
         self.viewportMemory = viewportMemory
+        self.finder = finder
         self.isEditable = isEditable
         self.command = command
         self.windowScaler = windowScaler
+        self.horizontalNavigationEnabled = horizontalNavigationEnabled
+        self.canNavigateHorizontally = canNavigateHorizontally
         self.navigateHorizontally = navigateHorizontally
         self.replaceSource = replaceSource
     }
@@ -58,6 +67,8 @@ struct TextDocumentPreview: NSViewRepresentable {
             name: Coordinator.messageHandlerName
         )
         let view = TextDocumentWebView(frame: .zero, configuration: configuration)
+        view.textFinder = finder
+        finder.attach(to: view)
         view.seedZoomCommand(command?.id)
         view.navigationDelegate = context.coordinator
         view.allowsMagnification = true
@@ -65,6 +76,8 @@ struct TextDocumentPreview: NSViewRepresentable {
         view.windowScaler = windowScaler
         view.updateRepresentation(
             documentURL: documentURL,
+            horizontalNavigationEnabled: horizontalNavigationEnabled,
+            canNavigateHorizontally: canNavigateHorizontally,
             navigateHorizontally: navigateHorizontally
         )
         return view
@@ -72,8 +85,15 @@ struct TextDocumentPreview: NSViewRepresentable {
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         guard let webView = webView as? TextDocumentWebView else { return }
+        if webView.textFinder !== finder {
+            webView.textFinder?.detach(from: webView)
+            webView.textFinder = finder
+        }
+        finder.attach(to: webView)
         webView.updateRepresentation(
             documentURL: documentURL,
+            horizontalNavigationEnabled: horizontalNavigationEnabled,
+            canNavigateHorizontally: canNavigateHorizontally,
             navigateHorizontally: navigateHorizontally
         )
         webView.windowScaler = windowScaler
@@ -90,6 +110,10 @@ struct TextDocumentPreview: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        if let webView = webView as? TextDocumentWebView {
+            webView.textFinder?.detach(from: webView)
+            webView.textFinder = nil
+        }
         coordinator.captureViewport(in: webView)
         webView.configuration.userContentController.removeScriptMessageHandler(
             forName: Coordinator.messageHandlerName

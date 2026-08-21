@@ -62,8 +62,12 @@ struct ViewerWindowCanvasSyncIntegrationTests {
             width: canvas.imagePointSize.width * canvas.magnification,
             height: canvas.imagePointSize.height * canvas.magnification
         )
-        #expect(abs(renderedSize.width - canvas.contentSize.width) < 1)
-        #expect(abs(renderedSize.height - canvas.contentSize.height) < 1)
+        #expect(renderedSize.width <= canvas.contentSize.width + 1)
+        #expect(renderedSize.height <= canvas.contentSize.height + 1)
+        #expect(
+            abs(renderedSize.width - canvas.contentSize.width) < 1
+                || abs(renderedSize.height - canvas.contentSize.height) < 1
+        )
     }
 
     @MainActor

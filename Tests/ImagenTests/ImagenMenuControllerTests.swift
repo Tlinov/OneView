@@ -17,6 +17,26 @@ struct ImagenMenuControllerTests {
         #expect(editMenu.item(withTitle: "Выбрать все") != nil)
     }
 
+    @Test func settingsUsesTheStandardShortcutAndOnePresentationOwner() throws {
+        var presentationCount = 0
+        let controller = ImagenMenuController(
+            viewer: ViewerModel(),
+            controls: ViewerControls(),
+            presentSettings: { presentationCount += 1 }
+        )
+        let mainMenu = controller.makeMainMenu()
+        let applicationMenu = try #require(mainMenu.item(withTitle: "Imagen")?.submenu)
+        let settings = try #require(applicationMenu.item(withTitle: "Настройки…"))
+
+        #expect(settings.keyEquivalent == ",")
+        #expect(settings.keyEquivalentModifierMask == .command)
+        #expect(settings.target === controller)
+
+        controller.perform(settings.action, with: nil)
+        controller.perform(settings.action, with: nil)
+        #expect(presentationCount == 2)
+    }
+
     @Test func editMenuRoutesDocumentHistoryAndKeepsCanonicalClipboardActions() throws {
         let controller = ImagenMenuController(viewer: ViewerModel(), controls: ViewerControls())
         let editMenu = try #require(controller.makeMainMenu().item(withTitle: "Правка")?.submenu)

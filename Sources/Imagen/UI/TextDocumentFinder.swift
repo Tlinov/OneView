@@ -9,41 +9,29 @@ final class TextDocumentFinder: ObservableObject {
     @Published var query = ""
     @Published private(set) var isVisible = false
     @Published private(set) var hasMatch = true
+    @Published private(set) var focusRequest = 0
 
     private weak var webView: WKWebView?
-    /// Хост живёт как subview WKWebView; слабая ссылка рвёт цикл
-    /// finder → host → rootView → finder при закрытии окна с открытым баром.
-    private weak var barHost: NSHostingView<TextDocumentFindBar>?
 
-    func toggle(in webView: WKWebView) {
-        if isVisible {
-            close()
-        } else {
-            open(in: webView)
+    func attach(to webView: WKWebView) {
+        self.webView = webView
+    }
+
+    func detach(from webView: WKWebView) {
+        if self.webView === webView {
+            self.webView = nil
         }
     }
 
-    func open(in webView: WKWebView) {
-        self.webView = webView
-        if barHost == nil {
-            let host = NSHostingView(rootView: TextDocumentFindBar(finder: self))
-            host.translatesAutoresizingMaskIntoConstraints = false
-            webView.addSubview(host)
-            NSLayoutConstraint.activate([
-                host.topAnchor.constraint(equalTo: webView.topAnchor, constant: 12),
-                host.trailingAnchor.constraint(equalTo: webView.trailingAnchor, constant: -60),
-            ])
-            barHost = host
-        }
+    func open() {
         hasMatch = true
         isVisible = true
+        focusRequest &+= 1
     }
 
     func close() {
         isVisible = false
         hasMatch = true
-        barHost?.removeFromSuperview()
-        barHost = nil
         webView?.window?.makeFirstResponder(webView)
     }
 
@@ -84,7 +72,7 @@ struct TextDocumentFindBar: View {
                 TextField("Найти", text: $finder.query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
-                    .frame(width: 160)
+                    .frame(minWidth: 72, idealWidth: 160, maxWidth: 220)
                     .focused($isFieldFocused)
                     .foregroundStyle(finder.hasMatch ? .primary : Color.red)
                     .onSubmit(finder.findNext)
@@ -112,6 +100,7 @@ struct TextDocumentFindBar: View {
             .glassEffect(.regular.interactive(), in: Capsule())
             .allowsWindowActivationEvents()
             .onAppear { isFieldFocused = true }
+            .onChange(of: finder.focusRequest) { _, _ in isFieldFocused = true }
             .accessibilityLabel("Поиск в документе")
         }
     }

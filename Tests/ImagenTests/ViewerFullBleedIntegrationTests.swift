@@ -15,6 +15,8 @@ struct ViewerFullBleedIntegrationTests {
             fitWindow: { _, _ in nil },
             navigateHorizontally: { _ in },
             navigatePagesVertically: nil,
+            horizontalNavigationEnabled: true,
+            verticalPageNavigationEnabled: true,
             singleClick: {},
             requestRender: { _ in },
             accessibilityName: "Full bleed"

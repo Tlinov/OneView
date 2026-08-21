@@ -63,4 +63,14 @@ enum MediaFormatPolicy {
 
         return TextDocumentFormat.detect(url).map(MediaKind.text)
     }
+
+    static func category(for url: URL) -> FileCategory? {
+        guard let kind = kind(for: url) else { return nil }
+        if url.pathExtension.lowercased() == "pdf" { return .pdf }
+        return switch kind {
+        case .image: .images
+        case .video: .video
+        case .text: .text
+        }
+    }
 }

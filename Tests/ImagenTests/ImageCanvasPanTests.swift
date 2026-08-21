@@ -65,22 +65,22 @@ struct ImageCanvasPanTests {
         scrollView.reflectScrolledClipView(scrollView.contentView)
         let maximumOrigin = scrollView.contentView.bounds.origin
 
-        try scrollView.scrollWheel(with: #require(preciseScrollEvent(
+        let viewportRoute = try scrollView.routeScrollGesture(#require(preciseScrollEvent(
             horizontalDelta: 0,
             verticalDelta: 60
         )))
 
-        #expect(scrollView.contentView.bounds.origin.y < maximumOrigin.y)
+        #expect(viewportRoute == .native(.viewport))
         #expect(directions.isEmpty)
 
         scrollView.contentView.scroll(to: CGPoint(x: maximumOrigin.x, y: 0))
         scrollView.reflectScrolledClipView(scrollView.contentView)
-        try scrollView.scrollWheel(with: #require(preciseScrollEvent(
+        let navigationRoute = try scrollView.routeScrollGesture(#require(preciseScrollEvent(
             horizontalDelta: 0,
             verticalDelta: 60
         )))
 
-        #expect(directions == [.next])
+        #expect(navigationRoute == .navigate(.vertical(.next)))
     }
 
     @MainActor
@@ -100,22 +100,22 @@ struct ImageCanvasPanTests {
         scrollView.reflectScrolledClipView(scrollView.contentView)
         let maximumOrigin = scrollView.contentView.bounds.origin
 
-        try scrollView.scrollWheel(with: #require(preciseScrollEvent(
+        let viewportRoute = try scrollView.routeScrollGesture(#require(preciseScrollEvent(
             horizontalDelta: 60,
             verticalDelta: 0
         )))
 
-        #expect(scrollView.contentView.bounds.origin.x < maximumOrigin.x)
+        #expect(viewportRoute == .native(.viewport))
         #expect(directions.isEmpty)
 
         scrollView.contentView.scroll(to: CGPoint(x: 0, y: maximumOrigin.y))
         scrollView.reflectScrolledClipView(scrollView.contentView)
-        try scrollView.scrollWheel(with: #require(preciseScrollEvent(
+        let navigationRoute = try scrollView.routeScrollGesture(#require(preciseScrollEvent(
             horizontalDelta: 60,
             verticalDelta: 0
         )))
 
-        #expect(directions == [.next])
+        #expect(navigationRoute == .navigate(.horizontal(.next)))
     }
 
     @MainActor
@@ -131,13 +131,13 @@ struct ImageCanvasPanTests {
         var directions: [NavigationDirection] = []
         scrollView.navigateHorizontally = { directions.append($0) }
 
-        try scrollView.scrollWheel(with: #require(preciseScrollEvent(
+        let route = try scrollView.routeScrollGesture(#require(preciseScrollEvent(
             horizontalDelta: 60,
             verticalDelta: 4
         )))
 
         #expect(scrollView.contentView.bounds.origin == origin)
-        #expect(directions == [.next])
+        #expect(route == .navigate(.horizontal(.next)))
     }
 
     @MainActor

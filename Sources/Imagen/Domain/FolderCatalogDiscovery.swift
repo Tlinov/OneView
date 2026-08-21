@@ -1,38 +1,81 @@
 import Foundation
 
 protocol FolderCatalogDiscovering: Sendable {
-    func discover(containing selectedURL: URL) async throws -> FolderCatalog
+    func discover(
+        containing selectedURL: URL,
+        behavior: ViewerBehaviorSnapshot
+    ) async throws -> FolderCatalog
 }
 
 struct FolderCatalogDiscovery: FolderCatalogDiscovering {
-    typealias CatalogBuilder = @Sendable (_ selectedURL: URL) async throws -> FolderCatalog
+    typealias AssignmentResolver = @Sendable (_ representativeURLs: [URL]) async -> Set<String>
+    typealias CatalogBuilder = @Sendable (
+        _ selectedURL: URL,
+        _ behavior: ViewerBehaviorSnapshot
+    ) async throws -> FolderCatalog
 
-    private let buildCatalog: CatalogBuilder
+    private let resolveAssignments: AssignmentResolver
+    private let buildCatalog: CatalogBuilder?
 
-    init(buildCatalog: @escaping CatalogBuilder = Self.defaultCatalogBuilder) {
+    init(
+        resolveAssignments: @escaping AssignmentResolver = { _ in [] },
+        buildCatalog: CatalogBuilder? = nil
+    ) {
+        self.resolveAssignments = resolveAssignments
         self.buildCatalog = buildCatalog
     }
 
-    func discover(containing selectedURL: URL) async throws -> FolderCatalog {
+    func discover(
+        containing selectedURL: URL,
+        behavior: ViewerBehaviorSnapshot
+    ) async throws -> FolderCatalog {
         try Task.checkCancellation()
-        let buildCatalog = buildCatalog
+        if let buildCatalog {
+            return try await buildCatalog(selectedURL, behavior)
+        }
+
         let worker = Task.detached(priority: .utility) {
             try Task.checkCancellation()
-            let catalog = try await buildCatalog(selectedURL)
+            guard let candidates = FolderCatalog.candidates(
+                containing: selectedURL,
+                isCancelled: { Task.isCancelled }
+            ) else {
+                throw CancellationError()
+            }
             try Task.checkCancellation()
-            return catalog
+            return candidates
         }
 
         return try await withTaskCancellationHandler {
-            let catalog = try await worker.value
+            let candidates = try await worker.value
             try Task.checkCancellation()
-            return catalog
+            let assignedExtensions: Set<String>
+            switch (
+                behavior.folderNavigationMode,
+                MediaFormatPolicy.category(for: selectedURL)
+            ) {
+            case let (.systemAssignments, selectedCategory?):
+                let representatives = Dictionary(
+                    candidates
+                        .filter { $0.category != selectedCategory }
+                        .map { ($0.url.pathExtension.lowercased(), $0.url) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+                assignedExtensions = await resolveAssignments(
+                    representatives.keys.sorted().compactMap { representatives[$0] }
+                )
+                try Task.checkCancellation()
+            default:
+                assignedExtensions = []
+            }
+            return FolderCatalog(
+                selectedURL: selectedURL,
+                candidates: candidates,
+                mode: behavior.folderNavigationMode,
+                assignedExtensions: assignedExtensions
+            )
         } onCancel: {
             worker.cancel()
         }
-    }
-
-    private static func defaultCatalogBuilder(selectedURL: URL) async throws -> FolderCatalog {
-        FolderCatalog(containing: selectedURL, isCancelled: { Task.isCancelled })
     }
 }

@@ -1,27 +1,6 @@
 import AppKit
 
 final class ImageCanvasScrollView: NSScrollView {
-    private enum ScrollAxis {
-        case horizontal
-        case vertical
-
-        static func dominant(for event: NSEvent) -> Self? {
-            let horizontal = abs(event.scrollingDeltaX)
-            let vertical = abs(event.scrollingDeltaY)
-            guard horizontal > 0 || vertical > 0 else { return nil }
-            return horizontal > vertical ? .horizontal : .vertical
-        }
-
-        func displacement(from origin: CGPoint, to destination: CGPoint) -> CGFloat {
-            switch self {
-            case .horizontal:
-                abs(destination.x - origin.x)
-            case .vertical:
-                abs(destination.y - origin.y)
-            }
-        }
-    }
-
     private enum MagnificationMode {
         case fitted
         case custom
@@ -40,12 +19,16 @@ final class ImageCanvasScrollView: NSScrollView {
     var backingScaleChanged: (CGFloat) -> Void = { _ in }
     var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
     var navigatePagesVertically: ((NavigationDirection) -> Void)?
+    var canNavigateHorizontally: (NavigationDirection) -> Bool = { _ in true }
+    var canNavigatePagesVertically: (NavigationDirection) -> Bool = { _ in true }
+    var horizontalNavigationEnabled = true
+    var verticalPageNavigationEnabled = true
 
     private var fittedMagnification: CGFloat = 1
     private var magnificationMode: MagnificationMode = .fitted
     private var windowZoomViewport: CGSize?
     private var magnificationGesture = MagnificationGestureAccumulator()
-    private var mediaNavigationGesture = MediaNavigationGesture()
+    private var scrollGestureRouter = MediaScrollGestureRouter()
     private var pendingMagnificationNotification = false
     private var pointerPan: PointerPan?
 
@@ -89,45 +72,32 @@ final class ImageCanvasScrollView: NSScrollView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        guard let axis = ScrollAxis.dominant(for: event) else {
-            routeNavigation(event)
-            return
-        }
-        guard hasUsableScrollRange(along: axis) else {
-            routeNavigation(event)
-            return
-        }
-        guard event.hasPreciseScrollingDeltas else {
-            mediaNavigationGesture.reset()
+        switch routeScrollGesture(event) {
+        case .native:
             super.scrollWheel(with: event)
-            return
+        case let .navigate(.horizontal(direction)):
+            navigateHorizontally(direction)
+        case let .navigate(.vertical(direction)):
+            navigatePagesVertically?(direction)
+        case .suppress:
+            break
         }
+    }
 
-        let origin = contentView.bounds.origin
-        scrollViewport(with: event)
-        let scrolledOrigin = contentView.bounds.origin
-        if axis.displacement(from: origin, to: scrolledOrigin) > movementTolerance {
-            mediaNavigationGesture.reset()
-            return
-        }
-
-        if scrolledOrigin != origin {
-            setViewportOrigin(origin)
-        }
-        routeNavigation(event)
+    func routeScrollGesture(_ event: NSEvent) -> MediaScrollRoute {
+        scrollGestureRouter.route(
+            event,
+            viewportCanConsume: { [weak self] axis, event in
+                self?.viewportCanConsume(event, along: axis) == true
+            },
+            navigationIsAvailable: { [weak self] swipe in
+                self?.navigationIsAvailable(swipe) == true
+            }
+        )
     }
 }
 
 extension ImageCanvasScrollView {
-    private func scrollViewport(with event: NSEvent) {
-        setViewportOrigin(ScrollViewportGeometry.proposedOrigin(
-            for: event,
-            from: contentView.bounds.origin,
-            magnification: magnification,
-            documentIsFlipped: documentView?.isFlipped == true
-        ))
-    }
-
     func beginPointerPan(at locationInWindow: CGPoint) {
         pointerPan = PointerPan(
             locationInWindow: locationInWindow,
@@ -135,7 +105,7 @@ extension ImageCanvasScrollView {
             magnification: max(magnification, 0.01),
             documentIsFlipped: documentView?.isFlipped ?? false
         )
-        mediaNavigationGesture.reset()
+        scrollGestureRouter.reset()
     }
 
     func updatePointerPan(to locationInWindow: CGPoint) {
@@ -153,17 +123,6 @@ extension ImageCanvasScrollView {
 
     func endPointerPan() {
         pointerPan = nil
-    }
-
-    private func routeNavigation(_ event: NSEvent) {
-        switch mediaNavigationGesture.consume(event) {
-        case let .horizontal(direction):
-            navigateHorizontally(direction)
-        case let .vertical(direction):
-            navigatePagesVertically?(direction)
-        case nil:
-            break
-        }
     }
 
     private func setViewportOrigin(_ origin: CGPoint) {
@@ -300,8 +259,8 @@ extension ImageCanvasScrollView {
         drawsBackground = false
         backgroundColor = .clear
         allowsMagnification = true
-        horizontalScrollElasticity = .none
-        verticalScrollElasticity = .none
+        horizontalScrollElasticity = .automatic
+        verticalScrollElasticity = .automatic
         automaticallyAdjustsContentInsets = false
         contentInsets = NSEdgeInsets()
 
@@ -351,7 +310,7 @@ extension ImageCanvasScrollView {
 }
 
 private extension ImageCanvasScrollView {
-    private func hasUsableScrollRange(along axis: ScrollAxis) -> Bool {
+    private func hasUsableScrollRange(along axis: MediaScrollAxis) -> Bool {
         guard imagePointSize.width > 0, imagePointSize.height > 0 else { return false }
         let visibleSize = documentVisibleRect.size
         switch axis {
@@ -359,6 +318,37 @@ private extension ImageCanvasScrollView {
             return imagePointSize.width > visibleSize.width + scrollTolerance
         case .vertical:
             return imagePointSize.height > visibleSize.height + scrollTolerance
+        }
+    }
+
+    private func viewportCanConsume(_ event: NSEvent, along axis: MediaScrollAxis) -> Bool {
+        guard hasUsableScrollRange(along: axis) else { return false }
+        let origin = contentView.bounds.origin
+        let proposedOrigin = ScrollViewportGeometry.proposedOrigin(
+            for: event,
+            from: origin,
+            magnification: magnification,
+            documentIsFlipped: documentView?.isFlipped == true
+        )
+        var proposedBounds = contentView.bounds
+        proposedBounds.origin = proposedOrigin
+        let constrained = contentView.constrainBoundsRect(proposedBounds).origin
+        switch axis {
+        case .horizontal:
+            return abs(constrained.x - origin.x) > movementTolerance
+        case .vertical:
+            return abs(constrained.y - origin.y) > movementTolerance
+        }
+    }
+
+    private func navigationIsAvailable(_ swipe: NavigationSwipe) -> Bool {
+        switch swipe {
+        case let .horizontal(direction):
+            horizontalNavigationEnabled && canNavigateHorizontally(direction)
+        case let .vertical(direction):
+            verticalPageNavigationEnabled
+                && navigatePagesVertically != nil
+                && canNavigatePagesVertically(direction)
         }
     }
 

@@ -11,11 +11,13 @@ final class TextDocumentWebView: WKWebView {
         var tail: [NSEvent] = []
     }
 
-    let textFinder = TextDocumentFinder()
+    weak var textFinder: TextDocumentFinder?
     var windowScaler: TextDocumentWindowScaler = .inert
     private var didClaimInitialFocus = false
     private var representedDocumentURL: URL?
     private var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
+    private var canNavigateHorizontally: (NavigationDirection) -> Bool = { _ in true }
+    private var horizontalNavigationEnabled = true
     private var mediaNavigationGesture = MediaNavigationGesture()
     private var representationGeneration: UInt64 = 0
     private var arbitrationSequence: UInt64 = 0
@@ -39,9 +41,13 @@ final class TextDocumentWebView: WKWebView {
 
     func updateRepresentation(
         documentURL: URL,
+        horizontalNavigationEnabled: Bool,
+        canNavigateHorizontally: @escaping (NavigationDirection) -> Bool,
         navigateHorizontally: @escaping (NavigationDirection) -> Void
     ) {
         self.navigateHorizontally = navigateHorizontally
+        self.canNavigateHorizontally = canNavigateHorizontally
+        self.horizontalNavigationEnabled = horizontalNavigationEnabled
         let normalizedURL = documentURL.standardizedFileURL
         guard representedDocumentURL != normalizedURL else { return }
         representedDocumentURL = normalizedURL
@@ -61,7 +67,7 @@ final class TextDocumentWebView: WKWebView {
     }
 
     override func performTextFinderAction(_: Any?) {
-        textFinder.toggle(in: self)
+        textFinder?.open()
     }
 
     override func magnify(with event: NSEvent) {
@@ -103,6 +109,13 @@ final class TextDocumentWebView: WKWebView {
 
     override func scrollWheel(with event: NSEvent) {
         guard !routeViewportPan(event) else { return }
+        guard horizontalNavigationEnabled else {
+            forwardPendingArbitrationToWebContent()
+            suppressesNavigatedGestureTail = false
+            mediaNavigationGesture.reset()
+            super.scrollWheel(with: event)
+            return
+        }
         if suppressesNavigatedGestureTail, suppressTailEventOrBeginNextGesture(event) {
             return
         }
@@ -112,6 +125,11 @@ final class TextDocumentWebView: WKWebView {
         }
         let swipe = mediaNavigationGesture.consume(event)
         guard case let .horizontal(direction) = swipe else {
+            super.scrollWheel(with: event)
+            return
+        }
+        guard canNavigateHorizontally(direction) else {
+            mediaNavigationGesture.reset()
             super.scrollWheel(with: event)
             return
         }

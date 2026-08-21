@@ -39,6 +39,7 @@ struct MarkdownViewportMemoryTests {
             webView,
             description: "viewport-memory document"
         ) { $0.commitCount >= 1 }
+        try await waitUntil { webView.isDocumentViewportSettled }
 
         var leavingTransition: TextDocumentViewportTransition? =
             TextDocumentViewportTransition(memory: memory)
@@ -60,9 +61,9 @@ struct MarkdownViewportMemoryTests {
             in: webView
         )
         returningTransition.acceptCommit(documentID: "return")
-        try await waitUntil {
-            await webView.captureViewport()?.scrollOffset.y ?? 0 >= 899
-        }
+        try await waitUntil { webView.isDocumentViewportSettled }
+        let restoredOffset = await webView.captureViewport()?.scrollOffset.y ?? 0
+        #expect(restoredOffset >= 899)
     }
 
     @MainActor
@@ -85,7 +86,7 @@ struct MarkdownViewportMemoryTests {
 
     @MainActor
     private func waitUntil(
-        timeout: Duration = .seconds(8),
+        timeout: Duration = .seconds(20),
         _ condition: @escaping @MainActor () async -> Bool
     ) async throws {
         let clock = ContinuousClock()

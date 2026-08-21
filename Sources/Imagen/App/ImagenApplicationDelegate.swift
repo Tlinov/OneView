@@ -253,6 +253,8 @@ private extension ImagenApplicationDelegate {
     }
 
     private func observe(_ window: NSWindow) {
+        observeViewerChrome(in: window)
+
         viewer.$state.sink { [weak self, weak window] state in
             guard let self, let window else { return }
             fit(window: window, state: state)
@@ -305,6 +307,35 @@ private extension ImagenApplicationDelegate {
                 viewer.refreshFolderCatalog()
             }
             .store(in: &observations)
+    }
+
+    private func observeViewerChrome(in window: NSWindow) {
+        viewer.$showsChrome
+            .removeDuplicates()
+            .sink { [weak self, weak window] isVisible in
+                guard let self, let window else { return }
+                applyViewerChromeVisibility(isVisible, to: window)
+            }
+            .store(in: &observations)
+
+        for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+            NotificationCenter.default.publisher(for: name, object: window)
+                .sink { [weak self, weak window] _ in
+                    guard let self, let window else { return }
+                    applyViewerChromeVisibility(viewer.showsChrome, to: window)
+                }
+                .store(in: &observations)
+        }
+    }
+
+    private func applyViewerChromeVisibility(_ isVisible: Bool, to window: NSWindow) {
+        for buttonType in [
+            NSWindow.ButtonType.closeButton,
+            .miniaturizeButton,
+            .zoomButton,
+        ] {
+            window.standardWindowButton(buttonType)?.isHidden = !isVisible
+        }
     }
 
     private func updateDisplay(for window: NSWindow) {

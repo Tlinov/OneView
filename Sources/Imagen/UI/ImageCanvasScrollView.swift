@@ -11,7 +11,13 @@ final class ImageCanvasScrollView: NSScrollView {
     var magnificationChanged: (CGFloat) -> Void = { _ in }
     var backingScaleChanged: (CGFloat) -> Void = { _ in }
     var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
-    var navigatePagesVertically: ((NavigationDirection) -> Void)?
+    var navigatePagesVertically: ((NavigationDirection) -> Void)? {
+        didSet {
+            guard (oldValue != nil) != (navigatePagesVertically != nil) else { return }
+            applyVerticalPageNavigationPolicy()
+        }
+    }
+
     var canNavigateHorizontally: (NavigationDirection) -> Bool = { _ in true }
     var canNavigatePagesVertically: (NavigationDirection) -> Bool = { _ in true }
     var horizontalNavigationEnabled = true
@@ -220,7 +226,6 @@ extension ImageCanvasScrollView {
         backgroundColor = .clear
         allowsMagnification = true
         horizontalScrollElasticity = .automatic
-        verticalScrollElasticity = .automatic
         automaticallyAdjustsContentInsets = false
         contentInsets = NSEdgeInsets()
 
@@ -228,6 +233,17 @@ extension ImageCanvasScrollView {
         clipView.drawsBackground = false
         clipView.backgroundColor = .clear
         contentView = clipView
+        applyVerticalPageNavigationPolicy()
+    }
+
+    private func applyVerticalPageNavigationPolicy() {
+        verticalScrollElasticity = navigatePagesVertically == nil ? .none : .automatic
+        scrollGestureRouter.reset()
+        guard navigatePagesVertically == nil else { return }
+
+        let constrainedOrigin = contentView.constrainBoundsRect(contentView.bounds).origin
+        contentView.scroll(to: constrainedOrigin)
+        reflectScrolledClipView(contentView)
     }
 
     private func setCanvasMagnification(_ magnification: CGFloat, centeredAt point: CGPoint) {

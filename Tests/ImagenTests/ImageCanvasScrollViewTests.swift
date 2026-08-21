@@ -24,12 +24,33 @@ struct ImageCanvasScrollViewTests {
     }
 
     @MainActor
-    @Test func canvasUsesNativeElasticityAtItsEdges() {
+    @Test func stillImageClampsVerticalEdgesButKeepsHorizontalFileFeedback() {
         let scrollView = ImageCanvasScrollView()
 
         #expect(scrollView.horizontalScrollElasticity == .automatic)
-        #expect(scrollView.verticalScrollElasticity == .automatic)
+        #expect(scrollView.verticalScrollElasticity == .none)
         #expect(scrollView.allowsMagnification)
+    }
+
+    @MainActor
+    @Test func onlyPaginatedContentEnablesVerticalEdgeFeedback() {
+        let scrollView = ImageCanvasScrollView()
+
+        scrollView.navigatePagesVertically = { _ in }
+        #expect(scrollView.verticalScrollElasticity == .automatic)
+
+        scrollView.navigatePagesVertically = nil
+        #expect(scrollView.verticalScrollElasticity == .none)
+    }
+
+    @MainActor
+    @Test func fittedStillImageDoesNotMoveForVerticalScroll() throws {
+        let scrollView = makeScrollView()
+        let origin = scrollView.contentView.bounds.origin
+
+        try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
+
+        #expect(scrollView.contentView.bounds.origin == origin)
     }
 
     @MainActor

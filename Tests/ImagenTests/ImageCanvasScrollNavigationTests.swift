@@ -115,6 +115,29 @@ struct ImageCanvasScrollNavigationTests {
     }
 
     @MainActor
+    @Test func fittedCanvasRecoversLongHorizontalSwipeAfterNoisyFirstPacket() throws {
+        let scrollView = makeScrollView(
+            imageSize: CGSize(width: 800, height: 400),
+            viewportSize: CGSize(width: 400, height: 400)
+        )
+        var directions: [NavigationDirection] = []
+        scrollView.navigateHorizontally = { directions.append($0) }
+
+        try scrollView.scrollWheel(with: #require(preciseScrollEvent(
+            horizontalDelta: 1,
+            verticalDelta: 2,
+            phase: .began
+        )))
+        try scrollView.scrollWheel(with: #require(preciseScrollEvent(
+            horizontalDelta: 80,
+            verticalDelta: 0,
+            phase: .changed
+        )))
+
+        #expect(directions == [.next])
+    }
+
+    @MainActor
     private func makeScrollView(
         imageSize: CGSize,
         viewportSize: CGSize
@@ -130,6 +153,7 @@ struct ImageCanvasScrollNavigationTests {
     private func preciseScrollEvent(
         horizontalDelta: Int32,
         verticalDelta: Int32,
+        phase: CGScrollPhase? = nil,
         momentum: CGMomentumScrollPhase? = nil
     ) -> NSEvent? {
         guard let event = CGEvent(
@@ -140,6 +164,12 @@ struct ImageCanvasScrollNavigationTests {
             wheel2: horizontalDelta,
             wheel3: 0
         ) else { return nil }
+        if let phase {
+            event.setIntegerValueField(
+                .scrollWheelEventScrollPhase,
+                value: Int64(phase.rawValue)
+            )
+        }
         if let momentum {
             event.setIntegerValueField(
                 .scrollWheelEventMomentumPhase,

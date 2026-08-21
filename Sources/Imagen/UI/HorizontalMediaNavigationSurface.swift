@@ -34,7 +34,7 @@ final class HorizontalMediaNavigationHostingView<Content: View>: NSHostingView<C
     override func scrollWheel(with event: NSEvent) {
         switch gestureRouter.route(
             event,
-            viewportCanConsume: { _, _ in false },
+            viewportCanConsume: { _ in false },
             navigationIsAvailable: { [weak self] swipe in
                 guard let self, isNavigationEnabled else { return false }
                 guard case let .horizontal(direction) = swipe else { return false }

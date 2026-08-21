@@ -8,17 +8,17 @@ struct MediaScrollGestureRouterTests {
 
         let beginning = try router.route(
             scrollEvent(horizontal: 30, phase: .began),
-            viewportCanConsume: { _, _ in false },
+            viewportCanConsume: { _ in false },
             navigationIsAvailable: { _ in true }
         )
         let threshold = try router.route(
             scrollEvent(horizontal: 30, phase: .changed),
-            viewportCanConsume: { _, _ in false },
+            viewportCanConsume: { _ in false },
             navigationIsAvailable: { _ in true }
         )
         let tail = try router.route(
             scrollEvent(horizontal: 80, phase: .changed),
-            viewportCanConsume: { _, _ in false },
+            viewportCanConsume: { _ in false },
             navigationIsAvailable: { _ in true }
         )
 
@@ -32,23 +32,23 @@ struct MediaScrollGestureRouterTests {
         var viewportCanConsume = true
         let beginning = try router.route(
             scrollEvent(vertical: 20, phase: .began),
-            viewportCanConsume: { _, _ in viewportCanConsume },
+            viewportCanConsume: { _ in viewportCanConsume },
             navigationIsAvailable: { _ in true }
         )
         viewportCanConsume = false
         let edge = try router.route(
             scrollEvent(vertical: 80, phase: .changed),
-            viewportCanConsume: { _, _ in viewportCanConsume },
+            viewportCanConsume: { _ in viewportCanConsume },
             navigationIsAvailable: { _ in true }
         )
         _ = try router.route(
             scrollEvent(vertical: 0, phase: .ended),
-            viewportCanConsume: { _, _ in false },
+            viewportCanConsume: { _ in false },
             navigationIsAvailable: { _ in true }
         )
         let nextGesture = try router.route(
             scrollEvent(vertical: 60, phase: .began),
-            viewportCanConsume: { _, _ in false },
+            viewportCanConsume: { _ in false },
             navigationIsAvailable: { _ in true }
         )
 
@@ -62,17 +62,17 @@ struct MediaScrollGestureRouterTests {
 
         let beginning = try router.route(
             scrollEvent(horizontal: 20, phase: .began),
-            viewportCanConsume: { _, _ in true },
+            viewportCanConsume: { _ in true },
             navigationIsAvailable: { _ in true }
         )
         let fingersLifted = try router.route(
             scrollEvent(horizontal: 0, phase: .ended),
-            viewportCanConsume: { _, _ in false },
+            viewportCanConsume: { _ in false },
             navigationIsAvailable: { _ in true }
         )
         let momentum = try router.route(
             scrollEvent(horizontal: 20, momentum: .begin),
-            viewportCanConsume: { _, _ in false },
+            viewportCanConsume: { _ in false },
             navigationIsAvailable: { _ in true }
         )
 
@@ -85,23 +85,23 @@ struct MediaScrollGestureRouterTests {
         var router = MediaScrollGestureRouter()
         _ = try router.route(
             scrollEvent(horizontal: 20, phase: .began),
-            viewportCanConsume: { _, _ in true },
+            viewportCanConsume: { _ in true },
             navigationIsAvailable: { _ in true }
         )
         _ = try router.route(
             scrollEvent(horizontal: 0, phase: .ended),
-            viewportCanConsume: { _, _ in false },
+            viewportCanConsume: { _ in false },
             navigationIsAvailable: { _ in true }
         )
 
         let mayBegin = try router.route(
             scrollEvent(phase: .mayBegin),
-            viewportCanConsume: { _, _ in false },
+            viewportCanConsume: { _ in false },
             navigationIsAvailable: { _ in true }
         )
         let nextGesture = try router.route(
             scrollEvent(horizontal: 60, phase: .began),
-            viewportCanConsume: { _, _ in false },
+            viewportCanConsume: { _ in false },
             navigationIsAvailable: { _ in true }
         )
 
@@ -114,29 +114,41 @@ struct MediaScrollGestureRouterTests {
 
         let route = try router.route(
             scrollEvent(horizontal: 100, momentum: .begin),
-            viewportCanConsume: { _, _ in false },
+            viewportCanConsume: { _ in false },
             navigationIsAvailable: { _ in true }
         )
 
         #expect(route == .suppress)
     }
 
-    @Test func unavailableNavigationKeepsOneSuppressedOwnerForTheGesture() throws {
+    @Test func navigationCanBecomeAvailableWhileGestureIsPending() throws {
         var router = MediaScrollGestureRouter()
 
         let beginning = try router.route(
-            scrollEvent(horizontal: 30, phase: .began),
-            viewportCanConsume: { _, _ in false },
+            scrollEvent(horizontal: 60, phase: .began),
+            viewportCanConsume: { _ in false },
             navigationIsAvailable: { _ in false }
         )
         let changed = try router.route(
-            scrollEvent(horizontal: 80, phase: .changed),
-            viewportCanConsume: { _, _ in false },
+            scrollEvent(horizontal: 10, phase: .changed),
+            viewportCanConsume: { _ in false },
             navigationIsAvailable: { _ in true }
         )
 
         #expect(beginning == .suppress)
-        #expect(changed == .suppress)
+        #expect(changed == .navigate(.horizontal(.next)))
+    }
+
+    @Test func cancelledGestureCannotClaimNavigation() throws {
+        var router = MediaScrollGestureRouter()
+
+        let route = try router.route(
+            scrollEvent(horizontal: 80, phase: .cancelled),
+            viewportCanConsume: { _ in false },
+            navigationIsAvailable: { _ in true }
+        )
+
+        #expect(route == .suppress)
     }
 
     @Test func dominantAxisIgnoresSmallCrossAxisNoise() throws {
@@ -144,11 +156,50 @@ struct MediaScrollGestureRouterTests {
 
         let route = try router.route(
             scrollEvent(horizontal: 60, vertical: 4, phase: .began),
-            viewportCanConsume: { _, _ in false },
+            viewportCanConsume: { _ in false },
             navigationIsAvailable: { _ in true }
         )
 
         #expect(route == .navigate(.horizontal(.next)))
+    }
+
+    @Test func longHorizontalSwipeSurvivesVerticalNoiseInItsFirstPacket() throws {
+        var router = MediaScrollGestureRouter()
+
+        let beginning = try router.route(
+            scrollEvent(horizontal: 1, vertical: 2, phase: .began),
+            viewportCanConsume: { _ in false },
+            navigationIsAvailable: { _ in true }
+        )
+        let changed = try router.route(
+            scrollEvent(horizontal: 80, phase: .changed),
+            viewportCanConsume: { _ in false },
+            navigationIsAvailable: { _ in true }
+        )
+
+        #expect(beginning == .suppress)
+        #expect(changed == .navigate(.horizontal(.next)))
+    }
+
+    @Test func unavailableInitialDirectionCanRecoverAfterARealReversal() throws {
+        var router = MediaScrollGestureRouter()
+        let onlyPreviousIsAvailable: (NavigationSwipe) -> Bool = { swipe in
+            swipe == .horizontal(.previous)
+        }
+
+        let unavailableDirection = try router.route(
+            scrollEvent(horizontal: 60, phase: .began),
+            viewportCanConsume: { _ in false },
+            navigationIsAvailable: onlyPreviousIsAvailable
+        )
+        let availableDirection = try router.route(
+            scrollEvent(horizontal: -140, phase: .changed),
+            viewportCanConsume: { _ in false },
+            navigationIsAvailable: onlyPreviousIsAvailable
+        )
+
+        #expect(unavailableDirection == .suppress)
+        #expect(availableDirection == .navigate(.horizontal(.previous)))
     }
 
     private func scrollEvent(

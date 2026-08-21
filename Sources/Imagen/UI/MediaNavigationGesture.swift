@@ -10,9 +10,132 @@ enum NavigationSwipe: Equatable {
     case vertical(NavigationDirection)
 }
 
-struct MediaNavigationGesture {
+struct MediaGestureIntent: Equatable {
+    let swipe: NavigationSwipe
+    let isDirectionInvertedFromDevice: Bool
+
+    var axis: MediaScrollAxis {
+        switch swipe {
+        case .horizontal: .horizontal
+        case .vertical: .vertical
+        }
+    }
+
+    var deviceDelta: CGFloat {
+        let normalizedDelta: CGFloat = switch swipe {
+        case .horizontal(.next), .vertical(.next): 1
+        case .horizontal(.previous), .vertical(.previous): -1
+        }
+        return isDirectionInvertedFromDevice ? -normalizedDelta : normalizedDelta
+    }
+}
+
+struct MediaGestureProgress {
+    private static let preciseNavigationThreshold: CGFloat = 56
+    private static let preciseViewportOwnershipThreshold: CGFloat = 8
+
+    let horizontalDistance: CGFloat
+    let verticalDistance: CGFloat
+    let hasPreciseScrollingDeltas: Bool
+    let isDirectionInvertedFromDevice: Bool
+
+    var navigationThreshold: CGFloat {
+        hasPreciseScrollingDeltas ? Self.preciseNavigationThreshold : 1
+    }
+
+    var viewportOwnershipThreshold: CGFloat {
+        hasPreciseScrollingDeltas ? Self.preciseViewportOwnershipThreshold : 1
+    }
+
+    func intent(
+        minimumDistance: CGFloat,
+        minimumDominanceRatio: CGFloat = 1
+    ) -> MediaGestureIntent? {
+        let horizontal = abs(horizontalDistance)
+        let vertical = abs(verticalDistance)
+        let dominant = max(horizontal, vertical)
+        let crossAxis = min(horizontal, vertical)
+        guard dominant >= minimumDistance,
+              crossAxis == 0 || dominant >= crossAxis * minimumDominanceRatio
+        else { return nil }
+
+        let swipe: NavigationSwipe = if horizontal > vertical {
+            .horizontal(horizontalDistance > 0 ? .next : .previous)
+        } else {
+            .vertical(verticalDistance > 0 ? .next : .previous)
+        }
+        return MediaGestureIntent(
+            swipe: swipe,
+            isDirectionInvertedFromDevice: isDirectionInvertedFromDevice
+        )
+    }
+}
+
+struct MediaGestureUpdate {
+    let progress: MediaGestureProgress
+    let beginsSequence: Bool
+    let endsSequence: Bool
+}
+
+struct MediaGestureTracker {
     private var horizontalDistance: CGFloat = 0
     private var verticalDistance: CGFloat = 0
+
+    mutating func update(
+        horizontalDelta: CGFloat,
+        verticalDelta: CGFloat,
+        hasPreciseScrollingDeltas: Bool = true,
+        isDirectionInvertedFromDevice: Bool = false
+    ) -> MediaGestureProgress {
+        horizontalDistance += horizontalDelta
+        verticalDistance += verticalDelta
+        return MediaGestureProgress(
+            horizontalDistance: horizontalDistance,
+            verticalDistance: verticalDistance,
+            hasPreciseScrollingDeltas: hasPreciseScrollingDeltas,
+            isDirectionInvertedFromDevice: isDirectionInvertedFromDevice
+        )
+    }
+
+    mutating func consume(_ event: NSEvent) -> MediaGestureUpdate? {
+        guard event.momentumPhase.isEmpty else { return nil }
+        if event.phase.contains(.cancelled) {
+            reset()
+            return nil
+        }
+        let standalone = event.phase.isEmpty
+        let beginsSequence = event.phase.contains(.mayBegin)
+            || event.phase.contains(.began)
+            || standalone
+        if beginsSequence {
+            reset()
+        }
+        let directionFactor: CGFloat = event.isDirectionInvertedFromDevice ? -1 : 1
+        let progress = update(
+            horizontalDelta: event.scrollingDeltaX * directionFactor,
+            verticalDelta: event.scrollingDeltaY * directionFactor,
+            hasPreciseScrollingDeltas: event.hasPreciseScrollingDeltas,
+            isDirectionInvertedFromDevice: event.isDirectionInvertedFromDevice
+        )
+        let endsSequence = event.phase.contains(.ended) || standalone
+        if endsSequence {
+            reset()
+        }
+        return MediaGestureUpdate(
+            progress: progress,
+            beginsSequence: beginsSequence,
+            endsSequence: endsSequence
+        )
+    }
+
+    mutating func reset() {
+        horizontalDistance = 0
+        verticalDistance = 0
+    }
+}
+
+struct MediaNavigationGesture {
+    private var tracker = MediaGestureTracker()
     private var didNavigate = false
 
     mutating func update(
@@ -20,66 +143,43 @@ struct MediaNavigationGesture {
         verticalDelta: CGFloat,
         threshold: CGFloat
     ) -> NavigationSwipe? {
-        guard !didNavigate else { return nil }
-
-        horizontalDistance += horizontalDelta
-        verticalDistance += verticalDelta
-        let distance = max(abs(horizontalDistance), abs(verticalDistance))
-
-        guard distance >= threshold else { return nil }
-        didNavigate = true
-        return Self.intent(
-            horizontalDelta: horizontalDistance,
-            verticalDelta: verticalDistance
+        navigate(
+            using: tracker.update(
+                horizontalDelta: horizontalDelta,
+                verticalDelta: verticalDelta
+            ),
+            threshold: threshold
         )
     }
 
     mutating func reset() {
-        horizontalDistance = 0
-        verticalDistance = 0
+        tracker.reset()
         didNavigate = false
     }
 
     mutating func consume(_ event: NSEvent) -> NavigationSwipe? {
-        guard event.momentumPhase.isEmpty else { return nil }
-
-        let hasGesturePhase = !event.phase.isEmpty
-        if event.phase.contains(.began) || !hasGesturePhase {
-            reset()
+        guard let update = tracker.consume(event) else { return nil }
+        if update.beginsSequence {
+            didNavigate = false
         }
-        let threshold: CGFloat = event.hasPreciseScrollingDeltas ? 56 : 1
-        let delta = Self.normalizedDelta(for: event)
-        let swipe = update(
-            horizontalDelta: delta.horizontal,
-            verticalDelta: delta.vertical,
-            threshold: threshold
+        let swipe = navigate(
+            using: update.progress,
+            threshold: update.progress.navigationThreshold
         )
-        if event.phase.contains(.ended) || event.phase.contains(.cancelled) || !hasGesturePhase {
-            reset()
+        if update.endsSequence {
+            didNavigate = false
         }
         return swipe
     }
 
-    private static func normalizedDelta(
-        for event: NSEvent
-    ) -> (horizontal: CGFloat, vertical: CGFloat) {
-        let directionFactor: CGFloat = event.isDirectionInvertedFromDevice ? -1 : 1
-        return (
-            event.scrollingDeltaX * directionFactor,
-            event.scrollingDeltaY * directionFactor
-        )
-    }
-
-    private static func intent(
-        horizontalDelta: CGFloat,
-        verticalDelta: CGFloat
+    private mutating func navigate(
+        using progress: MediaGestureProgress,
+        threshold: CGFloat
     ) -> NavigationSwipe? {
-        let horizontal = abs(horizontalDelta)
-        let vertical = abs(verticalDelta)
-        guard horizontal > 0 || vertical > 0 else { return nil }
-        if horizontal > vertical {
-            return .horizontal(horizontalDelta > 0 ? .next : .previous)
-        }
-        return .vertical(verticalDelta > 0 ? .next : .previous)
+        guard !didNavigate,
+              let intent = progress.intent(minimumDistance: threshold)
+        else { return nil }
+        didNavigate = true
+        return intent.swipe
     }
 }

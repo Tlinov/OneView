@@ -92,8 +92,8 @@ final class ImageCanvasScrollView: NSScrollView {
     func routeScrollGesture(_ event: NSEvent) -> MediaScrollRoute {
         scrollGestureRouter.route(
             event,
-            viewportCanConsume: { [weak self] axis, event in
-                self?.viewportCanConsume(event, along: axis) == true
+            viewportCanConsume: { [weak self] intent in
+                self?.viewportCanConsume(intent) == true
             },
             navigationIsAvailable: { [weak self] swipe in
                 self?.navigationIsAvailable(swipe) == true
@@ -333,11 +333,13 @@ private extension ImageCanvasScrollView {
         }
     }
 
-    private func viewportCanConsume(_ event: NSEvent, along axis: MediaScrollAxis) -> Bool {
+    private func viewportCanConsume(_ intent: MediaGestureIntent) -> Bool {
+        let axis = intent.axis
         guard hasUsableScrollRange(along: axis) else { return false }
         let origin = contentView.bounds.origin
         let proposedOrigin = ScrollViewportGeometry.proposedOrigin(
-            for: event,
+            horizontalDelta: axis == .horizontal ? intent.deviceDelta : 0,
+            verticalDelta: axis == .vertical ? intent.deviceDelta : 0,
             from: origin,
             magnification: magnification,
             documentIsFlipped: documentView?.isFlipped == true

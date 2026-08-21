@@ -25,7 +25,7 @@ struct ImageCanvasScrollNavigationTests {
             verticalDelta: 60
         )))
 
-        #expect(viewportRoute == .native(.viewport))
+        #expect(viewportRoute == .viewport)
         #expect(directions.isEmpty)
 
         scrollView.contentView.scroll(to: CGPoint(x: maximumOrigin.x, y: 0))
@@ -60,7 +60,7 @@ struct ImageCanvasScrollNavigationTests {
             verticalDelta: 0
         )))
 
-        #expect(viewportRoute == .native(.viewport))
+        #expect(viewportRoute == .viewport)
         #expect(directions.isEmpty)
 
         scrollView.contentView.scroll(to: CGPoint(x: 0, y: maximumOrigin.y))
@@ -96,6 +96,25 @@ struct ImageCanvasScrollNavigationTests {
     }
 
     @MainActor
+    @Test func replacementCanvasRejectsMomentumFromThePreviousFile() throws {
+        let replacement = makeScrollView(
+            imageSize: CGSize(width: 800, height: 400),
+            viewportSize: CGSize(width: 400, height: 400)
+        )
+        replacement.changeMagnification(by: 2)
+        let origin = replacement.contentView.bounds.origin
+
+        let route = try replacement.routeScrollGesture(#require(preciseScrollEvent(
+            horizontalDelta: 80,
+            verticalDelta: 0,
+            momentum: .begin
+        )))
+
+        #expect(route == .suppress)
+        #expect(replacement.contentView.bounds.origin == origin)
+    }
+
+    @MainActor
     private func makeScrollView(
         imageSize: CGSize,
         viewportSize: CGSize
@@ -110,7 +129,8 @@ struct ImageCanvasScrollNavigationTests {
 
     private func preciseScrollEvent(
         horizontalDelta: Int32,
-        verticalDelta: Int32
+        verticalDelta: Int32,
+        momentum: CGMomentumScrollPhase? = nil
     ) -> NSEvent? {
         guard let event = CGEvent(
             scrollWheelEvent2Source: nil,
@@ -120,6 +140,12 @@ struct ImageCanvasScrollNavigationTests {
             wheel2: horizontalDelta,
             wheel3: 0
         ) else { return nil }
+        if let momentum {
+            event.setIntegerValueField(
+                .scrollWheelEventMomentumPhase,
+                value: Int64(momentum.rawValue)
+            )
+        }
         return NSEvent(cgEvent: event)
     }
 }

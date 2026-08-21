@@ -5,13 +5,8 @@ enum MediaScrollAxis: Equatable {
     case vertical
 }
 
-enum MediaScrollNativeOwner: Equatable {
-    case viewport
-    case bounce
-}
-
 enum MediaScrollRoute: Equatable {
-    case native(MediaScrollNativeOwner)
+    case viewport
     case navigate(NavigationSwipe)
     case suppress
 }
@@ -20,8 +15,9 @@ enum MediaScrollRoute: Equatable {
 /// the fingers and their momentum have finished.
 struct MediaScrollGestureRouter {
     private enum Owner {
-        case native(MediaScrollNativeOwner)
+        case viewport
         case navigation(MediaScrollAxis)
+        case suppressed
     }
 
     private var owner: Owner?
@@ -34,7 +30,7 @@ struct MediaScrollGestureRouter {
         navigationIsAvailable: (NavigationSwipe) -> Bool
     ) -> MediaScrollRoute {
         let standalone = event.phase.isEmpty && event.momentumPhase.isEmpty
-        if event.phase.contains(.began) || standalone {
+        if event.phase.contains(.mayBegin) || event.phase.contains(.began) || standalone {
             reset()
         }
 
@@ -47,19 +43,19 @@ struct MediaScrollGestureRouter {
         }
 
         let route: MediaScrollRoute = switch owner {
-        case let .native(nativeOwner):
-            .native(nativeOwner)
+        case .viewport:
+            .viewport
         case let .navigation(axis):
             navigationRoute(
                 for: event,
                 axis: axis,
                 navigationIsAvailable: navigationIsAvailable
             )
-        case nil:
-            .native(.bounce)
+        case .suppressed, nil:
+            .suppress
         }
 
-        if standalone || gestureDidFinish(event) {
+        if standalone || streamDidFinish(event) {
             reset()
         }
         return route
@@ -79,12 +75,12 @@ struct MediaScrollGestureRouter {
         guard event.momentumPhase.isEmpty,
               let axis = Self.dominantAxis(for: event),
               let direction = Self.direction(for: event, axis: axis)
-        else { return .native(.bounce) }
+        else { return .suppressed }
         if viewportCanConsume(axis, event) {
-            return .native(.viewport)
+            return .viewport
         }
         let swipe = Self.swipe(axis: axis, direction: direction)
-        return navigationIsAvailable(swipe) ? .navigation(axis) : .native(.bounce)
+        return navigationIsAvailable(swipe) ? .navigation(axis) : .suppressed
     }
 
     private mutating func navigationRoute(
@@ -136,10 +132,12 @@ struct MediaScrollGestureRouter {
         }
     }
 
-    private func gestureDidFinish(_ event: NSEvent) -> Bool {
+    /// A finger lift can be followed by phase-less momentum. The original view
+    /// keeps its owner until that momentum ends; a replacement view starts with
+    /// no owner and suppresses the orphaned tail.
+    private func streamDidFinish(_ event: NSEvent) -> Bool {
         event.phase.contains(.cancelled)
             || event.momentumPhase.contains(.ended)
             || event.momentumPhase.contains(.cancelled)
-            || (event.phase.contains(.ended) && event.momentumPhase.isEmpty)
     }
 }

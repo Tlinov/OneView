@@ -43,7 +43,7 @@ final class HorizontalMediaNavigationHostingView<Content: View>: NSHostingView<C
         ) {
         case let .navigate(.horizontal(direction)):
             navigate(direction)
-        case .native:
+        case .viewport:
             super.scrollWheel(with: event)
         case .navigate(.vertical), .suppress:
             break

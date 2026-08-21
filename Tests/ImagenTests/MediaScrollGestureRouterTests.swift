@@ -52,12 +52,64 @@ struct MediaScrollGestureRouterTests {
             navigationIsAvailable: { _ in true }
         )
 
-        #expect(beginning == .native(.viewport))
-        #expect(edge == .native(.viewport))
+        #expect(beginning == .viewport)
+        #expect(edge == .viewport)
         #expect(nextGesture == .navigate(.vertical(.next)))
     }
 
-    @Test func momentumNeverBecomesNavigation() throws {
+    @Test func viewportKeepsItsMomentumAfterTheFingersLift() throws {
+        var router = MediaScrollGestureRouter()
+
+        let beginning = try router.route(
+            scrollEvent(horizontal: 20, phase: .began),
+            viewportCanConsume: { _, _ in true },
+            navigationIsAvailable: { _ in true }
+        )
+        let fingersLifted = try router.route(
+            scrollEvent(horizontal: 0, phase: .ended),
+            viewportCanConsume: { _, _ in false },
+            navigationIsAvailable: { _ in true }
+        )
+        let momentum = try router.route(
+            scrollEvent(horizontal: 20, momentum: .begin),
+            viewportCanConsume: { _, _ in false },
+            navigationIsAvailable: { _ in true }
+        )
+
+        #expect(beginning == .viewport)
+        #expect(fingersLifted == .viewport)
+        #expect(momentum == .viewport)
+    }
+
+    @Test func nextGestureMayBeginClearsTheCompletedViewportOwner() throws {
+        var router = MediaScrollGestureRouter()
+        _ = try router.route(
+            scrollEvent(horizontal: 20, phase: .began),
+            viewportCanConsume: { _, _ in true },
+            navigationIsAvailable: { _ in true }
+        )
+        _ = try router.route(
+            scrollEvent(horizontal: 0, phase: .ended),
+            viewportCanConsume: { _, _ in false },
+            navigationIsAvailable: { _ in true }
+        )
+
+        let mayBegin = try router.route(
+            scrollEvent(phase: .mayBegin),
+            viewportCanConsume: { _, _ in false },
+            navigationIsAvailable: { _ in true }
+        )
+        let nextGesture = try router.route(
+            scrollEvent(horizontal: 60, phase: .began),
+            viewportCanConsume: { _, _ in false },
+            navigationIsAvailable: { _ in true }
+        )
+
+        #expect(mayBegin == .suppress)
+        #expect(nextGesture == .navigate(.horizontal(.next)))
+    }
+
+    @Test func orphanedMomentumIsSuppressedWithoutItsOriginalOwner() throws {
         var router = MediaScrollGestureRouter()
 
         let route = try router.route(
@@ -66,19 +118,25 @@ struct MediaScrollGestureRouterTests {
             navigationIsAvailable: { _ in true }
         )
 
-        #expect(route == .native(.bounce))
+        #expect(route == .suppress)
     }
 
-    @Test func unavailableNeighborUsesNativeBounce() throws {
+    @Test func unavailableNavigationKeepsOneSuppressedOwnerForTheGesture() throws {
         var router = MediaScrollGestureRouter()
 
-        let route = try router.route(
-            scrollEvent(horizontal: 80, phase: .began),
+        let beginning = try router.route(
+            scrollEvent(horizontal: 30, phase: .began),
             viewportCanConsume: { _, _ in false },
             navigationIsAvailable: { _ in false }
         )
+        let changed = try router.route(
+            scrollEvent(horizontal: 80, phase: .changed),
+            viewportCanConsume: { _, _ in false },
+            navigationIsAvailable: { _ in true }
+        )
 
-        #expect(route == .native(.bounce))
+        #expect(beginning == .suppress)
+        #expect(changed == .suppress)
     }
 
     @Test func dominantAxisIgnoresSmallCrossAxisNoise() throws {

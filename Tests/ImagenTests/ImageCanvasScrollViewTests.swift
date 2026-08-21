@@ -24,22 +24,20 @@ struct ImageCanvasScrollViewTests {
     }
 
     @MainActor
-    @Test func stillImageClampsVerticalEdgesButKeepsHorizontalFileFeedback() {
+    @Test func canvasClampsBothAxesAtItsRealEdges() {
         let scrollView = ImageCanvasScrollView()
 
-        #expect(scrollView.horizontalScrollElasticity == .automatic)
+        #expect(scrollView.horizontalScrollElasticity == .none)
         #expect(scrollView.verticalScrollElasticity == .none)
         #expect(scrollView.allowsMagnification)
     }
 
     @MainActor
-    @Test func onlyPaginatedContentEnablesVerticalEdgeFeedback() {
+    @Test func paginatedContentKeepsRigidCanvasEdgesAroundPageNavigation() {
         let scrollView = ImageCanvasScrollView()
 
         scrollView.navigatePagesVertically = { _ in }
-        #expect(scrollView.verticalScrollElasticity == .automatic)
-
-        scrollView.navigatePagesVertically = nil
+        #expect(scrollView.horizontalScrollElasticity == .none)
         #expect(scrollView.verticalScrollElasticity == .none)
     }
 

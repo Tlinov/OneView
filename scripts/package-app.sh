@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT="${0:A:h:h}"
 CONFIGURATION="${1:-release}"
-APP="$ROOT/Build/Imagen.app"
+APP="$ROOT/Build/OneView.app"
 CONTENTS="$APP/Contents"
 MACOS="$CONTENTS/MacOS"
 RESOURCES="$CONTENTS/Resources"
 
 resolve_signing_identity() {
-    if [[ -n "${IMAGEN_CODESIGN_IDENTITY:-}" ]]; then
-        print -- "$IMAGEN_CODESIGN_IDENTITY"
+    if [[ -n "${ONEVIEW_CODESIGN_IDENTITY:-}" ]]; then
+        print -- "$ONEVIEW_CODESIGN_IDENTITY"
         return
     fi
 
@@ -25,12 +25,13 @@ resolve_signing_identity() {
 
 cd "$ROOT"
 swift build -c "$CONFIGURATION"
+swift "$ROOT/scripts/generate-app-icon.swift"
 BIN_PATH="$(swift build -c "$CONFIGURATION" --show-bin-path)"
 
 rm -rf "$APP"
 mkdir -p "$MACOS" "$RESOURCES"
-cp "$BIN_PATH/Imagen" "$MACOS/Imagen"
-cp -R "$BIN_PATH/Imagen_Imagen.bundle/Resources/DocumentRenderer" "$RESOURCES/DocumentRenderer"
+cp "$BIN_PATH/OneView" "$MACOS/OneView"
+cp -R "$BIN_PATH/OneView_OneView.bundle/Resources/DocumentRenderer" "$RESOURCES/DocumentRenderer"
 # Build-контракт целостности бандла живёт в репозитории и verify.mjs,
 # в поставку идут только исполняемые ресурсы и лицензии.
 rm -f "$RESOURCES/DocumentRenderer"/*.metadata.json \

@@ -293,7 +293,7 @@ func write(_ receipt: PresentationTraceReceipt, to url: URL) throws {
 
 func runSelfTest() throws {
     let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent("imagen-trace-analyzer-\(UUID().uuidString)", isDirectory: true)
+        .appendingPathComponent("oneview-trace-analyzer-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
 
@@ -409,7 +409,7 @@ func runCommand() throws {
     let outputURL = URL(fileURLWithPath: arguments[5])
     try write(receipt, to: outputURL)
     print(
-        "Imagen presentation trace: \(receipt.committedTransitions) commits, "
+        "OneView presentation trace: \(receipt.committedTransitions) commits, "
             + "\(receipt.hitchCount) hitches, \(receipt.potentialHangCount) potential hangs observed"
     )
     print("Receipt: \(outputURL.path)")

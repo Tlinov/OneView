@@ -216,7 +216,7 @@ export class TextDocumentEditor {
   initializeViewport() {
     const width = Math.max(1, globalThis.visualViewport?.width || this.parent.clientWidth || 1);
     const height = Math.max(1, globalThis.visualViewport?.height || this.parent.clientHeight || 1);
-    document.documentElement.style.setProperty("--imagen-page-width", `${width}px`);
+    document.documentElement.style.setProperty("--oneview-page-width", `${width}px`);
     this.setViewportSurfaceSize(width, height);
   }
 
@@ -224,8 +224,8 @@ export class TextDocumentEditor {
     if (prepared.started || this.preparedViewport !== prepared) return;
     prepared.started = true;
     const root = document.documentElement;
-    root.style.setProperty("--imagen-page-width", `${prepared.pageWidth}px`);
-    root.classList.toggle("imagen-compact-page", prepared.pageWidth <= 620);
+    root.style.setProperty("--oneview-page-width", `${prepared.pageWidth}px`);
+    root.classList.toggle("oneview-compact-page", prepared.pageWidth <= 620);
     this.setViewportSurfaceSize(prepared.viewportWidth, prepared.viewportHeight);
     if (prepared.resetsCamera) this.setCameraRemainder(0, 0);
 
@@ -337,8 +337,8 @@ export class TextDocumentEditor {
       x: Number.isFinite(x) ? x : 0,
       y: Number.isFinite(y) ? y : 0,
     };
-    this.view.dom.style.setProperty("--imagen-camera-x", `${this.cameraRemainder.x}px`);
-    this.view.dom.style.setProperty("--imagen-camera-y", `${this.cameraRemainder.y}px`);
+    this.view.dom.style.setProperty("--oneview-camera-x", `${this.cameraRemainder.x}px`);
+    this.view.dom.style.setProperty("--oneview-camera-y", `${this.cameraRemainder.y}px`);
   }
 
   discardPreparedViewport() {
@@ -413,17 +413,17 @@ export class TextDocumentEditor {
 
   handleClick(event, view) {
     const target = event.target instanceof Element
-      ? event.target.closest(".imagen-reference[data-imagen-reference-kind]")
+      ? event.target.closest(".oneview-reference[data-oneview-reference-kind]")
       : null;
     if (!target) return false;
     event.preventDefault();
     if (event.metaKey) {
-      const from = Number(target.dataset.imagenSourceFrom);
+      const from = Number(target.dataset.oneviewSourceFrom);
       this.revealSource(Number.isFinite(from) ? from : view.posAtCoords({ x: event.clientX, y: event.clientY }));
     } else {
       this.activateReference({
-        kind: target.dataset.imagenReferenceKind,
-        value: target.dataset.imagenReferenceValue,
+        kind: target.dataset.oneviewReferenceKind,
+        value: target.dataset.oneviewReferenceValue,
       });
     }
     return true;
@@ -496,7 +496,7 @@ export class TextDocumentEditor {
       this.editableCompartment.reconfigure(EditorView.editable.of(next)),
       this.readOnlyCompartment.reconfigure(EditorState.readOnly.of(!next)),
     ] });
-    for (const checkbox of this.parent.querySelectorAll(".imagen-task-checkbox")) {
+    for (const checkbox of this.parent.querySelectorAll(".oneview-task-checkbox")) {
       checkbox.disabled = !next;
     }
     return this.inspect();
@@ -594,16 +594,16 @@ const editorTheme = EditorView.theme({
   ".cm-content": {
     flexGrow: "0 !important",
     flexShrink: "0 !important",
-    flexBasis: "min(var(--imagen-page-width, 100%), 844px) !important",
-    width: "min(var(--imagen-page-width, 100%), 844px) !important",
+    flexBasis: "min(var(--oneview-page-width, 100%), 844px) !important",
+    width: "min(var(--oneview-page-width, 100%), 844px) !important",
     maxWidth: "none",
     minHeight: "100%",
     margin: "0 auto",
-    transform: "translate3d(var(--imagen-camera-x, 0px), var(--imagen-camera-y, 0px), 0)",
+    transform: "translate3d(var(--oneview-camera-x, 0px), var(--oneview-camera-y, 0px), 0)",
     padding: [
-      "clamp(72px, calc(var(--imagen-page-width, 680px) * 0.1556), 118px)",
-      "clamp(24px, calc(var(--imagen-page-width, 680px) * 0.08), 72px)",
-      "clamp(88px, calc(var(--imagen-page-width, 680px) * 0.1697), 112px)",
+      "clamp(72px, calc(var(--oneview-page-width, 680px) * 0.1556), 118px)",
+      "clamp(24px, calc(var(--oneview-page-width, 680px) * 0.08), 72px)",
+      "clamp(88px, calc(var(--oneview-page-width, 680px) * 0.1697), 112px)",
     ].join(" "),
     caretColor: "var(--accent)",
   },
@@ -619,20 +619,20 @@ const editorTheme = EditorView.theme({
   ".cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection": {
     backgroundColor: "color-mix(in srgb, var(--accent) 24%, transparent) !important",
   },
-  ".imagen-heading": {
+  ".oneview-heading": {
     color: "var(--ink)",
     fontWeight: "700",
     lineHeight: "1.2",
     letterSpacing: "-0.025em",
   },
-  ".imagen-heading-1": { fontSize: "2.45rem", paddingTop: ".45em", paddingBottom: ".22em" },
-  ".imagen-heading-2": { fontSize: "1.72rem", paddingTop: ".75em", paddingBottom: ".25em", borderBottom: "1px solid var(--line)" },
-  ".imagen-heading-3": { fontSize: "1.3rem", paddingTop: ".6em" },
-  ".imagen-heading-4, .imagen-heading-5, .imagen-heading-6": { fontSize: "1.08rem", paddingTop: ".45em" },
-  ".imagen-strong": { fontWeight: "680" },
-  ".imagen-emphasis": { fontStyle: "italic" },
-  ".imagen-strikethrough": { textDecoration: "line-through" },
-  ".imagen-inline-code": {
+  ".oneview-heading-1": { fontSize: "2.45rem", paddingTop: ".45em", paddingBottom: ".22em" },
+  ".oneview-heading-2": { fontSize: "1.72rem", paddingTop: ".75em", paddingBottom: ".25em", borderBottom: "1px solid var(--line)" },
+  ".oneview-heading-3": { fontSize: "1.3rem", paddingTop: ".6em" },
+  ".oneview-heading-4, .oneview-heading-5, .oneview-heading-6": { fontSize: "1.08rem", paddingTop: ".45em" },
+  ".oneview-strong": { fontWeight: "680" },
+  ".oneview-emphasis": { fontStyle: "italic" },
+  ".oneview-strikethrough": { textDecoration: "line-through" },
+  ".oneview-inline-code": {
     fontFamily: "'SFMono-Regular', Menlo, monospace",
     fontSize: ".9em",
     backgroundColor: "var(--soft)",
@@ -640,14 +640,14 @@ const editorTheme = EditorView.theme({
     borderRadius: "5px",
     padding: ".1em .28em",
   },
-  ".imagen-blockquote": {
+  ".oneview-blockquote": {
     color: "var(--muted)",
     borderLeft: "3px solid color-mix(in srgb, var(--accent), transparent 35%)",
     backgroundColor: "var(--soft)",
     paddingLeft: "1em",
   },
-  ".imagen-list-line": { paddingLeft: ".25em" },
-  ".imagen-code-line": {
+  ".oneview-list-line": { paddingLeft: ".25em" },
+  ".oneview-code-line": {
     fontFamily: "'SFMono-Regular', Menlo, monospace",
     fontSize: ".9em",
     lineHeight: "1.5",

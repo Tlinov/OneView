@@ -26,7 +26,7 @@ class ReferenceWidget extends WidgetType {
 
   toDOM() {
     const link = document.createElement("span");
-    link.className = "imagen-reference";
+    link.className = "oneview-reference";
     link.setAttribute("role", "link");
     link.tabIndex = 0;
     link.textContent = this.label;
@@ -63,7 +63,7 @@ class TaskWidget extends WidgetType {
 
   toDOM() {
     const checkbox = document.createElement("input");
-    checkbox.className = "imagen-task-checkbox";
+    checkbox.className = "oneview-task-checkbox";
     checkbox.type = "checkbox";
     checkbox.checked = this.checked;
     checkbox.disabled = !this.editor.isEditable;
@@ -91,7 +91,7 @@ class TableWidget extends WidgetType {
 
   toDOM() {
     const host = document.createElement("div");
-    host.className = "imagen-table-widget";
+    host.className = "oneview-table-widget";
     host.tabIndex = 0;
     const rows = this.source.split(/\r?\n/u).filter((line) => line.trim());
     if (rows.length < 2) {
@@ -132,7 +132,7 @@ class ImageWidget extends WidgetType {
 
   toDOM() {
     const host = document.createElement("figure");
-    host.className = "imagen-image-widget";
+    host.className = "oneview-image-widget";
     const parsed = this.source.match(/^!\[([^\]]*)\]\((\S+?)(?:\s+["']([^"']*)["'])?\)$/su);
     const url = parsed ? this.editor.resourceURL(parsed[2]) : null;
     if (!parsed || !url) {
@@ -174,7 +174,7 @@ class MermaidWidget extends WidgetType {
 
   toDOM() {
     const host = document.createElement("div");
-    host.className = "imagen-diagram";
+    host.className = "oneview-diagram";
     host.dataset.blockIndex = String(this.block.index);
     host.tabIndex = 0;
     if (this.prepared?.result) {
@@ -303,25 +303,25 @@ function buildDecorations(view, editor) {
           return false;
         }
         if (headingLevel(node.name)) {
-          decorations.push(Decoration.line({ class: `imagen-heading imagen-heading-${headingLevel(node.name)}` }).range(line.from));
+          decorations.push(Decoration.line({ class: `oneview-heading oneview-heading-${headingLevel(node.name)}` }).range(line.from));
         } else if (node.name === "Blockquote") {
-          decorations.push(Decoration.line({ class: "imagen-blockquote" }).range(line.from));
+          decorations.push(Decoration.line({ class: "oneview-blockquote" }).range(line.from));
         } else if (node.name === "BulletList" || node.name === "OrderedList") {
-          decorations.push(Decoration.line({ class: "imagen-list-line" }).range(line.from));
+          decorations.push(Decoration.line({ class: "oneview-list-line" }).range(line.from));
         } else if (node.name === "FencedCode") {
           for (let number = line.number; number <= state.doc.lineAt(node.to).number; number += 1) {
-            decorations.push(Decoration.line({ class: "imagen-code-line" }).range(state.doc.line(number).from));
+            decorations.push(Decoration.line({ class: "oneview-code-line" }).range(state.doc.line(number).from));
           }
         }
 
         if (node.name === "StrongEmphasis") {
-          decorations.push(Decoration.mark({ class: "imagen-strong" }).range(node.from, node.to));
+          decorations.push(Decoration.mark({ class: "oneview-strong" }).range(node.from, node.to));
         } else if (node.name === "Emphasis") {
-          decorations.push(Decoration.mark({ class: "imagen-emphasis" }).range(node.from, node.to));
+          decorations.push(Decoration.mark({ class: "oneview-emphasis" }).range(node.from, node.to));
         } else if (node.name === "InlineCode") {
-          decorations.push(Decoration.mark({ class: "imagen-inline-code" }).range(node.from, node.to));
+          decorations.push(Decoration.mark({ class: "oneview-inline-code" }).range(node.from, node.to));
         } else if (node.name === "Strikethrough") {
-          decorations.push(Decoration.mark({ class: "imagen-strikethrough" }).range(node.from, node.to));
+          decorations.push(Decoration.mark({ class: "oneview-strikethrough" }).range(node.from, node.to));
         }
 
         if (node.name === "Link" || node.name === "Autolink") {
@@ -433,11 +433,11 @@ function decorateLink(node, state, editor, decorations, covered) {
     }).range(label.from, label.to));
   } else {
     decorations.push(Decoration.mark({
-      class: "imagen-reference",
+      class: "oneview-reference",
       attributes: {
-        "data-imagen-reference-kind": action.kind,
-        "data-imagen-reference-value": action.value,
-        "data-imagen-source-from": String(node.from),
+        "data-oneview-reference-kind": action.kind,
+        "data-oneview-reference-value": action.value,
+        "data-oneview-source-from": String(node.from),
         title: action.value,
       },
     }).range(label.from, label.to));
@@ -452,11 +452,11 @@ function decorateActiveLink(node, state, decorations) {
   const label = linkLabelRange(state, node);
   const range = label || { from: node.from, to: node.to };
   decorations.push(Decoration.mark({
-    class: "imagen-reference",
+    class: "oneview-reference",
     attributes: {
-      "data-imagen-reference-kind": resolved.action.kind,
-      "data-imagen-reference-value": resolved.action.value,
-      "data-imagen-source-from": String(node.from),
+      "data-oneview-reference-kind": resolved.action.kind,
+      "data-oneview-reference-value": resolved.action.value,
+      "data-oneview-source-from": String(node.from),
       title: resolved.action.value,
     },
   }).range(range.from, range.to));

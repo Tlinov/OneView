@@ -6,7 +6,7 @@ import { compactReferenceLabel } from './src/MarkdownReferencePresentation.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '../..')
-const outDir = resolve(repoRoot, 'Sources/Imagen/Resources/DocumentRenderer')
+const outDir = resolve(repoRoot, 'Sources/OneView/Resources/DocumentRenderer')
 const metadata = JSON.parse(await readFile(resolve(outDir, 'document-renderer.metadata.json'), 'utf8'))
 const packageLock = JSON.parse(await readFile(resolve(here, 'package-lock.json'), 'utf8'))
 const packageManifest = JSON.parse(await readFile(resolve(here, 'package.json'), 'utf8'))
@@ -73,7 +73,7 @@ const rendererText = await readFile(resolve(outDir, 'mermaid-diagram-renderer.mi
 ;(0, eval)(rendererText)
 const analyzer = new globalThis.MermaidDiagramRenderer({
   beautifulWorkerSource: '',
-  officialMermaidURL: 'imagen-renderer://assets/mermaid.min.js',
+  officialMermaidURL: 'oneview-renderer://assets/mermaid.min.js',
 })
 verifyCompatibilityAnalyzer(analyzer)
 const workerReceipt = await verifyWorker()
@@ -238,7 +238,7 @@ function verifyReferenceLabels() {
   const longLink = 'https://myaccount.google.com/google-account-email?pli=1&rapt=opaque-token'
   requireValue(compactReferenceLabel(longLink) === 'myaccount.google.com › google-account-email', 'long URL label is not compact')
   requireValue(compactReferenceLabel('https://example.com/') === 'example.com', 'root URL label is not compact')
-  requireValue(compactReferenceLabel('/Users/amir/Documents/projects/Imagen/README.md') === 'Imagen › README.md', 'path label is not compact')
+  requireValue(compactReferenceLabel('/Users/amir/Documents/projects/OneView/README.md') === 'OneView › README.md', 'path label is not compact')
 }
 
 function verifyCompatibilityAnalyzer(renderer) {
@@ -275,7 +275,7 @@ function verifyCompatibilityAnalyzer(renderer) {
 async function verifyWorker() {
   const workerArtifact = generatedByName.get('beautiful-mermaid-worker.min.js')
   const bytes = await readFile(resolve(outDir, workerArtifact.artifact))
-  const loaderKey = '__ImagenBeautifulMermaidWorkerSource'
+  const loaderKey = '__OneViewBeautifulMermaidWorkerSource'
   ;(0, eval)(bytes.toString('utf8'))
   const workerSource = globalThis[loaderKey]
   requireValue(typeof workerSource === 'string' && workerSource.length > 0, 'worker loader exposed no source')

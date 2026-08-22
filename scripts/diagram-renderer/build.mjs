@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '../..')
-const outDir = resolve(repoRoot, 'Sources/Imagen/Resources/DocumentRenderer')
+const outDir = resolve(repoRoot, 'Sources/OneView/Resources/DocumentRenderer')
 const metadataFile = resolve(outDir, 'document-renderer.metadata.json')
 const workerFile = resolve(outDir, 'beautiful-mermaid-worker.min.js')
 const controllerFile = resolve(outDir, 'mermaid-diagram-renderer.min.js')
@@ -95,7 +95,7 @@ const workerBuild = await build({
   metafile: true,
 })
 const workerSource = new TextDecoder().decode(workerBuild.outputFiles[0].contents)
-const workerLoader = `(()=>{const key="__ImagenBeautifulMermaidWorkerSource";if(typeof globalThis[key]!=="string")Object.defineProperty(globalThis,key,{value:${JSON.stringify(workerSource)},configurable:true,enumerable:false,writable:false})})();\n`
+const workerLoader = `(()=>{const key="__OneViewBeautifulMermaidWorkerSource";if(typeof globalThis[key]!=="string")Object.defineProperty(globalThis,key,{value:${JSON.stringify(workerSource)},configurable:true,enumerable:false,writable:false})})();\n`
 await writeFile(workerFile, workerLoader)
 
 const runtimeBuild = await build({

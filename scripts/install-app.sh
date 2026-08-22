@@ -1,11 +1,11 @@
 #!/bin/zsh
 set -euo pipefail
 
-SOURCE="${1:?path to the packaged Imagen.app is required}"
-DESTINATION="${2:-/Applications/Imagen.app}"
+SOURCE="${1:?path to the packaged OneView.app is required}"
+DESTINATION="${2:-/Applications/OneView.app}"
 STAGING="${DESTINATION}.installing.$$"
 
-[[ -d "$SOURCE" ]] || { print -u2 "Imagen.app not found: $SOURCE"; exit 1; }
+[[ -d "$SOURCE" ]] || { print -u2 "OneView.app not found: $SOURCE"; exit 1; }
 mkdir -p "${DESTINATION:h}"
 rm -rf "$STAGING"
 trap 'rm -rf "$STAGING"' EXIT

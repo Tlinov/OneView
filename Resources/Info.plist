@@ -5,15 +5,15 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>ru</string>
     <key>CFBundleExecutable</key>
-    <string>Imagen</string>
+    <string>OneView</string>
     <key>CFBundleIdentifier</key>
-    <string>com.imagen.viewer</string>
+    <string>com.oneview.viewer</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Imagen</string>
+    <string>OneView</string>
     <key>CFBundleDisplayName</key>
-    <string>Imagen</string>
+    <string>OneView</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundlePackageType</key>
@@ -166,7 +166,7 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>public.text</string>
-				<string>com.imagen.mermaid</string>
+				<string>com.oneview.mermaid</string>
 			</array>
 		</dict>
 		<dict>
@@ -233,7 +233,7 @@
 			<key>UTTypeDescription</key>
 			<string>Mermaid Diagram</string>
 			<key>UTTypeIdentifier</key>
-			<string>com.imagen.mermaid</string>
+			<string>com.oneview.mermaid</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>

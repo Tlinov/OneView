@@ -1,0 +1,49 @@
+import AppKit
+import AVFoundation
+@testable import OneView
+import Testing
+
+struct VideoCanvasTests {
+    @MainActor
+    @Test func singleClickIsOwnedByTheVideoSurface() throws {
+        let surface = VideoSurfaceView()
+        var clickCount = 0
+        surface.singleClick = { clickCount += 1 }
+
+        try surface.mouseUp(with: #require(mouseEvent(type: .leftMouseUp)))
+
+        #expect(clickCount == 1)
+    }
+
+    // Жест горизонтальной навигации принадлежит единой
+    // HorizontalMediaNavigationSurface (контракт — в тестах плейсхолдера);
+    // видео-поверхность больше не несёт собственной копии.
+
+    @MainActor
+    @Test func copyPutsTheVideoFileOnThePasteboard() {
+        let surface = VideoSurfaceView()
+        let url = URL(fileURLWithPath: "/tmp/oneview-copy-video.mov")
+        surface.player = AVPlayer(playerItem: AVPlayerItem(asset: AVURLAsset(url: url)))
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("oneview-video-copy-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+
+        surface.copyContent(to: pasteboard)
+
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [:]) as? [URL]
+        #expect(urls == [url])
+    }
+
+    private func mouseEvent(type: NSEvent.EventType) -> NSEvent? {
+        NSEvent.mouseEvent(
+            with: type,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 0
+        )
+    }
+}

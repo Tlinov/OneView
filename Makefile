@@ -17,17 +17,17 @@ app:
 	./scripts/package-app.sh release
 
 install: app
-	./scripts/install-app.sh "$(CURDIR)/Build/Imagen.app" /Applications/Imagen.app
+	./scripts/install-app.sh "$(CURDIR)/Build/OneView.app" /Applications/OneView.app
 
 default: install
-	./scripts/make-default-app.sh /Applications/Imagen.app "$(CURDIR)/Build/Imagen.app"
+	./scripts/make-default-app.sh /Applications/OneView.app "$(CURDIR)/Build/OneView.app"
 
 benchmark:
 	./scripts/prepare-benchmark-corpus.sh
-	IMAGEN_BENCHMARK=1 \
-	IMAGEN_BENCHMARK_CORPUS="$(CURDIR)/Build/Benchmarks/ExternalCorpus" \
-	IMAGEN_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/latest.json" \
-	IMAGEN_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
+	ONEVIEW_BENCHMARK=1 \
+	ONEVIEW_BENCHMARK_CORPUS="$(CURDIR)/Build/Benchmarks/ExternalCorpus" \
+	ONEVIEW_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/latest.json" \
+	ONEVIEW_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
 	swift test -c release --filter PerformanceBenchmarkTests
 
 
@@ -35,28 +35,28 @@ diagram-benchmark:
 	@set -eu; \
 	partial="$(CURDIR)/Build/Benchmarks/diagram-renderer-official.json"; \
 	trap 'rm -f "$$partial"' EXIT; \
-	IMAGEN_DIAGRAM_BENCHMARK=1 \
-	IMAGEN_DIAGRAM_BENCHMARK_LANE=official \
-	IMAGEN_DIAGRAM_BENCHMARK_LANE_OUTPUT="$$partial" \
-	IMAGEN_DIAGRAM_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
+	ONEVIEW_DIAGRAM_BENCHMARK=1 \
+	ONEVIEW_DIAGRAM_BENCHMARK_LANE=official \
+	ONEVIEW_DIAGRAM_BENCHMARK_LANE_OUTPUT="$$partial" \
+	ONEVIEW_DIAGRAM_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
 	swift test -c release --filter DiagramRendererBenchmarkTests; \
-	IMAGEN_DIAGRAM_BENCHMARK=1 \
-	IMAGEN_DIAGRAM_BENCHMARK_LANE=hybrid \
-	IMAGEN_DIAGRAM_BENCHMARK_OFFICIAL_INPUT="$$partial" \
-	IMAGEN_DIAGRAM_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/diagram-renderer-latest.json" \
-	IMAGEN_DIAGRAM_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
+	ONEVIEW_DIAGRAM_BENCHMARK=1 \
+	ONEVIEW_DIAGRAM_BENCHMARK_LANE=hybrid \
+	ONEVIEW_DIAGRAM_BENCHMARK_OFFICIAL_INPUT="$$partial" \
+	ONEVIEW_DIAGRAM_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/diagram-renderer-latest.json" \
+	ONEVIEW_DIAGRAM_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
 	swift test -c release --filter DiagramRendererBenchmarkTests
 
 text-benchmark:
-	IMAGEN_TEXT_BENCHMARK=1 \
-	IMAGEN_TEXT_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/text-document-latest.json" \
-	IMAGEN_TEXT_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
+	ONEVIEW_TEXT_BENCHMARK=1 \
+	ONEVIEW_TEXT_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/text-document-latest.json" \
+	ONEVIEW_TEXT_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
 	swift test -c release --filter TextDocumentBenchmarkTests
 
 native-presentation-benchmark:
-	IMAGEN_NATIVE_PRESENTATION_BENCHMARK=1 \
-	IMAGEN_NATIVE_PRESENTATION_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/native-presentations-latest.json" \
-	IMAGEN_NATIVE_PRESENTATION_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
+	ONEVIEW_NATIVE_PRESENTATION_BENCHMARK=1 \
+	ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/native-presentations-latest.json" \
+	ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
 	swift test -c release --filter NativePresentationBenchmarkTests
 
 presentation-trace: install
@@ -75,7 +75,7 @@ diagram-renderer-verify:
 	cd scripts/diagram-renderer && npm run verify
 
 verify: lint trace-tools-verify test app diagram-renderer-verify
-	plutil -lint Build/Imagen.app/Contents/Info.plist
-	codesign --verify --deep --strict Build/Imagen.app
+	plutil -lint Build/OneView.app/Contents/Info.plist
+	codesign --verify --deep --strict Build/OneView.app
 
 release-verify: verify benchmark diagram-benchmark text-benchmark native-presentation-benchmark presentation-trace

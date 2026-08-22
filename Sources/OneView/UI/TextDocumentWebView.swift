@@ -1,0 +1,346 @@
+import AppKit
+import WebKit
+
+final class TextDocumentWebView: WKWebView {
+    private struct PendingArbitration {
+        let id: UInt64
+        let representationGeneration: UInt64
+        let documentURL: URL?
+        let trigger: NSEvent
+        let direction: NavigationDirection
+        var tail: [NSEvent] = []
+    }
+
+    weak var textFinder: TextDocumentFinder?
+    var windowScaler: TextDocumentWindowScaler = .inert
+    private var didClaimInitialFocus = false
+    private var representedDocumentURL: URL?
+    private var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
+    private var canNavigateHorizontally: (NavigationDirection) -> Bool = { _ in true }
+    private var horizontalNavigationEnabled = true
+    private var mediaNavigationGesture = MediaNavigationGesture()
+    private var representationGeneration: UInt64 = 0
+    private var arbitrationSequence: UInt64 = 0
+    private var pendingArbitration: PendingArbitration?
+    private var suppressesNavigatedGestureTail = false
+    private var viewportController = TextDocumentViewportController()
+
+    func seedZoomCommand(_ commandID: UUID?) {
+        viewportController = TextDocumentViewportController(lastCommandID: commandID)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let previousSize = frame.size
+        super.setFrameSize(newSize)
+        guard abs(previousSize.width - frame.width) > 0.000_001
+            || abs(previousSize.height - frame.height) > 0.000_001
+        else { return }
+        viewportController.rebaseDocumentLayoutAfterExternalResize(in: self)
+    }
+
+    func updateRepresentation(
+        documentURL: URL,
+        horizontalNavigationEnabled: Bool,
+        canNavigateHorizontally: @escaping (NavigationDirection) -> Bool,
+        navigateHorizontally: @escaping (NavigationDirection) -> Void
+    ) {
+        self.navigateHorizontally = navigateHorizontally
+        self.canNavigateHorizontally = canNavigateHorizontally
+        self.horizontalNavigationEnabled = horizontalNavigationEnabled
+        let normalizedURL = documentURL.standardizedFileURL
+        guard representedDocumentURL != normalizedURL else { return }
+        representedDocumentURL = normalizedURL
+        representationGeneration &+= 1
+        pendingArbitration = nil
+    }
+
+    func acceptDocumentViewportCommit(scrollOffset: CGFloat) {
+        viewportController.reset(in: self, restoredScrollTop: scrollOffset)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window, !didClaimInitialFocus else { return }
+        didClaimInitialFocus = true
+        window.makeFirstResponder(self)
+    }
+
+    override func performTextFinderAction(_: Any?) {
+        textFinder?.open()
+    }
+
+    override func magnify(with event: NSEvent) {
+        viewportController.magnify(with: event, in: self, windowScaler: windowScaler)
+    }
+
+    func consume(_ command: ViewerControls.Event?) {
+        viewportController.consume(command, in: self, windowScaler: windowScaler)
+    }
+
+    func prepareDocumentViewport() {
+        viewportController.prepareDocumentLayout(in: self)
+    }
+
+    var isDocumentViewportSettled: Bool {
+        viewportController.isSettled
+    }
+
+    func zoomDocument(by factor: CGFloat, viewportAnchor: CGPoint = CGPoint(x: 0.5, y: 0.5)) {
+        viewportController.zoom(
+            by: factor,
+            viewportAnchor: viewportAnchor,
+            in: self,
+            windowScaler: windowScaler
+        )
+    }
+
+    func selectAllDocumentSource(completion: @escaping @MainActor (Bool) -> Void) {
+        performEditorCommand("selectAll", completion: completion)
+    }
+
+    func undoDocumentEdit(completion: @escaping @MainActor (Bool) -> Void) {
+        performEditorCommand("undo", completion: completion)
+    }
+
+    func redoDocumentEdit(completion: @escaping @MainActor (Bool) -> Void) {
+        performEditorCommand("redo", completion: completion)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard horizontalNavigationEnabled else {
+            forwardPendingArbitrationToWebContent()
+            suppressesNavigatedGestureTail = false
+            mediaNavigationGesture.reset()
+            super.scrollWheel(with: event)
+            return
+        }
+        if suppressesNavigatedGestureTail, suppressTailEventOrBeginNextGesture(event) {
+            return
+        }
+        if pendingArbitration != nil {
+            pendingArbitration?.tail.append(event)
+            return
+        }
+        let swipe = mediaNavigationGesture.consume(event)
+        guard case let .horizontal(direction) = swipe else {
+            super.scrollWheel(with: event)
+            return
+        }
+        guard canNavigateHorizontally(direction) else {
+            mediaNavigationGesture.reset()
+            super.scrollWheel(with: event)
+            return
+        }
+        beginArbitration(event: event, direction: direction)
+    }
+
+    private func performEditorCommand(
+        _ command: String,
+        completion: @escaping @MainActor (Bool) -> Void
+    ) {
+        evaluateJavaScript("window.OneViewDocumentBridge?.\(command)?.() ?? false") { value, _ in
+            completion(value as? Bool == true)
+        }
+    }
+
+    private func beginArbitration(event: NSEvent, direction: NavigationDirection) {
+        let clientPoint = cssClientPoint(for: event)
+        let script = Self.horizontalScrollQuery(
+            clientX: clientPoint.x,
+            clientY: clientPoint.y,
+            direction: direction
+        )
+        arbitrationSequence &+= 1
+        let arbitrationID = arbitrationSequence
+        let generation = representationGeneration
+        pendingArbitration = PendingArbitration(
+            id: arbitrationID,
+            representationGeneration: generation,
+            documentURL: representedDocumentURL,
+            trigger: event,
+            direction: direction
+        )
+        evaluateJavaScript(script) { [weak self] value, _ in
+            self?.finishArbitration(
+                id: arbitrationID,
+                representationGeneration: generation,
+                embeddedScrollerCanConsume: value as? Bool == true
+            )
+        }
+        // Погибший или надолго занятый WebContent не должен замораживать жесты:
+        // не решённый за 250 мс арбитраж распускается в пользу контента —
+        // навигация не срабатывает по догадке, а буфер жеста освобождается.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            self?.finishArbitration(
+                id: arbitrationID,
+                representationGeneration: generation,
+                embeddedScrollerCanConsume: true
+            )
+        }
+    }
+
+    private func finishArbitration(
+        id: UInt64,
+        representationGeneration: UInt64,
+        embeddedScrollerCanConsume: Bool
+    ) {
+        guard let arbitration = pendingArbitration,
+              arbitration.id == id,
+              arbitration.representationGeneration == representationGeneration,
+              self.representationGeneration == representationGeneration,
+              representedDocumentURL == arbitration.documentURL
+        else { return }
+        pendingArbitration = nil
+        if embeddedScrollerCanConsume {
+            forwardArbitrationToWebContent(arbitration)
+            return
+        }
+
+        for event in arbitration.tail {
+            _ = mediaNavigationGesture.consume(event)
+        }
+        suppressesNavigatedGestureTail = !arbitration.trigger.phase.isEmpty
+            && !navigationTailDidEnd(arbitration.trigger)
+            && !arbitration.tail.contains(where: navigationTailDidEnd)
+        navigateHorizontally(arbitration.direction)
+    }
+
+    private func suppressTailEventOrBeginNextGesture(_ event: NSEvent) -> Bool {
+        let beginsNewGesture = event.phase.contains(.began)
+            || (event.phase.isEmpty && event.momentumPhase.isEmpty)
+        if beginsNewGesture {
+            suppressesNavigatedGestureTail = false
+            mediaNavigationGesture.reset()
+            return false
+        }
+        if navigationTailDidEnd(event) {
+            suppressesNavigatedGestureTail = false
+            mediaNavigationGesture.reset()
+        }
+        return true
+    }
+
+    private func navigationTailDidEnd(_ event: NSEvent) -> Bool {
+        event.phase.contains(.cancelled)
+            || event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled)
+    }
+
+    private func forwardScrollToWebContent(_ event: NSEvent) {
+        super.scrollWheel(with: event)
+    }
+
+    private func forwardPendingArbitrationToWebContent() {
+        guard let arbitration = pendingArbitration else { return }
+        pendingArbitration = nil
+        forwardArbitrationToWebContent(arbitration)
+    }
+
+    private func forwardArbitrationToWebContent(_ arbitration: PendingArbitration) {
+        forwardScrollToWebContent(arbitration.trigger)
+        for event in arbitration.tail {
+            _ = mediaNavigationGesture.consume(event)
+            forwardScrollToWebContent(event)
+        }
+    }
+
+    private func cssClientPoint(for event: NSEvent) -> CGPoint {
+        let point: CGPoint
+        if event.window == nil, let window {
+            let windowPoint = window.convertPoint(fromScreen: event.locationInWindow)
+            point = convert(windowPoint, from: nil)
+        } else {
+            point = convert(event.locationInWindow, from: nil)
+        }
+        let scale = max(magnification, 0.01)
+        let top = isFlipped ? point.y : bounds.height - point.y
+        return CGPoint(x: point.x / scale, y: top / scale)
+    }
+
+    private static func horizontalScrollQuery(
+        clientX: CGFloat,
+        clientY: CGFloat,
+        direction: NavigationDirection
+    ) -> String {
+        let clientX = String(
+            format: "%.3f",
+            locale: Locale(identifier: "en_US_POSIX"),
+            clientX
+        )
+        let clientY = String(
+            format: "%.3f",
+            locale: Locale(identifier: "en_US_POSIX"),
+            clientY
+        )
+        let direction = direction == .next ? "next" : "previous"
+        return """
+        (() => {
+          const direction = "\(direction)";
+          const canConsume = (scroller) => {
+            const maximum = scroller.scrollWidth - scroller.clientWidth;
+            if (maximum <= 1) return false;
+            return direction === "next"
+              ? scroller.scrollLeft < maximum - 1
+              : scroller.scrollLeft > 1;
+          };
+          for (let node = document.elementFromPoint(\(clientX), \(clientY)); node; node = node.parentElement) {
+            if (node.classList?.contains("cm-scroller") && canConsume(node)) return true;
+            if (node.classList?.contains("oneview-diagram")) {
+              const canvas = node.shadowRoot?.querySelector(".diagram-canvas");
+              if (canvas && canConsume(canvas)) return true;
+            }
+          }
+          return false;
+        })()
+        """
+    }
+}
+
+extension TextDocumentWebView {
+    func prepareViewport(_ update: TextDocumentViewportUpdate) async -> Bool {
+        do {
+            let value = try await callAsyncJavaScript(
+                TextDocumentViewportUpdate.prepareScript,
+                arguments: ["payload": update.bridgePayload],
+                in: nil,
+                contentWorld: .page
+            )
+            guard let result = value as? [String: Any],
+                  let status = result["status"] as? String
+            else { return false }
+            return status == "prepared" || status == "applied"
+        } catch {
+            return false
+        }
+    }
+
+    func commitViewport(revision: Int) async -> TextDocumentViewportSnapshot? {
+        do {
+            let value = try await callAsyncJavaScript(
+                TextDocumentViewportUpdate.commitScript,
+                arguments: ["revision": revision],
+                in: nil,
+                contentWorld: .page
+            )
+            guard (value as? [String: Any])?["status"] as? String == "applied" else {
+                return nil
+            }
+            return TextDocumentViewportSnapshot(bridgeValue: value)
+        } catch {
+            return nil
+        }
+    }
+
+    func captureViewport() async -> TextDocumentViewportSnapshot? {
+        do {
+            let value = try await callAsyncJavaScript(
+                TextDocumentViewportUpdate.stateScript,
+                arguments: [:],
+                in: nil,
+                contentWorld: .page
+            )
+            return TextDocumentViewportSnapshot(bridgeValue: value)
+        } catch {
+            return nil
+        }
+    }
+}

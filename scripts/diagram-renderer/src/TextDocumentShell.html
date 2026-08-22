@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-imagen-runtime-diagnostics' imagen-renderer: blob:; worker-src blob:; style-src 'unsafe-inline'; img-src data: blob: imagen-document:; media-src data: blob: imagen-document:; font-src data:; connect-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-oneview-runtime-diagnostics' oneview-renderer: blob:; worker-src blob:; style-src 'unsafe-inline'; img-src data: blob: oneview-document:; media-src data: blob: oneview-document:; font-src data:; connect-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
   <style>
     :root { color-scheme:light dark; --paper:#f7f7f5; --ink:#202124; --muted:#6c7076;
       --line:rgba(30,32,36,.12); --soft:rgba(30,32,36,.055); --accent:#317d98; }
@@ -15,38 +15,38 @@
     .cm-editor { outline:0; }
     .cm-focused { outline:0!important; }
     .cm-scroller { overscroll-behavior:none; }
-    .imagen-reference { color:var(--accent); cursor:pointer; text-decoration:underline;
+    .oneview-reference { color:var(--accent); cursor:pointer; text-decoration:underline;
       text-decoration-thickness:1px; text-underline-offset:3px; }
-    .imagen-task-checkbox { width:1.05em; height:1.05em; margin:0 .45em 0 .1em;
+    .oneview-task-checkbox { width:1.05em; height:1.05em; margin:0 .45em 0 .1em;
       accent-color:var(--accent); vertical-align:-.12em; }
-    .imagen-table-widget { display:block; margin:1.15em 0; overflow:auto; cursor:text; }
-    .imagen-table-widget table { width:100%; border-collapse:separate; border-spacing:0;
+    .oneview-table-widget { display:block; margin:1.15em 0; overflow:auto; cursor:text; }
+    .oneview-table-widget table { width:100%; border-collapse:separate; border-spacing:0;
       overflow:hidden; border:1px solid var(--line); border-radius:12px; }
-    .imagen-table-widget th,.imagen-table-widget td { padding:9px 12px; text-align:left;
+    .oneview-table-widget th,.oneview-table-widget td { padding:9px 12px; text-align:left;
       border-bottom:1px solid var(--line); }
-    .imagen-table-widget th { background:var(--soft); font-weight:650; }
-    .imagen-table-widget tr:last-child td { border-bottom:0; }
-    .imagen-image-widget { display:block; margin:1.35em 0; cursor:text; }
-    .imagen-image-widget img { display:block; max-width:100%; height:auto; margin:0 auto; border-radius:12px; }
-    .imagen-image-widget figcaption { margin-top:.5em; color:var(--muted); font-size:.85em; text-align:center; }
-    .imagen-image-widget.is-error { padding:12px 14px; color:var(--muted); background:var(--soft);
+    .oneview-table-widget th { background:var(--soft); font-weight:650; }
+    .oneview-table-widget tr:last-child td { border-bottom:0; }
+    .oneview-image-widget { display:block; margin:1.35em 0; cursor:text; }
+    .oneview-image-widget img { display:block; max-width:100%; height:auto; margin:0 auto; border-radius:12px; }
+    .oneview-image-widget figcaption { margin-top:.5em; color:var(--muted); font-size:.85em; text-align:center; }
+    .oneview-image-widget.is-error { padding:12px 14px; color:var(--muted); background:var(--soft);
       border:1px solid var(--line); border-radius:10px; }
-    .imagen-diagram { display:block; min-width:0; margin:1.25em 0; }
-    .imagen-diagram-error { display:flex; align-items:center; justify-content:space-between; gap:12px;
+    .oneview-diagram { display:block; min-width:0; margin:1.25em 0; }
+    .oneview-diagram-error { display:flex; align-items:center; justify-content:space-between; gap:12px;
       padding:12px 14px; color:var(--ink); background:var(--soft); border:1px solid var(--line);
       border-radius:10px; }
-    .imagen-diagram-error button { flex:none; border:1px solid var(--line); border-radius:999px;
+    .oneview-diagram-error button { flex:none; border:1px solid var(--line); border-radius:999px;
       padding:6px 10px; color:var(--ink); background:var(--paper); font:inherit; cursor:pointer; }
-    html.imagen-compact-page .cm-content { padding-left:26px!important; padding-right:26px!important; }
+    html.oneview-compact-page .cm-content { padding-left:26px!important; padding-right:26px!important; }
     @media (prefers-color-scheme:dark) { :root { --paper:#202124; --ink:#f1f1ef; --muted:#aaadb2;
       --line:rgba(255,255,255,.12); --soft:rgba(255,255,255,.055); --accent:#79bdd4; } }
   </style>
-  <script nonce="imagen-runtime-diagnostics">
+  <script nonce="oneview-runtime-diagnostics">
     (() => {
       let didReportFailure = false;
-      const messageHandler = () => globalThis.webkit?.messageHandlers?.imagenDocument;
+      const messageHandler = () => globalThis.webkit?.messageHandlers?.oneviewDocument;
       const reportFailure = (message, source = "", line = 0, column = 0) => {
-        if (didReportFailure || globalThis.ImagenDocumentBridge) return;
+        if (didReportFailure || globalThis.OneViewDocumentBridge) return;
         didReportFailure = true;
         messageHandler()?.postMessage({
           kind: "runtimeFailed",

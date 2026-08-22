@@ -2,9 +2,9 @@
 set -euo pipefail
 
 ROOT="${0:A:h:h}"
-APP="${IMAGEN_PRESENTATION_PROFILE_APP:-/Applications/Imagen.app}"
-TRANSITIONS="${IMAGEN_PRESENTATION_PROFILE_TRANSITIONS:-20}"
-OUTPUT_ROOT="${IMAGEN_PRESENTATION_PROFILE_OUTPUT_DIR:-$ROOT/Build/Profiles/presentation-$(date +%Y%m%d-%H%M%S)}"
+APP="${ONEVIEW_PRESENTATION_PROFILE_APP:-/Applications/OneView.app}"
+TRANSITIONS="${ONEVIEW_PRESENTATION_PROFILE_TRANSITIONS:-20}"
+OUTPUT_ROOT="${ONEVIEW_PRESENTATION_PROFILE_OUTPUT_DIR:-$ROOT/Build/Profiles/presentation-$(date +%Y%m%d-%H%M%S)}"
 CORPUS="$OUTPUT_ROOT/Corpus"
 TRACE="$OUTPUT_ROOT/animation-hitches.trace"
 POI_XML="$OUTPUT_ROOT/points-of-interest.xml"
@@ -22,31 +22,31 @@ cleanup_background_jobs() {
 trap cleanup_background_jobs EXIT HUP INT TERM
 
 [[ "$TRANSITIONS" == <-> ]] && (( TRANSITIONS >= 20 )) || {
-    print -u2 "IMAGEN_PRESENTATION_PROFILE_TRANSITIONS must be at least 20"
+    print -u2 "ONEVIEW_PRESENTATION_PROFILE_TRANSITIONS must be at least 20"
     exit 64
 }
-[[ -d "$APP" ]] || { print -u2 "Imagen.app not found: $APP"; exit 66; }
+[[ -d "$APP" ]] || { print -u2 "OneView.app not found: $APP"; exit 66; }
 command -v xcrun >/dev/null
 
 mkdir -p "$CORPUS"
 swift "$ROOT/scripts/generate-presentation-trace-corpus.swift" "$CORPUS"
 
-/usr/bin/osascript -e 'tell application id "com.imagen.viewer" to quit' >/dev/null 2>&1 || true
+/usr/bin/osascript -e 'tell application id "com.oneview.viewer" to quit' >/dev/null 2>&1 || true
 for _ in {1..50}; do
-    pgrep -x Imagen >/dev/null || break
+    pgrep -x OneView >/dev/null || break
     sleep 0.1
 done
 open -a "$APP" "$CORPUS/wide.png" "$CORPUS/tall.png" "$CORPUS/square.png"
 pid=""
 for _ in {1..80}; do
-    pid="$(pgrep -x Imagen | head -1)"
+    pid="$(pgrep -x OneView | head -1)"
     [[ -n "$pid" ]] && break
     sleep 0.1
 done
-[[ -n "$pid" ]] || { print -u2 "Imagen did not launch"; exit 70; }
+[[ -n "$pid" ]] || { print -u2 "OneView did not launch"; exit 70; }
 
 sleep 1
-/usr/bin/osascript -e 'tell application id "com.imagen.viewer" to activate'
+/usr/bin/osascript -e 'tell application id "com.oneview.viewer" to activate'
 warm_key_codes=(124 124 123 123)
 for _ in {1..3}; do
     for key_code in "${warm_key_codes[@]}"; do
@@ -57,7 +57,7 @@ done
 sleep 1
 
 time_limit=$(( 5 + (TRANSITIONS * 2 + 4) / 5 ))
-trace_notification="com.imagen.viewer.presentation-trace.$$.started"
+trace_notification="com.oneview.viewer.presentation-trace.$$.started"
 notifyutil -1 "$trace_notification" >"$OUTPUT_ROOT/trace-started.txt" &
 notify_pid=$!
 xcrun xctrace record \

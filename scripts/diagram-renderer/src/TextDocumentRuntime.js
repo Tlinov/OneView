@@ -8,11 +8,11 @@ const assets = Object.freeze({
 });
 
 if (!root || !globalThis.MermaidDiagramRenderer || !assets) {
-  throw new Error("Imagen text runtime shell is incomplete");
+  throw new Error("OneView text runtime shell is incomplete");
 }
 
 const postMessage = (message) => {
-  globalThis.webkit?.messageHandlers?.imagenDocument?.postMessage(message);
+  globalThis.webkit?.messageHandlers?.oneviewDocument?.postMessage(message);
 };
 const renderer = new globalThis.MermaidDiagramRenderer(assets);
 const editor = new TextDocumentEditor({ parent: root, diagramRenderer: renderer, postMessage });
@@ -24,7 +24,7 @@ async function update(rawPayload) {
 
 function validate(payload) {
   if (!payload || payload.version !== BRIDGE_VERSION) {
-    throw new TypeError(`Unsupported ImagenDocumentBridge version; expected ${BRIDGE_VERSION}`);
+    throw new TypeError(`Unsupported OneViewDocumentBridge version; expected ${BRIDGE_VERSION}`);
   }
   if (!Number.isSafeInteger(payload.revision) || payload.revision <= 0) {
     throw new TypeError("Document revision must be a positive safe integer");
@@ -43,7 +43,7 @@ function validate(payload) {
   } catch {
     throw new TypeError("Document resource context contains an invalid URL");
   }
-  if (documentBase.protocol !== "file:" || resourceBase.protocol !== "imagen-document:") {
+  if (documentBase.protocol !== "file:" || resourceBase.protocol !== "oneview-document:") {
     throw new TypeError("Document resource context uses an unsupported scheme");
   }
   return payload;
@@ -69,7 +69,7 @@ function inspect() {
     pending: editor.pendingRevision !== editor.committedRevision,
     engines: editor.engines,
     diagrams: editor.diagramBlocks.map((block) => {
-      const host = root.querySelector(`.imagen-diagram[data-block-index="${block.index}"]`);
+      const host = root.querySelector(`.oneview-diagram[data-block-index="${block.index}"]`);
       const prepared = editor.diagramResults.get(`${block.from}:${block.to}`)?.result;
       const detached = prepared?.svg
         ? new DOMParser().parseFromString(prepared.svg, "image/svg+xml").documentElement
@@ -122,7 +122,7 @@ const bridge = Object.freeze({
   analyzeDiagram: (source) => renderer.analyze(source),
 });
 
-Object.defineProperty(globalThis, "ImagenDocumentBridge", {
+Object.defineProperty(globalThis, "OneViewDocumentBridge", {
   value: bridge,
   configurable: false,
   enumerable: true,

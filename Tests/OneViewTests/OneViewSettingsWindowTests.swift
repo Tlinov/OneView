@@ -1,0 +1,137 @@
+import AppKit
+import Foundation
+@testable import OneView
+import Testing
+import UniformTypeIdentifiers
+
+@Suite(.serialized)
+@MainActor
+struct OneViewSettingsWindowTests {
+    @Test func oneReusableWindowExposesBothAccessibleTabs() async throws {
+        let applicationURL = try makeApplicationBundle()
+        defer { try? FileManager.default.removeItem(at: applicationURL) }
+        let workspace = SettingsWindowWorkspace(
+            applicationURL: applicationURL,
+            contentTypes: ["com.adobe.pdf"],
+            extensions: ["pdf", "png"]
+        )
+        let associations = DefaultApplicationAssociationService(
+            applicationURL: applicationURL,
+            workspace: workspace
+        )
+        await associations.refreshAll()
+        let preferences = OneViewPreferences()
+        let controller = OneViewSettingsWindowController(
+            preferences: preferences,
+            associations: associations,
+            associationsDidChange: {}
+        )
+        let window = try #require(controller.window)
+        let originalWindow = window
+
+        controller.present()
+        controller.present()
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(controller.window === originalWindow)
+        #expect(!window.isReleasedWhenClosed)
+        #expect(window.styleMask.contains(.titled))
+        #expect(window.styleMask.contains(.closable))
+        #expect(window.contentView?.bounds.size == OneViewSettingsView.contentSize)
+
+        let settingsWindow = try #require(findElement(
+            in: window,
+            role: .window,
+            title: "Настройки OneView"
+        ))
+        #expect(findElement(in: settingsWindow, role: .radioButton, label: "Просмотр") != nil)
+        #expect(findElement(
+            in: settingsWindow,
+            role: .radioButton,
+            label: "Файлы"
+        ) != nil)
+    }
+
+    private func findElement(
+        in root: any NSAccessibilityProtocol,
+        role: NSAccessibility.Role,
+        title: String? = nil,
+        label: String? = nil,
+        value: String? = nil
+    ) -> (any NSAccessibilityProtocol)? {
+        let roleMatches = root.accessibilityRole() == role
+        let titleMatches = title.map { root.accessibilityTitle() == $0 } ?? true
+        let labelMatches = label.map { root.accessibilityLabel() == $0 } ?? true
+        let valueMatches = value.map { root.accessibilityValue() as? String == $0 } ?? true
+        if roleMatches, titleMatches, labelMatches, valueMatches {
+            return root
+        }
+        var children = root.accessibilityChildren() ?? []
+        if let window = root as? NSWindow, let contentView = window.contentView {
+            children.append(contentView)
+        }
+        if let view = root as? NSView {
+            children.append(contentsOf: view.subviews)
+        }
+        for child in children {
+            guard let child = child as? any NSAccessibilityProtocol else { continue }
+            if let match = findElement(
+                in: child,
+                role: role,
+                title: title,
+                label: label,
+                value: value
+            ) {
+                return match
+            }
+        }
+        return nil
+    }
+
+    private func makeApplicationBundle() throws -> URL {
+        let applicationURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OneView-Settings-Test-\(UUID().uuidString).app")
+        let contentsURL = applicationURL.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: contentsURL, withIntermediateDirectories: true)
+        let data = try PropertyListSerialization.data(
+            fromPropertyList: [
+                "CFBundleIdentifier": "com.oneview.viewer",
+                "CFBundleName": "OneView",
+                "CFBundlePackageType": "APPL",
+            ],
+            format: .xml,
+            options: 0
+        )
+        try data.write(to: contentsURL.appendingPathComponent("Info.plist"))
+        return applicationURL
+    }
+}
+
+@MainActor
+private final class SettingsWindowWorkspace: DefaultApplicationWorkspace {
+    let applicationURL: URL
+    let contentTypes: Set<String>
+    let extensions: Set<String>
+
+    init(applicationURL: URL, contentTypes: Set<String>, extensions: Set<String>) {
+        self.applicationURL = applicationURL
+        self.contentTypes = contentTypes
+        self.extensions = extensions
+    }
+
+    func requestDefaultApplication(at _: URL, toOpen _: UTType) async throws {}
+
+    func requestDefaultApplication(
+        at _: URL,
+        toOpenContentTypeOfFileAt _: URL
+    ) async throws {}
+
+    func urlForApplication(toOpen contentType: UTType) -> URL? {
+        contentTypes.contains(contentType.identifier) ? applicationURL : nil
+    }
+
+    func urlForApplication(toOpen url: URL) -> URL? {
+        extensions.contains(url.pathExtension.lowercased()) ? applicationURL : nil
+    }
+}

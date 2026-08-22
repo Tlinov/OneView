@@ -3,27 +3,27 @@
 import PackageDescription
 
 let package = Package(
-    name: "Imagen",
+    name: "OneView",
     platforms: [.macOS(.v26)],
     products: [
-        .library(name: "ImagenKit", targets: ["Imagen"]),
-        .executable(name: "Imagen", targets: ["ImagenApp"]),
+        .library(name: "OneViewKit", targets: ["OneView"]),
+        .executable(name: "OneView", targets: ["OneViewApp"]),
     ],
     targets: [
         .target(
-            name: "Imagen",
-            path: "Sources/Imagen",
+            name: "OneView",
+            path: "Sources/OneView",
             resources: [.copy("Resources")]
         ),
         .executableTarget(
-            name: "ImagenApp",
-            dependencies: ["Imagen"],
-            path: "Sources/ImagenApp"
+            name: "OneViewApp",
+            dependencies: ["OneView"],
+            path: "Sources/OneViewApp"
         ),
         .testTarget(
-            name: "ImagenTests",
-            dependencies: ["Imagen"],
-            path: "Tests/ImagenTests",
+            name: "OneViewTests",
+            dependencies: ["OneView"],
+            path: "Tests/OneViewTests",
             resources: [.copy("Fixtures")]
         ),
     ]

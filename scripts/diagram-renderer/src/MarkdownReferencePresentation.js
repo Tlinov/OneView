@@ -1,7 +1,7 @@
 const compactOriginLength = 28;
 const compactDestinationLength = 24;
 const pathPrefixes = ["/", "~/", "./", "../"];
-const pathNavigationURL = "imagen-reference://reveal";
+const pathNavigationURL = "oneview-reference://reveal";
 const leadingBoundary = new Set(["(", "[", "{", "<", "\"", "'"]);
 const trailingBoundary = new Set([")", "]", "}", ">", "\"", "'", ".", ",", ";", ":", "!", "?"]);
 
@@ -63,7 +63,7 @@ export function compactRenderedReferences(root) {
   const textNodes = [];
   while (walker.nextNode()) {
     const text = walker.currentNode;
-    if (!text.parentElement?.closest("a,code,pre,button,.imagen-diagram")) textNodes.push(text);
+    if (!text.parentElement?.closest("a,code,pre,button,.oneview-diagram")) textNodes.push(text);
   }
   for (const text of textNodes) compactTextNodeReferences(text);
 }
@@ -113,11 +113,11 @@ function compactTextNodeReferences(textNode) {
   for (const path of paths) {
     fragment.append(source.slice(cursor, path.from));
     const label = document.createElement("a");
-    label.className = "imagen-compact-reference";
+    label.className = "oneview-compact-reference";
     const navigation = new URL(pathNavigationURL);
     navigation.searchParams.set("path", path.source);
     label.href = navigation.href;
-    label.dataset.imagenPath = path.source;
+    label.dataset.oneviewPath = path.source;
     label.title = path.source;
     label.textContent = path.label;
     fragment.append(label);

@@ -1,0 +1,75 @@
+import AppKit
+@testable import OneView
+import Testing
+
+struct ViewerDocumentWindowSizingTests {
+    @MainActor
+    @Test func equalPageGeometryPreservesTheWindowAcrossNavigation() {
+        let window = makeWindow()
+        let sizer = ViewerPresentationGeometryController()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
+            backingScale: 1
+        )
+        let assetID = URL(fileURLWithPath: "/tmp/document.pdf")
+        let pageSize = CGSize(width: 595, height: 842)
+
+        sizer.fit(
+            window: window,
+            assetID: assetID,
+            sourceGeometry: .points(pageSize),
+            display: display
+        )
+        let fittedFrame = window.frame
+
+        #expect(scaleViewerWindow(sizer, window: window, factor: 2, display: display) != nil)
+        let zoomedFrame = window.frame
+        #expect(zoomedFrame != fittedFrame)
+
+        sizer.fit(
+            window: window,
+            assetID: assetID,
+            sourceGeometry: .points(pageSize),
+            display: display
+        )
+
+        #expect(window.frame == zoomedFrame)
+    }
+
+    @MainActor
+    @Test func differentPageGeometryPreservesTheWindow() {
+        let window = makeWindow()
+        let sizer = ViewerPresentationGeometryController()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
+            backingScale: 1
+        )
+        let assetID = URL(fileURLWithPath: "/tmp/mixed-pages.pdf")
+
+        sizer.fit(
+            window: window,
+            assetID: assetID,
+            sourceGeometry: .points(CGSize(width: 595, height: 842)),
+            display: display
+        )
+        let firstPageFrame = window.frame
+        sizer.fit(
+            window: window,
+            assetID: assetID,
+            sourceGeometry: .points(CGSize(width: 842, height: 595)),
+            display: display
+        )
+
+        #expect(window.frame == firstPageFrame)
+    }
+
+    @MainActor
+    private func makeWindow() -> NSWindow {
+        NSWindow(
+            contentRect: CGRect(x: 400, y: 300, width: 640, height: 480),
+            styleMask: [.titled, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+    }
+}

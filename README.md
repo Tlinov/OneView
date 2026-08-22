@@ -1,6 +1,8 @@
-# Imagen
+# OneView
 
-Imagen — нативный универсальный просмотрщик содержимого для macOS.
+**Every format. One view.**
+
+OneView — нативный универсальный просмотрщик содержимого для macOS.
 
 ## Канон
 
@@ -16,7 +18,7 @@ Imagen — нативный универсальный просмотрщик с
 
 - открытие из Finder, системного диалога и drag-and-drop;
 - JPEG, PNG, HEIC/HEIF, AVIF, WebP, GIF, TIFF, BMP, JPEG 2000, RAW и другие форматы ImageIO;
-- PDF через PDFKit, SVG/PSD и редкие форматы через системный Quick Look fallback;
+- PDF остаётся живым PDFKit-документом с векторным масштабом, выделением текста и ссылками, а защищённый файл честно сообщает о пароле; SVG остаётся живым вектором WebKit с CSS/SMIL-анимацией; неизвестные системные форматы открываются через Quick Look;
 - MP4, MOV и другие системные видеоформаты через AVFoundation;
 - Markdown редактируется прямо в типографически собранном документе: caret свободно переставляется между блоками, канонический source сохраняется, а оформление не исчезает во время ввода;
 - Mermaid-блоки становятся редактируемыми диаграммами, `.mmd` открывается как самостоятельная схема, а все текстовые форматы атомарно сохраняются через `⌘S`;
@@ -37,10 +39,10 @@ Imagen — нативный универсальный просмотрщик с
 
 ```bash
 make verify
-open Build/Imagen.app
+open Build/OneView.app
 ```
 
-Чтобы установить стабильную копию в `/Applications` и назначить Imagen
+Чтобы установить стабильную копию в `/Applications` и назначить OneView
 системным приложением по умолчанию для всех объявленных media- и
 текстовых форматов:
 
@@ -48,7 +50,7 @@ open Build/Imagen.app
 make default
 ```
 
-Назначение выполняется только этой явной командой: обычный запуск Imagen не
+Назначение выполняется только этой явной командой: обычный запуск OneView не
 перехватывает пользовательские ассоциации повторно.
 
 Горячие клавиши: `⌘O` открыть, `⌘S` сохранить текстовый документ, `←/→` соседние файлы, `⌥↑/↓` страница или кадр, `⌥Space` play/pause, `⌘0` вместить, `⌘1` исходный размер, `⌘+/-` масштаб, `⌘I` скрыть или показать интерфейс.
@@ -71,20 +73,20 @@ samples, среда, фактически выбранные engines и лока
 Дополнительный личный корпус можно измерить без изменения кода:
 
 ```bash
-IMAGEN_BENCHMARK=1 \
-IMAGEN_BENCHMARK_CORPUS=/путь/к/корпусу \
-IMAGEN_BENCHMARK_OUTPUT=/путь/к/receipt.json \
+ONEVIEW_BENCHMARK=1 \
+ONEVIEW_BENCHMARK_CORPUS=/путь/к/корпусу \
+ONEVIEW_BENCHMARK_OUTPUT=/путь/к/receipt.json \
 swift test -c release --filter PerformanceBenchmarkTests
 ```
 
 ## Архитектурный контракт
 
-`ImagenApplicationDelegate` владеет жизненным циклом приложения и единственного окна. `ViewerWindowSizer` удерживает fitted-форму текущего изображения, а чистый `ViewerWindowSizingPolicy` единожды определяет геометрию окна внутри видимого экрана. Поэтому zoom заполняет обе доступные оси без искусственных зазоров, возвращается к пропорциям изображения и останавливается на пригодном минимуме.
+`PresentationResolver` один раз определяет естественное семейство файла. `PreparedPresentation` сохраняет это решение как закрытый набор: raster, PDF, SVG, video, text или system preview. Каждое семейство исполняет свой системный движок: ImageIO, PDFKit, WebKit, AVFoundation, CodeMirror или Quick Look. `ViewerModel` владеет выбранным файлом, одной готовящейся presentation и одной уже видимой presentation; новая поверхность становится видимой только после первого точного кадра.
 
-`ViewerModel` владеет сессией выбранного файла: загрузкой, отменой устаревшей работы, навигацией и render demand. `NeighborPrefetchController` параллельно подготавливает соседние изображения, `FramePlaybackController` владеет временем жизни растровой анимации, а `VideoPlaybackController` — нативной AVPlayer-сессией и точной временной позицией. `FolderCatalogDiscovery` достраивает каталог вне main thread. `ImagePipeline` выбирает декодер, объединяет одинаковую параллельную работу и применяет bounded cache; каждый image decoder переводит свой формат, кадр или страницу в единый `DecodedImage`.
+`RasterPipeline` владеет пикселями, дискретными кадрами, downsampling, decode coalescing и byte-bound cache. `FileContentFingerprint` связывает cache с фактическими байтами файла, HDR-кадр несёт `contentHeadroom` до слоя canvas, а `RasterPlaybackSession` ведёт авторские frame deadlines без накопления долга. `PDFPresentationController`, `SVGPresentationController`, `VideoPlaybackController`, `EditableTextDocument` и `SystemPreviewController` сохраняют документную, векторную, временную или редактируемую природу содержимого. `PresentationResourceBudget` задаёт общий процессный бюджет активной поверхности, одного pending-представления и тёплых соседей.
 
-`EditableTextDocument` отдельно владеет исходным текстом и атомарным сохранением; режима-переключателя между документом и исходником нет. `TextDocumentFormat` структурно определяет Markdown, Mermaid и распространённые текстовые форматы. `MarkdownDocumentHTML` один раз собирает локальный renderer shell, а `MarkdownDocumentPreview` сохраняет один non-persistent `WKWebView`, shell, worker и SVG-кэш при переходах между документами, включая разные папки. Новая версия документа приходит через document-scoped versioned bridge и атомарно заменяет прежнюю только после готовности; локальные вложения проходят через ограниченный `imagen-document` resource owner, а не меняют base URL shell. `MarkdownBlockEditor` сохраняет точный source и жизненный цикл активного блока, а `MarkdownLiveEditor` проецирует форматирование поверх единственного CodeMirror state без DOM-сериализации. Внутри shell `MermaidDiagramRenderer` по каждому блоку выбирает Beautiful Mermaid или полный официальный fallback, держит Beautiful + ELK в постоянном worker, диагностирует полный разбор и кэширует готовые SVG с byte-bound. Каждая SVG живёт в отдельном Shadow Root. Нативный TextKit-editor обслуживает форматы без собственной документной формы, а лицензии всех встроенных компонентов лежат рядом с renderer resources.
+`ViewerPresentationGeometryController` и `ViewerWindowSizingPolicy` владеют формой окна и границей между масштабом окна и detail zoom. `ImageCanvasScrollView`, PDFKit, WebKit и CodeMirror исполняют одно решение каждый в своей нативной механике. `MediaScrollGestureRouter` закрепляет один исход горизонтального жеста: панорамирование текущего viewport либо переход к соседнему файлу. `FolderCatalog` единолично определяет состав и порядок соседей.
 
-`ZoomableImageCanvas` — только мост SwiftUI/AppKit. `ImageCanvasScrollView` владеет fitted/detail zoom и границами прокрутки одного изображения, а нативные `CanvasImageView` и `VideoCanvas` — отрисовкой, панорамированием и кликом по самому медиа, поэтому элементы chrome не активируют canvas под собой. Единый `MediaNavigationGesture` классифицирует доминирующую ось свайпа: горизонталь меняет файл, вертикаль — страницу документа, но detail zoom всегда оставляет жест панорамированию текущей страницы. Разрешение растров ограничивается исходными пикселями, а resolution-independent документы заново рендерятся под фактический viewport и zoom, поэтому перелистывание не деградирует страницу до её координатного размера. `DocumentPageRail` лениво запрашивает миниатюры видимых страниц через тот же `ImagePipeline`, уменьшается вместе с окном, исчезает в тесном режиме и не растёт ниже фактического списка страниц; длинный документ ограничивается доступной высотой и прокручивается. `ViewerBottomBar` оставляет только навигацию по папке и временные шкалы анимации/видео. `MediaDetailsPanel` показывает формат, разрешение, размер и временные характеристики в нативном popover по кнопке `i`. `ViewerChrome` оставляет за собой внешний chrome; имя файла по клику открывает Finder, а перетягиванием двигает окно системным `WindowDragGesture`.
+`TextDocumentPresentationSurface` держит один non-persistent `WKWebView` и один CodeMirror `EditorView` для Markdown, Mermaid, plain text и source code. `EditableTextDocument` сохраняет канонический source атомарно и с исходной кодировкой. Локальные `oneview-renderer` и `oneview-document` scheme handlers доставляют renderer и вложения внутри изолированного документа; Mermaid выбирает Beautiful Mermaid либо официальный локальный renderer по фактически разобранному синтаксису.
 
-Критический путь изображений и видео не содержит Electron, WebView, собственной базы, сети или телеметрии. WebKit используется только изолированным владельцем форматированных текстовых документов; renderer и Mermaid поставляются внутри приложения и не требуют CDN.
+Критический путь использует нативные движки macOS, локальные ресурсы и общий ограниченный бюджет памяти. Приложение работает без Electron, удалённого renderer, рекламы, аналитики и телеметрии.

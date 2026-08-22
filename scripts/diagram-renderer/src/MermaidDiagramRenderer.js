@@ -1,14 +1,14 @@
 (() => {
   "use strict";
 
-  const RENDERER_VERSION = "imagen-hybrid-2";
+  const RENDERER_VERSION = "oneview-hybrid-2";
   const BEAUTIFUL_VERSION = "beautiful-mermaid@1.1.3+65f4e0ab";
   const OFFICIAL_VERSION = "mermaid@11.12.0";
   const FONT = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif";
-  const LAYOUT_PROFILE = "imagen-document-v1";
+  const LAYOUT_PROFILE = "oneview-document-v1";
   const CACHE_LIMIT_BYTES = 16 * 1024 * 1024;
   const WORKER_TIMEOUT_MS = 8_000;
-  const BEAUTIFUL_WORKER_SOURCE_GLOBAL = "__ImagenBeautifulMermaidWorkerSource";
+  const BEAUTIFUL_WORKER_SOURCE_GLOBAL = "__OneViewBeautifulMermaidWorkerSource";
 
   class MermaidRenderError extends Error {
     constructor(message, diagnostics = []) {
@@ -343,7 +343,7 @@
 
       const work = (async () => {
         const rawSVG = engine === "beautiful"
-          ? await this.worker.render(source, ImagenDiagramTheme.workerOptions, context.revision)
+          ? await this.worker.render(source, OneViewDiagramTheme.workerOptions, context.revision)
           : await this.renderOfficial(source, context);
         const svg = prepareAccessibleSVG(rawSVG, source, engine, sourceHash);
         const value = { engine, svg };
@@ -369,7 +369,7 @@
 
     async renderOfficial(source, context) {
       const mermaid = await this.loadOfficial();
-      const renderID = `imagen-mermaid-${context.revision}-${context.index}-${context.nonce}`;
+      const renderID = `oneview-mermaid-${context.revision}-${context.index}-${context.nonce}`;
       const detachedContainer = document.createElement("div");
       detachedContainer.style.cssText = "position:fixed;left:-100000px;top:0;visibility:hidden;pointer-events:none;contain:layout style paint";
       document.body.append(detachedContainer);
@@ -402,7 +402,7 @@
             reject(new Error("Local official Mermaid bundle did not expose its renderer"));
             return;
           }
-          mermaid.initialize(ImagenDiagramTheme.officialOptions);
+          mermaid.initialize(OneViewDiagramTheme.officialOptions);
           resolve(mermaid);
         };
         script.onerror = () => {
@@ -422,7 +422,7 @@
     mount(host, result) {
       const shadow = host.attachShadow({ mode: "open" });
       const style = document.createElement("style");
-      style.textContent = ImagenDiagramTheme.shadowStyle;
+      style.textContent = OneViewDiagramTheme.shadowStyle;
       const canvas = document.createElement("div");
       canvas.className = "diagram-canvas";
       canvas.innerHTML = result.svg;
@@ -436,7 +436,7 @@
     mountError(host, source, error, openSource) {
       const shadow = host.attachShadow({ mode: "open" });
       const style = document.createElement("style");
-      style.textContent = ImagenDiagramTheme.shadowStyle;
+      style.textContent = OneViewDiagramTheme.shadowStyle;
       const panel = document.createElement("section");
       panel.className = "diagram-error";
       panel.setAttribute("role", "alert");
@@ -477,15 +477,15 @@
     }
   }
 
-  const ImagenDiagramTheme = Object.freeze({
+  const OneViewDiagramTheme = Object.freeze({
     workerOptions: Object.freeze({
-      bg: "var(--imagen-diagram-paper, #f7f7f5)",
-      fg: "var(--imagen-diagram-ink, #202124)",
-      muted: "var(--imagen-diagram-muted, #6c7076)",
-      line: "var(--imagen-diagram-muted, #6c7076)",
-      surface: "var(--imagen-diagram-soft, rgba(30,32,36,.055))",
-      border: "var(--imagen-diagram-line, rgba(30,32,36,.12))",
-      accent: "var(--imagen-diagram-accent, #317d98)",
+      bg: "var(--oneview-diagram-paper, #f7f7f5)",
+      fg: "var(--oneview-diagram-ink, #202124)",
+      muted: "var(--oneview-diagram-muted, #6c7076)",
+      line: "var(--oneview-diagram-muted, #6c7076)",
+      surface: "var(--oneview-diagram-soft, rgba(30,32,36,.055))",
+      border: "var(--oneview-diagram-line, rgba(30,32,36,.12))",
+      accent: "var(--oneview-diagram-accent, #317d98)",
       font: "SF Pro Text",
       transparent: true,
       padding: 32,
@@ -532,39 +532,39 @@
     }),
     shadowStyle: `
       :host { display:block; color:var(--ink); --diagram-font:${FONT};
-        --imagen-diagram-paper:var(--paper,#f7f7f5); --imagen-diagram-ink:var(--ink,#202124);
-        --imagen-diagram-muted:var(--muted,#6c7076); --imagen-diagram-line:var(--line,rgba(30,32,36,.12));
-        --imagen-diagram-soft:var(--soft,rgba(30,32,36,.055)); --imagen-diagram-accent:var(--accent,#317d98); }
+        --oneview-diagram-paper:var(--paper,#f7f7f5); --oneview-diagram-ink:var(--ink,#202124);
+        --oneview-diagram-muted:var(--muted,#6c7076); --oneview-diagram-line:var(--line,rgba(30,32,36,.12));
+        --oneview-diagram-soft:var(--soft,rgba(30,32,36,.055)); --oneview-diagram-accent:var(--accent,#317d98); }
       * { box-sizing:border-box; }
       .diagram-canvas { width:100%; overflow:auto; padding:4px; }
-      svg { display:block; width:max(100%,var(--imagen-svg-width,100%)); max-width:none; height:auto; margin:auto; overflow:visible;
+      svg { display:block; width:max(100%,var(--oneview-svg-width,100%)); max-width:none; height:auto; margin:auto; overflow:visible;
         background:transparent !important; font-family:var(--diagram-font); }
       :where(svg text,svg tspan,svg .label,svg .nodeLabel,svg .messageText,svg .loopText,
       svg .titleText,svg .sectionTitle,svg .taskText,svg .grid .tick text) {
-        fill:var(--imagen-diagram-ink); color:var(--imagen-diagram-ink);
+        fill:var(--oneview-diagram-ink); color:var(--oneview-diagram-ink);
         font-family:var(--diagram-font); }
       :where(svg .labelBkg,svg .edgeLabel rect) {
-        fill:var(--imagen-diagram-paper); background:var(--imagen-diagram-paper); }
+        fill:var(--oneview-diagram-paper); background:var(--oneview-diagram-paper); }
       :where(svg .node rect,svg .node circle,svg .node ellipse,svg .node polygon,svg .node path,
       svg .cluster rect,svg .actor,svg .entityBox,svg .classGroup rect) {
-        fill:var(--imagen-diagram-soft); stroke:var(--imagen-diagram-line); stroke-width:1px; }
+        fill:var(--oneview-diagram-soft); stroke:var(--oneview-diagram-line); stroke-width:1px; }
       :where(svg .node[data-shape="rectangle"] rect,svg .node[data-shape="rounded"] rect,
       svg .actor,svg .entityBox,svg .classGroup rect) { rx:8px; ry:8px; }
       :where(svg .node[data-shape="diamond"] polygon) {
-        fill:var(--imagen-diagram-soft); stroke:var(--imagen-diagram-accent); }
+        fill:var(--oneview-diagram-soft); stroke:var(--oneview-diagram-accent); }
       :where(svg .subgraph > rect,svg .cluster > rect) { rx:12px; ry:12px; }
       :where(svg .subgraph > rect:first-of-type,svg .cluster > rect:first-of-type) { fill:transparent; }
       :where(svg .node text,svg .node tspan) { font-weight:560; letter-spacing:-.01em; }
       :where(svg .edgePath path,svg .flowchart-link,svg .messageLine0,svg .messageLine1,
       svg .relationshipLine,svg .transition,svg .grid .tick line,svg .edge) {
-        stroke:var(--imagen-diagram-muted); stroke-width:1.2px;
+        stroke:var(--oneview-diagram-muted); stroke-width:1.2px;
         stroke-linecap:round; stroke-linejoin:round; }
       :where(svg polyline.edge) { fill:none; }
       :where(svg marker path,svg marker polygon,svg .arrowheadPath) {
-        fill:var(--imagen-diagram-accent); stroke:var(--imagen-diagram-accent); }
+        fill:var(--oneview-diagram-accent); stroke:var(--oneview-diagram-accent); }
       :where(svg .task,svg .task0,svg .task1,svg .task2,svg .task3) {
-        fill:color-mix(in srgb,var(--imagen-diagram-accent) 18%,var(--imagen-diagram-soft));
-        stroke:var(--imagen-diagram-accent); }
+        fill:color-mix(in srgb,var(--oneview-diagram-accent) 18%,var(--oneview-diagram-soft));
+        stroke:var(--oneview-diagram-accent); }
       :where(svg .done0,svg .done1,svg .done2,svg .done3) { opacity:.62; }
       .diagram-error { padding:18px 20px; border:1px solid var(--line); border-radius:12px;
         background:var(--soft); color:var(--ink); font:14px/1.5 var(--diagram-font); }
@@ -1126,8 +1126,8 @@
         }
       }
     });
-    const titleID = `imagen-title-${hash.slice(0, 12)}`;
-    const descID = `imagen-desc-${hash.slice(0, 12)}`;
+    const titleID = `oneview-title-${hash.slice(0, 12)}`;
+    const descID = `oneview-desc-${hash.slice(0, 12)}`;
     const directChildren = [...svg.children];
     const authoredTitle = directChildren
       .find((node) => node.localName === "title" && node.textContent.trim())
@@ -1149,10 +1149,10 @@
     svg.prepend(title);
     svg.setAttribute("role", "img");
     svg.setAttribute("aria-labelledby", `${titleID} ${descID}`);
-    svg.setAttribute("data-imagen-engine", engine);
+    svg.setAttribute("data-oneview-engine", engine);
     const viewBox = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
     if (viewBox.length === 4 && Number.isFinite(viewBox[2]) && viewBox[2] > 0 && viewBox[2] <= 1200) {
-      svg.style.setProperty("--imagen-svg-width", `${Math.ceil(viewBox[2])}px`);
+      svg.style.setProperty("--oneview-svg-width", `${Math.ceil(viewBox[2])}px`);
     }
     svg.removeAttribute("height");
     svg.removeAttribute("width");

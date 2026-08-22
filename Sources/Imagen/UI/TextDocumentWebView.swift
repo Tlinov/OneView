@@ -23,7 +23,6 @@ final class TextDocumentWebView: WKWebView {
     private var arbitrationSequence: UInt64 = 0
     private var pendingArbitration: PendingArbitration?
     private var suppressesNavigatedGestureTail = false
-    private var viewportPanOwnsGesture = false
     private var viewportController = TextDocumentViewportController()
 
     func seedZoomCommand(_ commandID: UUID?) {
@@ -108,7 +107,6 @@ final class TextDocumentWebView: WKWebView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        guard !routeViewportPan(event) else { return }
         guard horizontalNavigationEnabled else {
             forwardPendingArbitrationToWebContent()
             suppressesNavigatedGestureTail = false
@@ -134,26 +132,6 @@ final class TextDocumentWebView: WKWebView {
             return
         }
         beginArbitration(event: event, direction: direction)
-    }
-
-    private func routeViewportPan(_ event: NSEvent) -> Bool {
-        if viewportPanOwnsGesture {
-            forwardScrollToWebContent(event)
-            if gestureDidEnd(event) {
-                viewportPanOwnsGesture = false
-                mediaNavigationGesture.reset()
-            }
-            return true
-        }
-        if magnification > 1.001 {
-            forwardPendingArbitrationToWebContent()
-            suppressesNavigatedGestureTail = false
-            mediaNavigationGesture.reset()
-            viewportPanOwnsGesture = !event.phase.isEmpty && !gestureDidEnd(event)
-            forwardScrollToWebContent(event)
-            return true
-        }
-        return false
     }
 
     private func performEditorCommand(
@@ -213,7 +191,7 @@ final class TextDocumentWebView: WKWebView {
               representedDocumentURL == arbitration.documentURL
         else { return }
         pendingArbitration = nil
-        if embeddedScrollerCanConsume || magnification > 1.001 {
+        if embeddedScrollerCanConsume {
             forwardArbitrationToWebContent(arbitration)
             return
         }
@@ -240,11 +218,6 @@ final class TextDocumentWebView: WKWebView {
             mediaNavigationGesture.reset()
         }
         return true
-    }
-
-    private func gestureDidEnd(_ event: NSEvent) -> Bool {
-        event.phase.contains(.ended) || event.phase.contains(.cancelled)
-            || event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled)
     }
 
     private func navigationTailDidEnd(_ event: NSEvent) -> Bool {

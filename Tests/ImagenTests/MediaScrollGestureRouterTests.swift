@@ -27,7 +27,7 @@ struct MediaScrollGestureRouterTests {
         #expect(tail == .suppress)
     }
 
-    @Test func viewportKeepsTheWholeGestureAfterReachingItsEdge() throws {
+    @Test func viewportHandsOffOnlyAfterAFullThresholdBeyondItsEdge() throws {
         var router = MediaScrollGestureRouter()
         var viewportCanConsume = true
         let beginning = try router.route(
@@ -37,24 +37,69 @@ struct MediaScrollGestureRouterTests {
         )
         viewportCanConsume = false
         let edge = try router.route(
-            scrollEvent(vertical: 80, phase: .changed),
+            scrollEvent(vertical: 47, phase: .changed),
             viewportCanConsume: { _ in viewportCanConsume },
             navigationIsAvailable: { _ in true }
         )
-        _ = try router.route(
-            scrollEvent(vertical: 0, phase: .ended),
-            viewportCanConsume: { _ in false },
-            navigationIsAvailable: { _ in true }
-        )
-        let nextGesture = try router.route(
-            scrollEvent(vertical: 60, phase: .began),
+        let threshold = try router.route(
+            scrollEvent(vertical: 1, phase: .changed),
             viewportCanConsume: { _ in false },
             navigationIsAvailable: { _ in true }
         )
 
         #expect(beginning == .viewport)
-        #expect(edge == .viewport)
-        #expect(nextGesture == .navigate(.vertical(.next)))
+        #expect(edge == .suppress)
+        #expect(threshold == .navigate(.vertical(.next)))
+    }
+
+    @Test func reversingAtTheEdgeReturnsTheGestureToTheViewport() throws {
+        var router = MediaScrollGestureRouter()
+        var consumableDirection = NavigationDirection.next
+        _ = try router.route(
+            scrollEvent(horizontal: 20, phase: .began),
+            viewportCanConsume: { intent in
+                intent.swipe == .horizontal(consumableDirection)
+            },
+            navigationIsAvailable: { _ in true }
+        )
+        consumableDirection = .previous
+        let edge = try router.route(
+            scrollEvent(horizontal: 30, phase: .changed),
+            viewportCanConsume: { _ in false },
+            navigationIsAvailable: { _ in true }
+        )
+        let reversal = try router.route(
+            scrollEvent(horizontal: -10, phase: .changed),
+            viewportCanConsume: { intent in
+                intent.swipe == .horizontal(.previous)
+            },
+            navigationIsAvailable: { _ in true }
+        )
+
+        #expect(edge == .suppress)
+        #expect(reversal == .viewport)
+    }
+
+    @Test func momentumAtTheViewportEdgeCannotNavigate() throws {
+        var router = MediaScrollGestureRouter()
+        _ = try router.route(
+            scrollEvent(horizontal: 20, phase: .began),
+            viewportCanConsume: { _ in true },
+            navigationIsAvailable: { _ in true }
+        )
+        let fingersLifted = try router.route(
+            scrollEvent(horizontal: 0, phase: .ended),
+            viewportCanConsume: { _ in false },
+            navigationIsAvailable: { _ in true }
+        )
+        let momentum = try router.route(
+            scrollEvent(horizontal: 80, momentum: .begin),
+            viewportCanConsume: { _ in false },
+            navigationIsAvailable: { _ in true }
+        )
+
+        #expect(fingersLifted == .viewport)
+        #expect(momentum == .viewport)
     }
 
     @Test func viewportKeepsItsMomentumAfterTheFingersLift() throws {

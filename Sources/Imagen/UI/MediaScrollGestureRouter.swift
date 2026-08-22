@@ -11,16 +11,19 @@ enum MediaScrollRoute: Equatable {
     case suppress
 }
 
-/// Waits for a stable gesture intent, then gives the whole stream to either
-/// the viewport or one navigation transition until momentum has finished.
+/// Waits for a stable gesture intent, then gives the stream to the viewport or
+/// one navigation transition. A viewport may hand the live finger gesture to
+/// navigation only after another full swipe threshold beyond its real edge.
 struct MediaScrollGestureRouter {
     private enum Owner {
-        case viewport
+        case viewport(MediaScrollAxis)
         case navigation
     }
 
     private var owner: Owner?
     private var gestureTracker = MediaGestureTracker()
+    private var viewportEdgeTracker = MediaGestureTracker()
+    private var isTrackingViewportEdge = false
 
     mutating func route(
         _ event: NSEvent,
@@ -34,8 +37,13 @@ struct MediaScrollGestureRouter {
         }
 
         let route: MediaScrollRoute = switch owner {
-        case .viewport:
-            .viewport
+        case let .viewport(axis):
+            routeOwnedViewport(
+                event,
+                along: axis,
+                viewportCanConsume: viewportCanConsume,
+                navigationIsAvailable: navigationIsAvailable
+            )
         case .navigation:
             .suppress
         case nil:
@@ -55,6 +63,7 @@ struct MediaScrollGestureRouter {
     mutating func reset() {
         owner = nil
         gestureTracker.reset()
+        resetViewportEdge()
     }
 
     private mutating func claimOwner(
@@ -68,7 +77,7 @@ struct MediaScrollGestureRouter {
             minimumDistance: progress.viewportOwnershipThreshold,
             minimumDominanceRatio: 1.5
         ), viewportCanConsume(intent) {
-            owner = .viewport
+            owner = .viewport(intent.axis)
             return .viewport
         }
 
@@ -76,12 +85,78 @@ struct MediaScrollGestureRouter {
             minimumDistance: progress.navigationThreshold
         ) else { return .suppress }
         if viewportCanConsume(intent) {
-            owner = .viewport
+            owner = .viewport(intent.axis)
             return .viewport
         }
         guard navigationIsAvailable(intent.swipe) else { return .suppress }
         owner = .navigation
         return .navigate(intent.swipe)
+    }
+
+    private mutating func routeOwnedViewport(
+        _ event: NSEvent,
+        along axis: MediaScrollAxis,
+        viewportCanConsume: (MediaGestureIntent) -> Bool,
+        navigationIsAvailable: (NavigationSwipe) -> Bool
+    ) -> MediaScrollRoute {
+        // Momentum belongs to the viewport that produced it and can never turn
+        // into a file or page transition.
+        guard event.momentumPhase.isEmpty else { return .viewport }
+        guard !event.phase.contains(.cancelled) else { return .suppress }
+        guard let intent = eventIntent(event, along: axis) else { return .viewport }
+        if viewportCanConsume(intent) {
+            resetViewportEdge()
+            return .viewport
+        }
+
+        if !isTrackingViewportEdge {
+            viewportEdgeTracker.reset()
+            isTrackingViewportEdge = true
+        }
+        let directionFactor: CGFloat = event.isDirectionInvertedFromDevice ? -1 : 1
+        let horizontalDelta = axis == .horizontal
+            ? event.scrollingDeltaX * directionFactor
+            : 0
+        let verticalDelta = axis == .vertical
+            ? event.scrollingDeltaY * directionFactor
+            : 0
+        let progress = viewportEdgeTracker.update(
+            horizontalDelta: horizontalDelta,
+            verticalDelta: verticalDelta,
+            hasPreciseScrollingDeltas: event.hasPreciseScrollingDeltas,
+            isDirectionInvertedFromDevice: event.isDirectionInvertedFromDevice
+        )
+        guard let overflowIntent = progress.intent(
+            minimumDistance: progress.navigationThreshold
+        ), navigationIsAvailable(overflowIntent.swipe) else {
+            // The rejected part is intentionally withheld from AppKit so the
+            // document cannot rubber-band beyond its constrained canvas.
+            return .suppress
+        }
+        owner = .navigation
+        return .navigate(overflowIntent.swipe)
+    }
+
+    private func eventIntent(
+        _ event: NSEvent,
+        along axis: MediaScrollAxis
+    ) -> MediaGestureIntent? {
+        let directionFactor: CGFloat = event.isDirectionInvertedFromDevice ? -1 : 1
+        let distance = switch axis {
+        case .horizontal: event.scrollingDeltaX * directionFactor
+        case .vertical: event.scrollingDeltaY * directionFactor
+        }
+        guard abs(distance) > CGFloat.ulpOfOne else { return nil }
+        let direction: NavigationDirection = distance > 0 ? .next : .previous
+        return MediaGestureIntent(
+            swipe: axis == .horizontal ? .horizontal(direction) : .vertical(direction),
+            isDirectionInvertedFromDevice: event.isDirectionInvertedFromDevice
+        )
+    }
+
+    private mutating func resetViewportEdge() {
+        viewportEdgeTracker.reset()
+        isTrackingViewportEdge = false
     }
 
     /// A finger lift can be followed by phase-less momentum. The original view

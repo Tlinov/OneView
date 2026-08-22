@@ -442,9 +442,20 @@ private extension ImageCanvasScrollView {
         let axis = intent.axis
         guard hasUsableScrollRange(along: axis) else { return false }
         let origin = contentView.bounds.origin
+        let documentExtent = max(
+            documentView?.frame.width ?? 0,
+            documentView?.frame.height ?? 0,
+            documentVisibleRect.width,
+            documentVisibleRect.height,
+            1
+        )
         let proposedOrigin = ScrollViewportGeometry.proposedOrigin(
-            horizontalDelta: axis == .horizontal ? intent.deviceDelta : 0,
-            verticalDelta: axis == .vertical ? intent.deviceDelta : 0,
+            horizontalDelta: axis == .horizontal
+                ? intent.deviceDelta * documentExtent * max(magnification, 1)
+                : 0,
+            verticalDelta: axis == .vertical
+                ? intent.deviceDelta * documentExtent * max(magnification, 1)
+                : 0,
             from: origin,
             magnification: magnification,
             documentIsFlipped: documentView?.isFlipped == true
@@ -479,11 +490,7 @@ private extension ImageCanvasScrollView {
     }
 
     private var movementTolerance: CGFloat {
-        max(
-            max(abs(contentView.bounds.origin.x), abs(contentView.bounds.origin.y), 1)
-                * CGFloat.ulpOfOne * 64,
-            1e-8
-        )
+        scrollTolerance
     }
 }
 

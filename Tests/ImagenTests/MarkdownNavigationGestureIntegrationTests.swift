@@ -51,27 +51,32 @@ struct MarkdownWebGestureTests {
     }
 
     @MainActor
-    @Test("A magnified document viewport owns its whole horizontal gesture")
-    func magnifiedViewportPansInsteadOfChangingFiles() async throws {
-        let input = try MarkdownGestureInput(source: "# Magnified document\n\nBody")
+    @Test("A magnified document pans within its range and navigates at its edge")
+    func magnifiedViewportUsesItsFactualHorizontalRange() async throws {
+        let source = "let value = \"\(String(repeating: "0123456789", count: 80))\""
+        let input = try MarkdownGestureInput(source: source, profile: .source(.swift))
         defer { input.removeFixture() }
         let window = makeWindow(input: input)
         defer { window.orderOut(nil) }
         let webView = try await readyWebView(input: input, in: window)
         webView.setMagnification(1.5, centeredAt: .zero)
         #expect(abs(webView.magnification - 1.5) < 0.001)
+        let metrics = try await codeMetrics(in: webView)
+        #expect(metrics.maximum > 100)
 
-        try sendPreciseSwipe(.began, delta: 60, at: CGPoint(x: 30, y: 30), in: webView)
-        webView.setMagnification(1, centeredAt: .zero)
-        try sendPreciseSwipe(.changed, delta: 60, at: CGPoint(x: 30, y: 30), in: webView)
-        try sendPreciseSwipe(.ended, delta: 0, at: CGPoint(x: 30, y: 30), in: webView)
+        try await setCodeOffset(metrics.maximum - 100, in: webView)
+        try sendPreciseSwipe(.began, delta: 60, at: metrics.clientPoint, in: webView)
         try await settleArbitration(in: webView)
         #expect(input.directions.isEmpty)
+        try sendPreciseSwipe(.ended, delta: 0, at: metrics.clientPoint, in: webView)
 
-        try sendPreciseSwipe(.began, delta: 60, at: CGPoint(x: 30, y: 30), in: webView)
-        try await waitUntil("file navigation after the viewport-pan gesture ended") {
+        try await setCodeOffset(metrics.maximum, in: webView)
+        try sendPreciseSwipe(.began, delta: 60, at: metrics.clientPoint, in: webView)
+        try await waitUntil("file navigation at the magnified viewport edge") {
             input.directions == [.next]
         }
+        let finalMetrics = try await codeMetrics(in: webView)
+        #expect(finalMetrics.maximum > 100)
     }
 
     @MainActor

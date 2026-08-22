@@ -52,6 +52,48 @@ struct PDFPresentationIntegrationTests {
     }
 
     @MainActor
+    @Test func zoomedPDFHandsAnEdgeDragFromPDFKitToFileNavigation() async throws {
+        let url = try makeDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let presentation = try await PDFPresentationController.load(url, pageIndex: 0)
+        defer { presentation.invalidate() }
+        let viewport = CGSize(width: 400, height: 240)
+        let scrollView = ImageCanvasScrollView(frame: CGRect(origin: .zero, size: viewport))
+        scrollView.contentScalingMode = .documentResize
+        scrollView.documentView = presentation.canvasView
+        scrollView.updateImagePointSize(presentation.sourceGeometry.size)
+        scrollView.layoutSubtreeIfNeeded()
+        scrollView.fitImage()
+        scrollView.changeMagnification(by: 2)
+        scrollView.contentView.scroll(to: CGPoint(x: 200, y: 0))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        var directions: [NavigationDirection] = []
+        scrollView.navigateHorizontally = { directions.append($0) }
+
+        try presentation.canvasView.pdfView.scrollWheel(with: #require(horizontalScrollEvent(
+            delta: 20,
+            phase: .began
+        )))
+        #expect(directions.isEmpty)
+        scrollView.contentView.scroll(to: CGPoint(x: 0, y: 0))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        let edgeOrigin = scrollView.contentView.bounds.origin
+        try presentation.canvasView.pdfView.scrollWheel(with: #require(horizontalScrollEvent(
+            delta: 47,
+            phase: .changed
+        )))
+        #expect(directions.isEmpty)
+        #expect(scrollView.contentView.bounds.origin == edgeOrigin)
+        try presentation.canvasView.pdfView.scrollWheel(with: #require(horizontalScrollEvent(
+            delta: 1,
+            phase: .changed
+        )))
+
+        #expect(directions == [.next])
+        #expect(scrollView.contentView.bounds.origin == edgeOrigin)
+    }
+
+    @MainActor
     @Test func lockedPDFFailsBeforePublishingANativeSurface() async throws {
         let plain = try makeDocument()
         defer { try? FileManager.default.removeItem(at: plain) }
@@ -133,6 +175,25 @@ struct PDFPresentationIntegrationTests {
         )
         context.textPosition = point
         CTLineDraw(line, context)
+    }
+
+    private func horizontalScrollEvent(
+        delta: Int32,
+        phase: CGScrollPhase
+    ) -> NSEvent? {
+        guard let event = CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: .pixel,
+            wheelCount: 2,
+            wheel1: 0,
+            wheel2: delta,
+            wheel3: 0
+        ) else { return nil }
+        event.setIntegerValueField(
+            .scrollWheelEventScrollPhase,
+            value: Int64(phase.rawValue)
+        )
+        return NSEvent(cgEvent: event)
     }
 }
 

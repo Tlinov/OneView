@@ -155,6 +155,62 @@ struct SVGPresentationIntegrationTests {
     }
 
     @MainActor
+    @Test func zoomedLiveSVGHandsAnEdgeDragToFileNavigationWithoutOverscroll() async throws {
+        let fixture = try LiveSVGFixture()
+        defer { fixture.cleanUp() }
+        let presentation = try SVGPresentationController(
+            document: SVGDocumentLoader.loadSynchronously(fixture.url),
+            autoplay: false
+        )
+        let window = mountedWindow(for: presentation)
+        defer {
+            presentation.invalidate()
+            window.orderOut(nil)
+        }
+        try await presentation.prepare()
+
+        let viewport = CGSize(width: 400, height: 200)
+        let scrollView = ImageCanvasScrollView(frame: CGRect(origin: .zero, size: viewport))
+        scrollView.contentScalingMode = .documentResize
+        scrollView.documentView = presentation.canvasView
+        scrollView.updateImagePointSize(presentation.document.sourceGeometry.size)
+        window.contentView = scrollView
+        scrollView.layoutSubtreeIfNeeded()
+        scrollView.fitImage()
+        let fittedMagnification = scrollView.presentationMagnification
+        scrollView.changeMagnification(by: 2)
+        scrollView.contentView.scroll(to: CGPoint(x: 200, y: 0))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        var directions: [NavigationDirection] = []
+        scrollView.navigateHorizontally = { directions.append($0) }
+
+        try scrollView.scrollWheel(with: #require(horizontalScrollEvent(
+            delta: 20,
+            phase: .began
+        )))
+        #expect(directions.isEmpty)
+        scrollView.contentView.scroll(to: CGPoint(x: 0, y: 0))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        let edgeOrigin = scrollView.contentView.bounds.origin
+        try scrollView.scrollWheel(with: #require(horizontalScrollEvent(
+            delta: 47,
+            phase: .changed
+        )))
+        #expect(directions.isEmpty)
+        #expect(scrollView.contentView.bounds.origin == edgeOrigin)
+        try scrollView.scrollWheel(with: #require(horizontalScrollEvent(
+            delta: 1,
+            phase: .changed
+        )))
+
+        #expect(directions == [.next])
+        #expect(scrollView.contentView.bounds.origin == edgeOrigin)
+        #expect(
+            abs(presentation.canvasView.renderingMagnification - fittedMagnification * 2) < 0.001
+        )
+    }
+
+    @MainActor
     @Test func copyPreservesTheExactSVGSourceRepresentation() throws {
         let fixture = try StaticStyledSVGFixture()
         defer { fixture.cleanUp() }
@@ -212,6 +268,25 @@ struct SVGPresentationIntegrationTests {
         if await !condition() {
             Issue.record("Timed out waiting for \(description)")
         }
+    }
+
+    private func horizontalScrollEvent(
+        delta: Int32,
+        phase: CGScrollPhase
+    ) -> NSEvent? {
+        guard let event = CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: .pixel,
+            wheelCount: 2,
+            wheel1: 0,
+            wheel2: delta,
+            wheel3: 0
+        ) else { return nil }
+        event.setIntegerValueField(
+            .scrollWheelEventScrollPhase,
+            value: Int64(phase.rawValue)
+        )
+        return NSEvent(cgEvent: event)
     }
 }
 

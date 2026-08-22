@@ -138,6 +138,41 @@ struct ImageCanvasScrollNavigationTests {
     }
 
     @MainActor
+    @Test func zoomedCanvasNavigatesAfterAFullDragBeyondItsReachedEdge() throws {
+        let scrollView = makeScrollView(
+            imageSize: CGSize(width: 800, height: 400),
+            viewportSize: CGSize(width: 400, height: 400)
+        )
+        scrollView.changeMagnification(by: 2)
+        scrollView.contentView.scroll(to: CGPoint(x: 200, y: 0))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        var directions: [NavigationDirection] = []
+        scrollView.navigateHorizontally = { directions.append($0) }
+
+        let pan = try scrollView.routeScrollGesture(#require(preciseScrollEvent(
+            horizontalDelta: 20,
+            verticalDelta: 0,
+            phase: .began
+        )))
+        scrollView.contentView.scroll(to: CGPoint(x: 0, y: 0))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        let edge = try scrollView.routeScrollGesture(#require(preciseScrollEvent(
+            horizontalDelta: 47,
+            verticalDelta: 0,
+            phase: .changed
+        )))
+        let threshold = try scrollView.routeScrollGesture(#require(preciseScrollEvent(
+            horizontalDelta: 1,
+            verticalDelta: 0,
+            phase: .changed
+        )))
+
+        #expect(pan == .viewport)
+        #expect(edge == .suppress)
+        #expect(threshold == .navigate(.horizontal(.next)))
+    }
+
+    @MainActor
     private func makeScrollView(
         imageSize: CGSize,
         viewportSize: CGSize

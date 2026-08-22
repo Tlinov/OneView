@@ -25,10 +25,4 @@ final class AnimationPlayback: ObservableObject {
         guard isPlaying != playing else { return }
         isPlaying = playing
     }
-
-    func reset(isPlaying: Bool = true) {
-        frame = nil
-        targetFrameIndex = 0
-        self.isPlaying = isPlaying
-    }
 }

@@ -113,7 +113,10 @@ struct ViewerWindowMorphIntegrationTests {
         let pageDecode = try decodedPage(frameIndex: 1, sourceSize: fixture.portraitSize)
         let pagePresentation = MediaPresentationID(
             asset: pageAsset,
-            raster: RasterPresentation(decode: pageDecode, playback: AnimationPlayback())
+            raster: RasterPresentation(
+                decode: pageDecode,
+                playbackSession: RasterPlaybackSession(autoplay: false)
+            )
         )
 
         _ = fixture.controller.fitPresentedImage(

@@ -57,11 +57,6 @@ struct ViewerChrome: View {
     }
 
     private var paginationContext: PresentationPaginationCapability? {
-        switch presentation {
-        case .raster?, .pdf?:
-            presentation?.capabilities.pagination
-        case .svg?, .video?, .text?, .systemPreview?, nil:
-            nil
-        }
+        presentation?.capabilities.pagination
     }
 }

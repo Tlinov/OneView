@@ -209,7 +209,11 @@ struct ViewerModelTests {
         try await waitUntil { viewer.frameIndex == 3 }
 
         #expect(!viewer.isAnimationPlaying)
-        #expect(viewer.animation.targetFrameIndex == 3)
+        guard case let .presented(_, .raster(presentation)) = viewer.state else {
+            Issue.record("Expected a raster presentation")
+            return
+        }
+        #expect(presentation.playbackSession.targetFrameIndex == 3)
     }
 
     @MainActor

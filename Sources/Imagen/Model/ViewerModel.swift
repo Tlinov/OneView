@@ -14,11 +14,13 @@ final class ViewerModel: ObservableObject {
     @Published var showsChrome = true
     @Published private(set) var browsingSessionID = UUID()
 
-    let animation = AnimationPlayback()
     let preferences: ImagenPreferences
 
     var isAnimationPlaying: Bool {
-        animation.isPlaying
+        guard case let .presented(_, .raster(presentation)) = state,
+              presentation.container.isAnimated
+        else { return false }
+        return presentation.playbackSession.isPlaying
     }
 
     let documentPagePreviews: DocumentPagePreviewProvider
@@ -39,7 +41,6 @@ final class ViewerModel: ObservableObject {
     var operationEpoch: UInt64 = 0
     private var catalogTask: Task<Void, Never>?
     let textDocumentTransitions = TextDocumentTransitionGate()
-    let framePlayback = FramePlaybackController()
     var viewportMaxPixelSize = ImageRenderPolicy.prefetchMaxPixelSize
     var renderMaxPixelSize = ImageRenderPolicy.prefetchMaxPixelSize
     var loadedMaxPixelSize = 0
@@ -211,19 +212,17 @@ final class ViewerModel: ObservableObject {
             presentation.togglePlayback()
             return
         }
-        guard isAnimated else { return }
-        animation.setPlaying(!animation.isPlaying)
-        if animation.isPlaying {
-            if case let .presented(asset, .raster(presentation)) = state {
-                let frame = animation.frame ?? presentation.frame
-                schedulePlayback(
-                    asset: asset,
-                    frame: RasterDecode(container: presentation.container, frame: frame)
-                )
-            }
-        } else {
-            framePlayback.cancel()
-        }
+        guard case let .presented(asset, .raster(presentation)) = state,
+              presentation.container.isAnimated
+        else { return }
+        presentation.playbackSession.toggle()
+        guard presentation.playbackSession.isPlaying else { return }
+        let frame = presentation.playbackSession.visibleFrame ?? presentation.frame
+        schedulePlayback(
+            asset: asset,
+            presentation: presentation,
+            frame: RasterDecode(container: presentation.container, frame: frame)
+        )
     }
 
     func suspendPlayback() {
@@ -233,9 +232,10 @@ final class ViewerModel: ObservableObject {
         if case let .presented(_, .svg(presentation)) = state {
             presentation.pause()
         }
-        guard isAnimated else { return }
-        animation.setPlaying(false)
-        framePlayback.cancel()
+        guard case let .presented(_, .raster(presentation)) = state,
+              presentation.container.isAnimated
+        else { return }
+        presentation.playbackSession.setPlaying(false)
     }
 }
 

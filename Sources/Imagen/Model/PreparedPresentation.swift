@@ -4,16 +4,20 @@ import Foundation
 struct RasterPresentation {
     let container: RasterContainer
     let frame: RasterFrame
-    let playback: AnimationPlayback
+    let playbackSession: RasterPlaybackSession
 
-    init(decode: RasterDecode, playback: AnimationPlayback) {
+    init(decode: RasterDecode, playbackSession: RasterPlaybackSession) {
         container = decode.container
         frame = decode.frame
-        self.playback = playback
+        self.playbackSession = playbackSession
     }
 
     var decode: RasterDecode {
         RasterDecode(container: container, frame: frame)
+    }
+
+    var playback: AnimationPlayback {
+        playbackSession.playback
     }
 }
 
@@ -106,8 +110,8 @@ enum PreparedPresentation {
 
     func invalidate() {
         switch self {
-        case .raster:
-            break
+        case let .raster(presentation):
+            presentation.playbackSession.invalidate()
         case let .pdf(presentation):
             presentation.invalidate()
         case let .svg(presentation):
@@ -121,12 +125,10 @@ enum PreparedPresentation {
         }
     }
 
-    func isIdentical(to other: PreparedPresentation) -> Bool {
+    func sharesLifecycleOwner(with other: PreparedPresentation) -> Bool {
         switch (self, other) {
         case let (.raster(lhs), .raster(rhs)):
-            lhs.playback === rhs.playback
-                && lhs.frame.image === rhs.frame.image
-                && lhs.frame.index == rhs.frame.index
+            lhs.playbackSession === rhs.playbackSession
         case let (.pdf(lhs), .pdf(rhs)):
             lhs === rhs
         case let (.svg(lhs), .svg(rhs)):

@@ -88,7 +88,11 @@ struct ViewerScreen: View {
     ) -> some View {
         switch presentation {
         case let .raster(raster):
-            rasterContent(asset: asset, raster: raster)
+            rasterContent(
+                asset: asset,
+                raster: raster,
+                pagination: presentation.capabilities.pagination
+            )
         case let .pdf(pdf):
             pdfContent(asset: asset, presentation: pdf)
         case let .svg(svg):
@@ -122,7 +126,8 @@ struct ViewerScreen: View {
 
     private func rasterContent(
         asset: ImageAsset,
-        raster: RasterPresentation
+        raster: RasterPresentation,
+        pagination: PresentationPaginationCapability?
     ) -> some View {
         let decoded = raster.decode
         let presentationID = MediaPresentationID(asset: asset, raster: raster)
@@ -135,7 +140,7 @@ struct ViewerScreen: View {
             fitWindow: fitWindow,
             navigateHorizontally: navigateHorizontally,
             canNavigateHorizontally: canNavigateHorizontally,
-            navigatePagesVertically: verticalPageNavigation(for: decoded),
+            navigatePagesVertically: verticalPageNavigation(for: pagination),
             canNavigatePagesVertically: canNavigatePageVertically,
             horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
             verticalPageNavigationEnabled: preferences.verticalPageSwipeNavigation,
@@ -247,9 +252,9 @@ struct ViewerScreen: View {
     }
 
     private func verticalPageNavigation(
-        for decoded: RasterDecode
+        for pagination: PresentationPaginationCapability?
     ) -> ((NavigationDirection) -> Void)? {
-        guard decoded.isPaginated else { return nil }
+        guard pagination != nil else { return nil }
         return { direction in
             navigateDocumentVertically(direction)
         }

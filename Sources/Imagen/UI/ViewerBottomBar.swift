@@ -123,9 +123,9 @@ struct ViewerBottomBar: View {
     @ViewBuilder
     private func innerMediaNavigation(compact: Bool) -> some View {
         switch (presentation, presentation?.capabilities.playback) {
-        case let (.raster?, .discreteFrames(count)?):
+        case let (.raster(raster)?, .discreteFrames(count)?):
             AnimatedFrameNavigator(
-                animation: viewer.animation,
+                animation: raster.playback,
                 count: count,
                 compact: compact,
                 select: viewer.showFrame,

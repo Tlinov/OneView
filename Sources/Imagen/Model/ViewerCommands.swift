@@ -10,28 +10,26 @@ extension ViewerModel {
         guard case let .presented(asset, presentation) = state,
               selectedAsset?.id == asset.id
         else { return 1 }
-        switch presentation {
-        case let .raster(raster):
-            return raster.container.frameCount
-        case let .pdf(pdf):
-            return pdf.pageCount
-        case .svg, .video, .text, .systemPreview:
-            return 1
+        if let pagination = presentation.capabilities.pagination {
+            return pagination.count
         }
+        if case let .discreteFrames(count)? = presentation.capabilities.playback {
+            return count
+        }
+        return 1
     }
 
     var frameIndex: Int {
         if case let .presented(_, .pdf(pdf)) = state { return pdf.pageIndex }
-        guard let visibleDecoded else { return 0 }
-        return visibleDecoded.isAnimated ? animation.frameIndex : visibleDecoded.frameIndex
+        guard case let .presented(_, .raster(presentation)) = state else { return 0 }
+        if case .animation = presentation.container.temporalModel {
+            return presentation.playbackSession.frameIndex
+        }
+        return presentation.frame.index
     }
 
     var frameCount: Int {
         navigableFrameCount
-    }
-
-    var isAnimated: Bool {
-        visibleDecoded?.isAnimated ?? false
     }
 
     func presentOpenPanel() {
@@ -58,12 +56,12 @@ extension ViewerModel {
 
     func showPreviousFrame() {
         guard canShowPreviousFrame else { return }
-        selectFrame(frameTargetIndex - 1, pausesAnimation: true)
+        selectFrame(rasterTargetFrameIndex - 1, pausesAnimation: true)
     }
 
     func showNextFrame() {
         guard canShowNextFrame else { return }
-        selectFrame(frameTargetIndex + 1, pausesAnimation: true)
+        selectFrame(rasterTargetFrameIndex + 1, pausesAnimation: true)
     }
 
     func showFrame(at index: Int) {
@@ -86,16 +84,15 @@ extension ViewerModel {
     }
 
     var allowsMediaArrowShortcuts: Bool {
-        if case .presented(_, .text) = state { return false }
-        return true
+        committedPresentation?.capabilities.interaction != .editableDocument
     }
 
     var canShowPreviousFrame: Bool {
-        frameTargetIndex > 0
+        rasterTargetFrameIndex > 0
     }
 
     var canShowNextFrame: Bool {
-        frameTargetIndex + 1 < navigableFrameCount
+        rasterTargetFrameIndex + 1 < navigableFrameCount
     }
 
     var canTogglePlayback: Bool {
@@ -105,11 +102,6 @@ extension ViewerModel {
     var canSaveTextDocument: Bool {
         guard case let .presented(_, .text(document)) = state else { return false }
         return document.isModified
-    }
-
-    private var visibleDecoded: RasterDecode? {
-        guard case let .presented(_, .raster(presentation)) = state else { return nil }
-        return presentation.decode
     }
 
     var committedPresentation: PreparedPresentation? {

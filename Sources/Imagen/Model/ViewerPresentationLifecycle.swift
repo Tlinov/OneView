@@ -20,30 +20,34 @@ extension ViewerModel {
     private func requestSelectedFrameRender(maxPixelSize: Int) {
         let demand = max(maxPixelSize, 1)
         renderMaxPixelSize = demand
-        guard case .presented(_, .raster) = state,
+        guard case let .presented(committedAsset, .raster(presentation)) = state,
               let asset = selectedAsset,
-              MediaFormatPolicy.kind(for: asset.url) == .image
+              committedAsset.id == asset.id
         else { return }
-        if let failedImageRequest, failedImageRequest.matches(assetID: asset.id, frameIndex: frameTargetIndex) {
+        let targetFrameIndex = rasterTargetFrameIndex
+        if let failedImageRequest, failedImageRequest.matches(
+            assetID: asset.id,
+            frameIndex: targetFrameIndex
+        ) {
             guard failedImageRequest.maxPixelSize != demand else { return }
             self.failedImageRequest = nil
         }
         let request = inFlightImageRequest
         let requestMatchesFrame = request?.assetID == asset.id
-            && request?.frameIndex == frameTargetIndex
+            && request?.frameIndex == targetFrameIndex
         let requestMaxPixelSize = request?.maxPixelSize ?? 0
         if requestMatchesFrame, requestMaxPixelSize >= demand {
             return
         }
         guard demand > loadedMaxPixelSize else { return }
-        framePlayback.cancel()
+        presentation.playbackSession.cancelScheduledFrame()
         loadSelected(presentation: .refinement)
     }
 
     private var currentImagePresentationID: MediaPresentationID? {
         guard case let .presented(asset, .raster(presentation)) = state,
               selectedAsset?.id == asset.id,
-              presentation.frame.index == frameTargetIndex
+              visibleFrameIndex(in: presentation) == rasterTargetFrameIndex
         else { return nil }
         return MediaPresentationID(asset: asset, raster: presentation)
     }
@@ -143,7 +147,7 @@ extension ViewerModel {
         presentation: LoadPresentation,
         epoch: UInt64
     ) {
-        let targetFrameIndex = frameTargetIndex
+        let targetFrameIndex = rasterTargetFrameIndex
         let requestedMaxPixelSize = renderMaxPixelSize
         let requestID = UUID()
         let request = ImageRequest(
@@ -173,7 +177,7 @@ extension ViewerModel {
                 )
                 guard let self, !Task.isCancelled,
                       isCurrent(asset: asset, epoch: epoch),
-                      frameTargetIndex == targetFrameIndex
+                      rasterTargetFrameIndex == targetFrameIndex
                 else { return }
                 acceptDecoded(
                     decoded,
@@ -390,19 +394,29 @@ extension ViewerModel {
         epoch: UInt64
     ) {
         guard isCurrent(asset: asset, epoch: epoch),
-              decoded.frameIndex == frameTargetIndex
+              decoded.frameIndex == rasterTargetFrameIndex
         else { return }
         let visibleDecoded = decodedWithStableInferredGeometry(decoded, asset: asset)
         failedImageRequest = nil
         loadedMaxPixelSize = max(loadedMaxPixelSize, maxPixelSize)
-        let isFrameTick = visibleDecoded.isAnimated && committedAnimationAsset == asset.id
+        let isFrameTick = visibleDecoded.isAnimated
+            && committedAnimationAsset == asset.id
+            && pendingAsset == nil
+        let playbackSession = rasterPlaybackSession(
+            for: asset,
+            autoplay: visibleDecoded.isAnimated && preferences.autoplayAnimations
+        )
         if visibleDecoded.isAnimated {
-            animation.accept(frame: visibleDecoded.frame)
+            playbackSession.accept(visibleDecoded.frame)
         }
+        let rasterPresentation = RasterPresentation(
+            decode: visibleDecoded,
+            playbackSession: playbackSession
+        )
         if !isFrameTick {
             commit(.presented(
                 asset,
-                .raster(RasterPresentation(decode: visibleDecoded, playback: animation))
+                .raster(rasterPresentation)
             ), for: asset, epoch: epoch)
         }
         documentPagePrefetch.prefetchNeighbors(
@@ -410,8 +424,12 @@ extension ViewerModel {
             visibleFrame: visibleDecoded,
             maxPixelSize: viewportMaxPixelSize
         )
-        if isAnimationPlaying {
-            schedulePlayback(asset: asset, frame: visibleDecoded)
+        if playbackSession.isPlaying {
+            schedulePlayback(
+                asset: asset,
+                presentation: rasterPresentation,
+                frame: visibleDecoded
+            )
         }
         if prefetchedAssetID != asset.id {
             prefetchedAssetID = asset.id
@@ -438,19 +456,22 @@ extension ViewerModel {
               case let .presented(visibleAsset, .raster(presentation)) = state,
               visibleAsset.id == asset.id
         else { return false }
-        let decoded = presentation.decode
+        let decoded = visibleDecode(in: presentation)
         failedImageRequest = request
-        if decoded.frameIndex != frameTargetIndex {
-            frameTargetIndex = decoded.frameIndex
-            if isAnimated {
-                animation.setPlaying(false)
-                animation.retarget(decoded.frameIndex)
-                framePlayback.cancel()
+        if decoded.frameIndex != rasterTargetFrameIndex {
+            if presentation.container.isAnimated {
+                presentation.playbackSession.setPlaying(false)
+                presentation.playbackSession.retarget(decoded.frameIndex)
             } else {
+                frameTargetIndex = decoded.frameIndex
                 pageTargetIndex = decoded.frameIndex
             }
         } else if isAnimationPlaying {
-            schedulePlayback(asset: visibleAsset, frame: decoded)
+            schedulePlayback(
+                asset: visibleAsset,
+                presentation: presentation,
+                frame: decoded
+            )
         }
         return true
     }
@@ -471,7 +492,7 @@ extension ViewerModel {
         guard isCurrent(asset: asset, epoch: epoch) else { return }
         if let pendingPresentation {
             let becomesCommitted: Bool = if case let .presented(_, nextPresentation) = nextState {
-                pendingPresentation.isIdentical(to: nextPresentation)
+                pendingPresentation.sharesLifecycleOwner(with: nextPresentation)
             } else {
                 false
             }
@@ -482,7 +503,7 @@ extension ViewerModel {
         }
         if case let .presented(_, currentPresentation) = state {
             let retainsCurrentPresentation: Bool = if case let .presented(_, nextPresentation) = nextState {
-                currentPresentation.isIdentical(to: nextPresentation)
+                currentPresentation.sharesLifecycleOwner(with: nextPresentation)
             } else {
                 false
             }
@@ -518,12 +539,11 @@ extension ViewerModel {
             pageMemory.remember(index, for: presentation.url)
             return
         }
-        if isAnimated {
+        if let presentation = currentAnimatedRasterPresentation {
             if pausesAnimation {
-                animation.setPlaying(false)
-                framePlayback.cancel()
+                presentation.playbackSession.setPlaying(false)
             } else {
-                framePlayback.beginAutomaticFrameTransition()
+                presentation.playbackSession.beginAutomaticFrameTransition()
             }
             advanceAnimationFrame(to: index)
             return
@@ -538,10 +558,9 @@ extension ViewerModel {
     /// Короткий путь кадра анимации: без конвейера навигации, ревизий и заявок —
     /// кадр обычно уже в кэше, и его нужно только показать и запланировать следующий.
     private func advanceAnimationFrame(to index: Int) {
-        guard case let .presented(asset, .raster) = state else { return }
+        guard case let .presented(asset, .raster(presentation)) = state else { return }
         let epoch = operationEpoch
-        frameTargetIndex = index
-        animation.retarget(index)
+        presentation.playbackSession.retarget(index)
         let demand = renderMaxPixelSize
         loadingTask?.cancel()
         loadingTask = Task { [weak self, pipeline] in
@@ -551,7 +570,7 @@ extension ViewerModel {
                 )
                 guard let self, !Task.isCancelled,
                       selectedAsset?.id == asset.id,
-                      frameTargetIndex == index
+                      presentation.playbackSession.targetFrameIndex == index
                 else { return }
                 acceptDecoded(decoded, asset: asset, maxPixelSize: demand, epoch: epoch)
             } catch {

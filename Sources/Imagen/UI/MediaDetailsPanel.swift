@@ -44,10 +44,15 @@ struct MediaDetailsPanel: View {
                     value: sizeLabel(decoded.sourceGeometry.size)
                 ),
             ]
-            if decoded.frameCount > 1 {
+            if let pagination = presentation.capabilities.pagination {
                 details.append(Detail(
-                    label: decoded.isAnimated ? "Кадры" : "Страницы",
-                    value: "\(decoded.frameCount)"
+                    label: "Страницы",
+                    value: "\(pagination.count)"
+                ))
+            } else if case let .discreteFrames(count)? = presentation.capabilities.playback {
+                details.append(Detail(
+                    label: "Кадры",
+                    value: "\(count)"
                 ))
             }
         case let .pdf(pdf):
@@ -67,7 +72,7 @@ struct MediaDetailsPanel: View {
                     value: sizeLabel(svg.document.sourceGeometry.size)
                 ),
             ]
-            if svg.hasAnimation {
+            if presentation.capabilities.playback == .authored {
                 details.append(Detail(label: "Анимация", value: "Авторская"))
             }
         case let .video(playback):

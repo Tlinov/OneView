@@ -26,17 +26,11 @@ struct ViewerScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             switch viewer.state {
-            case let .ready(asset, decoded):
-                ViewerChrome(asset: asset, content: .image(decoded))
-                    .transition(.opacity)
-            case let .video(asset, playback):
-                ViewerChrome(asset: asset, content: .video(playback))
-                    .transition(.opacity)
-            case let .text(asset, document):
-                ViewerChrome(asset: asset, content: .text(document))
+            case let .presented(asset, presentation):
+                ViewerChrome(asset: asset, presentation: presentation)
                     .transition(.opacity)
             case let .failed(asset, _):
-                ViewerChrome(asset: asset, content: nil)
+                ViewerChrome(asset: asset, presentation: nil)
                     .transition(.opacity)
             case .empty:
                 EmptyView()
@@ -72,56 +66,8 @@ struct ViewerScreen: View {
                     ViewerEmptyState { viewer.presentOpenPanel() }
                 }
             }
-        case let .ready(asset, decoded):
-            let presentationID = MediaPresentationID(asset: asset, decoded: decoded)
-            AnimationAwareImageCanvas(
-                animation: viewer.animation,
-                baseFrame: decoded,
-                presentationID: presentationID,
-                command: controls.command,
-                resizeWindow: { presentationGeometry?.zoom(by: $0)?.contentSize },
-                fitWindow: { presentationID, sourceGeometry in
-                    presentationGeometry?.fitPresentedImage(
-                        presentationID,
-                        sourceGeometry: sourceGeometry,
-                        browsingSessionID: viewer.browsingSessionID
-                    )
-                },
-                navigateHorizontally: navigateHorizontally,
-                canNavigateHorizontally: canNavigateHorizontally,
-                navigatePagesVertically: verticalPageNavigation(for: decoded),
-                canNavigatePagesVertically: canNavigatePageVertically,
-                horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
-                verticalPageNavigationEnabled: preferences.verticalPageSwipeNavigation,
-                singleClick: viewer.handlePrimaryMediaClick,
-                requestRender: { maxPixelSize in
-                    viewer.requestRender(maxPixelSize: maxPixelSize, for: presentationID)
-                },
-                accessibilityName: asset.name
-            )
-            .id(asset.presentationSessionID)
-        case let .video(asset, playback):
-            HorizontalMediaNavigationSurface(
-                navigate: navigateHorizontally,
-                isEnabled: preferences.horizontalSwipeNavigation,
-                canNavigate: canNavigateHorizontally
-            ) {
-                VideoCanvas(
-                    player: playback.player,
-                    singleClick: viewer.handlePrimaryMediaClick
-                )
-            }
-            .id(asset.presentationSessionID)
-        case let .text(_, document):
-            TextDocumentCanvas(
-                document: document,
-                viewportMemory: viewer.textDocumentViewportMemory,
-                command: controls.command,
-                windowScaler: presentationGeometry?.textWindowScaler ?? .inert,
-                horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
-                canNavigateHorizontally: canNavigateHorizontally,
-                navigateHorizontally: navigateHorizontally
-            )
+        case let .presented(asset, presentation):
+            presentedContent(asset: asset, presentation: presentation)
         case let .failed(asset, message):
             HorizontalMediaNavigationSurface(
                 navigate: navigateHorizontally,
@@ -133,6 +79,99 @@ struct ViewerScreen: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func presentedContent(
+        asset: ImageAsset,
+        presentation: PreparedPresentation
+    ) -> some View {
+        switch presentation {
+        case let .raster(raster):
+            rasterContent(asset: asset, raster: raster)
+        case let .svg(svg):
+            svgContent(asset: asset, presentation: svg)
+        case let .video(playback):
+            HorizontalMediaNavigationSurface(
+                navigate: navigateHorizontally,
+                isEnabled: preferences.horizontalSwipeNavigation,
+                canNavigate: canNavigateHorizontally
+            ) {
+                VideoCanvas(
+                    player: playback.player,
+                    singleClick: viewer.handlePrimaryMediaClick
+                )
+            }
+            .id(asset.presentationSessionID)
+        case let .text(document):
+            TextDocumentCanvas(
+                document: document,
+                viewportMemory: viewer.textDocumentViewportMemory,
+                command: controls.command,
+                windowScaler: presentationGeometry?.textWindowScaler ?? .inert,
+                horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
+                canNavigateHorizontally: canNavigateHorizontally,
+                navigateHorizontally: navigateHorizontally
+            )
+        }
+    }
+
+    private func rasterContent(
+        asset: ImageAsset,
+        raster: RasterPresentation
+    ) -> some View {
+        let decoded = raster.frame
+        let presentationID = MediaPresentationID(asset: asset, decoded: decoded)
+        return AnimationAwareImageCanvas(
+            animation: raster.playback,
+            baseFrame: decoded,
+            presentationID: presentationID,
+            command: controls.command,
+            resizeWindow: { presentationGeometry?.zoom(by: $0)?.contentSize },
+            fitWindow: fitWindow,
+            navigateHorizontally: navigateHorizontally,
+            canNavigateHorizontally: canNavigateHorizontally,
+            navigatePagesVertically: verticalPageNavigation(for: decoded),
+            canNavigatePagesVertically: canNavigatePageVertically,
+            horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
+            verticalPageNavigationEnabled: preferences.verticalPageSwipeNavigation,
+            singleClick: viewer.handlePrimaryMediaClick,
+            requestRender: { maxPixelSize in
+                viewer.requestRender(maxPixelSize: maxPixelSize, for: presentationID)
+            },
+            accessibilityName: asset.name
+        )
+        .id(asset.presentationSessionID)
+    }
+
+    private func svgContent(
+        asset: ImageAsset,
+        presentation: SVGPresentationController
+    ) -> some View {
+        ZoomableSVGCanvas(
+            presentation: presentation,
+            presentationID: MediaPresentationID(asset: asset),
+            command: controls.command,
+            resizeWindow: { presentationGeometry?.zoom(by: $0)?.contentSize },
+            fitWindow: fitWindow,
+            navigateHorizontally: navigateHorizontally,
+            canNavigateHorizontally: canNavigateHorizontally,
+            horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
+            singleClick: viewer.handlePrimaryMediaClick,
+            accessibilityName: asset.name
+        )
+        .id(asset.presentationSessionID)
+    }
+
+    private func fitWindow(
+        _ presentationID: MediaPresentationID,
+        _ sourceGeometry: ImageSourceGeometry
+    ) -> CGSize? {
+        presentationGeometry?.fitPresentedImage(
+            presentationID,
+            sourceGeometry: sourceGeometry,
+            browsingSessionID: viewer.browsingSessionID
+        )
     }
 
     private func navigateHorizontally(_ direction: NavigationDirection) {

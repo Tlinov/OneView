@@ -186,7 +186,7 @@ private extension ViewerMarkdownSwipeSessionTests {
 
 private extension ViewerModel {
     var textDocumentURL: URL? {
-        guard case let .text(_, document) = state else { return nil }
+        guard case let .presented(_, .text(document)) = state else { return nil }
         return document.url
     }
 }

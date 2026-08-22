@@ -7,10 +7,10 @@ extension ViewerModel {
     }
 
     var navigableFrameCount: Int {
-        guard case let .ready(asset, decoded) = state,
+        guard case let .presented(asset, .raster(presentation)) = state,
               selectedAsset?.id == asset.id
         else { return 1 }
-        return decoded.frameCount
+        return presentation.frame.frameCount
     }
 
     var frameIndex: Int {
@@ -63,7 +63,7 @@ extension ViewerModel {
     }
 
     func saveTextDocument() {
-        guard case let .text(_, document) = state else { return }
+        guard case let .presented(_, .text(document)) = state else { return }
         document.save()
     }
 
@@ -78,7 +78,7 @@ extension ViewerModel {
     }
 
     var allowsMediaArrowShortcuts: Bool {
-        if case .text = state { return false }
+        if case .presented(_, .text) = state { return false }
         return true
     }
 
@@ -91,20 +91,22 @@ extension ViewerModel {
     }
 
     var canTogglePlayback: Bool {
-        if case .video = state {
-            return true
-        }
-        return isAnimated
+        committedPresentation?.capabilities.playback != nil
     }
 
     var canSaveTextDocument: Bool {
-        guard case let .text(_, document) = state else { return false }
+        guard case let .presented(_, .text(document)) = state else { return false }
         return document.isModified
     }
 
     private var visibleDecoded: DecodedImage? {
-        guard case let .ready(_, decoded) = state else { return nil }
-        return decoded
+        guard case let .presented(_, .raster(presentation)) = state else { return nil }
+        return presentation.frame
+    }
+
+    var committedPresentation: PreparedPresentation? {
+        guard case let .presented(_, presentation) = state else { return nil }
+        return presentation
     }
 
     func toggleChrome() {
@@ -141,7 +143,10 @@ extension ViewerModel {
     }
 
     func rememberCurrentPage() {
-        guard case let .ready(asset, decoded) = state, decoded.isPaginated else { return }
+        guard case let .presented(asset, presentation) = state,
+              case .raster = presentation,
+              presentation.capabilities.pagination != nil
+        else { return }
         pageMemory.remember(frameTargetIndex, for: asset.id)
     }
 

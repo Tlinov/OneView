@@ -59,8 +59,8 @@ struct ViewerPagePrefetchTests {
 
 private extension ViewerModel {
     var visibleDocumentFrameIndex: Int? {
-        guard case let .ready(_, decoded) = state else { return nil }
-        return decoded.frameIndex
+        guard case let .presented(_, .raster(raster)) = state else { return nil }
+        return raster.frame.frameIndex
     }
 }
 

@@ -11,7 +11,7 @@ struct ViewerQuickLookRefinementTests {
         let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [
             GatedQuickLookRefinementDecoder(requests: requests, gate: gate),
         ]))
-        viewer.open(URL(fileURLWithPath: "/tmp/huge.svg"))
+        viewer.open(URL(fileURLWithPath: "/tmp/huge.psd"))
         try await waitUntil { viewer.readyImageWidth == 1 }
 
         viewer.requestRender(maxPixelSize: 4096)
@@ -31,7 +31,7 @@ struct ViewerQuickLookRefinementTests {
         let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [
             GatedQuickLookRefinementDecoder(requests: requests, gate: gate, frameCount: 2),
         ]))
-        viewer.open(URL(fileURLWithPath: "/tmp/huge.svg"))
+        viewer.open(URL(fileURLWithPath: "/tmp/huge.psd"))
         try await waitUntil { viewer.readyImageWidth == 1 }
 
         viewer.requestRender(maxPixelSize: 6144)
@@ -54,7 +54,7 @@ struct ViewerQuickLookRefinementTests {
         let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [
             GatedQuickLookRefinementDecoder(),
         ]))
-        viewer.open(URL(fileURLWithPath: "/tmp/vector.svg"))
+        viewer.open(URL(fileURLWithPath: "/tmp/vector.psd"))
         try await waitUntil {
             viewer.readySourceGeometry == .inferredPoints(CGSize(width: 2048, height: 1024))
         }
@@ -72,7 +72,7 @@ struct ViewerQuickLookRefinementTests {
         let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [
             GatedQuickLookRefinementDecoder(requests: requests, gate: gate),
         ]))
-        viewer.open(URL(fileURLWithPath: "/tmp/vector.svg"))
+        viewer.open(URL(fileURLWithPath: "/tmp/vector.psd"))
         try await waitUntil { viewer.readyImageWidth == 1 }
 
         viewer.requestRender(maxPixelSize: 4096)
@@ -96,7 +96,7 @@ struct ViewerQuickLookRefinementTests {
                 frameDuration: 0.15
             ),
         ]))
-        viewer.open(URL(fileURLWithPath: "/tmp/animated.svg"))
+        viewer.open(URL(fileURLWithPath: "/tmp/animated.psd"))
         try await waitUntil { viewer.readyFrameIndex == 0 }
 
         viewer.requestRender(maxPixelSize: 4096)
@@ -117,7 +117,7 @@ struct ViewerQuickLookRefinementTests {
                 failedMaxPixelSizes: [4096, 6144]
             ),
         ]))
-        viewer.open(URL(fileURLWithPath: "/tmp/failing.svg"))
+        viewer.open(URL(fileURLWithPath: "/tmp/failing.psd"))
         try await waitUntil { viewer.readyImageWidth == 1 }
 
         viewer.requestRender(maxPixelSize: 4096)
@@ -150,18 +150,18 @@ struct ViewerQuickLookRefinementTests {
 
 private extension ViewerModel {
     var readySourceGeometry: ImageSourceGeometry? {
-        guard case let .ready(_, decoded) = state else { return nil }
-        return decoded.sourceGeometry
+        guard case let .presented(_, .raster(raster)) = state else { return nil }
+        return raster.frame.sourceGeometry
     }
 
     var readyImageWidth: Int? {
-        guard case let .ready(_, decoded) = state else { return nil }
-        return decoded.image.width
+        guard case let .presented(_, .raster(raster)) = state else { return nil }
+        return raster.frame.image.width
     }
 
     var readyFrameIndex: Int? {
-        guard case let .ready(_, decoded) = state else { return nil }
-        return decoded.frameIndex
+        guard case let .presented(_, .raster(raster)) = state else { return nil }
+        return raster.frame.frameIndex
     }
 }
 

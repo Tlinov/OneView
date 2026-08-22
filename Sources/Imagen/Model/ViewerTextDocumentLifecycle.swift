@@ -9,7 +9,7 @@ extension ViewerModel {
     }
 
     var currentTextDocument: EditableTextDocument? {
-        guard case let .text(_, document) = state else { return nil }
+        guard case let .presented(_, .text(document)) = state else { return nil }
         return document
     }
 

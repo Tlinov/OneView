@@ -46,8 +46,8 @@ struct ViewerPagePresentationLifecycleTests {
 
 private extension ViewerModel {
     var visibleFrameIndex: Int? {
-        guard case let .ready(_, decoded) = state else { return nil }
-        return decoded.frameIndex
+        guard case let .presented(_, .raster(raster)) = state else { return nil }
+        return raster.frame.frameIndex
     }
 }
 

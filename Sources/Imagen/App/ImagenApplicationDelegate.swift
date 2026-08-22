@@ -8,6 +8,7 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     let controls = ViewerControls()
     private let associations: DefaultApplicationAssociationService
     private var window: NSWindow?
+    private weak var preparationHostView: SVGPreparationHostView?
     private var menuController: ImagenMenuController?
     private var observations = Set<AnyCancellable>()
     private lazy var presentationGeometry = ViewerPresentationGeometryController(
@@ -220,8 +221,7 @@ private extension ImagenApplicationDelegate {
 
     private func committedAssetID(in state: ViewerModel.State) -> URL? {
         switch state {
-        case let .ready(asset, _), let .video(asset, _), let .text(asset, _),
-             let .failed(asset, _):
+        case let .presented(asset, _), let .failed(asset, _):
             asset.id
         case .empty:
             nil
@@ -233,6 +233,10 @@ private extension ImagenApplicationDelegate {
             origin: .zero,
             size: ViewerPresentationGeometryController.emptyContentSize
         ))
+        let preparationHostView = SVGPreparationHostView(frame: container.bounds)
+        preparationHostView.autoresizingMask = [.width, .height]
+        container.addSubview(preparationHostView)
+        self.preparationHostView = preparationHostView
         contentView.frame = container.bounds
         contentView.autoresizingMask = [.width, .height]
         container.addSubview(contentView)
@@ -254,6 +258,12 @@ private extension ImagenApplicationDelegate {
 
     private func observe(_ window: NSWindow) {
         observeViewerChrome(in: window)
+
+        viewer.$pendingPresentation
+            .sink { [weak self] presentation in
+                self?.preparationHostView?.mount(presentation)
+            }
+            .store(in: &observations)
 
         viewer.$state.sink { [weak self, weak window] state in
             guard let self, let window else { return }
@@ -342,16 +352,18 @@ private extension ImagenApplicationDelegate {
         guard let display = ViewerDisplayContext(window: window) else { return }
         let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
         viewer.updateRenderViewport(size: availableContentSize, backingScale: display.backingScale)
-        if case let .ready(asset, decoded) = viewer.state {
-            presentationGeometry.fit(
-                window: window,
-                assetID: asset.id,
-                presentationSessionID: asset.presentationSessionID,
-                browsingSessionID: viewer.browsingSessionID,
-                sourceGeometry: decoded.sourceGeometry,
-                display: display
-            )
-            return
+        if case let .presented(asset, presentation) = viewer.state {
+            if let sourceGeometry = presentation.capabilities.geometry {
+                presentationGeometry.fit(
+                    window: window,
+                    assetID: asset.id,
+                    presentationSessionID: asset.presentationSessionID,
+                    browsingSessionID: viewer.browsingSessionID,
+                    sourceGeometry: sourceGeometry,
+                    display: display
+                )
+                return
+            }
         }
         fit(window: window, state: viewer.state, display: display)
     }
@@ -365,36 +377,41 @@ private extension ImagenApplicationDelegate {
         switch state {
         case .empty:
             presentationGeometry.fitEmpty(window: window, display: display, force: force)
-        case let .ready(asset, decoded):
-            guard force else { break }
-            presentationGeometry.fit(
-                window: window,
-                assetID: asset.id,
-                presentationSessionID: asset.presentationSessionID,
-                browsingSessionID: viewer.browsingSessionID,
-                sourceGeometry: decoded.sourceGeometry,
-                display: display,
-                force: true
-            )
-        case let .video(asset, playback):
-            presentationGeometry.fit(
-                window: window,
-                assetID: asset.id,
-                presentationSessionID: asset.presentationSessionID,
-                browsingSessionID: viewer.browsingSessionID,
-                sourceGeometry: .pixels(playback.pixelSize),
-                display: display,
-                force: force
-            )
-        case let .text(asset, _):
-            presentationGeometry.fitTextDocument(
-                window: window,
-                assetID: asset.id,
-                presentationSessionID: asset.presentationSessionID,
-                browsingSessionID: viewer.browsingSessionID,
-                display: display,
-                force: force
-            )
+        case let .presented(asset, presentation):
+            switch presentation {
+            case .text:
+                presentationGeometry.fitTextDocument(
+                    window: window,
+                    assetID: asset.id,
+                    presentationSessionID: asset.presentationSessionID,
+                    browsingSessionID: viewer.browsingSessionID,
+                    display: display,
+                    force: force
+                )
+            case .raster, .svg:
+                guard force else { break }
+                guard let sourceGeometry = presentation.capabilities.geometry else { break }
+                presentationGeometry.fit(
+                    window: window,
+                    assetID: asset.id,
+                    presentationSessionID: asset.presentationSessionID,
+                    browsingSessionID: viewer.browsingSessionID,
+                    sourceGeometry: sourceGeometry,
+                    display: display,
+                    force: true
+                )
+            case .video:
+                guard let sourceGeometry = presentation.capabilities.geometry else { break }
+                presentationGeometry.fit(
+                    window: window,
+                    assetID: asset.id,
+                    presentationSessionID: asset.presentationSessionID,
+                    browsingSessionID: viewer.browsingSessionID,
+                    sourceGeometry: sourceGeometry,
+                    display: display,
+                    force: force
+                )
+            }
         case let .failed(asset, _):
             presentationGeometry.fitFailure(
                 window: window,
@@ -411,8 +428,7 @@ private extension ImagenApplicationDelegate {
         switch state {
         case .empty:
             pendingAsset?.name ?? "Imagen"
-        case let .ready(asset, _), let .video(asset, _), let .text(asset, _),
-             let .failed(asset, _):
+        case let .presented(asset, _), let .failed(asset, _):
             asset.name
         }
     }

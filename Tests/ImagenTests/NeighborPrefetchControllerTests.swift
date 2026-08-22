@@ -67,6 +67,50 @@ struct NeighborPrefetchControllerTests {
 
         #expect(recorder.calls.map(\.size) == [ImageRenderPolicy.prefetchMaxPixelSize])
     }
+
+    @MainActor
+    @Test func liveSVGNeighborNeverEntersThePassiveRasterPipeline() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-svg-prefetch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let svgURL = directory.appendingPathComponent("neighbor.svg")
+        try Data(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"/>".utf8
+        ).write(to: svgURL)
+        let selectedURL = directory.appendingPathComponent("selected.png")
+        try Data().write(to: selectedURL)
+        let decodeRecorder = PrefetchDecodeRecorder()
+        let controller = NeighborPrefetchController(
+            pipeline: ImagePipeline(decoders: [RecordingPrefetchDecoder(recorder: decodeRecorder)])
+        )
+
+        controller.prefetch(
+            catalog: [ImageAsset(url: svgURL), ImageAsset(url: selectedURL)],
+            selectedIndex: 1,
+            maxPixelSize: 2048
+        )
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(await decodeRecorder.count == 0)
+    }
+}
+
+private actor PrefetchDecodeRecorder {
+    private(set) var count = 0
+
+    func record() {
+        count += 1
+    }
+}
+
+private struct RecordingPrefetchDecoder: ImageDecoder {
+    let recorder: PrefetchDecodeRecorder
+
+    func decode(_: URL, frameIndex _: Int, maxPixelSize _: Int) async throws -> DecodedImage {
+        await recorder.record()
+        throw ImageDecodingError.unsupported
+    }
 }
 
 private final class PrefetchRecorder: @unchecked Sendable {

@@ -1,12 +1,11 @@
 import AppKit
 import Foundation
 
-/// Rasterizes SVG through AppKit's native vector representation. Quick Look is
-/// intentionally not involved: its thumbnail service may fail or return an
-/// empty preview for otherwise valid SVG documents.
-struct SVGImageDecoder: ImageDecoder {
+/// Produces a bounded still image only for passive previews and thumbnails.
+/// The main viewer preserves SVG as a live WebKit presentation instead.
+struct SVGPreviewRenderer: ImageDecoder {
     func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
-        guard url.pathExtension.lowercased() == "svg" else {
+        guard (try? SVGSourceSniffer.recognizes(url)) == true else {
             throw ImageDecodingError.unsupported
         }
         guard frameIndex == 0 else {

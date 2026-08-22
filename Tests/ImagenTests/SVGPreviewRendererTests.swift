@@ -3,8 +3,8 @@ import Foundation
 @testable import Imagen
 import Testing
 
-struct SVGImageDecoderTests {
-    @Test func rasterizesSVGAtRequestedResolutionWithoutQuickLook() async throws {
+struct SVGPreviewRendererTests {
+    @Test func rasterizesPassiveSVGPreviewAtRequestedResolution() async throws {
         let url = try temporarySVG(
             """
             <svg xmlns="http://www.w3.org/2000/svg"
@@ -16,7 +16,7 @@ struct SVGImageDecoderTests {
         )
         defer { try? FileManager.default.removeItem(at: url) }
 
-        let decoded = try await SVGImageDecoder().decode(
+        let decoded = try await SVGPreviewRenderer().decode(
             url,
             frameIndex: 0,
             maxPixelSize: 200
@@ -28,7 +28,7 @@ struct SVGImageDecoderTests {
         #expect(decoded.formatName == "SVG")
         #expect(decoded.frameCount == 1)
 
-        let detail = try await SVGImageDecoder().decode(
+        let detail = try await SVGPreviewRenderer().decode(
             url,
             frameIndex: 0,
             maxPixelSize: 1600
@@ -38,14 +38,15 @@ struct SVGImageDecoderTests {
         #expect(detail.image.height == 800)
     }
 
-    @Test func defaultPipelineUsesTheNativeSVGPath() async throws {
+    @Test func passivePipelineCanProduceAnSVGThumbnail() async throws {
         let url = try temporarySVG(
             """
             <svg xmlns="http://www.w3.org/2000/svg"
                  width="320" height="640" viewBox="0 0 320 640">
               <circle cx="160" cy="320" r="120" fill="#0a84ff"/>
             </svg>
-            """
+            """,
+            pathExtension: "data"
         )
         defer { try? FileManager.default.removeItem(at: url) }
 
@@ -61,7 +62,7 @@ struct SVGImageDecoderTests {
     }
 
     @Test func ignoresNonSVGFilesAndAdditionalFrames() async throws {
-        let decoder = SVGImageDecoder()
+        let decoder = SVGPreviewRenderer()
 
         await #expect(throws: ImageDecodingError.unsupported) {
             _ = try await decoder.decode(
@@ -79,9 +80,9 @@ struct SVGImageDecoderTests {
         }
     }
 
-    private func temporarySVG(_ source: String) throws -> URL {
+    private func temporarySVG(_ source: String, pathExtension: String = "svg") throws -> URL {
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("imagen-svg-\(UUID().uuidString).svg")
+            .appendingPathComponent("imagen-svg-\(UUID().uuidString).\(pathExtension)")
         try Data(source.utf8).write(to: url)
         return url
     }

@@ -3,7 +3,7 @@ import SwiftUI
 
 struct MediaDetailsPanel: View {
     let asset: ImageAsset
-    let content: ViewerChromeContent
+    let presentation: PreparedPresentation
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -29,8 +29,9 @@ struct MediaDetailsPanel: View {
 
     private var details: [Detail] {
         var details: [Detail]
-        switch content {
-        case let .image(decoded):
+        switch presentation {
+        case let .raster(raster):
+            let decoded = raster.frame
             details = [
                 Detail(
                     label: "Формат",
@@ -48,6 +49,17 @@ struct MediaDetailsPanel: View {
                     label: decoded.isAnimated ? "Кадры" : "Страницы",
                     value: "\(decoded.frameCount)"
                 ))
+            }
+        case let .svg(svg):
+            details = [
+                Detail(label: "Формат", value: "SVG"),
+                Detail(
+                    label: geometryLabel(svg.document.sourceGeometry),
+                    value: sizeLabel(svg.document.sourceGeometry.size)
+                ),
+            ]
+            if svg.hasAnimation {
+                details.append(Detail(label: "Анимация", value: "Авторская"))
             }
         case let .video(playback):
             details = [

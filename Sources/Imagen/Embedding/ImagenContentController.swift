@@ -28,12 +28,15 @@ public final class ImagenContentController: NSViewController {
     public var stateDidChange: ((ImagenContentState) -> Void)?
 
     private let previewService: ImagenPreviewService
+    private let presentationResolver = PresentationResolver()
     private var requestID = UUID()
     private var loadTask: Task<Void, Never>?
     private var hostedController: NSViewController?
     private var currentDocument: EditableTextDocument?
     private var currentDocumentURL: URL?
     private var videoPlayback: VideoPlaybackController?
+    private var svgPresentation: SVGPresentationController?
+    private weak var svgPreparationHost: SVGPreparationHostView?
 
     public init(
         fileURL: URL? = nil,
@@ -88,6 +91,7 @@ public final class ImagenContentController: NSViewController {
         loadTask?.cancel()
         loadTask = nil
         videoPlayback?.pause()
+        svgPresentation?.pause()
         stopWebLoading(in: viewIfLoaded)
     }
 
@@ -95,6 +99,9 @@ public final class ImagenContentController: NSViewController {
         guard isViewLoaded else { return }
         loadTask?.cancel()
         videoPlayback?.pause()
+        svgPresentation?.invalidate()
+        svgPresentation = nil
+        svgPreparationHost?.removeFromSuperview()
         requestID = UUID()
         let requestID = requestID
         let targetURL = fileURL
@@ -162,45 +169,88 @@ public final class ImagenContentController: NSViewController {
         mode: ImagenContentMode,
         requestID: UUID
     ) async throws {
-        guard let kind = MediaFormatPolicy.kind(for: fileURL) else {
-            throw ImagenPreviewError.unsupported
+        switch try await presentationResolver.resolve(fileURL) {
+        case .raster:
+            try await loadRaster(fileURL, requestID: requestID)
+        case .svg:
+            try await loadSVG(fileURL, requestID: requestID)
+        case .video:
+            try await loadVideo(fileURL, requestID: requestID)
+        case let .text(format):
+            try await loadText(fileURL, format: format, allowsEditing: mode == .edit, requestID: requestID)
         }
-        switch kind {
-        case .image:
-            let frame = try await previewService.preview(
-                for: fileURL,
-                maximumPixelDimension: interactivePixelBudget
-            )
+    }
+
+    private func loadRaster(_ fileURL: URL, requestID: UUID) async throws {
+        let frame = try await previewService.preview(
+            for: fileURL,
+            maximumPixelDimension: interactivePixelBudget
+        )
+        try Task.checkCancellation()
+        guard requestID == self.requestID else { return }
+        presentImageReader(frame, fileURL: fileURL)
+    }
+
+    private func loadSVG(_ fileURL: URL, requestID: UUID) async throws {
+        let document = try await SVGDocumentLoader.load(fileURL)
+        try Task.checkCancellation()
+        guard requestID == self.requestID else { return }
+        let presentation = SVGPresentationController(document: document, autoplay: true)
+        svgPresentation = presentation
+        stageSVG(presentation)
+        do {
+            try await presentation.prepare()
+        } catch {
+            discardSVG(presentation)
+            throw error
+        }
+        guard !Task.isCancelled, requestID == self.requestID else {
+            discardSVG(presentation)
+            return
+        }
+        presentSVGReader(presentation)
+    }
+
+    private func loadVideo(_ fileURL: URL, requestID: UUID) async throws {
+        let playback = try await VideoPlaybackController.load(fileURL)
+        try Task.checkCancellation()
+        guard requestID == self.requestID else {
+            playback.invalidate()
+            return
+        }
+        presentVideoReader(playback)
+    }
+
+    private func loadText(
+        _ fileURL: URL,
+        format: TextDocumentFormat,
+        allowsEditing: Bool,
+        requestID: UUID
+    ) async throws {
+        let document: EditableTextDocument
+        if currentDocumentURL == fileURL, let currentDocument {
+            document = currentDocument
+        } else {
+            let loaded = try await TextDocumentLoader.loadDocument(fileURL)
             try Task.checkCancellation()
             guard requestID == self.requestID else { return }
-            presentImageReader(frame, fileURL: fileURL)
-        case .video:
-            let playback = try await VideoPlaybackController.load(fileURL)
-            try Task.checkCancellation()
-            guard requestID == self.requestID else {
-                playback.invalidate()
-                return
-            }
-            presentVideoReader(playback)
-        case let .text(format):
-            let document: EditableTextDocument
-            if currentDocumentURL == fileURL, let currentDocument {
-                document = currentDocument
-            } else {
-                let loaded = try await TextDocumentLoader.loadDocument(fileURL)
-                try Task.checkCancellation()
-                guard requestID == self.requestID else { return }
-                document = EditableTextDocument(
-                    url: fileURL,
-                    format: format,
-                    source: loaded.source,
-                    fileSnapshot: loaded.fileSnapshot
-                )
-                currentDocument = document
-                currentDocumentURL = fileURL
-            }
-            presentTextReader(document, allowsEditing: mode == .edit)
+            document = EditableTextDocument(
+                url: fileURL,
+                format: format,
+                source: loaded.source,
+                fileSnapshot: loaded.fileSnapshot
+            )
+            currentDocument = document
+            currentDocumentURL = fileURL
         }
+        presentTextReader(document, allowsEditing: allowsEditing)
+    }
+
+    private func discardSVG(_ presentation: SVGPresentationController) {
+        presentation.invalidate()
+        guard svgPresentation === presentation else { return }
+        svgPresentation = nil
+        svgPreparationHost?.removeFromSuperview()
     }
 
     private var previewPixelBudget: Int {
@@ -242,6 +292,33 @@ private extension ImagenContentController {
         scrollView.documentView = imageView
         show(scrollView)
         scrollView.updateImagePointSize(frame.sourceSize)
+        scrollView.fitImage()
+    }
+
+    private func stageSVG(_ presentation: SVGPresentationController) {
+        let stagingBounds = if view.bounds.width > 0, view.bounds.height > 0 {
+            view.bounds
+        } else {
+            CGRect(origin: .zero, size: presentation.document.sourceGeometry.size)
+        }
+        let host = SVGPreparationHostView(frame: stagingBounds)
+        host.autoresizingMask = [.width, .height]
+        host.mount(.svg(presentation))
+        view.addSubview(host, positioned: .below, relativeTo: view.subviews.first)
+        svgPreparationHost = host
+    }
+
+    private func presentSVGReader(_ presentation: SVGPresentationController) {
+        videoPlayback?.invalidate()
+        videoPlayback = nil
+        svgPreparationHost?.removeFromSuperview()
+        let scrollView = ImageCanvasScrollView()
+        scrollView.drawsBackground = false
+        scrollView.contentScalingMode = .documentResize
+        presentation.canvasView.inputSurface.performWindowDrag = { _ in }
+        scrollView.documentView = presentation.canvasView
+        show(scrollView)
+        scrollView.updateImagePointSize(presentation.document.sourceGeometry.size)
         scrollView.fitImage()
     }
 
@@ -338,6 +415,9 @@ private extension ImagenContentController {
     private func clearRepresentation() {
         videoPlayback?.invalidate()
         videoPlayback = nil
+        svgPresentation?.invalidate()
+        svgPresentation = nil
+        svgPreparationHost = nil
         currentDocument = nil
         currentDocumentURL = nil
         removeHostedController()

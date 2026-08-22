@@ -361,7 +361,7 @@ struct ViewerModelTests {
 
 private extension ViewerModel {
     var isReady: Bool {
-        if case .ready = state {
+        if case .presented(_, .raster) = state {
             true
         } else {
             false
@@ -369,17 +369,17 @@ private extension ViewerModel {
     }
 
     var readyFrameIndex: Int? {
-        guard case let .ready(_, decoded) = state else { return nil }
-        return decoded.frameIndex
+        guard case let .presented(_, .raster(raster)) = state else { return nil }
+        return raster.frame.frameIndex
     }
 
     var readyAssetID: URL? {
-        guard case let .ready(asset, _) = state else { return nil }
+        guard case let .presented(asset, .raster(_)) = state else { return nil }
         return asset.id
     }
 
     var textDocument: EditableTextDocument? {
-        guard case let .text(_, document) = state else { return nil }
+        guard case let .presented(_, .text(document)) = state else { return nil }
         return document
     }
 }

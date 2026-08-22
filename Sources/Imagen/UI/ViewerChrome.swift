@@ -1,15 +1,9 @@
 import SwiftUI
 
-enum ViewerChromeContent {
-    case image(DecodedImage)
-    case video(VideoPlaybackController)
-    case text(EditableTextDocument)
-}
-
 struct ViewerChrome: View {
     @EnvironmentObject private var viewer: ViewerModel
     let asset: ImageAsset
-    let content: ViewerChromeContent?
+    let presentation: PreparedPresentation?
 
     var body: some View {
         Group {
@@ -17,7 +11,7 @@ struct ViewerChrome: View {
                 ZStack {
                     VStack {
                         Spacer()
-                        ViewerBottomBar(asset: asset, content: content)
+                        ViewerBottomBar(asset: asset, presentation: presentation)
                     }
                     .padding(.horizontal, 18)
                     .padding(.bottom, 14)
@@ -33,17 +27,17 @@ struct ViewerChrome: View {
 
     @ViewBuilder
     private var documentPageRail: some View {
-        if case let .image(decoded) = content, decoded.isPaginated {
+        if let pagination = paginationContext {
             GeometryReader { geometry in
                 if let layout = DocumentPageRailLayout(
                     containerSize: geometry.size,
-                    pageCount: decoded.frameCount
+                    pageCount: pagination.count
                 ) {
                     HStack(alignment: .top) {
                         DocumentPageRail(
                             asset: asset,
                             selection: viewer.pageTargetIndex,
-                            count: decoded.frameCount,
+                            count: pagination.count,
                             previews: viewer.documentPagePreviews,
                             layout: layout
                         )
@@ -60,5 +54,11 @@ struct ViewerChrome: View {
             }
             .transition(.move(edge: .leading).combined(with: .opacity))
         }
+    }
+
+    private var paginationContext: PresentationPaginationCapability? {
+        guard case .raster? = presentation
+        else { return nil }
+        return presentation?.capabilities.pagination
     }
 }

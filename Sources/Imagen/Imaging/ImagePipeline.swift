@@ -53,8 +53,8 @@ actor ImagePipeline {
 
     init(decoders: [any ImageDecoder] = [
         PDFImageDecoder(),
-        SVGImageDecoder(),
         ImageIOImageDecoder(),
+        SVGPreviewRenderer(),
         QuickLookImageDecoder(),
     ]) {
         self.decoders = decoders

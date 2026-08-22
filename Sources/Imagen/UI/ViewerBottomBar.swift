@@ -8,7 +8,7 @@ struct ViewerBottomBar: View {
     }
 
     let asset: ImageAsset
-    let content: ViewerChromeContent?
+    let presentation: PreparedPresentation?
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -77,8 +77,8 @@ struct ViewerBottomBar: View {
             )
         }
         .popover(isPresented: $showsDetails, arrowEdge: .bottom) {
-            if let content {
-                MediaDetailsPanel(asset: asset, content: content)
+            if let presentation {
+                MediaDetailsPanel(asset: asset, presentation: presentation)
             }
         }
     }
@@ -122,21 +122,21 @@ struct ViewerBottomBar: View {
 
     @ViewBuilder
     private func innerMediaNavigation(compact: Bool) -> some View {
-        switch content {
-        case let .image(decoded) where decoded.isAnimated:
+        switch (presentation, presentation?.capabilities.playback) {
+        case let (.raster?, .discreteFrames(count)?):
             AnimatedFrameNavigator(
                 animation: viewer.animation,
-                count: decoded.frameCount,
+                count: count,
                 compact: compact,
                 select: viewer.showFrame,
                 showPrevious: viewer.showPreviousFrame,
                 showNext: viewer.showNextFrame,
                 togglePlayback: viewer.togglePlayback
             )
-        case let .video(playback):
+        case let (.svg(svg)?, .authored?):
+            SVGPlaybackButton(presentation: svg, togglePlayback: viewer.togglePlayback)
+        case let (.video(playback)?, .continuous?):
             VideoTimelineNavigator(playback: playback, compact: compact)
-        case .text:
-            EmptyView()
         default:
             EmptyView()
         }
@@ -175,11 +175,19 @@ struct ViewerBottomBar: View {
     }
 
     private var hasInnerMediaNavigation: Bool {
-        switch content {
-        case let .image(decoded): decoded.isAnimated
-        case .video: true
-        case .text, nil: false
+        presentation?.capabilities.playback != nil
+    }
+}
+
+private struct SVGPlaybackButton: View {
+    @ObservedObject var presentation: SVGPresentationController
+    let togglePlayback: () -> Void
+
+    var body: some View {
+        Button(action: togglePlayback) {
+            Image(systemName: presentation.isPlaying ? "pause.fill" : "play.fill")
         }
+        .accessibilityLabel(presentation.isPlaying ? "Приостановить анимацию" : "Запустить анимацию")
     }
 }
 

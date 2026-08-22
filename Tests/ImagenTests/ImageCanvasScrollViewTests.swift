@@ -304,6 +304,33 @@ struct ImageCanvasScrollViewTests {
     }
 
     @MainActor
+    @Test func vectorExecutorResizesTheNativeSurfaceInsteadOfScalingAWebKitTexture() {
+        let imageSize = CGSize(width: 600, height: 400)
+        let scrollView = ImageCanvasScrollView(
+            frame: CGRect(origin: .zero, size: imageSize)
+        )
+        scrollView.contentScalingMode = .documentResize
+        let documentView = NSView(frame: CGRect(origin: .zero, size: imageSize))
+        scrollView.documentView = documentView
+        scrollView.updateImagePointSize(imageSize)
+        scrollView.layoutSubtreeIfNeeded()
+        scrollView.fitImage()
+
+        scrollView.changeMagnification(by: 1.5)
+
+        #expect(scrollView.magnification == 1)
+        #expect(abs(scrollView.presentationMagnification - 1.5) < 0.001)
+        #expect(documentView.frame.size == CGSize(width: 900, height: 600))
+        #expect(scrollView.allowsScrollPanning)
+
+        scrollView.fitImage()
+        #expect(scrollView.magnification == 1)
+        #expect(abs(scrollView.presentationMagnification - 1) < 0.001)
+        #expect(documentView.frame.size == imageSize)
+        #expect(!scrollView.allowsScrollPanning)
+    }
+
+    @MainActor
     private func makeScrollView(
         imageSize: CGSize = CGSize(width: 600, height: 400),
         viewportSize: CGSize = CGSize(width: 600, height: 400)

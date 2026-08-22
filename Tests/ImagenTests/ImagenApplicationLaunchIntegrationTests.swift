@@ -259,9 +259,18 @@ struct ImagenApplicationLaunchIntegrationTests {
             window.close()
         }
 
-        try await expectHostedImage(viewer: viewer, window: window)
-        #expect(viewer.readyAssetURLForLaunchTest == url)
-        #expect(viewer.readyFormatForLaunchTest == "SVG")
+        try await waitUntil {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return viewer.svgAssetURLForLaunchTest == url
+                && findLaunchSVGCanvas(in: window.contentView)?.window === window
+                && window.isVisible
+        }
+        if viewer.svgPresentationForLaunchTest == nil {
+            Issue.record("SVG presentation did not commit: \(viewer.launchStateDescription)")
+        }
+        let presentation = try #require(viewer.svgPresentationForLaunchTest)
+        #expect(try await presentation.runtimeState().ready)
+        #expect(presentation.document.sourceGeometry == .points(CGSize(width: 900, height: 600)))
     }
 
     @MainActor
@@ -332,6 +341,13 @@ private func findLaunchImageView(in view: NSView?) -> CanvasImageView? {
 }
 
 @MainActor
+private func findLaunchSVGCanvas(in view: NSView?) -> SVGCanvasView? {
+    guard let view else { return nil }
+    if let canvas = view as? SVGCanvasView { return canvas }
+    return view.subviews.lazy.compactMap { findLaunchSVGCanvas(in: $0) }.first
+}
+
+@MainActor
 func findLaunchTextWebView(in view: NSView?) -> TextDocumentWebView? {
     guard let view else { return nil }
     if let webView = view as? TextDocumentWebView { return webView }
@@ -349,18 +365,39 @@ private extension ViewerModel {
     }
 
     var isReadyForLaunchTest: Bool {
-        if case .ready = state { return true }
+        if case .presented(_, .raster) = state { return true }
         return false
     }
 
     var readyAssetURLForLaunchTest: URL? {
-        guard case let .ready(asset, _) = state else { return nil }
+        guard case let .presented(asset, .raster(_)) = state else { return nil }
         return asset.url
     }
 
     var readyFormatForLaunchTest: String? {
-        guard case let .ready(_, decoded) = state else { return nil }
-        return decoded.formatName
+        guard case let .presented(_, .raster(raster)) = state else { return nil }
+        return raster.frame.formatName
+    }
+
+    var svgAssetURLForLaunchTest: URL? {
+        guard case let .presented(asset, .svg) = state else { return nil }
+        return asset.url
+    }
+
+    var svgPresentationForLaunchTest: SVGPresentationController? {
+        guard case let .presented(_, .svg(presentation)) = state else { return nil }
+        return presentation
+    }
+
+    var launchStateDescription: String {
+        switch state {
+        case .empty:
+            "empty; pending=\(pendingAsset?.url.path ?? "none")"
+        case let .presented(asset, presentation):
+            "presented \(asset.url.path); capabilities=\(presentation.capabilities)"
+        case let .failed(asset, message):
+            "failed \(asset.url.path): \(message)"
+        }
     }
 
     var failedAssetURLForLaunchTest: URL? {

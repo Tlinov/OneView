@@ -24,8 +24,16 @@ final class NeighborPrefetchController {
         self.prefetchAsset = prefetchAsset
     }
 
-    convenience init(pipeline: ImagePipeline) {
+    convenience init(
+        pipeline: ImagePipeline,
+        presentationResolver: PresentationResolver = PresentationResolver()
+    ) {
         self.init { asset, maxPixelSize in
+            guard let plan = try? await presentationResolver.resolve(asset.url),
+                  plan == .raster
+            else {
+                return
+            }
             await pipeline.prefetch(asset, maxPixelSize: maxPixelSize)
         }
     }

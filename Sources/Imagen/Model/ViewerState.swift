@@ -20,9 +20,7 @@ extension ViewerModel {
 
     enum State {
         case empty
-        case ready(ImageAsset, DecodedImage)
-        case video(ImageAsset, VideoPlaybackController)
-        case text(ImageAsset, EditableTextDocument)
+        case presented(ImageAsset, PreparedPresentation)
         case failed(ImageAsset, String)
     }
 }

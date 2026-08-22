@@ -81,6 +81,60 @@ struct ImagenEmbeddingTests {
         #expect(frame.pixelSize.height > 0)
     }
 
+    @MainActor
+    @Test func readModeKeepsSVGAsALiveVectorWhilePreviewModeRemainsPassive() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imagen-embedding-\(UUID().uuidString).svg")
+        try Data(
+            """
+            <svg xmlns="http://www.w3.org/2000/svg" width="320" height="180">
+              <circle id="moving" cx="20" cy="90" r="16">
+                <animate attributeName="cx" from="20" to="300" dur="0.5s" repeatCount="indefinite"/>
+              </circle>
+            </svg>
+            """.utf8
+        ).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let controller = ImagenContentController(fileURL: url, mode: .read)
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 640, height: 420),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        defer {
+            controller.suspend()
+            window.orderOut(nil)
+        }
+        window.contentViewController = controller
+        window.orderFrontRegardless()
+        try await waitUntil("live SVG embedding") {
+            controller.state == .ready(url) && findWebView(in: controller.view) != nil
+        }
+        if controller.state != .ready(url) {
+            Issue.record("SVG embedding state: \(controller.state)")
+        }
+        let webView = try #require(findWebView(in: controller.view))
+        let firstValue = try await webView.evaluateJavaScript(
+            "document.getElementById('moving').cx.animVal.value"
+        )
+        let first = try #require(firstValue as? NSNumber).doubleValue
+        try await Task.sleep(for: .milliseconds(180))
+        let secondValue = try await webView.evaluateJavaScript(
+            "document.getElementById('moving').cx.animVal.value"
+        )
+        let second = try #require(secondValue as? NSNumber).doubleValue
+        #expect(abs(second - first) > 0.01)
+
+        controller.setMode(.preview)
+        try await waitUntil("passive SVG embedding") {
+            controller.state == .ready(url)
+                && findWebView(in: controller.view) == nil
+                && findImageView(in: controller.view) != nil
+        }
+    }
+
     private func temporaryPNG(width: Int, height: Int) throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("imagen-embedding-\(UUID().uuidString).png")
@@ -126,6 +180,15 @@ struct ImagenEmbeddingTests {
         if let webView = view as? WKWebView { return webView }
         for subview in view.subviews {
             if let webView = findWebView(in: subview) { return webView }
+        }
+        return nil
+    }
+
+    @MainActor
+    private func findImageView(in view: NSView) -> NSImageView? {
+        if let imageView = view as? NSImageView { return imageView }
+        for subview in view.subviews {
+            if let imageView = findImageView(in: subview) { return imageView }
         }
         return nil
     }

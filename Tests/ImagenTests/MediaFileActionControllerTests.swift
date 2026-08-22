@@ -150,8 +150,7 @@ struct MediaFileActionControllerTests {
 private extension ViewerModel {
     var visibleAssetID: URL? {
         switch state {
-        case let .ready(asset, _), let .video(asset, _), let .text(asset, _),
-             let .failed(asset, _):
+        case let .presented(asset, _), let .failed(asset, _):
             asset.id
         case .empty:
             nil

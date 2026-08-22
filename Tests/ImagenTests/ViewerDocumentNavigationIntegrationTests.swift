@@ -15,8 +15,8 @@ struct ViewerDocumentNavigationIntegrationTests {
         let viewer = ViewerModel()
         viewer.open(url)
         try await waitUntil("the first PDF page") {
-            guard case let .ready(_, decoded) = viewer.state else { return false }
-            return decoded.isPaginated
+            guard case let .presented(_, .raster(raster)) = viewer.state else { return false }
+            return raster.frame.isPaginated
         }
         let initialRenderSize = try #require(viewer.readyImageMaximumPixelSize)
         let (window, scrollView) = try await makeViewerWindow(for: viewer)
@@ -29,19 +29,20 @@ struct ViewerDocumentNavigationIntegrationTests {
         #expect(scrollView.documentVisibleRect.height >= scrollView.imagePointSize.height)
         try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
         try await waitUntil("the vertically selected PDF page on the hosted canvas") {
-            guard case let .ready(_, decoded) = viewer.state,
-                  decoded.frameIndex == 1,
+            guard case let .presented(_, .raster(raster)) = viewer.state,
+                  raster.frame.frameIndex == 1,
                   let imageView = scrollView.documentView as? CanvasImageView
             else { return false }
-            return imageView.displayedImage === decoded.image
+            return imageView.displayedImage === raster.frame.image
         }
         #expect(abs(scrollView.magnification - readingMagnification) < 0.001)
 
         #expect(viewer.frameIndex == 1)
-        guard case let .ready(asset, decoded) = viewer.state else {
+        guard case let .presented(asset, .raster(raster)) = viewer.state else {
             Issue.record("Viewer did not keep the PDF ready after page navigation")
             return
         }
+        let decoded = raster.frame
         #expect(asset.url == url)
         #expect(initialRenderSize == ImageRenderPolicy.prefetchMaxPixelSize)
         #expect(max(decoded.image.width, decoded.image.height) >= 1024)
@@ -108,11 +109,11 @@ struct ViewerDocumentNavigationIntegrationTests {
         #expect(abs(scrollView.contentView.bounds.origin.x - edgeOrigin.x) < 1e-8)
         #expect(abs(scrollView.contentView.bounds.origin.y - edgeOrigin.y) < 1e-8)
         try await waitUntil("the PDF page presented beyond the zoomed edge") {
-            guard case let .ready(_, decoded) = viewer.state,
-                  decoded.frameIndex == 1,
+            guard case let .presented(_, .raster(raster)) = viewer.state,
+                  raster.frame.frameIndex == 1,
                   let imageView = scrollView.documentView as? CanvasImageView
             else { return false }
-            return imageView.displayedImage === decoded.image
+            return imageView.displayedImage === raster.frame.image
         }
         #expect(abs(scrollView.magnification - readingMagnification) < 0.001)
         #expect(viewer.frameIndex == 1)
@@ -135,10 +136,11 @@ struct ViewerDocumentNavigationIntegrationTests {
             visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
             backingScale: 1
         )
-        guard case let .ready(asset, decoded) = viewer.state else {
+        guard case let .presented(asset, .raster(raster)) = viewer.state else {
             Issue.record("Viewer did not expose the initial PDF presentation")
             return
         }
+        let decoded = raster.frame
         sizer.fit(
             window: window,
             assetID: asset.id,
@@ -148,11 +150,11 @@ struct ViewerDocumentNavigationIntegrationTests {
         _ = sizer.zoom(window: window, factor: 1.25, display: display)
         let zoomedFrame = window.frame
         let observation = viewer.$state.sink { state in
-            guard case let .ready(asset, decoded) = state else { return }
+            guard case let .presented(asset, .raster(raster)) = state else { return }
             sizer.fit(
                 window: window,
                 assetID: asset.id,
-                sourceGeometry: decoded.sourceGeometry,
+                sourceGeometry: raster.frame.sourceGeometry,
                 display: display
             )
         }
@@ -272,17 +274,17 @@ struct ViewerDocumentNavigationIntegrationTests {
 
 private extension ViewerModel {
     var readyAsset: ImageAsset? {
-        guard case let .ready(asset, _) = state else { return nil }
+        guard case let .presented(asset, .raster(_)) = state else { return nil }
         return asset
     }
 
     var readyImageMaximumPixelSize: Int? {
-        guard case let .ready(_, decoded) = state else { return nil }
-        return max(decoded.image.width, decoded.image.height)
+        guard case let .presented(_, .raster(raster)) = state else { return nil }
+        return max(raster.frame.image.width, raster.frame.image.height)
     }
 
     var readyFrameIndex: Int? {
-        guard case let .ready(_, decoded) = state else { return nil }
-        return decoded.frameIndex
+        guard case let .presented(_, .raster(raster)) = state else { return nil }
+        return raster.frame.frameIndex
     }
 }

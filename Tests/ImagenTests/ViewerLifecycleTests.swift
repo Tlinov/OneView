@@ -136,12 +136,12 @@ struct ViewerLifecycleTests {
 
 private extension ViewerModel {
     var visibleTextDocument: EditableTextDocument? {
-        guard case let .text(_, document) = state else { return nil }
+        guard case let .presented(_, .text(document)) = state else { return nil }
         return document
     }
 
     var visibleReadyAssetID: URL? {
-        guard case let .ready(asset, _) = state else { return nil }
+        guard case let .presented(asset, .raster(_)) = state else { return nil }
         return asset.id
     }
 
@@ -151,8 +151,8 @@ private extension ViewerModel {
     }
 
     var visibleReadyFrameIndex: Int? {
-        guard case let .ready(_, decoded) = state else { return nil }
-        return decoded.frameIndex
+        guard case let .presented(_, .raster(raster)) = state else { return nil }
+        return raster.frame.frameIndex
     }
 }
 

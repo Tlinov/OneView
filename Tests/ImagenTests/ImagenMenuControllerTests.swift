@@ -156,7 +156,7 @@ struct ImagenMenuControllerTests {
 
 private extension ViewerModel {
     var isShowingTextDocument: Bool {
-        if case .text = state { return true }
+        if case .presented(_, .text) = state { return true }
         return false
     }
 }

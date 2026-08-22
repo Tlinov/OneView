@@ -37,7 +37,7 @@ struct ViewerWindowCanvasSyncIntegrationTests {
         let firstFrame = window.frame
         var fittedAroundOutgoingCanvas = false
         let observation = viewer.$state.sink { state in
-            guard case let .ready(asset, _) = state, asset.id == fixture.secondURL,
+            guard case let .presented(asset, .raster(_)) = state, asset.id == fixture.secondURL,
                   findImageView(in: window.contentView)?.assetURL == fixture.firstURL
             else { return }
             fittedAroundOutgoingCanvas = window.frame != firstFrame
@@ -183,7 +183,7 @@ private func findImageViews(in view: NSView?) -> [CanvasImageView] {
 
 private extension ViewerModel {
     var readyAssetID: URL? {
-        guard case let .ready(asset, _) = state else { return nil }
+        guard case let .presented(asset, .raster(_)) = state else { return nil }
         return asset.id
     }
 }

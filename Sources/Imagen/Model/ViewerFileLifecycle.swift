@@ -8,7 +8,7 @@ extension ViewerModel {
 
     func prepareForFileMutation(_ asset: ImageAsset) async -> Bool {
         guard canManageFile(asset) else { return false }
-        if case let .text(visibleAsset, document) = state {
+        if case let .presented(visibleAsset, .text(document)) = state {
             if visibleAsset.id == asset.id {
                 let saved = await document.flush()
                 guard saved else { return false }

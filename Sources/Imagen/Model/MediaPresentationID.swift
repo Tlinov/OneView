@@ -19,6 +19,12 @@ struct MediaPresentationID: Equatable {
         self.pageIndex = pageIndex
     }
 
+    init(asset: ImageAsset) {
+        assetID = asset.id
+        presentationSessionID = asset.presentationSessionID
+        pageIndex = nil
+    }
+
     init(asset: ImageAsset, decoded: DecodedImage) {
         assetID = asset.id
         presentationSessionID = asset.presentationSessionID

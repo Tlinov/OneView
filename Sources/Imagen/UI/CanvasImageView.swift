@@ -2,6 +2,7 @@ import AppKit
 
 final class CanvasImageView: NSView, NSGestureRecognizerDelegate {
     var singleClick: () -> Void = {}
+    var copyToPasteboard: ((NSPasteboard) -> Bool)?
     var performWindowDrag: (NSEvent) -> Void = { event in
         event.window?.performDrag(with: event)
     }
@@ -68,6 +69,7 @@ final class CanvasImageView: NSView, NSGestureRecognizerDelegate {
     }
 
     func copyContent(to pasteboard: NSPasteboard) {
+        if copyToPasteboard?(pasteboard) == true { return }
         var objects: [any NSPasteboardWriting] = []
         if let displayedImage {
             let sourceSize = (enclosingScrollView as? ImageCanvasScrollView)?.imagePointSize ?? .zero

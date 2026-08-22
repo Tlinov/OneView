@@ -77,11 +77,11 @@ struct TextDocumentTests {
         let viewer = ViewerModel()
         viewer.open(url)
         try await waitUntil {
-            if case .text = viewer.state { return true }
+            if case .presented(_, .text) = viewer.state { return true }
             return false
         }
 
-        guard case let .text(asset, document) = viewer.state else {
+        guard case let .presented(asset, .text(document)) = viewer.state else {
             Issue.record("Viewer did not open Markdown as an editable text document")
             return
         }

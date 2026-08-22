@@ -75,10 +75,11 @@ private final class ViewerHostedZoomHarness {
         let controls = ViewerControls()
         viewer.open(imageURL)
         try await waitForZoomCondition { viewer.zoomTestAssetID == imageURL }
-        guard case let .ready(asset, decoded) = viewer.state else {
+        guard case let .presented(asset, .raster(raster)) = viewer.state else {
             Issue.record("Expected a decoded portrait fixture")
             throw ViewerHostedZoomError.missingDecodedFixture
         }
+        let decoded = raster.frame
         #expect(decoded.sourceGeometry == .pixels(pixelSize))
         #expect(decoded.image.width == Int(pixelSize.width))
         #expect(decoded.image.height == Int(pixelSize.height))
@@ -270,7 +271,7 @@ func waitForZoomCondition(
 
 extension ViewerModel {
     var zoomTestAssetID: URL? {
-        guard case let .ready(asset, _) = state else { return nil }
+        guard case let .presented(asset, .raster(_)) = state else { return nil }
         return asset.id
     }
 }

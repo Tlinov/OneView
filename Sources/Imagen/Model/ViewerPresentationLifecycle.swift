@@ -164,19 +164,13 @@ extension ViewerModel {
                     if satisfied { return }
                 }
 
-                let decoded = if presentation == .reload {
-                    try await pipeline.reload(
-                        asset,
-                        frameIndex: targetFrameIndex,
-                        maxPixelSize: requestedMaxPixelSize
-                    )
-                } else {
-                    try await pipeline.decode(
-                        asset,
-                        frameIndex: targetFrameIndex,
-                        maxPixelSize: requestedMaxPixelSize
-                    )
-                }
+                let decoded = try await RasterPresentationLoad.decode(
+                    asset,
+                    frameIndex: targetFrameIndex,
+                    maxPixelSize: requestedMaxPixelSize,
+                    intent: presentation,
+                    pipeline: pipeline
+                )
                 guard let self, !Task.isCancelled,
                       isCurrent(asset: asset, epoch: epoch),
                       frameTargetIndex == targetFrameIndex
@@ -294,14 +288,24 @@ extension ViewerModel {
                 let source = try await sourceRepository.takeVideo(asset.url)
                 try Task.checkCancellation()
                 let playback = VideoPlaybackController.load(source)
-                guard let self, !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
+                guard let self, isCurrent(asset: asset, epoch: epoch) else {
                     playback.invalidate()
                     return
                 }
-                if shouldAutoplay {
-                    playback.play()
+                publishPendingPresentation(.video(playback))
+                await Task.yield()
+                do {
+                    try await playback.prepare()
+                } catch {
+                    playback.invalidate()
+                    throw error
+                }
+                guard !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
+                    playback.invalidate()
+                    return
                 }
                 commit(.presented(asset, .video(playback)), for: asset, epoch: epoch)
+                if shouldAutoplay { playback.play() }
             } catch {
                 guard let self, !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
                     return
@@ -561,29 +565,5 @@ extension ViewerModel {
                 )
             }
         }
-    }
-
-    func schedulePlayback(asset: ImageAsset, frame: RasterDecode) {
-        framePlayback.schedule(
-            asset: asset,
-            decode: frame,
-            maxPixelSize: renderMaxPixelSize,
-            pipeline: pipeline
-        ) { [weak self] nextFrameIndex in
-            self?.selectFrame(nextFrameIndex, pausesAnimation: false)
-        }
-    }
-
-    func resetFrames() {
-        framePlayback.cancel()
-        documentPagePrefetch.cancel()
-        frameTargetIndex = 0
-        pageTargetIndex = 0
-        animation.reset(isPlaying: preferences.autoplayAnimations)
-        loadedMaxPixelSize = 0
-        inFlightImageRequest = nil
-        failedImageRequest = nil
-        renderMaxPixelSize = viewportMaxPixelSize
-        prefetchedAssetID = nil
     }
 }

@@ -250,6 +250,19 @@ public final class ImagenContentController: NSViewController {
             playback.invalidate()
             return
         }
+        videoPlayback?.invalidate()
+        videoPlayback = playback
+        stage(.video(playback), sourceSize: playback.pixelSize)
+        do {
+            try await playback.prepare()
+        } catch {
+            discardVideo(playback)
+            throw error
+        }
+        guard !Task.isCancelled, requestID == self.requestID else {
+            discardVideo(playback)
+            return
+        }
         presentVideoReader(playback)
     }
 
@@ -294,7 +307,9 @@ public final class ImagenContentController: NSViewController {
         }
         presentTextReader(document, allowsEditing: allowsEditing)
     }
+}
 
+private extension ImagenContentController {
     private func discardSVG(_ presentation: SVGPresentationController) {
         presentation.invalidate()
         guard svgPresentation === presentation else { return }
@@ -306,6 +321,13 @@ public final class ImagenContentController: NSViewController {
         presentation.invalidate()
         guard pdfPresentation === presentation else { return }
         pdfPresentation = nil
+        preparationHost?.removeFromSuperview()
+    }
+
+    private func discardVideo(_ playback: VideoPlaybackController) {
+        playback.invalidate()
+        guard videoPlayback === playback else { return }
+        videoPlayback = nil
         preparationHost?.removeFromSuperview()
     }
 
@@ -415,12 +437,13 @@ private extension ImagenContentController {
     }
 
     private func presentVideoReader(_ playback: VideoPlaybackController) {
-        videoPlayback?.invalidate()
+        if videoPlayback !== playback {
+            videoPlayback?.invalidate()
+        }
         videoPlayback = playback
-        let videoView = VideoSurfaceView()
-        videoView.player = playback.player
-        videoView.singleClick = { [weak playback] in playback?.togglePlayback() }
-        show(videoView)
+        preparationHost?.removeFromSuperview()
+        playback.canvasView.singleClick = { [weak playback] in playback?.togglePlayback() }
+        show(playback.canvasView)
     }
 
     private func presentSystemPreviewReader(_ presentation: SystemPreviewController) {

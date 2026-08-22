@@ -342,10 +342,7 @@ extension ViewerPresentationGeometryController {
         intent: FitIntent
     ) -> CGSize {
         let backingScale = fittedRequest?.backingScale ?? window.backingScaleFactor
-        let targetFrame = policy.pixelAlignedFrame(
-            proposedFrame,
-            backingScale: backingScale
-        )
+        let targetFrame = policy.pixelAlignedFrame(proposedFrame, backingScale: backingScale)
         fittedFrameSize = targetFrame.size
         let shouldMorph = shouldMorphWindow(
             from: previousRequest,
@@ -356,8 +353,12 @@ extension ViewerPresentationGeometryController {
         let achievedFrame: CGRect
         if shouldMorph {
             let duration = morphTimingPolicy.duration(from: window.frame, to: targetFrame)
+            let signposter = PresentationInstrumentation.signposter
+            let interval = signposter.beginInterval("WindowMorph", id: signposter.makeSignpostID())
             NSAnimationContext.animate(.smooth(duration: duration)) {
                 window.animator().setFrame(targetFrame, display: true)
+            } completion: {
+                signposter.endInterval("WindowMorph", interval)
             }
             achievedFrame = targetFrame
         } else {

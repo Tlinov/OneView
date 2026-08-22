@@ -30,8 +30,8 @@ struct PDFPresentationIntegrationTests {
         let page = try #require(presentation.document.page(at: 0))
         #expect(page.annotations.contains(where: { $0.url?.absoluteString == "https://imagen.local" }))
 
-        presentation.canvasView.imageCanvasSetMagnification(4, centeredAt: .zero)
-        #expect(abs(presentation.canvasView.pdfView.scaleFactor - 4) < 0.001)
+        presentation.canvasView.imageCanvasSetMagnification(16, centeredAt: .zero)
+        #expect(abs(presentation.canvasView.pdfView.scaleFactor - 16) < 0.001)
     }
 
     @MainActor

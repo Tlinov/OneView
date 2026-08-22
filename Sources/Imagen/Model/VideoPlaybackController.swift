@@ -18,37 +18,40 @@ struct VideoPreparedSource: @unchecked Sendable {
     let duration: TimeInterval
 
     static func load(_ url: URL) async throws -> VideoPreparedSource {
-        try Task.checkCancellation()
-        let url = url.standardizedFileURL
-        let asset = AVURLAsset(url: url)
-        guard try await asset.load(.isPlayable),
-              let track = try await asset.loadTracks(withMediaType: .video).first
-        else {
-            throw VideoPlaybackError.unreadable
-        }
+        try await PresentationInstrumentation.measure("PrepareSource") {
+            try Task.checkCancellation()
+            let url = url.standardizedFileURL
+            let asset = AVURLAsset(url: url)
+            guard try await asset.load(.isPlayable),
+                  let track = try await asset.loadTracks(withMediaType: .video).first
+            else {
+                throw VideoPlaybackError.unreadable
+            }
 
-        let duration = try await asset.load(.duration).seconds
-        let naturalSize = try await track.load(.naturalSize)
-        let transform = try await track.load(.preferredTransform)
-        let transformed = CGRect(origin: .zero, size: naturalSize).applying(transform)
-        let pixelSize = CGSize(width: abs(transformed.width), height: abs(transformed.height))
-        guard duration.isFinite, duration > 0, pixelSize.width > 0, pixelSize.height > 0 else {
-            throw VideoPlaybackError.unreadable
-        }
+            let duration = try await asset.load(.duration).seconds
+            let naturalSize = try await track.load(.naturalSize)
+            let transform = try await track.load(.preferredTransform)
+            let transformed = CGRect(origin: .zero, size: naturalSize).applying(transform)
+            let pixelSize = CGSize(width: abs(transformed.width), height: abs(transformed.height))
+            guard duration.isFinite, duration > 0, pixelSize.width > 0, pixelSize.height > 0 else {
+                throw VideoPlaybackError.unreadable
+            }
 
-        try Task.checkCancellation()
-        return VideoPreparedSource(
-            url: url,
-            asset: asset,
-            pixelSize: pixelSize,
-            duration: duration
-        )
+            try Task.checkCancellation()
+            return VideoPreparedSource(
+                url: url,
+                asset: asset,
+                pixelSize: pixelSize,
+                duration: duration
+            )
+        }
     }
 }
 
 @MainActor
 final class VideoPlaybackController: ObservableObject {
     let player: AVPlayer
+    let canvasView: VideoSurfaceView
     let pixelSize: CGSize
     let duration: TimeInterval
 
@@ -60,7 +63,10 @@ final class VideoPlaybackController: ObservableObject {
     private var interruptionObservers: [VideoObserverToken] = []
     private var timeControlObserver: NSKeyValueObservation?
     private var previewSeekTask: Task<Void, Never>?
+    private var preparationTask: Task<Void, Error>?
     private var isScrubbing = false
+    private var isPrepared = false
+    private var isInvalidated = false
 
     static func load(_ url: URL) async throws -> VideoPlaybackController {
         let source = try await VideoPreparedSource.load(url)
@@ -78,8 +84,11 @@ final class VideoPlaybackController: ObservableObject {
 
     private init(playerItem: AVPlayerItem, pixelSize: CGSize, duration: TimeInterval) {
         player = AVPlayer(playerItem: playerItem)
+        canvasView = VideoSurfaceView()
         self.pixelSize = pixelSize
         self.duration = duration
+        canvasView.player = player
+        canvasView.frame.size = pixelSize
         observePlayback()
     }
 
@@ -98,6 +107,10 @@ final class VideoPlaybackController: ObservableObject {
     }
 
     func invalidate() {
+        guard !isInvalidated else { return }
+        isInvalidated = true
+        preparationTask?.cancel()
+        preparationTask = nil
         previewSeekTask?.cancel()
         previewSeekTask = nil
         isScrubbing = false
@@ -116,6 +129,28 @@ final class VideoPlaybackController: ObservableObject {
         interruptionObservers.removeAll()
         timeControlObserver?.invalidate()
         timeControlObserver = nil
+        canvasView.invalidate()
+    }
+
+    func prepare() async throws {
+        if isPrepared { return }
+        guard !isInvalidated else { throw CancellationError() }
+        if let preparationTask {
+            try await preparationTask.value
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { throw CancellationError() }
+            try await waitForFirstFrame()
+        }
+        preparationTask = task
+        do {
+            try await task.value
+            preparationTask = nil
+        } catch {
+            preparationTask = nil
+            throw error
+        }
     }
 
     func togglePlayback() {
@@ -243,6 +278,35 @@ final class VideoPlaybackController: ObservableObject {
             }
         }
         player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    private func waitForFirstFrame() async throws {
+        let signposter = PresentationInstrumentation.signposter
+        let surfaceInterval = signposter.beginInterval(
+            "PrepareSurface",
+            id: signposter.makeSignpostID()
+        )
+        defer { signposter.endInterval("PrepareSurface", surfaceInterval) }
+
+        canvasView.layoutSubtreeIfNeeded()
+        let frameInterval = signposter.beginInterval(
+            "FirstExactFrame",
+            id: signposter.makeSignpostID()
+        )
+        defer { signposter.endInterval("FirstExactFrame", frameInterval) }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(4))
+        while clock.now < deadline {
+            try Task.checkCancellation()
+            guard !isInvalidated else { throw CancellationError() }
+            canvasView.layoutSubtreeIfNeeded()
+            if canvasView.hasDrawableFrame {
+                isPrepared = true
+                return
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw PresentationPreparationError.timedOut
     }
 }
 

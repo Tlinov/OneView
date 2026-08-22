@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 @MainActor
 final class FramePlaybackController {
@@ -6,6 +7,7 @@ final class FramePlaybackController {
     private var advanceTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
     private(set) var nextDeadline: ContinuousClock.Instant?
+    private var deadlineInterval: OSSignpostIntervalState?
 
     /// Кадры анимации идут по цепочке дедлайнов, а не «длительность после
     /// декода»: медленный кадр не сдвигает все последующие, а опоздание не
@@ -25,6 +27,7 @@ final class FramePlaybackController {
         pipeline: RasterPipeline,
         advance: @escaping @MainActor (Int) -> Void
     ) {
+        finishDeadlineInterval()
         advanceTask?.cancel()
         prefetchTask?.cancel()
         guard decode.container.isAnimated, let duration = decode.frame.duration else {
@@ -46,9 +49,14 @@ final class FramePlaybackController {
             duration: .seconds(duration)
         )
         nextDeadline = deadline
+        deadlineInterval = PresentationInstrumentation.signposter.beginInterval(
+            "PlaybackDeadline",
+            id: PresentationInstrumentation.signposter.makeSignpostID()
+        )
         advanceTask = Task { [clock] in
             try? await clock.sleep(until: deadline)
             guard !Task.isCancelled else { return }
+            finishDeadlineInterval()
             advance(nextFrameIndex)
         }
     }
@@ -57,15 +65,26 @@ final class FramePlaybackController {
     /// остаётся началом следующего интервала. Prefetch целевого кадра также
     /// продолжает жить и коалесцируется с видимой загрузкой.
     func beginAutomaticFrameTransition() {
+        finishDeadlineInterval()
         advanceTask?.cancel()
         advanceTask = nil
     }
 
     func cancel() {
+        finishDeadlineInterval()
         advanceTask?.cancel()
         prefetchTask?.cancel()
         advanceTask = nil
         prefetchTask = nil
         nextDeadline = nil
+    }
+
+    private func finishDeadlineInterval() {
+        guard let deadlineInterval else { return }
+        PresentationInstrumentation.signposter.endInterval(
+            "PlaybackDeadline",
+            deadlineInterval
+        )
+        self.deadlineInterval = nil
     }
 }

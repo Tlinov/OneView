@@ -3,18 +3,15 @@ import AppKit
 import SwiftUI
 
 struct VideoCanvas: NSViewRepresentable {
-    let player: AVPlayer
+    let surface: VideoSurfaceView
     let singleClick: () -> Void
 
     func makeNSView(context _: Context) -> VideoSurfaceView {
-        let view = VideoSurfaceView()
-        view.player = player
-        view.singleClick = singleClick
-        return view
+        surface.singleClick = singleClick
+        return surface
     }
 
     func updateNSView(_ view: VideoSurfaceView, context _: Context) {
-        view.player = player
         view.singleClick = singleClick
     }
 }
@@ -28,6 +25,15 @@ final class VideoSurfaceView: NSView {
     var player: AVPlayer? {
         get { videoLayer.player }
         set { videoLayer.player = newValue }
+    }
+
+    var hasDrawableFrame: Bool {
+        bounds.width > 0 && bounds.height > 0 && videoLayer.isReadyForDisplay
+    }
+
+    func invalidate() {
+        videoLayer.player = nil
+        removeFromSuperview()
     }
 
     override func makeBackingLayer() -> CALayer {

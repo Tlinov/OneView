@@ -100,7 +100,7 @@ struct ViewerScreen: View {
                 canNavigate: canNavigateHorizontally
             ) {
                 VideoCanvas(
-                    player: playback.player,
+                    surface: playback.canvasView,
                     singleClick: viewer.handlePrimaryMediaClick
                 )
             }

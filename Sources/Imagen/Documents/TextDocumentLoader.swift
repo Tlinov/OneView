@@ -96,40 +96,43 @@ enum TextDocumentLoader {
 
     static func loadDocument(
         _ url: URL,
+        priority: TaskPriority = Task.currentPriority,
         readData: @escaping DataReader = Self.readData,
         decodeText: @escaping @Sendable (Data) throws -> DecodedText = Self.decodedText
     ) async throws -> LoadedDocument {
-        try Task.checkCancellation()
-        guard let format = TextDocumentFormat.detect(url) else {
-            throw CocoaError(.fileReadUnsupportedScheme)
-        }
-
-        let worker = Task.detached(priority: .userInitiated) {
+        try await PresentationInstrumentation.measure("PrepareSource") {
             try Task.checkCancellation()
-            let fingerprint = FileContentFingerprint.make(for: url)
-            let data = try await readData(url)
-            try Task.checkCancellation()
-            let decoded = try decodeText(data)
-            try Task.checkCancellation()
-            guard fingerprint == FileContentFingerprint.make(for: url) else {
-                throw TextDocumentPersistenceError.changedDuringRead
+            guard let format = TextDocumentFormat.detect(url) else {
+                throw CocoaError(.fileReadUnsupportedScheme)
             }
-            return LoadedDocument(
-                format: format,
-                source: decoded.source,
-                fileSnapshot: FileSnapshot(
-                    encoding: decoded.encoding,
-                    fingerprint: fingerprint
-                )
-            )
-        }
 
-        return try await withTaskCancellationHandler {
-            let loaded = try await worker.value
-            try Task.checkCancellation()
-            return loaded
-        } onCancel: {
-            worker.cancel()
+            let worker = Task.detached(priority: priority) {
+                try Task.checkCancellation()
+                let fingerprint = FileContentFingerprint.make(for: url)
+                let data = try await readData(url)
+                try Task.checkCancellation()
+                let decoded = try decodeText(data)
+                try Task.checkCancellation()
+                guard fingerprint == FileContentFingerprint.make(for: url) else {
+                    throw TextDocumentPersistenceError.changedDuringRead
+                }
+                return LoadedDocument(
+                    format: format,
+                    source: decoded.source,
+                    fileSnapshot: FileSnapshot(
+                        encoding: decoded.encoding,
+                        fingerprint: fingerprint
+                    )
+                )
+            }
+
+            return try await withTaskCancellationHandler {
+                let loaded = try await worker.value
+                try Task.checkCancellation()
+                return loaded
+            } onCancel: {
+                worker.cancel()
+            }
         }
     }
 

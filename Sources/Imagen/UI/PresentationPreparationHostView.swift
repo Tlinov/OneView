@@ -15,7 +15,9 @@ final class PresentationPreparationHostView: NSView {
             pdf.canvasView
         case let .systemPreview(systemPreview):
             systemPreview.canvasView
-        case .raster, .video, .text, nil:
+        case let .video(video):
+            video.canvasView
+        case .raster, .text, nil:
             nil
         }
         if subviews.first === nextCanvas { return }

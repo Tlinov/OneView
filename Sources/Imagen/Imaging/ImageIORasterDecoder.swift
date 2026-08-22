@@ -4,6 +4,14 @@ import ImageIO
 import UniformTypeIdentifiers
 
 struct ImageIORasterDecoder: RasterDecoder {
+    private struct PreparedSource {
+        let source: CGImageSource
+        let count: Int
+        let description: SourceDescription
+        let formatName: String
+        let temporalModel: RasterTemporalModel
+    }
+
     private struct SourceDescription {
         let geometry: ImageSourceGeometry
         let frameProperties: [CFString: Any]?
@@ -17,54 +25,60 @@ struct ImageIORasterDecoder: RasterDecoder {
     }
 
     func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> RasterDecode {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, [
-            kCGImageSourceShouldCache: false,
-        ] as CFDictionary) else {
-            throw PresentationPreparationError.unreadable
+        try autoreleasepool {
+            try decodeSynchronously(
+                url,
+                frameIndex: frameIndex,
+                maxPixelSize: maxPixelSize
+            )
         }
+    }
 
-        let count = CGImageSourceGetCount(source)
-        guard count > 0, frameIndex >= 0, frameIndex < count else {
-            throw PresentationPreparationError.unsupported
+    private func decodeSynchronously(
+        _ url: URL,
+        frameIndex: Int,
+        maxPixelSize: Int
+    ) throws -> RasterDecode {
+        let prepared = try PresentationInstrumentation.measure("PrepareSource") {
+            try Self.prepareSource(
+                url,
+                frameIndex: frameIndex,
+                maxPixelSize: maxPixelSize
+            )
         }
-
-        let description = Self.describe(
-            source,
-            frameIndex: frameIndex,
-            maxPixelSize: maxPixelSize
-        )
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: description.targetMaxPixelSize,
+            kCGImageSourceThumbnailMaxPixelSize: prepared.description.targetMaxPixelSize,
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceDecodeToHDR: true,
         ]
 
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, frameIndex, options as CFDictionary) else {
-            throw PresentationPreparationError.renderingFailed
+        let image = try PresentationInstrumentation.measure("FirstExactFrame") {
+            guard let image = CGImageSourceCreateThumbnailAtIndex(
+                prepared.source,
+                frameIndex,
+                options as CFDictionary
+            ) else {
+                throw PresentationPreparationError.renderingFailed
+            }
+            return image
         }
 
-        let typeIdentifier = CGImageSourceGetType(source) as String?
-        let format = typeIdentifier
-            .flatMap(UTType.init)
-            .flatMap(\.preferredFilenameExtension)?
-            .uppercased() ?? url.pathExtension.uppercased()
-        let sourceGeometry = description.geometry.size == .zero
+        let sourceGeometry = prepared.description.geometry.size == .zero
             ? ImageSourceGeometry.pixels(CGSize(width: image.width, height: image.height))
-            : description.geometry
-        let temporalModel = Self.temporalModel(source: source, frameCount: count)
-        let duration: TimeInterval? = if case .animation = temporalModel {
-            Self.frameDuration(description.frameProperties) ?? 0.1
+            : prepared.description.geometry
+        let duration: TimeInterval? = if case .animation = prepared.temporalModel {
+            Self.frameDuration(prepared.description.frameProperties) ?? 0.1
         } else {
             nil
         }
         return RasterDecode(
             container: RasterContainer(
                 sourceGeometry: sourceGeometry,
-                formatName: format,
-                frameCount: count,
-                temporalModel: temporalModel,
+                formatName: prepared.formatName,
+                frameCount: prepared.count,
+                temporalModel: prepared.temporalModel,
                 colorMetadata: RasterColorMetadata(
                     colorSpaceName: image.colorSpace?.name as String?,
                     bitsPerComponent: image.bitsPerComponent,
@@ -76,6 +90,39 @@ struct ImageIORasterDecoder: RasterDecoder {
                 index: frameIndex,
                 duration: duration
             )
+        )
+    }
+
+    private static func prepareSource(
+        _ url: URL,
+        frameIndex: Int,
+        maxPixelSize: Int
+    ) throws -> PreparedSource {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [
+            kCGImageSourceShouldCache: false,
+        ] as CFDictionary) else {
+            throw PresentationPreparationError.unreadable
+        }
+        let count = CGImageSourceGetCount(source)
+        guard count > 0, frameIndex >= 0, frameIndex < count else {
+            throw PresentationPreparationError.unsupported
+        }
+        let description = describe(
+            source,
+            frameIndex: frameIndex,
+            maxPixelSize: maxPixelSize
+        )
+        let typeIdentifier = CGImageSourceGetType(source) as String?
+        let formatName = typeIdentifier
+            .flatMap(UTType.init)
+            .flatMap(\.preferredFilenameExtension)?
+            .uppercased() ?? url.pathExtension.uppercased()
+        return PreparedSource(
+            source: source,
+            count: count,
+            description: description,
+            formatName: formatName,
+            temporalModel: temporalModel(source: source, frameCount: count)
         )
     }
 

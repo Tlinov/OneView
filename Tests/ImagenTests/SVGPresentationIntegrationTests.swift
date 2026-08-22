@@ -362,7 +362,7 @@ private struct SVGTimeSample {
     let smilX: Double
 }
 
-private struct LiveSVGFixture {
+struct LiveSVGFixture {
     let directory: URL
     let url: URL
 

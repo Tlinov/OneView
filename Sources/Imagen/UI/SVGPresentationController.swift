@@ -18,6 +18,10 @@ final class SVGPresentationController: NSObject, ObservableObject {
     private var isPrepared = false
     private var isInvalidated = false
     private var isWindowMorphing = false
+    private lazy var viewportTransaction = SVGViewportTransaction(
+        webView: webView,
+        canvasView: canvasView
+    )
 
     init(document: SVGDocument, autoplay: Bool) {
         self.document = document
@@ -39,6 +43,7 @@ final class SVGPresentationController: NSObject, ObservableObject {
         canvasView.windowTargetChanged = { [weak self] isActive in
             self?.setWindowMorphing(isActive)
         }
+        canvasView.viewportTransaction = viewportTransaction
         canvasView.inputSurface.assetURL = document.url
         canvasView.inputSurface.copyToPasteboard = { [weak self] pasteboard in
             self?.copyDocument(to: pasteboard) == true
@@ -90,6 +95,7 @@ final class SVGPresentationController: NSObject, ObservableObject {
         preparationTask = nil
         recoveryTask?.cancel()
         recoveryTask = nil
+        viewportTransaction.invalidate()
         webView.stopLoading()
         webView.navigationDelegate = nil
     }
@@ -373,6 +379,7 @@ private enum SVGWebIsolation {
 final class SVGCanvasView: NSView {
     let inputSurface = CanvasImageView()
     var windowTargetChanged: (Bool) -> Void = { _ in }
+    fileprivate weak var viewportTransaction: SVGViewportTransaction?
 
     private let webView: WKWebView
 
@@ -404,6 +411,14 @@ final class SVGCanvasView: NSView {
         webView.frame = bounds
         inputSurface.frame = bounds
     }
+
+    var hasMagnificationTransitionBuffer: Bool {
+        viewportTransaction?.hasTransitionBuffer == true
+    }
+
+    var lastZoomRefinementUsedBuffer: Bool {
+        viewportTransaction?.lastRefinementUsedBuffer == true
+    }
 }
 
 final class ImagenSVGWebView: WKWebView {
@@ -433,10 +448,43 @@ extension SVGCanvasView: ImageCanvasWindowTargetResponding {
 extension SVGCanvasView: ImageCanvasDocumentScaling {
     func imageCanvasSetMagnification(_ magnification: CGFloat, centeredAt point: CGPoint) {
         guard magnification.isFinite, magnification > 0 else { return }
-        webView.setMagnification(magnification, centeredAt: point)
+        if let viewportTransaction {
+            viewportTransaction.setImmediately(magnification, centeredAt: point)
+        } else {
+            webView.setMagnification(magnification, centeredAt: point)
+        }
     }
 
     var renderingMagnification: CGFloat {
         webView.magnification
+    }
+}
+
+extension SVGCanvasView: ImageCanvasDeferredDocumentScaling {
+    var imageCanvasLayoutMagnification: CGFloat {
+        viewportTransaction?.layoutMagnification ?? webView.magnification
+    }
+
+    var imageCanvasNeedsMagnificationRefinement: Bool {
+        viewportTransaction?.needsRefinement == true
+    }
+
+    func imageCanvasRefineMagnification(
+        _ magnification: CGFloat,
+        applyGeometry: @escaping @MainActor () -> CGPoint?,
+        completion: @escaping @MainActor () -> Void
+    ) {
+        guard let viewportTransaction else {
+            if let point = applyGeometry() {
+                webView.setMagnification(magnification, centeredAt: point)
+            }
+            completion()
+            return
+        }
+        viewportTransaction.refine(
+            to: magnification,
+            applyGeometry: applyGeometry,
+            completion: completion
+        )
     }
 }

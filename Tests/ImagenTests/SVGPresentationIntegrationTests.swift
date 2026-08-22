@@ -3,6 +3,7 @@ import Foundation
 @testable import Imagen
 import Testing
 import UniformTypeIdentifiers
+@preconcurrency import WebKit
 
 @Suite(.serialized)
 struct SVGPresentationIntegrationTests {
@@ -143,6 +144,15 @@ struct SVGPresentationIntegrationTests {
         scrollView.changeMagnification(by: 1.5)
 
         let expectedMagnification = fittedMagnification * 1.5
+        for subview in presentation.canvasView.subviews {
+            #expect(abs(subview.frame.width - presentation.canvasView.bounds.width) < 0.001)
+            #expect(abs(subview.frame.height - presentation.canvasView.bounds.height) < 0.001)
+        }
+        let enlargedEdge = CGPoint(
+            x: presentation.canvasView.bounds.maxX - 1,
+            y: presentation.canvasView.bounds.midY
+        )
+        #expect(presentation.canvasView.hitTest(enlargedEdge) === presentation.canvasView.inputSurface)
         #expect(
             abs(presentation.canvasView.renderingMagnification - expectedMagnification) < 0.001
         )
@@ -183,8 +193,11 @@ struct SVGPresentationIntegrationTests {
         scrollView.reflectScrolledClipView(scrollView.contentView)
         var directions: [NavigationDirection] = []
         scrollView.navigateHorizontally = { directions.append($0) }
+        let webView = try #require(
+            presentation.canvasView.subviews.compactMap { $0 as? WKWebView }.first
+        )
 
-        try scrollView.scrollWheel(with: #require(horizontalScrollEvent(
+        try webView.scrollWheel(with: #require(horizontalScrollEvent(
             delta: 20,
             phase: .began
         )))
@@ -192,13 +205,13 @@ struct SVGPresentationIntegrationTests {
         scrollView.contentView.scroll(to: CGPoint(x: 0, y: 0))
         scrollView.reflectScrolledClipView(scrollView.contentView)
         let edgeOrigin = scrollView.contentView.bounds.origin
-        try scrollView.scrollWheel(with: #require(horizontalScrollEvent(
+        try webView.scrollWheel(with: #require(horizontalScrollEvent(
             delta: 47,
             phase: .changed
         )))
         #expect(directions.isEmpty)
         #expect(scrollView.contentView.bounds.origin == edgeOrigin)
-        try scrollView.scrollWheel(with: #require(horizontalScrollEvent(
+        try webView.scrollWheel(with: #require(horizontalScrollEvent(
             delta: 1,
             phase: .changed
         )))

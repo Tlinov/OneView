@@ -169,6 +169,8 @@ final class PDFCanvasView: NSView {
         pdfView.maxScaleFactor = 64
         pdfView.backgroundColor = .clear
         pdfView.go(to: page)
+        pdfView.frame = bounds
+        pdfView.autoresizingMask = [.width, .height]
         addSubview(pdfView)
         pdfView.addGestureRecognizer(clickRecognizer)
     }
@@ -242,7 +244,7 @@ extension PDFCanvasView: ImageCanvasDocumentScaling {
 
 final class ImagenPDFView: PDFView {
     override func scrollWheel(with event: NSEvent) {
-        guard let outerScrollView else {
+        guard let outerScrollView = enclosingImageCanvasScrollView else {
             super.scrollWheel(with: event)
             return
         }
@@ -250,19 +252,10 @@ final class ImagenPDFView: PDFView {
     }
 
     override func magnify(with event: NSEvent) {
-        guard let outerScrollView else {
+        guard let outerScrollView = enclosingImageCanvasScrollView else {
             super.magnify(with: event)
             return
         }
         outerScrollView.magnify(with: event)
-    }
-
-    private var outerScrollView: ImageCanvasScrollView? {
-        var candidate = superview
-        while let view = candidate {
-            if let scrollView = view as? ImageCanvasScrollView { return scrollView }
-            candidate = view.superview
-        }
-        return nil
     }
 }

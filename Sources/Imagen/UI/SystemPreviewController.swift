@@ -85,6 +85,8 @@ final class SystemPreviewCanvasView: NSView {
         layer?.backgroundColor = NSColor.clear.cgColor
         previewView.shouldCloseWithWindow = false
         previewView.autostarts = autostarts
+        previewView.frame = bounds
+        previewView.autoresizingMask = [.width, .height]
         addSubview(previewView)
     }
 
@@ -128,19 +130,10 @@ final class SystemPreviewCanvasView: NSView {
 final class ImagenQuickLookView: QLPreviewView {
     override func scrollWheel(with event: NSEvent) {
         let horizontalIntent = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
-        guard horizontalIntent, let outerScrollView else {
+        guard horizontalIntent, let outerScrollView = enclosingImageCanvasScrollView else {
             super.scrollWheel(with: event)
             return
         }
         outerScrollView.scrollWheel(with: event)
-    }
-
-    private var outerScrollView: ImageCanvasScrollView? {
-        var candidate = superview
-        while let view = candidate {
-            if let scrollView = view as? ImageCanvasScrollView { return scrollView }
-            candidate = view.superview
-        }
-        return nil
     }
 }

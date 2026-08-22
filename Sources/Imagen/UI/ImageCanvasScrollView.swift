@@ -512,3 +512,14 @@ private final class ImageCenteringClipView: NSClipView {
         return bounds
     }
 }
+
+extension NSView {
+    var enclosingImageCanvasScrollView: ImageCanvasScrollView? {
+        var candidate = superview
+        while let view = candidate {
+            if let scrollView = view as? ImageCanvasScrollView { return scrollView }
+            candidate = view.superview
+        }
+        return nil
+    }
+}

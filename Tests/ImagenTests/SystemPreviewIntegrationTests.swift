@@ -33,6 +33,8 @@ struct SystemPreviewIntegrationTests {
         #expect(host.subviews.count == 1)
         #expect(host.subviews.first === presentation.canvasView)
         #expect(presentation.canvasView.previewView.previewItem != nil)
+        presentation.canvasView.frame.size = CGSize(width: 800, height: 560)
+        #expect(presentation.canvasView.previewView.frame == presentation.canvasView.bounds)
 
         presentation.invalidate()
         #expect(presentation.canvasView.superview == nil)

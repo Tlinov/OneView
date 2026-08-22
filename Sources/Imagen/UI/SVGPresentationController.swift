@@ -11,7 +11,7 @@ final class SVGPresentationController: NSObject, ObservableObject {
 
     let canvasView: SVGCanvasView
 
-    private let webView: WKWebView
+    private let webView: ImagenSVGWebView
     private var preparationTask: Task<Void, Error>?
     private var recoveryTask: Task<Void, Never>?
     private var lastNavigationError: Error?
@@ -26,7 +26,7 @@ final class SVGPresentationController: NSObject, ObservableObject {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
-        webView = WKWebView(frame: .zero, configuration: configuration)
+        webView = ImagenSVGWebView(frame: .zero, configuration: configuration)
         canvasView = SVGCanvasView(webView: webView)
         super.init()
 
@@ -381,8 +381,12 @@ final class SVGCanvasView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
+        webView.frame = bounds
+        webView.autoresizingMask = [.width, .height]
         addSubview(webView)
         inputSurface.setAccessibilityRole(.image)
+        inputSurface.frame = bounds
+        inputSurface.autoresizingMask = [.width, .height]
         addSubview(inputSurface)
     }
 
@@ -399,6 +403,24 @@ final class SVGCanvasView: NSView {
         super.layout()
         webView.frame = bounds
         inputSurface.frame = bounds
+    }
+}
+
+final class ImagenSVGWebView: WKWebView {
+    override func scrollWheel(with event: NSEvent) {
+        guard let outerScrollView = enclosingImageCanvasScrollView else {
+            super.scrollWheel(with: event)
+            return
+        }
+        outerScrollView.scrollWheel(with: event)
+    }
+
+    override func magnify(with event: NSEvent) {
+        guard let outerScrollView = enclosingImageCanvasScrollView else {
+            super.magnify(with: event)
+            return
+        }
+        outerScrollView.magnify(with: event)
     }
 }
 

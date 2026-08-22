@@ -65,6 +65,7 @@ struct PDFPresentationIntegrationTests {
         scrollView.layoutSubtreeIfNeeded()
         scrollView.fitImage()
         scrollView.changeMagnification(by: 2)
+        #expect(presentation.canvasView.pdfView.frame == presentation.canvasView.bounds)
         scrollView.contentView.scroll(to: CGPoint(x: 200, y: 0))
         scrollView.reflectScrolledClipView(scrollView.contentView)
         var directions: [NavigationDirection] = []

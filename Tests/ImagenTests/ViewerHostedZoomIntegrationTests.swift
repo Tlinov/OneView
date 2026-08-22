@@ -71,7 +71,10 @@ private final class ViewerHostedZoomHarness {
         let imageURL = directory.appendingPathComponent("portrait.png")
         FileManager.default.createFile(atPath: imageURL.path, contents: Data())
 
-        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [HostedZoomDecoder(pixelSize: pixelSize)]))
+        let viewer = ViewerModel(
+            pipeline: RasterPipeline(decoder: HostedZoomDecoder(pixelSize: pixelSize)),
+            presentationResolver: presentationResolverFixture(.raster)
+        )
         let controls = ViewerControls()
         viewer.open(imageURL)
         try await waitForZoomCondition { viewer.zoomTestAssetID == imageURL }
@@ -79,7 +82,7 @@ private final class ViewerHostedZoomHarness {
             Issue.record("Expected a decoded portrait fixture")
             throw ViewerHostedZoomError.missingDecodedFixture
         }
-        let decoded = raster.frame
+        let decoded = raster.decode
         #expect(decoded.sourceGeometry == .pixels(pixelSize))
         #expect(decoded.image.width == Int(pixelSize.width))
         #expect(decoded.image.height == Int(pixelSize.height))
@@ -168,7 +171,7 @@ private final class ViewerHostedZoomHarness {
         window.contentView?.layoutSubtreeIfNeeded()
     }
 
-    private func host(asset: ImageAsset, decoded: DecodedImage) {
+    private func host(asset: ImageAsset, decoded: RasterDecode) {
         let rootView = ViewerScreen(
             viewer: viewer,
             controls: controls,
@@ -288,10 +291,10 @@ private final class HostedZoomRetinaWindow: NSWindow {
     }
 }
 
-private struct HostedZoomDecoder: ImageDecoder {
+private struct HostedZoomDecoder: RasterDecoder {
     let pixelSize: CGSize
 
-    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> DecodedImage {
+    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> RasterDecode {
         let context = CGContext(
             data: nil,
             width: Int(pixelSize.width),
@@ -301,13 +304,14 @@ private struct HostedZoomDecoder: ImageDecoder {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
-        return DecodedImage(
+        return RasterDecode(
             image: context.makeImage()!,
             sourceGeometry: .pixels(pixelSize),
             formatName: "TEST",
             frameIndex: frameIndex,
             frameCount: 1,
-            frameDuration: nil
+            frameDuration: nil,
+            temporalModel: .still
         )
     }
 }

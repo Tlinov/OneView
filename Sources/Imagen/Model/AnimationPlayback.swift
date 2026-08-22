@@ -4,17 +4,17 @@ import Foundation
 /// поэтому каждый кадр перерисовывает только канву и навигатор кадров — не весь экран.
 @MainActor
 final class AnimationPlayback: ObservableObject {
-    @Published private(set) var frame: DecodedImage?
+    @Published private(set) var frame: RasterFrame?
     @Published private(set) var targetFrameIndex = 0
     @Published private(set) var isPlaying = true
 
     var frameIndex: Int {
-        frame?.frameIndex ?? 0
+        frame?.index ?? 0
     }
 
-    func accept(frame: DecodedImage) {
+    func accept(frame: RasterFrame) {
         self.frame = frame
-        targetFrameIndex = frame.frameIndex
+        targetFrameIndex = frame.index
     }
 
     func retarget(_ index: Int) {

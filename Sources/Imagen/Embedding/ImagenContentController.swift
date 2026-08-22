@@ -36,7 +36,9 @@ public final class ImagenContentController: NSViewController {
     private var currentDocumentURL: URL?
     private var videoPlayback: VideoPlaybackController?
     private var svgPresentation: SVGPresentationController?
-    private weak var svgPreparationHost: SVGPreparationHostView?
+    private var pdfPresentation: PDFPresentationController?
+    private var systemPreviewPresentation: SystemPreviewController?
+    private weak var preparationHost: PresentationPreparationHostView?
 
     public init(
         fileURL: URL? = nil,
@@ -101,7 +103,11 @@ public final class ImagenContentController: NSViewController {
         videoPlayback?.pause()
         svgPresentation?.invalidate()
         svgPresentation = nil
-        svgPreparationHost?.removeFromSuperview()
+        pdfPresentation?.invalidate()
+        pdfPresentation = nil
+        systemPreviewPresentation?.invalidate()
+        systemPreviewPresentation = nil
+        preparationHost?.removeFromSuperview()
         requestID = UUID()
         let requestID = requestID
         let targetURL = fileURL
@@ -172,12 +178,16 @@ public final class ImagenContentController: NSViewController {
         switch try await presentationResolver.resolve(fileURL) {
         case .raster:
             try await loadRaster(fileURL, requestID: requestID)
+        case .pdf:
+            try await loadPDF(fileURL, requestID: requestID)
         case .svg:
             try await loadSVG(fileURL, requestID: requestID)
         case .video:
             try await loadVideo(fileURL, requestID: requestID)
         case let .text(format):
             try await loadText(fileURL, format: format, allowsEditing: mode == .edit, requestID: requestID)
+        case .systemPreview:
+            try await loadSystemPreview(fileURL, requestID: requestID)
         }
     }
 
@@ -211,6 +221,28 @@ public final class ImagenContentController: NSViewController {
         presentSVGReader(presentation)
     }
 
+    private func loadPDF(_ fileURL: URL, requestID: UUID) async throws {
+        let presentation = try await PDFPresentationController.load(fileURL, pageIndex: 0)
+        try Task.checkCancellation()
+        guard requestID == self.requestID else {
+            presentation.invalidate()
+            return
+        }
+        pdfPresentation = presentation
+        stage(.pdf(presentation), sourceSize: presentation.sourceGeometry.size)
+        do {
+            try await presentation.prepare()
+        } catch {
+            discardPDF(presentation)
+            throw error
+        }
+        guard !Task.isCancelled, requestID == self.requestID else {
+            discardPDF(presentation)
+            return
+        }
+        presentPDFReader(presentation)
+    }
+
     private func loadVideo(_ fileURL: URL, requestID: UUID) async throws {
         let playback = try await VideoPlaybackController.load(fileURL)
         try Task.checkCancellation()
@@ -219,6 +251,23 @@ public final class ImagenContentController: NSViewController {
             return
         }
         presentVideoReader(playback)
+    }
+
+    private func loadSystemPreview(_ fileURL: URL, requestID: UUID) async throws {
+        let presentation = SystemPreviewController(url: fileURL, autoplay: false)
+        systemPreviewPresentation = presentation
+        stage(.systemPreview(presentation), sourceSize: presentation.sourceGeometry.size)
+        do {
+            try await presentation.prepare()
+        } catch {
+            discardSystemPreview(presentation)
+            throw error
+        }
+        guard !Task.isCancelled, requestID == self.requestID else {
+            discardSystemPreview(presentation)
+            return
+        }
+        presentSystemPreviewReader(presentation)
     }
 
     private func loadText(
@@ -250,7 +299,21 @@ public final class ImagenContentController: NSViewController {
         presentation.invalidate()
         guard svgPresentation === presentation else { return }
         svgPresentation = nil
-        svgPreparationHost?.removeFromSuperview()
+        preparationHost?.removeFromSuperview()
+    }
+
+    private func discardPDF(_ presentation: PDFPresentationController) {
+        presentation.invalidate()
+        guard pdfPresentation === presentation else { return }
+        pdfPresentation = nil
+        preparationHost?.removeFromSuperview()
+    }
+
+    private func discardSystemPreview(_ presentation: SystemPreviewController) {
+        presentation.invalidate()
+        guard systemPreviewPresentation === presentation else { return }
+        systemPreviewPresentation = nil
+        preparationHost?.removeFromSuperview()
     }
 
     private var previewPixelBudget: Int {
@@ -296,22 +359,26 @@ private extension ImagenContentController {
     }
 
     private func stageSVG(_ presentation: SVGPresentationController) {
+        stage(.svg(presentation), sourceSize: presentation.document.sourceGeometry.size)
+    }
+
+    private func stage(_ presentation: PreparedPresentation, sourceSize: CGSize) {
         let stagingBounds = if view.bounds.width > 0, view.bounds.height > 0 {
             view.bounds
         } else {
-            CGRect(origin: .zero, size: presentation.document.sourceGeometry.size)
+            CGRect(origin: .zero, size: sourceSize)
         }
-        let host = SVGPreparationHostView(frame: stagingBounds)
+        let host = PresentationPreparationHostView(frame: stagingBounds)
         host.autoresizingMask = [.width, .height]
-        host.mount(.svg(presentation))
+        host.mount(presentation)
         view.addSubview(host, positioned: .below, relativeTo: view.subviews.first)
-        svgPreparationHost = host
+        preparationHost = host
     }
 
     private func presentSVGReader(_ presentation: SVGPresentationController) {
         videoPlayback?.invalidate()
         videoPlayback = nil
-        svgPreparationHost?.removeFromSuperview()
+        preparationHost?.removeFromSuperview()
         let scrollView = ImageCanvasScrollView()
         scrollView.drawsBackground = false
         scrollView.contentScalingMode = .documentResize
@@ -322,6 +389,31 @@ private extension ImagenContentController {
         scrollView.fitImage()
     }
 
+    private func presentPDFReader(_ presentation: PDFPresentationController) {
+        videoPlayback?.invalidate()
+        videoPlayback = nil
+        preparationHost?.removeFromSuperview()
+        let scrollView = ImageCanvasScrollView()
+        scrollView.drawsBackground = false
+        scrollView.contentScalingMode = .documentResize
+        scrollView.documentView = presentation.canvasView
+        scrollView.navigatePagesVertically = { [weak presentation, weak scrollView] direction in
+            guard let presentation else { return }
+            let offset = direction == .next ? 1 : -1
+            guard presentation.selectPage(at: presentation.pageIndex + offset) else { return }
+            scrollView?.updateImagePointSize(presentation.sourceGeometry.size)
+        }
+        scrollView.canNavigatePagesVertically = { [weak presentation] direction in
+            guard let presentation else { return false }
+            let target = presentation.pageIndex + (direction == .next ? 1 : -1)
+            return target >= 0 && target < presentation.pageCount
+        }
+        scrollView.verticalPageNavigationEnabled = true
+        show(scrollView)
+        scrollView.updateImagePointSize(presentation.sourceGeometry.size)
+        scrollView.fitImage()
+    }
+
     private func presentVideoReader(_ playback: VideoPlaybackController) {
         videoPlayback?.invalidate()
         videoPlayback = playback
@@ -329,6 +421,19 @@ private extension ImagenContentController {
         videoView.player = playback.player
         videoView.singleClick = { [weak playback] in playback?.togglePlayback() }
         show(videoView)
+    }
+
+    private func presentSystemPreviewReader(_ presentation: SystemPreviewController) {
+        videoPlayback?.invalidate()
+        videoPlayback = nil
+        preparationHost?.removeFromSuperview()
+        let scrollView = ImageCanvasScrollView()
+        scrollView.drawsBackground = false
+        scrollView.contentScalingMode = .documentResize
+        scrollView.documentView = presentation.canvasView
+        show(scrollView)
+        scrollView.updateImagePointSize(presentation.sourceGeometry.size)
+        scrollView.fitImage()
     }
 
     private func presentTextReader(
@@ -417,7 +522,11 @@ private extension ImagenContentController {
         videoPlayback = nil
         svgPresentation?.invalidate()
         svgPresentation = nil
-        svgPreparationHost = nil
+        pdfPresentation?.invalidate()
+        pdfPresentation = nil
+        systemPreviewPresentation?.invalidate()
+        systemPreviewPresentation = nil
+        preparationHost = nil
         currentDocument = nil
         currentDocumentURL = nil
         removeHostedController()

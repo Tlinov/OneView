@@ -9,7 +9,8 @@ struct ViewerBehaviorIntegrationTests {
         let preferences = ImagenPreferences()
         let discovery = BehaviorCatalogDiscoveryProbe()
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [BehaviorTestDecoder()]),
+            pipeline: RasterPipeline(decoder: BehaviorTestDecoder()),
+            presentationResolver: presentationResolverFixture(.raster),
             catalogDiscovery: discovery,
             preferences: preferences
         )
@@ -62,13 +63,14 @@ struct ViewerBehaviorIntegrationTests {
             .appendingPathComponent("imagen-page-rebuild-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let pdfURL = directory.appendingPathComponent("01.pdf")
+        let pdfURL = directory.appendingPathComponent("01.tiff")
         let textURL = directory.appendingPathComponent("02.txt")
         try Data().write(to: pdfURL)
         try Data("Text".utf8).write(to: textURL)
         let preferences = ImagenPreferences()
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [BehaviorTestDecoder(frameCount: 3)]),
+            pipeline: RasterPipeline(decoder: BehaviorTestDecoder(frameCount: 3)),
+            presentationResolver: presentationResolverFixture(.raster),
             preferences: preferences
         )
 
@@ -90,9 +92,8 @@ struct ViewerBehaviorIntegrationTests {
         let preferences = ImagenPreferences()
         preferences.autoplayAnimations = false
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [
-                BehaviorTestDecoder(frameCount: 3, frameDuration: 0.03),
-            ]),
+            pipeline: RasterPipeline(decoder: BehaviorTestDecoder(frameCount: 3, frameDuration: 0.03)),
+            presentationResolver: presentationResolverFixture(.raster),
             preferences: preferences
         )
         let first = URL(fileURLWithPath: "/tmp/autoplay-first.gif")
@@ -183,7 +184,7 @@ struct ViewerBehaviorIntegrationTests {
 private extension ViewerModel {
     var behaviorReadyFrameIndex: Int? {
         guard case let .presented(_, .raster(raster)) = state else { return nil }
-        return raster.frame.frameIndex
+        return raster.frame.index
     }
 
     var behaviorReadyAssetID: URL? {
@@ -219,11 +220,11 @@ private actor BehaviorCatalogDiscoveryProbe: FolderCatalogDiscovering {
     }
 }
 
-private struct BehaviorTestDecoder: ImageDecoder {
+private struct BehaviorTestDecoder: RasterDecoder {
     var frameCount = 1
     var frameDuration: TimeInterval?
 
-    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> DecodedImage {
+    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> RasterDecode {
         let context = CGContext(
             data: nil,
             width: 2,
@@ -233,13 +234,16 @@ private struct BehaviorTestDecoder: ImageDecoder {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
-        return DecodedImage(
+        return RasterDecode(
             image: context.makeImage()!,
             sourceGeometry: .pixels(CGSize(width: 2, height: 1)),
             formatName: "TEST",
             frameIndex: frameIndex,
             frameCount: frameCount,
-            frameDuration: frameDuration
+            frameDuration: frameDuration,
+            temporalModel: frameDuration == nil
+                ? (frameCount == 1 ? .still : .pages(count: frameCount))
+                : .animation(RasterFrameTimeline(count: frameCount))
         )
     }
 }

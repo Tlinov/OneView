@@ -7,11 +7,10 @@ struct DocumentPagePreviewProviderTests {
     @Test func pageRailDecodeUsesExplicitUtilityPriority() async {
         let recorder = PreviewPriorityRecorder()
         let provider = DocumentPagePreviewProvider(
-            pipeline: ImagePipeline(decoders: [
-                PriorityPreviewImageDecoder(recorder: recorder),
-            ])
+            pipeline: RasterPipeline(decoder: PriorityPreviewRasterDecoder(recorder: recorder)),
+            resolver: presentationResolverFixture(.raster)
         )
-        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/priority-page-preview.pdf"))
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/priority-page-preview.tiff"))
 
         _ = await provider.image(for: asset, at: 0, maxPixelSize: 160)
 
@@ -21,10 +20,11 @@ struct DocumentPagePreviewProviderTests {
     @Test func cancelledParentNeverReceivesALateThumbnail() async {
         let thumbnailer = BlockingThumbnailer()
         let provider = DocumentPagePreviewProvider(
-            pipeline: ImagePipeline(decoders: [PreviewImageDecoder()]),
+            pipeline: RasterPipeline(decoder: PreviewRasterDecoder()),
+            resolver: presentationResolverFixture(.raster),
             thumbnailer: thumbnailer.render
         )
-        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/cancelled-page-preview.pdf"))
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/cancelled-page-preview.tiff"))
         let request = Task {
             await provider.image(for: asset, at: 0, maxPixelSize: 1)
         }
@@ -45,11 +45,11 @@ private actor PreviewPriorityRecorder {
     }
 }
 
-private struct PriorityPreviewImageDecoder: ImageDecoder {
+private struct PriorityPreviewRasterDecoder: RasterDecoder {
     let recorder: PreviewPriorityRecorder
 
-    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> DecodedImage {
-        try await decode(ImageDecodeRequest(
+    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> RasterDecode {
+        try await decode(RasterDecodeRequest(
             url: URL(fileURLWithPath: "/tmp/priority"),
             frameIndex: frameIndex,
             maxPixelSize: 2,
@@ -57,9 +57,9 @@ private struct PriorityPreviewImageDecoder: ImageDecoder {
         ))
     }
 
-    func decode(_ request: ImageDecodeRequest) async throws -> DecodedImage {
+    func decode(_ request: RasterDecodeRequest) async throws -> RasterDecode {
         await recorder.record(request.priority)
-        return try await PreviewImageDecoder().decode(
+        return try await PreviewRasterDecoder().decode(
             request.url,
             frameIndex: request.frameIndex,
             maxPixelSize: 2
@@ -86,8 +86,8 @@ private final class BlockingThumbnailer: @unchecked Sendable {
     }
 }
 
-private struct PreviewImageDecoder: ImageDecoder {
-    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> DecodedImage {
+private struct PreviewRasterDecoder: RasterDecoder {
+    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> RasterDecode {
         guard let context = CGContext(
             data: nil,
             width: 2,
@@ -97,15 +97,16 @@ private struct PreviewImageDecoder: ImageDecoder {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ), let image = context.makeImage() else {
-            throw ImageDecodingError.renderingFailed
+            throw PresentationPreparationError.renderingFailed
         }
-        return DecodedImage(
+        return RasterDecode(
             image: image,
             sourceGeometry: .pixels(CGSize(width: 2, height: 2)),
             formatName: "TEST",
             frameIndex: frameIndex,
             frameCount: 2,
-            frameDuration: nil
+            frameDuration: nil,
+            temporalModel: .pages(count: 2)
         )
     }
 }

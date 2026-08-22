@@ -1,6 +1,8 @@
 import Foundation
+import ImageIO
 @testable import Imagen
 import Testing
+import UniformTypeIdentifiers
 
 struct PresentationResolverTests {
     @Test func realSVGSignatureOwnsRuntimeClassificationEvenUnderAWrongExtension() async throws {
@@ -13,22 +15,30 @@ struct PresentationResolverTests {
         #expect(try await PresentationResolver().resolve(fixture.url) == .svg)
     }
 
-    @Test func knownFamiliesResolveWithoutDecoderFallback() async throws {
+    @Test func runtimeEvidenceSelectsRasterTextAndSVGOwners() async throws {
         let resolver = PresentationResolver()
-        #expect(try await resolver.resolve(URL(fileURLWithPath: "/tmp/image.png")) == .raster)
-        #expect(try await resolver.resolve(URL(fileURLWithPath: "/tmp/movie.mov")) == .video)
-        #expect(
-            try await resolver.resolve(URL(fileURLWithPath: "/tmp/readme.md"))
-                == .text(.markdown)
+        let png = try ResolverFixture(name: "image.data", data: Self.pngData())
+        let markdown = try ResolverFixture(name: "readme.md", data: Data("# Imagen".utf8))
+        let svg = try ResolverFixture(
+            name: "vector.data",
+            data: Data("<svg xmlns=\"http://www.w3.org/2000/svg\"/>".utf8)
         )
-        #expect(try await resolver.resolve(URL(fileURLWithPath: "/tmp/vector.svg")) == .svg)
+        defer {
+            png.cleanUp()
+            markdown.cleanUp()
+            svg.cleanUp()
+        }
+
+        #expect(try await resolver.resolve(png.url) == .raster)
+        #expect(try await resolver.resolve(markdown.url) == .text(.markdown))
+        #expect(try await resolver.resolve(svg.url) == .svg)
     }
 
     @Test func PDFSignatureResolvesWhenTheExtensionHasNoUsefulHint() async throws {
         let fixture = try ResolverFixture(name: "document.data", data: Data("%PDF-1.7\n".utf8))
         defer { fixture.cleanUp() }
 
-        #expect(try await PresentationResolver().resolve(fixture.url) == .raster)
+        #expect(try await PresentationResolver().resolve(fixture.url) == .pdf)
     }
 
     @Test func SVGTextInsideACommentCannotClaimAnotherXMLDocument() async throws {
@@ -38,9 +48,36 @@ struct PresentationResolverTests {
         )
         defer { fixture.cleanUp() }
 
-        await #expect(throws: ImageDecodingError.unsupported) {
-            _ = try await PresentationResolver().resolve(fixture.url)
-        }
+        #expect(try await PresentationResolver().resolve(fixture.url) == .systemPreview)
+    }
+
+    @Test func aCorruptImageHintFallsThroughToTheSystemPresentation() async throws {
+        let fixture = try ResolverFixture(name: "broken.png", data: Data("not an image".utf8))
+        defer { fixture.cleanUp() }
+
+        #expect(try await PresentationResolver().resolve(fixture.url) == .systemPreview)
+    }
+
+    private static func pngData() throws -> Data {
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(
+            data,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ))
+        let context = try #require(CGContext(
+            data: nil,
+            width: 2,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        try CGImageDestinationAddImage(destination, #require(context.makeImage()), nil)
+        #expect(CGImageDestinationFinalize(destination))
+        return data as Data
     }
 }
 

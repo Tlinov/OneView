@@ -8,7 +8,7 @@ final class ImagenApplicationDelegate: NSObject, NSApplicationDelegate {
     let controls = ViewerControls()
     private let associations: DefaultApplicationAssociationService
     private var window: NSWindow?
-    private weak var preparationHostView: SVGPreparationHostView?
+    private weak var preparationHostView: PresentationPreparationHostView?
     private var menuController: ImagenMenuController?
     private var observations = Set<AnyCancellable>()
     private lazy var presentationGeometry = ViewerPresentationGeometryController(
@@ -233,7 +233,7 @@ private extension ImagenApplicationDelegate {
             origin: .zero,
             size: ViewerPresentationGeometryController.emptyContentSize
         ))
-        let preparationHostView = SVGPreparationHostView(frame: container.bounds)
+        let preparationHostView = PresentationPreparationHostView(frame: container.bounds)
         preparationHostView.autoresizingMask = [.width, .height]
         container.addSubview(preparationHostView)
         self.preparationHostView = preparationHostView
@@ -388,7 +388,7 @@ private extension ImagenApplicationDelegate {
                     display: display,
                     force: force
                 )
-            case .raster, .svg:
+            case .raster, .pdf, .svg, .systemPreview:
                 guard force else { break }
                 guard let sourceGeometry = presentation.capabilities.geometry else { break }
                 presentationGeometry.fit(

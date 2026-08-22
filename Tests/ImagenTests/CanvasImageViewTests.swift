@@ -73,7 +73,7 @@ struct CanvasImageViewTests {
     @Test func hdrFrameUnlocksTheLayerDynamicRange() async throws {
         let hdrURL = try HDRSampleImage.makeTemporaryPQHEIC()
         defer { try? FileManager.default.removeItem(at: hdrURL) }
-        let hdr = try await ImageIOImageDecoder().decode(hdrURL, frameIndex: 0, maxPixelSize: 96)
+        let hdr = try await ImageIORasterDecoder().decode(hdrURL, frameIndex: 0, maxPixelSize: 96)
         let (_, imageView) = makeCanvas()
 
         imageView.displayedImage = hdr.image

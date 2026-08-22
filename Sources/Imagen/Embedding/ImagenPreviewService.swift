@@ -17,18 +17,38 @@ public actor ImagenPreviewService {
         }
     }
 
-    private let pipeline: ImagePipeline
+    private struct RenderDependencies {
+        let rasterPipeline: RasterPipeline
+        let presentationResolver: PresentationResolver
+        let pdfRenderer: PDFPreviewRenderer
+        let svgRenderer: SVGPreviewRenderer
+        let systemPreviewRenderer: QuickLookPreviewRenderer
+    }
+
+    private let renderDependencies: RenderDependencies
     private let cache = NSCache<NSString, PreviewFrameBox>()
     private var inFlight: [RequestKey: Task<ImagenPreviewFrame, Error>] = [:]
 
     public init() {
-        pipeline = ImagePipeline()
+        renderDependencies = RenderDependencies(
+            rasterPipeline: RasterPipeline(),
+            presentationResolver: PresentationResolver(),
+            pdfRenderer: PDFPreviewRenderer(),
+            svgRenderer: SVGPreviewRenderer(),
+            systemPreviewRenderer: QuickLookPreviewRenderer()
+        )
         cache.countLimit = 96
         cache.totalCostLimit = 192 * 1024 * 1024
     }
 
-    init(pipeline: ImagePipeline) {
-        self.pipeline = pipeline
+    init(pipeline: RasterPipeline) {
+        renderDependencies = RenderDependencies(
+            rasterPipeline: pipeline,
+            presentationResolver: PresentationResolver(),
+            pdfRenderer: PDFPreviewRenderer(),
+            svgRenderer: SVGPreviewRenderer(),
+            systemPreviewRenderer: QuickLookPreviewRenderer()
+        )
         cache.countLimit = 96
         cache.totalCostLimit = 192 * 1024 * 1024
     }
@@ -50,12 +70,12 @@ public actor ImagenPreviewService {
             return try await task.value
         }
 
-        let pipeline = pipeline
+        let renderDependencies = renderDependencies
         let task = Task {
             try await Self.render(
                 fileURL,
                 maximumPixelDimension: maximumPixelDimension,
-                pipeline: pipeline
+                dependencies: renderDependencies
             )
         }
         inFlight[key] = task
@@ -76,14 +96,11 @@ public actor ImagenPreviewService {
     private static func render(
         _ fileURL: URL,
         maximumPixelDimension: Int,
-        pipeline: ImagePipeline
+        dependencies: RenderDependencies
     ) async throws -> ImagenPreviewFrame {
-        guard let kind = MediaFormatPolicy.kind(for: fileURL) else {
-            throw ImagenPreviewError.unsupported
-        }
-        switch kind {
-        case .image:
-            let decoded = try await pipeline.decode(
+        switch try await dependencies.presentationResolver.resolve(fileURL) {
+        case .raster:
+            let decoded = try await dependencies.rasterPipeline.decode(
                 ImageAsset(url: fileURL),
                 frameIndex: 0,
                 maxPixelSize: maximumPixelDimension,
@@ -96,6 +113,22 @@ public actor ImagenPreviewService {
                 kind: .image,
                 pageOrFrameCount: decoded.frameCount
             )
+        case .pdf:
+            let artifact = try await dependencies.pdfRenderer.render(
+                fileURL,
+                itemIndex: 0,
+                maxPixelSize: maximumPixelDimension,
+                priority: .userInitiated
+            )
+            return previewFrame(from: artifact)
+        case .svg:
+            let artifact = try await dependencies.svgRenderer.render(
+                fileURL,
+                itemIndex: 0,
+                maxPixelSize: maximumPixelDimension,
+                priority: .userInitiated
+            )
+            return previewFrame(from: artifact)
         case .video:
             return try await videoPoster(
                 fileURL,
@@ -115,7 +148,25 @@ public actor ImagenPreviewService {
                 formatName: format.displayName,
                 kind: previewKind(for: format)
             )
+        case .systemPreview:
+            let artifact = try await dependencies.systemPreviewRenderer.render(
+                fileURL,
+                itemIndex: 0,
+                maxPixelSize: maximumPixelDimension,
+                priority: .userInitiated
+            )
+            return previewFrame(from: artifact)
         }
+    }
+
+    private static func previewFrame(from artifact: PassivePreviewArtifact) -> ImagenPreviewFrame {
+        ImagenPreviewFrame(
+            image: artifact.image,
+            sourceSize: artifact.sourceGeometry.size,
+            formatName: artifact.formatName,
+            kind: .image,
+            pageOrFrameCount: artifact.itemCount
+        )
     }
 
     private static func videoPoster(

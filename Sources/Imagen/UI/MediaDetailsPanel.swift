@@ -31,7 +31,7 @@ struct MediaDetailsPanel: View {
         var details: [Detail]
         switch presentation {
         case let .raster(raster):
-            let decoded = raster.frame
+            let decoded = raster.decode
             details = [
                 Detail(
                     label: "Формат",
@@ -50,6 +50,15 @@ struct MediaDetailsPanel: View {
                     value: "\(decoded.frameCount)"
                 ))
             }
+        case let .pdf(pdf):
+            details = [
+                Detail(label: "Формат", value: "PDF"),
+                Detail(
+                    label: geometryLabel(pdf.sourceGeometry),
+                    value: sizeLabel(pdf.sourceGeometry.size)
+                ),
+                Detail(label: "Страницы", value: "\(pdf.pageCount)"),
+            ]
         case let .svg(svg):
             details = [
                 Detail(label: "Формат", value: "SVG"),
@@ -72,6 +81,14 @@ struct MediaDetailsPanel: View {
                 Detail(label: "Формат", value: document.format.displayName),
                 Detail(label: "Строки", value: "\(document.source.lineCount)"),
                 Detail(label: "Символы", value: "\(document.source.count)"),
+            ]
+        case let .systemPreview(systemPreview):
+            details = [
+                Detail(label: "Формат", value: asset.url.pathExtension.uppercased()),
+                Detail(
+                    label: geometryLabel(systemPreview.sourceGeometry),
+                    value: sizeLabel(systemPreview.sourceGeometry.size)
+                ),
             ]
         }
         if let size = currentFileSize {

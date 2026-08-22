@@ -20,19 +20,19 @@ final class FramePlaybackController {
 
     func schedule(
         asset: ImageAsset,
-        frame: DecodedImage,
+        decode: RasterDecode,
         maxPixelSize: Int,
-        pipeline: ImagePipeline,
+        pipeline: RasterPipeline,
         advance: @escaping @MainActor (Int) -> Void
     ) {
         advanceTask?.cancel()
         prefetchTask?.cancel()
-        guard frame.isAnimated, let duration = frame.frameDuration else {
+        guard decode.container.isAnimated, let duration = decode.frame.duration else {
             nextDeadline = nil
             return
         }
 
-        let nextFrameIndex = (frame.frameIndex + 1) % frame.frameCount
+        let nextFrameIndex = (decode.frame.index + 1) % decode.container.frameCount
         prefetchTask = Task {
             await pipeline.prefetch(
                 asset,

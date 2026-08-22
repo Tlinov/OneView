@@ -7,7 +7,7 @@ struct DocumentPagePrefetchControllerTests {
     @MainActor
     @Test func prefetchesOnlyAdjacentDocumentPagesAtPreviewResolution() async throws {
         let requests = DocumentPagePrefetchRequests()
-        let pipeline = ImagePipeline(decoders: [DocumentPagePrefetchDecoder(requests: requests)])
+        let pipeline = RasterPipeline(decoder: DocumentPagePrefetchDecoder(requests: requests))
         let controller = DocumentPagePrefetchController(pipeline: pipeline)
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/prefetch.pdf"))
 
@@ -22,7 +22,7 @@ struct DocumentPagePrefetchControllerTests {
     @MainActor
     @Test func movingToAnotherPageCancelsObsoletePrefetch() async throws {
         let requests = DocumentPagePrefetchRequests(blockedFrames: [1, 3])
-        let pipeline = ImagePipeline(decoders: [DocumentPagePrefetchDecoder(requests: requests)])
+        let pipeline = RasterPipeline(decoder: DocumentPagePrefetchDecoder(requests: requests))
         let controller = DocumentPagePrefetchController(pipeline: pipeline)
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/prefetch-cancel.pdf"))
 
@@ -40,7 +40,7 @@ struct DocumentPagePrefetchControllerTests {
     @MainActor
     @Test func ignoresAnimatedFramesAndCancelsDocumentWork() async throws {
         let requests = DocumentPagePrefetchRequests(blockedFrames: [1])
-        let pipeline = ImagePipeline(decoders: [DocumentPagePrefetchDecoder(requests: requests)])
+        let pipeline = RasterPipeline(decoder: DocumentPagePrefetchDecoder(requests: requests))
         let controller = DocumentPagePrefetchController(pipeline: pipeline)
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/mixed.gif"))
 
@@ -61,7 +61,7 @@ struct DocumentPagePrefetchControllerTests {
         index: Int,
         count: Int,
         frameDuration: TimeInterval? = nil
-    ) -> DecodedImage {
+    ) -> RasterDecode {
         let context = CGContext(
             data: nil,
             width: 2,
@@ -71,13 +71,16 @@ struct DocumentPagePrefetchControllerTests {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
-        return DecodedImage(
+        return RasterDecode(
             image: context.makeImage()!,
             sourceGeometry: .pixels(CGSize(width: 2, height: 1)),
             formatName: "TEST",
             frameIndex: index,
             frameCount: count,
-            frameDuration: frameDuration
+            frameDuration: frameDuration,
+            temporalModel: frameDuration == nil
+                ? (count == 1 ? .still : .pages(count: count))
+                : .animation(RasterFrameTimeline(count: count))
         )
     }
 
@@ -142,10 +145,10 @@ private actor DocumentPagePrefetchRequests {
     }
 }
 
-private struct DocumentPagePrefetchDecoder: ImageDecoder {
+private struct DocumentPagePrefetchDecoder: RasterDecoder {
     let requests: DocumentPagePrefetchRequests
 
-    func decode(_: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+    func decode(_: URL, frameIndex: Int, maxPixelSize: Int) async throws -> RasterDecode {
         try await requests.record(frameIndex: frameIndex, maxPixelSize: maxPixelSize)
         let context = CGContext(
             data: nil,
@@ -156,13 +159,14 @@ private struct DocumentPagePrefetchDecoder: ImageDecoder {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
-        return DecodedImage(
+        return RasterDecode(
             image: context.makeImage()!,
             sourceGeometry: .pixels(CGSize(width: 2, height: 1)),
             formatName: "TEST",
             frameIndex: frameIndex,
             frameCount: 6,
-            frameDuration: nil
+            frameDuration: nil,
+            temporalModel: .pages(count: 6)
         )
     }
 }

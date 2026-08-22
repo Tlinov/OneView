@@ -26,7 +26,8 @@ struct ViewerModelTests {
         FileManager.default.createFile(atPath: selectedURL.path, contents: Data())
         let discovery = ControlledCatalogDiscovery()
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [ViewerTestDecoder()]),
+            pipeline: RasterPipeline(decoder: ViewerTestDecoder()),
+            presentationResolver: presentationResolverFixture(.raster),
             catalogDiscovery: discovery
         )
 
@@ -52,7 +53,9 @@ struct ViewerModelTests {
         try Data("first".utf8).write(to: url)
         let requests = DecodeRequests()
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [ViewerTestDecoder(requests: requests)])
+            pipeline: RasterPipeline(decoder: ViewerTestDecoder(requests: requests)),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
 
         viewer.open(url)
@@ -70,9 +73,11 @@ struct ViewerModelTests {
     @MainActor
     @Test func navigatesEveryPageWithoutChangingTheSelectedFile() async throws {
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [ViewerTestDecoder(frameCount: 3)])
+            pipeline: RasterPipeline(decoder: ViewerTestDecoder(frameCount: 3)),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
-        viewer.open(URL(fileURLWithPath: "/tmp/document.pdf"))
+        viewer.open(URL(fileURLWithPath: "/tmp/document.tiff"))
         try await waitUntil { viewer.isReady }
 
         viewer.showFrame(at: 2)
@@ -87,10 +92,12 @@ struct ViewerModelTests {
 
     @MainActor
     @Test func multiOpenRestoresTheRememberedPageOfItsInitialSelection() async throws {
-        let first = URL(fileURLWithPath: "/tmp/remembered-first.pdf")
-        let second = URL(fileURLWithPath: "/tmp/remembered-second.pdf")
+        let first = URL(fileURLWithPath: "/tmp/remembered-first.tiff")
+        let second = URL(fileURLWithPath: "/tmp/remembered-second.tiff")
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [ViewerTestDecoder(frameCount: 3)])
+            pipeline: RasterPipeline(decoder: ViewerTestDecoder(frameCount: 3)),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
 
         viewer.open(first)
@@ -106,10 +113,12 @@ struct ViewerModelTests {
 
     @MainActor
     @Test func removalRestoresTheRememberedPageOfTheSelectedSibling() async throws {
-        let first = URL(fileURLWithPath: "/tmp/remove-before.pdf")
-        let second = URL(fileURLWithPath: "/tmp/remove-after.pdf")
+        let first = URL(fileURLWithPath: "/tmp/remove-before.tiff")
+        let second = URL(fileURLWithPath: "/tmp/remove-after.tiff")
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [ViewerTestDecoder(frameCount: 3)])
+            pipeline: RasterPipeline(decoder: ViewerTestDecoder(frameCount: 3)),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
 
         viewer.open([first, second])
@@ -150,7 +159,10 @@ struct ViewerModelTests {
         for url in urls {
             FileManager.default.createFile(atPath: url.path, contents: Data())
         }
-        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [ViewerTestDecoder()]))
+        let viewer = ViewerModel(
+            pipeline: RasterPipeline(decoder: ViewerTestDecoder()),
+            presentationResolver: presentationResolverFixture(.raster)
+        )
 
         viewer.open(urls[1])
         try await waitUntil { viewer.readyAssetID == urls[1] && viewer.catalog.count == 3 }
@@ -167,7 +179,9 @@ struct ViewerModelTests {
     @MainActor
     @Test func animationFrameTicksNeverRepublishViewerState() async throws {
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [ViewerTestDecoder(frameCount: 4, frameDuration: 0.03)])
+            pipeline: RasterPipeline(decoder: ViewerTestDecoder(frameCount: 4, frameDuration: 0.03)),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
         viewer.open(URL(fileURLWithPath: "/tmp/ticker.gif"))
         try await waitUntil { viewer.readyFrameIndex == 0 }
@@ -184,7 +198,9 @@ struct ViewerModelTests {
     @MainActor
     @Test func selectingAnAnimatedFramePausesPlaybackAndJumpsDirectlyToIt() async throws {
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [ViewerTestDecoder(frameCount: 4, frameDuration: 10)])
+            pipeline: RasterPipeline(decoder: ViewerTestDecoder(frameCount: 4, frameDuration: 10)),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
         viewer.open(URL(fileURLWithPath: "/tmp/animation.gif"))
         try await waitUntil { viewer.readyFrameIndex == 0 }
@@ -209,9 +225,9 @@ struct ViewerModelTests {
         FileManager.default.createFile(atPath: secondURL.path, contents: Data())
         let decodeGate = DecodeGate(blockedURL: secondURL)
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [
-                ViewerTestDecoder(frameCount: 3, decodeGate: decodeGate),
-            ])
+            pipeline: RasterPipeline(decoder: ViewerTestDecoder(frameCount: 3, decodeGate: decodeGate)),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
 
         viewer.open(firstURL)
@@ -231,7 +247,9 @@ struct ViewerModelTests {
     @MainActor
     @Test func animatedMediaAdvancesAndCanBePaused() async throws {
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [ViewerTestDecoder(frameCount: 2, frameDuration: 0.05)])
+            pipeline: RasterPipeline(decoder: ViewerTestDecoder(frameCount: 2, frameDuration: 0.05)),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
         viewer.open(URL(fileURLWithPath: "/tmp/animation.gif"))
 
@@ -248,12 +266,12 @@ struct ViewerModelTests {
     @Test func higherRenderDemandReloadsTheCurrentFrameOnce() async throws {
         let requests = DecodeRequests()
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [
-                ViewerTestDecoder(
-                    sourcePixelSize: CGSize(width: 12000, height: 8000),
-                    requests: requests
-                ),
-            ])
+            pipeline: RasterPipeline(decoder: ViewerTestDecoder(
+                sourcePixelSize: CGSize(width: 12000, height: 8000),
+                requests: requests
+            )),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
         viewer.open(URL(fileURLWithPath: "/tmp/huge.tiff"))
         try await waitUntil { viewer.isReady }
@@ -263,7 +281,9 @@ struct ViewerModelTests {
 
         #expect(await requests.count(maxPixelSize: 4096) == 1)
     }
+}
 
+extension ViewerModelTests {
     @MainActor
     @Test func textNavigationFlushesEditsBeforeChangingFiles() async throws {
         let directory = FileManager.default.temporaryDirectory
@@ -326,12 +346,12 @@ struct ViewerModelTests {
     @Test func aNewAssetStartsAtViewportResolutionInsteadOfInheritedDetailZoom() async throws {
         let requests = DecodeRequests()
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [
-                ViewerTestDecoder(
-                    sourcePixelSize: CGSize(width: 12000, height: 8000),
-                    requests: requests
-                ),
-            ])
+            pipeline: RasterPipeline(decoder: ViewerTestDecoder(
+                sourcePixelSize: CGSize(width: 12000, height: 8000),
+                requests: requests
+            )),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
         viewer.updateRenderViewport(size: CGSize(width: 1512, height: 982), backingScale: 2)
         viewer.open(URL(fileURLWithPath: "/tmp/first.tiff"))
@@ -370,7 +390,7 @@ private extension ViewerModel {
 
     var readyFrameIndex: Int? {
         guard case let .presented(_, .raster(raster)) = state else { return nil }
-        return raster.frame.frameIndex
+        return raster.frame.index
     }
 
     var readyAssetID: URL? {
@@ -457,14 +477,14 @@ private actor DecodeGate {
     }
 }
 
-private struct ViewerTestDecoder: ImageDecoder {
+private struct ViewerTestDecoder: RasterDecoder {
     var frameCount = 1
     var frameDuration: TimeInterval?
     var sourcePixelSize = CGSize(width: 2, height: 1)
     var requests: DecodeRequests?
     var decodeGate: DecodeGate?
 
-    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> RasterDecode {
         await decodeGate?.waitIfNeeded(for: url)
         await requests?.record(maxPixelSize: maxPixelSize)
         let context = CGContext(
@@ -476,13 +496,16 @@ private struct ViewerTestDecoder: ImageDecoder {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
-        return DecodedImage(
+        return RasterDecode(
             image: context.makeImage()!,
             sourceGeometry: .pixels(sourcePixelSize),
             formatName: "TEST",
             frameIndex: frameIndex,
             frameCount: frameCount,
-            frameDuration: frameDuration
+            frameDuration: frameDuration,
+            temporalModel: frameDuration == nil
+                ? (frameCount == 1 ? .still : .pages(count: frameCount))
+                : .animation(RasterFrameTimeline(count: frameCount))
         )
     }
 }

@@ -2,39 +2,62 @@ import Foundation
 
 @MainActor
 struct RasterPresentation {
-    let frame: DecodedImage
+    let container: RasterContainer
+    let frame: RasterFrame
     let playback: AnimationPlayback
+
+    init(decode: RasterDecode, playback: AnimationPlayback) {
+        container = decode.container
+        frame = decode.frame
+        self.playback = playback
+    }
+
+    var decode: RasterDecode {
+        RasterDecode(container: container, frame: frame)
+    }
 }
 
 @MainActor
 enum PreparedPresentation {
     case raster(RasterPresentation)
+    case pdf(PDFPresentationController)
     case svg(SVGPresentationController)
     case video(VideoPlaybackController)
     case text(EditableTextDocument)
+    case systemPreview(SystemPreviewController)
 
     var capabilities: PresentationCapabilities {
         switch self {
         case let .raster(presentation):
-            let frame = presentation.frame
-            let pagination = frame.isPaginated
+            let container = presentation.container
+            let pagination = container.isPaginated
                 ? PresentationPaginationCapability(
-                    count: frame.frameCount
+                    count: container.frameCount
                 )
                 : nil
-            let playback = frame.isAnimated
+            let playback = container.isAnimated
                 ? PresentationPlaybackCapability.discreteFrames(
-                    count: frame.frameCount
+                    count: container.frameCount
                 )
                 : nil
             return PresentationCapabilities(
-                geometry: frame.sourceGeometry,
+                geometry: container.sourceGeometry,
                 zoom: .pixel,
                 pagination: pagination,
                 playback: playback,
                 editing: nil,
                 interaction: .media,
                 copyRepresentations: [.bitmap, .file]
+            )
+        case let .pdf(presentation):
+            return PresentationCapabilities(
+                geometry: presentation.sourceGeometry,
+                zoom: .vector,
+                pagination: PresentationPaginationCapability(count: presentation.pageCount),
+                playback: nil,
+                editing: nil,
+                interaction: .selectableDocument,
+                copyRepresentations: [.text, .file]
             )
         case let .svg(presentation):
             return PresentationCapabilities(
@@ -68,6 +91,16 @@ enum PreparedPresentation {
                 interaction: .editableDocument,
                 copyRepresentations: [.text, .file]
             )
+        case let .systemPreview(presentation):
+            return PresentationCapabilities(
+                geometry: presentation.sourceGeometry,
+                zoom: .system,
+                pagination: nil,
+                playback: nil,
+                editing: nil,
+                interaction: .systemDocument,
+                copyRepresentations: [.file]
+            )
         }
     }
 
@@ -75,12 +108,16 @@ enum PreparedPresentation {
         switch self {
         case .raster:
             break
+        case let .pdf(presentation):
+            presentation.invalidate()
         case let .svg(presentation):
             presentation.invalidate()
         case let .video(playback):
             playback.invalidate()
         case .text:
             break
+        case let .systemPreview(presentation):
+            presentation.invalidate()
         }
     }
 
@@ -89,12 +126,16 @@ enum PreparedPresentation {
         case let (.raster(lhs), .raster(rhs)):
             lhs.playback === rhs.playback
                 && lhs.frame.image === rhs.frame.image
-                && lhs.frame.frameIndex == rhs.frame.frameIndex
+                && lhs.frame.index == rhs.frame.index
+        case let (.pdf(lhs), .pdf(rhs)):
+            lhs === rhs
         case let (.svg(lhs), .svg(rhs)):
             lhs === rhs
         case let (.video(lhs), .video(rhs)):
             lhs === rhs
         case let (.text(lhs), .text(rhs)):
+            lhs === rhs
+        case let (.systemPreview(lhs), .systemPreview(rhs)):
             lhs === rhs
         default:
             false
@@ -117,6 +158,7 @@ enum PresentationZoomCapability: Equatable {
     case pixel
     case vector
     case document
+    case system
 }
 
 struct PresentationPaginationCapability: Equatable {
@@ -135,7 +177,9 @@ enum PresentationEditingCapability: Equatable {
 
 enum PresentationInteractionCapability: Equatable {
     case media
+    case selectableDocument
     case editableDocument
+    case systemDocument
 }
 
 struct PresentationCopyRepresentations: OptionSet, Equatable {

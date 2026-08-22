@@ -82,7 +82,7 @@ struct NeighborPrefetchControllerTests {
         try Data().write(to: selectedURL)
         let decodeRecorder = PrefetchDecodeRecorder()
         let controller = NeighborPrefetchController(
-            pipeline: ImagePipeline(decoders: [RecordingPrefetchDecoder(recorder: decodeRecorder)])
+            pipeline: RasterPipeline(decoder: RecordingPrefetchDecoder(recorder: decodeRecorder))
         )
 
         controller.prefetch(
@@ -104,12 +104,12 @@ private actor PrefetchDecodeRecorder {
     }
 }
 
-private struct RecordingPrefetchDecoder: ImageDecoder {
+private struct RecordingPrefetchDecoder: RasterDecoder {
     let recorder: PrefetchDecodeRecorder
 
-    func decode(_: URL, frameIndex _: Int, maxPixelSize _: Int) async throws -> DecodedImage {
+    func decode(_: URL, frameIndex _: Int, maxPixelSize _: Int) async throws -> RasterDecode {
         await recorder.record()
-        throw ImageDecodingError.unsupported
+        throw PresentationPreparationError.unsupported
     }
 }
 

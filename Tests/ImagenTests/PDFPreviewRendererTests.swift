@@ -4,7 +4,7 @@ import Foundation
 import PDFKit
 import Testing
 
-struct PDFImageDecoderTests {
+struct PDFPreviewRendererTests {
     @Test func decodesRequestedPage() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("imagen-pages-\(UUID().uuidString).pdf")
@@ -21,20 +21,18 @@ struct PDFImageDecoderTests {
         }
         context.closePDF()
 
-        let decoded = try await PDFImageDecoder().decode(url, frameIndex: 1, maxPixelSize: 800)
+        let decoded = try await PDFPreviewRenderer().render(url, itemIndex: 1, maxPixelSize: 800)
 
-        #expect(decoded.frameIndex == 1)
-        #expect(decoded.frameCount == 2)
-        #expect(!decoded.isAnimated)
-        #expect(decoded.isPaginated)
+        #expect(decoded.itemIndex == 1)
+        #expect(decoded.itemCount == 2)
         #expect(decoded.image.width > 0)
     }
 
     @Test func rejectsNonPDFExtensionBeforeOpeningDocument() async {
         let url = URL(fileURLWithPath: "/tmp/imagen-not-a-pdf.png")
 
-        await #expect(throws: ImageDecodingError.unsupported) {
-            _ = try await PDFImageDecoder().decode(url, frameIndex: 0, maxPixelSize: 800)
+        await #expect(throws: PresentationPreparationError.unsupported) {
+            _ = try await PDFPreviewRenderer().render(url, itemIndex: 0, maxPixelSize: 800)
         }
     }
 
@@ -49,9 +47,9 @@ struct PDFImageDecoderTests {
         page.rotation = 90
         #expect(document.write(to: rotatedURL))
 
-        let decoded = try await PDFImageDecoder().decode(
+        let decoded = try await PDFPreviewRenderer().render(
             rotatedURL,
-            frameIndex: 0,
+            itemIndex: 0,
             maxPixelSize: 800
         )
 
@@ -64,11 +62,11 @@ struct PDFImageDecoderTests {
         let url = try makePDF(pages: 2)
         defer { try? FileManager.default.removeItem(at: url) }
         let store = PDFDocumentStore()
-        let decoder = PDFImageDecoder(store: store)
+        let decoder = PDFPreviewRenderer(store: store)
 
-        _ = try await decoder.decode(url, frameIndex: 0, maxPixelSize: 800)
-        _ = try await decoder.decode(url, frameIndex: 1, maxPixelSize: 800)
-        _ = try await decoder.decode(url, frameIndex: 0, maxPixelSize: 4096)
+        _ = try await decoder.render(url, itemIndex: 0, maxPixelSize: 800)
+        _ = try await decoder.render(url, itemIndex: 1, maxPixelSize: 800)
+        _ = try await decoder.render(url, itemIndex: 0, maxPixelSize: 4096)
 
         #expect(store.documentLoads == 1)
     }
@@ -114,10 +112,10 @@ struct PDFImageDecoderTests {
         let duplicateLoadStarted = loader.waitForDuplicateLoad()
         loader.releaseLoads()
 
-        await #expect(throws: ImageDecodingError.unreadable) {
+        await #expect(throws: PresentationPreparationError.unreadable) {
             try await first.value
         }
-        await #expect(throws: ImageDecodingError.unreadable) {
+        await #expect(throws: PresentationPreparationError.unreadable) {
             try await second.value
         }
         #expect(!duplicateLoadStarted)
@@ -194,17 +192,17 @@ struct PDFImageDecoderTests {
         let url = try makePDF(pages: 2)
         defer { try? FileManager.default.removeItem(at: url) }
         let store = PDFDocumentStore()
-        let decoder = PDFImageDecoder(store: store)
+        let decoder = PDFPreviewRenderer(store: store)
 
-        let before = try await decoder.decode(url, frameIndex: 0, maxPixelSize: 400)
-        #expect(before.frameCount == 2)
+        let before = try await decoder.render(url, itemIndex: 0, maxPixelSize: 400)
+        #expect(before.itemCount == 2)
 
         try FileManager.default.removeItem(at: url)
         let replacement = try makePDF(pages: 1)
         try FileManager.default.moveItem(at: replacement, to: url)
 
-        let after = try await decoder.decode(url, frameIndex: 0, maxPixelSize: 400)
-        #expect(after.frameCount == 1)
+        let after = try await decoder.render(url, itemIndex: 0, maxPixelSize: 400)
+        #expect(after.itemCount == 1)
         #expect(store.documentLoads == 2)
     }
 
@@ -221,8 +219,8 @@ struct PDFImageDecoderTests {
             .ownerPasswordOption: "secret",
         ]))
 
-        await #expect(throws: ImageDecodingError.passwordProtected) {
-            _ = try await PDFImageDecoder().decode(locked, frameIndex: 0, maxPixelSize: 400)
+        await #expect(throws: PresentationPreparationError.passwordProtected) {
+            _ = try await PDFPreviewRenderer().render(locked, itemIndex: 0, maxPixelSize: 400)
         }
     }
 

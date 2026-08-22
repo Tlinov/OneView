@@ -110,9 +110,10 @@ struct ViewerWindowMorphIntegrationTests {
             url: fixture.initialPresentation.assetID,
             presentationSessionID: fixture.initialPresentation.presentationSessionID
         )
-        let pagePresentation = try MediaPresentationID(
+        let pageDecode = try decodedPage(frameIndex: 1, sourceSize: fixture.portraitSize)
+        let pagePresentation = MediaPresentationID(
             asset: pageAsset,
-            decoded: decodedPage(frameIndex: 1, sourceSize: fixture.portraitSize)
+            raster: RasterPresentation(decode: pageDecode, playback: AnimationPlayback())
         )
 
         _ = fixture.controller.fitPresentedImage(
@@ -266,7 +267,7 @@ struct ViewerWindowMorphIntegrationTests {
     private func decodedPage(
         frameIndex: Int,
         sourceSize: CGSize
-    ) throws -> DecodedImage {
+    ) throws -> RasterDecode {
         let context = try #require(CGContext(
             data: nil,
             width: 2,
@@ -276,13 +277,14 @@ struct ViewerWindowMorphIntegrationTests {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
-        return try DecodedImage(
+        return try RasterDecode(
             image: #require(context.makeImage()),
             sourceGeometry: .points(sourceSize),
             formatName: "TEST",
             frameIndex: frameIndex,
             frameCount: 2,
-            frameDuration: nil
+            frameDuration: nil,
+            temporalModel: .pages(count: 2)
         )
     }
 

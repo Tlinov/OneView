@@ -125,7 +125,7 @@ final class SVGPresentationController: NSObject, ObservableObject {
     func evaluateInSVGDocument(_ expression: String) async throws -> Any? {
         let expressionData = try JSONSerialization.data(withJSONObject: [expression])
         guard let expressionArray = String(bytes: expressionData, encoding: .utf8) else {
-            throw ImageDecodingError.renderingFailed
+            throw PresentationPreparationError.renderingFailed
         }
         let expressionJSON = String(expressionArray.dropFirst().dropLast())
         return try await webView.evaluateJavaScript(
@@ -172,7 +172,7 @@ final class SVGPresentationController: NSObject, ObservableObject {
             }
             try await Task.sleep(for: .milliseconds(10))
         }
-        throw ImageDecodingError.timedOut
+        throw PresentationPreparationError.timedOut
     }
 
     private func setWindowMorphing(_ isActive: Bool) {
@@ -191,13 +191,13 @@ final class SVGPresentationController: NSObject, ObservableObject {
 
         let bounds = webView.bounds
         guard bounds.width > 0, bounds.height > 0 else {
-            throw ImageDecodingError.renderingFailed
+            throw PresentationPreparationError.renderingFailed
         }
         let configuration = WKSnapshotConfiguration()
         configuration.rect = bounds
         let snapshot = try await webView.takeSnapshot(configuration: configuration)
         guard snapshot.size.width > 0, snapshot.size.height > 0 else {
-            throw ImageDecodingError.renderingFailed
+            throw PresentationPreparationError.renderingFailed
         }
     }
 
@@ -363,7 +363,7 @@ private enum SVGWebIsolation {
                 if let rule {
                     continuation.resume(returning: rule)
                 } else {
-                    continuation.resume(throwing: error ?? ImageDecodingError.renderingFailed)
+                    continuation.resume(throwing: error ?? PresentationPreparationError.renderingFailed)
                 }
             }
         }

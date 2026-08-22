@@ -3,33 +3,24 @@ import CoreGraphics
 import Foundation
 import PDFKit
 
-struct PDFImageDecoder: ImageDecoder {
+struct PDFPreviewRenderer: PassivePreviewRendering {
     private let store: PDFDocumentStore
 
     init(store: PDFDocumentStore = PDFDocumentStore()) {
         self.store = store
     }
 
-    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
-        try await decode(ImageDecodeRequest(
-            url: url,
-            frameIndex: frameIndex,
-            maxPixelSize: maxPixelSize,
-            priority: Task.currentPriority
-        ))
-    }
-
-    func decode(_ request: ImageDecodeRequest) async throws -> DecodedImage {
+    func render(_ request: PassivePreviewRequest) async throws -> PassivePreviewArtifact {
         guard request.url.pathExtension.caseInsensitiveCompare("pdf") == .orderedSame else {
-            throw ImageDecodingError.unsupported
+            throw PresentationPreparationError.unsupported
         }
 
         return try await store.render(request.url, priority: request.priority) { document in
             guard !document.isLocked else {
-                throw ImageDecodingError.passwordProtected
+                throw PresentationPreparationError.passwordProtected
             }
-            guard request.frameIndex >= 0, let page = document.page(at: request.frameIndex) else {
-                throw ImageDecodingError.unreadable
+            guard request.itemIndex >= 0, let page = document.page(at: request.itemIndex) else {
+                throw PresentationPreparationError.unreadable
             }
 
             let bounds = page.bounds(for: .mediaBox)
@@ -49,16 +40,15 @@ struct PDFImageDecoder: ImageDecoder {
             let thumbnail = page.thumbnail(of: renderedSize, for: .mediaBox)
 
             guard let image = thumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-                throw ImageDecodingError.renderingFailed
+                throw PresentationPreparationError.renderingFailed
             }
 
-            return DecodedImage(
+            return PassivePreviewArtifact(
                 image: image,
                 sourceGeometry: .points(sourceSize),
                 formatName: "PDF",
-                frameIndex: request.frameIndex,
-                frameCount: document.pageCount,
-                frameDuration: nil
+                itemIndex: request.itemIndex,
+                itemCount: document.pageCount
             )
         }
     }

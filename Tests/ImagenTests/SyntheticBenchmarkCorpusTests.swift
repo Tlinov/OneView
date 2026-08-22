@@ -30,7 +30,7 @@ struct SyntheticBenchmarkCorpusTests {
 
         let psd = directory.appendingPathComponent("pattern.psd")
         try SyntheticBenchmarkCorpus.writePSD(to: psd, width: 300, height: 200)
-        let decoded = try await ImageIOImageDecoder().decode(psd, frameIndex: 0, maxPixelSize: 300)
+        let decoded = try await ImageIORasterDecoder().decode(psd, frameIndex: 0, maxPixelSize: 300)
 
         #expect(decoded.sourceGeometry == .pixels(CGSize(width: 300, height: 200)))
         #expect(decoded.image.width == 300)
@@ -43,7 +43,7 @@ struct SyntheticBenchmarkCorpusTests {
 
         let gif = directory.appendingPathComponent("pattern.gif")
         try SyntheticBenchmarkCorpus.writeGIF(to: gif, width: 200, height: 120)
-        let decoded = try await ImageIOImageDecoder().decode(gif, frameIndex: 1, maxPixelSize: 200)
+        let decoded = try await ImageIORasterDecoder().decode(gif, frameIndex: 1, maxPixelSize: 200)
 
         #expect(decoded.frameCount == 2)
         #expect(decoded.isAnimated)

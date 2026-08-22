@@ -8,9 +8,11 @@ struct ViewerPagePresentationLifecycleTests {
     @Test func rapidNavigationPublishesOnlyThePageThatIsActuallyVisible() async throws {
         let gate = PageDecodeGate(blockedFrame: 2)
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [GatedPageDecoder(gate: gate)])
+            pipeline: RasterPipeline(decoder: GatedPageDecoder(gate: gate)),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
-        viewer.open(URL(fileURLWithPath: "/tmp/atomic-pages.pdf"))
+        viewer.open(URL(fileURLWithPath: "/tmp/atomic-pages.tiff"))
         try await waitUntil { viewer.visibleFrameIndex == 0 }
 
         viewer.showFrame(at: 2)
@@ -47,7 +49,7 @@ struct ViewerPagePresentationLifecycleTests {
 private extension ViewerModel {
     var visibleFrameIndex: Int? {
         guard case let .presented(_, .raster(raster)) = state else { return nil }
-        return raster.frame.frameIndex
+        return raster.frame.index
     }
 }
 
@@ -89,10 +91,10 @@ private actor PageDecodeGate {
     }
 }
 
-private struct GatedPageDecoder: ImageDecoder {
+private struct GatedPageDecoder: RasterDecoder {
     let gate: PageDecodeGate
 
-    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> DecodedImage {
+    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> RasterDecode {
         try await gate.waitIfNeeded(frameIndex: frameIndex)
         let context = CGContext(
             data: nil,
@@ -103,13 +105,14 @@ private struct GatedPageDecoder: ImageDecoder {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
-        return DecodedImage(
+        return RasterDecode(
             image: context.makeImage()!,
             sourceGeometry: .points(CGSize(width: 400, height: 300)),
             formatName: "TEST",
             frameIndex: frameIndex,
             frameCount: 4,
-            frameDuration: nil
+            frameDuration: nil,
+            temporalModel: .pages(count: 4)
         )
     }
 }

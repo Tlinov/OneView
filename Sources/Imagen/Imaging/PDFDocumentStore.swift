@@ -71,7 +71,7 @@ final class PDFDocumentStore: @unchecked Sendable {
         }
 
         let result = documentLoader(url)
-            .map { Result<PDFDocumentEntry, ImageDecodingError>.success(PDFDocumentEntry(document: $0)) }
+            .map { Result<PDFDocumentEntry, PresentationPreparationError>.success(PDFDocumentEntry(document: $0)) }
             ?? .failure(.unreadable)
 
         lock.withLock {
@@ -112,7 +112,7 @@ private actor PDFPendingLoad {
         let continuation: CheckedContinuation<PDFDocumentEntry, Error>
     }
 
-    private var result: Result<PDFDocumentEntry, ImageDecodingError>?
+    private var result: Result<PDFDocumentEntry, PresentationPreparationError>?
     private var waiters: [Waiter] = []
 
     func value() async throws -> PDFDocumentEntry {
@@ -131,7 +131,7 @@ private actor PDFPendingLoad {
         return entry
     }
 
-    func resolve(_ result: Result<PDFDocumentEntry, ImageDecodingError>) {
+    func resolve(_ result: Result<PDFDocumentEntry, PresentationPreparationError>) {
         guard self.result == nil else { return }
         self.result = result
         let continuations = waiters.map(\.continuation)

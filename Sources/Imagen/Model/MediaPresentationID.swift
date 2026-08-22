@@ -25,9 +25,9 @@ struct MediaPresentationID: Equatable {
         pageIndex = nil
     }
 
-    init(asset: ImageAsset, decoded: DecodedImage) {
+    init(asset: ImageAsset, raster: RasterPresentation) {
         assetID = asset.id
         presentationSessionID = asset.presentationSessionID
-        pageIndex = decoded.isPaginated ? decoded.frameIndex : nil
+        pageIndex = raster.container.isPaginated ? raster.frame.index : nil
     }
 }

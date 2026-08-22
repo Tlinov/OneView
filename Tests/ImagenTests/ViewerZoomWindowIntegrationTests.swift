@@ -17,7 +17,10 @@ struct ViewerZoomWindowIntegrationTests {
         FileManager.default.createFile(atPath: firstURL.path, contents: Data())
         FileManager.default.createFile(atPath: secondURL.path, contents: Data())
 
-        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [ZoomNavigationDecoder()]))
+        let viewer = ViewerModel(
+            pipeline: RasterPipeline(decoder: ZoomNavigationDecoder()),
+            presentationResolver: presentationResolverFixture(.raster)
+        )
         let controls = ViewerControls()
         viewer.open(firstURL)
         try await waitForZoomCondition { viewer.zoomTestAssetID == firstURL && viewer.catalog.count == 2 }
@@ -154,8 +157,8 @@ struct ViewerZoomWindowIntegrationTests {
     }
 }
 
-private struct ZoomNavigationDecoder: ImageDecoder {
-    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> DecodedImage {
+private struct ZoomNavigationDecoder: RasterDecoder {
+    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> RasterDecode {
         let context = CGContext(
             data: nil,
             width: 800,
@@ -165,13 +168,14 @@ private struct ZoomNavigationDecoder: ImageDecoder {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
-        return DecodedImage(
+        return RasterDecode(
             image: context.makeImage()!,
             sourceGeometry: .points(CGSize(width: 800, height: 400)),
             formatName: "TEST",
             frameIndex: frameIndex,
             frameCount: 1,
-            frameDuration: nil
+            frameDuration: nil,
+            temporalModel: .still
         )
     }
 }

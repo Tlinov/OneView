@@ -15,41 +15,38 @@ struct ViewerDocumentNavigationIntegrationTests {
         let viewer = ViewerModel()
         viewer.open(url)
         try await waitUntil("the first PDF page") {
-            guard case let .presented(_, .raster(raster)) = viewer.state else { return false }
-            return raster.frame.isPaginated
+            guard case let .presented(_, .pdf(pdf)) = viewer.state else { return false }
+            return pdf.pageCount == 2 && pdf.pageIndex == 0
         }
-        let initialRenderSize = try #require(viewer.readyImageMaximumPixelSize)
         let (window, scrollView) = try await makeViewerWindow(for: viewer)
         defer { window.orderOut(nil) }
-        let fittedMagnification = scrollView.magnification
+        let fittedMagnification = scrollView.presentationMagnification
         scrollView.changeMagnification(by: 1.25)
-        let readingMagnification = scrollView.magnification
-        #expect(scrollView.magnification > fittedMagnification)
+        let readingMagnification = scrollView.presentationMagnification
+        #expect(scrollView.presentationMagnification > fittedMagnification)
         #expect(scrollView.allowsScrollPanning)
         #expect(scrollView.documentVisibleRect.height >= scrollView.imagePointSize.height)
         try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
         try await waitUntil("the vertically selected PDF page on the hosted canvas") {
-            guard case let .presented(_, .raster(raster)) = viewer.state,
-                  raster.frame.frameIndex == 1,
-                  let imageView = scrollView.documentView as? CanvasImageView
+            guard case let .presented(_, .pdf(pdf)) = viewer.state,
+                  pdf.pageIndex == 1,
+                  let canvas = scrollView.documentView as? PDFCanvasView
             else { return false }
-            return imageView.displayedImage === raster.frame.image
+            return canvas === pdf.canvasView
         }
-        #expect(abs(scrollView.magnification - readingMagnification) < 0.001)
+        #expect(abs(scrollView.presentationMagnification - readingMagnification) < 0.001)
 
         #expect(viewer.frameIndex == 1)
-        guard case let .presented(asset, .raster(raster)) = viewer.state else {
+        guard case let .presented(asset, .pdf(pdf)) = viewer.state else {
             Issue.record("Viewer did not keep the PDF ready after page navigation")
             return
         }
-        let decoded = raster.frame
         #expect(asset.url == url)
-        #expect(initialRenderSize == ImageRenderPolicy.prefetchMaxPixelSize)
-        #expect(max(decoded.image.width, decoded.image.height) >= 1024)
+        #expect(pdf.pageIndex == 1)
 
         viewer.showPreviousFrame()
         try await waitUntil("the previous PDF page") { viewer.readyFrameIndex == 0 }
-        #expect(try #require(viewer.readyImageMaximumPixelSize) >= 1024)
+        #expect(pdf.pageIndex == 0)
     }
 
     @MainActor
@@ -89,7 +86,7 @@ struct ViewerDocumentNavigationIntegrationTests {
         let (window, scrollView) = try await makeViewerWindow(for: viewer)
         defer { window.orderOut(nil) }
         scrollView.changeMagnification(by: 2)
-        let readingMagnification = scrollView.magnification
+        let readingMagnification = scrollView.presentationMagnification
         var edgeBounds = scrollView.contentView.bounds
         edgeBounds.origin.y = 0
         let constrainedEdge = scrollView.contentView.constrainBoundsRect(edgeBounds)
@@ -109,13 +106,13 @@ struct ViewerDocumentNavigationIntegrationTests {
         #expect(abs(scrollView.contentView.bounds.origin.x - edgeOrigin.x) < 1e-8)
         #expect(abs(scrollView.contentView.bounds.origin.y - edgeOrigin.y) < 1e-8)
         try await waitUntil("the PDF page presented beyond the zoomed edge") {
-            guard case let .presented(_, .raster(raster)) = viewer.state,
-                  raster.frame.frameIndex == 1,
-                  let imageView = scrollView.documentView as? CanvasImageView
+            guard case let .presented(_, .pdf(pdf)) = viewer.state,
+                  pdf.pageIndex == 1,
+                  let canvas = scrollView.documentView as? PDFCanvasView
             else { return false }
-            return imageView.displayedImage === raster.frame.image
+            return canvas === pdf.canvasView
         }
-        #expect(abs(scrollView.magnification - readingMagnification) < 0.001)
+        #expect(abs(scrollView.presentationMagnification - readingMagnification) < 0.001)
         #expect(viewer.frameIndex == 1)
     }
 
@@ -136,25 +133,24 @@ struct ViewerDocumentNavigationIntegrationTests {
             visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
             backingScale: 1
         )
-        guard case let .presented(asset, .raster(raster)) = viewer.state else {
+        guard case let .presented(asset, .pdf(pdf)) = viewer.state else {
             Issue.record("Viewer did not expose the initial PDF presentation")
             return
         }
-        let decoded = raster.frame
         sizer.fit(
             window: window,
             assetID: asset.id,
-            sourceGeometry: decoded.sourceGeometry,
+            sourceGeometry: pdf.sourceGeometry,
             display: display
         )
         _ = sizer.zoom(window: window, factor: 1.25, display: display)
         let zoomedFrame = window.frame
         let observation = viewer.$state.sink { state in
-            guard case let .presented(asset, .raster(raster)) = state else { return }
+            guard case let .presented(asset, .pdf(pdf)) = state else { return }
             sizer.fit(
                 window: window,
                 assetID: asset.id,
-                sourceGeometry: raster.frame.sourceGeometry,
+                sourceGeometry: pdf.sourceGeometry,
                 display: display
             )
         }
@@ -190,6 +186,7 @@ struct ViewerDocumentNavigationIntegrationTests {
             defer: false
         )
         window.contentViewController = NSHostingController(rootView: rootView)
+        window.setContentSize(CGSize(width: 500, height: 400))
         window.orderFrontRegardless()
         try await Task.sleep(for: .milliseconds(30))
         window.contentView?.layoutSubtreeIfNeeded()
@@ -221,7 +218,7 @@ struct ViewerDocumentNavigationIntegrationTests {
             imageSize: scrollView.imagePointSize,
             viewport: scrollView.contentSize
         )
-        return abs(scrollView.magnification - expected) < 0.001
+        return abs(scrollView.presentationMagnification - expected) < 0.001
     }
 
     @MainActor
@@ -274,17 +271,12 @@ struct ViewerDocumentNavigationIntegrationTests {
 
 private extension ViewerModel {
     var readyAsset: ImageAsset? {
-        guard case let .presented(asset, .raster(_)) = state else { return nil }
+        guard case let .presented(asset, .pdf(_)) = state else { return nil }
         return asset
     }
 
-    var readyImageMaximumPixelSize: Int? {
-        guard case let .presented(_, .raster(raster)) = state else { return nil }
-        return max(raster.frame.image.width, raster.frame.image.height)
-    }
-
     var readyFrameIndex: Int? {
-        guard case let .presented(_, .raster(raster)) = state else { return nil }
-        return raster.frame.frameIndex
+        guard case let .presented(_, .pdf(pdf)) = state else { return nil }
+        return pdf.pageIndex
     }
 }

@@ -43,9 +43,9 @@ extension ViewerModel {
     private var currentImagePresentationID: MediaPresentationID? {
         guard case let .presented(asset, .raster(presentation)) = state,
               selectedAsset?.id == asset.id,
-              presentation.frame.frameIndex == frameTargetIndex
+              presentation.frame.index == frameTargetIndex
         else { return nil }
-        return MediaPresentationID(asset: asset, decoded: presentation.frame)
+        return MediaPresentationID(asset: asset, raster: presentation)
     }
 
     func loadSelected(presentation: LoadPresentation) {
@@ -95,12 +95,16 @@ extension ViewerModel {
             switch plan {
             case .raster:
                 loadImage(asset, presentation: presentation, epoch: epoch)
+            case .pdf:
+                loadPDF(asset, epoch: epoch)
             case .svg:
                 loadSVG(asset, epoch: epoch)
             case .video:
                 loadVideo(asset, epoch: epoch)
             case .text:
                 loadTextDocument(asset, epoch: epoch)
+            case .systemPreview:
+                loadSystemPreview(asset, epoch: epoch)
             }
         } catch {
             guard !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else { return }
@@ -238,6 +242,49 @@ extension ViewerModel {
         }
     }
 
+    private func loadPDF(_ asset: ImageAsset, epoch: UInt64) {
+        let requestedPageIndex = frameTargetIndex
+        loadingTask = Task { [weak self] in
+            do {
+                let presentation = try await PDFPresentationController.load(
+                    asset.url,
+                    pageIndex: requestedPageIndex
+                )
+                guard let self, isCurrent(asset: asset, epoch: epoch) else {
+                    presentation.invalidate()
+                    return
+                }
+                frameTargetIndex = presentation.pageIndex
+                pageTargetIndex = presentation.pageIndex
+                publishPendingPresentation(.pdf(presentation))
+                await Task.yield()
+                do {
+                    try await presentation.prepare()
+                } catch {
+                    presentation.invalidate()
+                    throw error
+                }
+                guard !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
+                    presentation.invalidate()
+                    return
+                }
+                commit(.presented(asset, .pdf(presentation)), for: asset, epoch: epoch)
+            } catch {
+                guard let self, !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
+                    return
+                }
+                if requestedPageIndex > 0 {
+                    pageMemory.forget(asset.id)
+                    frameTargetIndex = 0
+                    pageTargetIndex = 0
+                    loadSelected(presentation: .navigation)
+                } else {
+                    commit(.failed(asset, error.localizedDescription), for: asset, epoch: epoch)
+                }
+            }
+        }
+    }
+
     private func loadVideo(_ asset: ImageAsset, epoch: UInt64) {
         let shouldAutoplay = preferences.autoplayVideos
         loadingTask = Task { [weak self] in
@@ -255,6 +302,38 @@ extension ViewerModel {
                 guard let self, !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
                     return
                 }
+                commit(.failed(asset, error.localizedDescription), for: asset, epoch: epoch)
+            }
+        }
+    }
+
+    private func loadSystemPreview(_ asset: ImageAsset, epoch: UInt64) {
+        let shouldAutoplay = preferences.autoplayVideos
+        loadingTask = Task { [weak self] in
+            let presentation = SystemPreviewController(
+                url: asset.url,
+                autoplay: shouldAutoplay
+            )
+            guard let self, isCurrent(asset: asset, epoch: epoch) else {
+                presentation.invalidate()
+                return
+            }
+            publishPendingPresentation(.systemPreview(presentation))
+            await Task.yield()
+            do {
+                try await presentation.prepare()
+                guard !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
+                    presentation.invalidate()
+                    return
+                }
+                commit(
+                    .presented(asset, .systemPreview(presentation)),
+                    for: asset,
+                    epoch: epoch
+                )
+            } catch {
+                presentation.invalidate()
+                guard !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else { return }
                 commit(.failed(asset, error.localizedDescription), for: asset, epoch: epoch)
             }
         }
@@ -286,7 +365,7 @@ extension ViewerModel {
     }
 
     private func acceptDecoded(
-        _ decoded: DecodedImage,
+        _ decoded: RasterDecode,
         asset: ImageAsset,
         maxPixelSize: Int,
         epoch: UInt64
@@ -299,12 +378,12 @@ extension ViewerModel {
         loadedMaxPixelSize = max(loadedMaxPixelSize, maxPixelSize)
         let isFrameTick = visibleDecoded.isAnimated && committedAnimationAsset == asset.id
         if visibleDecoded.isAnimated {
-            animation.accept(frame: visibleDecoded)
+            animation.accept(frame: visibleDecoded.frame)
         }
         if !isFrameTick {
             commit(.presented(
                 asset,
-                .raster(RasterPresentation(frame: visibleDecoded, playback: animation))
+                .raster(RasterPresentation(decode: visibleDecoded, playback: animation))
             ), for: asset, epoch: epoch)
         }
         documentPagePrefetch.prefetchNeighbors(
@@ -325,7 +404,7 @@ extension ViewerModel {
 
     private var committedAnimationAsset: URL? {
         guard case let .presented(asset, .raster(presentation)) = state,
-              presentation.frame.isAnimated
+              presentation.container.isAnimated
         else { return nil }
         return asset.id
     }
@@ -340,7 +419,7 @@ extension ViewerModel {
               case let .presented(visibleAsset, .raster(presentation)) = state,
               visibleAsset.id == asset.id
         else { return false }
-        let decoded = presentation.frame
+        let decoded = presentation.decode
         failedImageRequest = request
         if decoded.frameIndex != frameTargetIndex {
             frameTargetIndex = decoded.frameIndex
@@ -400,19 +479,26 @@ extension ViewerModel {
         selectedAsset?.id == asset.id && operationEpoch == epoch
     }
 
-    private func decodedWithStableInferredGeometry(_ decoded: DecodedImage, asset: ImageAsset) -> DecodedImage {
+    private func decodedWithStableInferredGeometry(_ decoded: RasterDecode, asset: ImageAsset) -> RasterDecode {
         guard decoded.sourceGeometry.isInferred,
               case let .presented(currentAsset, .raster(currentPresentation)) = state,
               currentAsset.id == asset.id,
-              currentPresentation.frame.frameIndex == decoded.frameIndex,
-              currentPresentation.frame.sourceGeometry.isInferred
+              currentPresentation.frame.index == decoded.frameIndex,
+              currentPresentation.container.sourceGeometry.isInferred
         else { return decoded }
-        return decoded.replacingSourceGeometry(currentPresentation.frame.sourceGeometry)
+        return decoded.replacingSourceGeometry(currentPresentation.container.sourceGeometry)
     }
 
     func selectFrame(_ index: Int, pausesAnimation: Bool) {
         guard index >= 0, index < navigableFrameCount else { return }
         documentPagePrefetch.cancel()
+        if case let .presented(_, .pdf(presentation)) = state {
+            guard presentation.selectPage(at: index) else { return }
+            frameTargetIndex = index
+            pageTargetIndex = index
+            pageMemory.remember(index, for: presentation.url)
+            return
+        }
         if isAnimated {
             if pausesAnimation {
                 animation.setPlaying(false)
@@ -462,10 +548,10 @@ extension ViewerModel {
         }
     }
 
-    func schedulePlayback(asset: ImageAsset, frame: DecodedImage) {
+    func schedulePlayback(asset: ImageAsset, frame: RasterDecode) {
         framePlayback.schedule(
             asset: asset,
-            frame: frame,
+            decode: frame,
             maxPixelSize: renderMaxPixelSize,
             pipeline: pipeline
         ) { [weak self] nextFrameIndex in

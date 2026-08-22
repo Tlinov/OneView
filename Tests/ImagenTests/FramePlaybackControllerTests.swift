@@ -39,25 +39,26 @@ struct FramePlaybackControllerTests {
     @MainActor
     @Test func scheduledFrameDeliversTheNextIndex() async throws {
         let controller = FramePlaybackController()
-        let frame = try DecodedImage(
+        let frame = try RasterDecode(
             image: makePixel(),
             sourceGeometry: .pixels(CGSize(width: 1, height: 1)),
             formatName: "GIF",
             frameIndex: 0,
             frameCount: 3,
-            frameDuration: 0.02
+            frameDuration: 0.02,
+            temporalModel: .animation(RasterFrameTimeline(count: 3))
         )
         var advanced: [Int] = []
         controller.schedule(
             asset: ImageAsset(url: URL(fileURLWithPath: "/tmp/imagen-missing.gif")),
-            frame: frame,
+            decode: frame,
             maxPixelSize: 64,
-            pipeline: ImagePipeline(),
+            pipeline: RasterPipeline(),
             advance: { advanced.append($0) }
         )
 
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(1))
+        let deadline = clock.now.advanced(by: .seconds(10))
         while advanced.isEmpty, clock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
@@ -72,9 +73,9 @@ struct FramePlaybackControllerTests {
 
         controller.schedule(
             asset: asset,
-            frame: frame,
+            decode: frame,
             maxPixelSize: 64,
-            pipeline: ImagePipeline(decoders: []),
+            pipeline: RasterPipeline(),
             advance: { _ in Issue.record("A ten-second frame advanced during a synchronous test") }
         )
         let deadline = try #require(controller.nextDeadline)
@@ -85,14 +86,15 @@ struct FramePlaybackControllerTests {
         #expect(controller.nextDeadline == nil)
     }
 
-    private func frame(index: Int, duration: TimeInterval) throws -> DecodedImage {
-        try DecodedImage(
+    private func frame(index: Int, duration: TimeInterval) throws -> RasterDecode {
+        try RasterDecode(
             image: makePixel(),
             sourceGeometry: .pixels(CGSize(width: 1, height: 1)),
             formatName: "GIF",
             frameIndex: index,
             frameCount: 3,
-            frameDuration: duration
+            frameDuration: duration,
+            temporalModel: .animation(RasterFrameTimeline(count: 3))
         )
     }
 

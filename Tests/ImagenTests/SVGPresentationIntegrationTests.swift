@@ -180,7 +180,7 @@ struct SVGPresentationIntegrationTests {
             backing: .buffered,
             defer: false
         )
-        let host = SVGPreparationHostView(frame: window.contentView?.bounds ?? .zero)
+        let host = PresentationPreparationHostView(frame: window.contentView?.bounds ?? .zero)
         host.autoresizingMask = [.width, .height]
         window.contentView = host
         host.mount(.svg(presentation))

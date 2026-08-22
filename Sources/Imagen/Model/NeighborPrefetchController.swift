@@ -25,7 +25,7 @@ final class NeighborPrefetchController {
     }
 
     convenience init(
-        pipeline: ImagePipeline,
+        pipeline: RasterPipeline,
         presentationResolver: PresentationResolver = PresentationResolver()
     ) {
         self.init { asset, maxPixelSize in
@@ -93,7 +93,7 @@ final class NeighborPrefetchController {
 
     /// Selection promotion closes the scheduling race: a queued prefetch is
     /// cancelled before the visible load starts, while an already-running one
-    /// remains alive so ImagePipeline can coalesce with it.
+    /// remains alive so RasterPipeline can coalesce with it.
     func prepareVisibleLoad(of assetID: URL) {
         guard let flight = flights[assetID], flight.state == .scheduled else { return }
         flight.task.cancel()

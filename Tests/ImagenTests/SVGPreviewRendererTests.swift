@@ -16,9 +16,9 @@ struct SVGPreviewRendererTests {
         )
         defer { try? FileManager.default.removeItem(at: url) }
 
-        let decoded = try await SVGPreviewRenderer().decode(
+        let decoded = try await SVGPreviewRenderer().render(
             url,
-            frameIndex: 0,
+            itemIndex: 0,
             maxPixelSize: 200
         )
 
@@ -26,11 +26,11 @@ struct SVGPreviewRendererTests {
         #expect(decoded.image.width == 200)
         #expect(decoded.image.height == 100)
         #expect(decoded.formatName == "SVG")
-        #expect(decoded.frameCount == 1)
+        #expect(decoded.itemCount == 1)
 
-        let detail = try await SVGPreviewRenderer().decode(
+        let detail = try await SVGPreviewRenderer().render(
             url,
-            frameIndex: 0,
+            itemIndex: 0,
             maxPixelSize: 1600
         )
         #expect(detail.sourceGeometry == decoded.sourceGeometry)
@@ -38,7 +38,7 @@ struct SVGPreviewRendererTests {
         #expect(detail.image.height == 800)
     }
 
-    @Test func passivePipelineCanProduceAnSVGThumbnail() async throws {
+    @Test func rasterPipelineLeavesSVGToItsPassiveRenderer() async throws {
         let url = try temporarySVG(
             """
             <svg xmlns="http://www.w3.org/2000/svg"
@@ -50,9 +50,16 @@ struct SVGPreviewRendererTests {
         )
         defer { try? FileManager.default.removeItem(at: url) }
 
-        let decoded = try await ImagePipeline().decode(
-            ImageAsset(url: url),
-            frameIndex: 0,
+        await #expect(throws: PresentationPreparationError.self) {
+            _ = try await RasterPipeline().decode(
+                ImageAsset(url: url),
+                frameIndex: 0,
+                maxPixelSize: 640
+            )
+        }
+        let decoded = try await SVGPreviewRenderer().render(
+            url,
+            itemIndex: 0,
             maxPixelSize: 640
         )
 
@@ -64,17 +71,17 @@ struct SVGPreviewRendererTests {
     @Test func ignoresNonSVGFilesAndAdditionalFrames() async throws {
         let decoder = SVGPreviewRenderer()
 
-        await #expect(throws: ImageDecodingError.unsupported) {
-            _ = try await decoder.decode(
+        await #expect(throws: PresentationPreparationError.unsupported) {
+            _ = try await decoder.render(
                 URL(fileURLWithPath: "/tmp/image.png"),
-                frameIndex: 0,
+                itemIndex: 0,
                 maxPixelSize: 200
             )
         }
-        await #expect(throws: ImageDecodingError.unsupported) {
-            _ = try await decoder.decode(
+        await #expect(throws: PresentationPreparationError.unsupported) {
+            _ = try await decoder.render(
                 URL(fileURLWithPath: "/tmp/image.svg"),
-                frameIndex: 1,
+                itemIndex: 1,
                 maxPixelSize: 200
             )
         }

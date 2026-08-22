@@ -46,7 +46,7 @@ struct SVGDocumentTests {
         let fixture = try fixture(name: "not-svg.svg", source: "<html><body>text</body></html>")
         defer { fixture.cleanUp() }
 
-        #expect(throws: ImageDecodingError.self) {
+        #expect(throws: PresentationPreparationError.self) {
             _ = try SVGDocumentLoader.loadSynchronously(fixture.url)
         }
     }

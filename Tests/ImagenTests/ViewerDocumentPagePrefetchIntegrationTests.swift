@@ -8,11 +8,11 @@ struct ViewerPagePrefetchTests {
     @Test func documentNavigationReusesThePrefetchedPage() async throws {
         let requests = DocumentPageDecodeRequests()
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [
-                DocumentPageDecoder(frameCount: 3, requests: requests),
-            ])
+            pipeline: RasterPipeline(decoder: DocumentPageDecoder(frameCount: 3, requests: requests)),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
-        viewer.open(URL(fileURLWithPath: "/tmp/prefetched-document.pdf"))
+        viewer.open(URL(fileURLWithPath: "/tmp/prefetched-document.tiff"))
         try await waitUntil {
             guard viewer.visibleDocumentFrameIndex == 0 else { return false }
             return await requests.count(frameIndex: 1, maxPixelSize: 2048) == 1
@@ -28,11 +28,11 @@ struct ViewerPagePrefetchTests {
     @Test func selectingADistantPageCancelsObsoletePrefetchBeforePresentingIt() async throws {
         let transition = DocumentPageTransitionProbe()
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [
-                DocumentPageDecoder(frameCount: 4, transition: transition),
-            ])
+            pipeline: RasterPipeline(decoder: DocumentPageDecoder(frameCount: 4, transition: transition)),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
-        viewer.open(URL(fileURLWithPath: "/tmp/prefetch-transition.pdf"))
+        viewer.open(URL(fileURLWithPath: "/tmp/prefetch-transition.tiff"))
         await transition.waitUntilPageOneStarts()
 
         viewer.showFrame(at: 2)
@@ -60,7 +60,7 @@ struct ViewerPagePrefetchTests {
 private extension ViewerModel {
     var visibleDocumentFrameIndex: Int? {
         guard case let .presented(_, .raster(raster)) = state else { return nil }
-        return raster.frame.frameIndex
+        return raster.frame.index
     }
 }
 
@@ -136,7 +136,7 @@ private actor DocumentPageTransitionProbe {
     }
 }
 
-private struct DocumentPageDecoder: ImageDecoder {
+private struct DocumentPageDecoder: RasterDecoder {
     let frameCount: Int
     var requests: DocumentPageDecodeRequests?
     var transition: DocumentPageTransitionProbe?
@@ -151,7 +151,7 @@ private struct DocumentPageDecoder: ImageDecoder {
         self.transition = transition
     }
 
-    func decode(_: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+    func decode(_: URL, frameIndex: Int, maxPixelSize: Int) async throws -> RasterDecode {
         try await transition?.beforeDecode(frameIndex: frameIndex)
         await requests?.record(frameIndex: frameIndex, maxPixelSize: maxPixelSize)
         let context = CGContext(
@@ -163,13 +163,14 @@ private struct DocumentPageDecoder: ImageDecoder {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
-        return DecodedImage(
+        return RasterDecode(
             image: context.makeImage()!,
             sourceGeometry: .pixels(CGSize(width: 2, height: 1)),
             formatName: "TEST",
             frameIndex: frameIndex,
             frameCount: frameCount,
-            frameDuration: nil
+            frameDuration: nil,
+            temporalModel: frameCount == 1 ? .still : .pages(count: frameCount)
         )
     }
 }

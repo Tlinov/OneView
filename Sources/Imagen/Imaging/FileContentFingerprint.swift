@@ -2,7 +2,7 @@ import Foundation
 
 /// Единый отпечаток версии файла: канонический путь и не подделываемый обычной
 /// записью ctime дополняют размер, inode и точный mtime.
-/// На нём стоят кэш декодов ImagePipeline и кэш распарсенных PDF-документов.
+/// На нём стоят кэш декодов RasterPipeline и кэш распарсенных PDF-документов.
 enum FileContentFingerprint {
     static func make(for url: URL) -> String {
         let targetURL = url.standardizedFileURL.resolvingSymlinksInPath()

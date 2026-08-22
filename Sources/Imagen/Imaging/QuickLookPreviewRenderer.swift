@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 @preconcurrency import QuickLookThumbnailing
 
-struct QuickLookImageDecoder: ImageDecoder {
+struct QuickLookPreviewRenderer: PassivePreviewRendering {
     typealias Generator = @Sendable (URL, CGSize) async throws -> CGImage
 
     private let responseTimeout: Duration
@@ -20,26 +20,26 @@ struct QuickLookImageDecoder: ImageDecoder {
     /// растеризацию сверх 4096 px дорого и бессмысленно для превью-контента.
     static let maximumThumbnailPixelSize = 4096
 
-    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
-        guard frameIndex == 0 else { throw ImageDecodingError.unsupported }
-        let clamped = min(maxPixelSize, Self.maximumThumbnailPixelSize)
+    func render(_ request: PassivePreviewRequest) async throws -> PassivePreviewArtifact {
+        guard request.itemIndex == 0 else { throw PresentationPreparationError.unsupported }
+        let clamped = min(request.maxPixelSize, Self.maximumThumbnailPixelSize)
         let size = CGSize(width: clamped, height: clamped)
         let race = QuickLookDecodeRace()
         let decoding = Task { [generate] in
             do {
-                try await race.resolve(.success(generate(url, size)))
+                try await race.resolve(.success(generate(request.url, size)))
             } catch is CancellationError {
                 race.resolve(.failure(CancellationError()))
-            } catch let error as ImageDecodingError {
+            } catch let error as PresentationPreparationError {
                 race.resolve(.failure(error))
             } catch {
-                race.resolve(.failure(ImageDecodingError.renderingFailed))
+                race.resolve(.failure(PresentationPreparationError.renderingFailed))
             }
         }
         let deadline = Task {
             do {
                 try await Task.sleep(for: responseTimeout)
-                race.resolve(.failure(ImageDecodingError.timedOut))
+                race.resolve(.failure(PresentationPreparationError.timedOut))
             } catch {
                 return
             }
@@ -56,13 +56,12 @@ struct QuickLookImageDecoder: ImageDecoder {
             deadline.cancel()
             race.resolve(.failure(CancellationError()))
         }
-        return DecodedImage(
+        return PassivePreviewArtifact(
             image: image,
             sourceGeometry: .inferredPoints(CGSize(width: image.width, height: image.height)),
-            formatName: url.pathExtension.uppercased(),
-            frameIndex: 0,
-            frameCount: 1,
-            frameDuration: nil
+            formatName: request.url.pathExtension.uppercased(),
+            itemIndex: 0,
+            itemCount: 1
         )
     }
 

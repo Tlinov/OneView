@@ -79,7 +79,7 @@ enum SVGDocumentLoader {
         do {
             data = try Data(contentsOf: url, options: .mappedIfSafe)
         } catch {
-            throw ImageDecodingError.unreadable
+            throw PresentationPreparationError.unreadable
         }
 
         let metadata = SVGMetadataParser()
@@ -89,7 +89,7 @@ enum SVGDocumentLoader {
         parser.shouldResolveExternalEntities = false
         parser.delegate = metadata
         guard parser.parse(), metadata.isSVG else {
-            throw ImageDecodingError.unreadable
+            throw PresentationPreparationError.unreadable
         }
 
         return SVGDocument(

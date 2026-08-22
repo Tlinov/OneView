@@ -3,32 +3,32 @@ import Foundation
 
 /// Produces a bounded still image only for passive previews and thumbnails.
 /// The main viewer preserves SVG as a live WebKit presentation instead.
-struct SVGPreviewRenderer: ImageDecoder {
-    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
-        guard (try? SVGSourceSniffer.recognizes(url)) == true else {
-            throw ImageDecodingError.unsupported
+struct SVGPreviewRenderer: PassivePreviewRendering {
+    func render(_ request: PassivePreviewRequest) async throws -> PassivePreviewArtifact {
+        guard (try? SVGSourceSniffer.recognizes(request.url)) == true else {
+            throw PresentationPreparationError.unsupported
         }
-        guard frameIndex == 0 else {
-            throw ImageDecodingError.unsupported
+        guard request.itemIndex == 0 else {
+            throw PresentationPreparationError.unsupported
         }
         try Task.checkCancellation()
 
         return try autoreleasepool {
-            guard let vector = NSImage(contentsOf: url) else {
-                throw ImageDecodingError.unreadable
+            guard let vector = NSImage(contentsOf: request.url) else {
+                throw PresentationPreparationError.unreadable
             }
             let sourceSize = vector.size
             guard sourceSize.width.isFinite, sourceSize.height.isFinite,
                   sourceSize.width > 0, sourceSize.height > 0
             else {
-                throw ImageDecodingError.renderingFailed
+                throw PresentationPreparationError.renderingFailed
             }
 
             var rasterRect = CGRect(
                 origin: .zero,
                 size: Self.rasterSize(
                     sourceSize: sourceSize,
-                    maxPixelSize: max(maxPixelSize, 1)
+                    maxPixelSize: max(request.maxPixelSize, 1)
                 )
             )
             guard let image = vector.cgImage(
@@ -36,16 +36,15 @@ struct SVGPreviewRenderer: ImageDecoder {
                 context: nil,
                 hints: nil
             ) else {
-                throw ImageDecodingError.renderingFailed
+                throw PresentationPreparationError.renderingFailed
             }
 
-            return DecodedImage(
+            return PassivePreviewArtifact(
                 image: image,
                 sourceGeometry: .points(sourceSize),
                 formatName: "SVG",
-                frameIndex: 0,
-                frameCount: 1,
-                frameDuration: nil
+                itemIndex: 0,
+                itemCount: 1
             )
         }
     }

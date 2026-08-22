@@ -3,22 +3,22 @@ import Foundation
 @testable import Imagen
 import Testing
 
-struct QuickLookImageDecoderTests {
+struct QuickLookPreviewRendererTests {
     @Test func boundsSystemFallbackLatencyEvenWhenTheGeneratorIgnoresCancellation() async {
         let block: @Sendable () -> Void = {
             Thread.sleep(forTimeInterval: 0.2)
         }
-        let decoder = QuickLookImageDecoder(responseTimeout: .milliseconds(5)) { _, _ in
+        let decoder = QuickLookPreviewRenderer(responseTimeout: .milliseconds(5)) { _, _ in
             block()
-            throw ImageDecodingError.renderingFailed
+            throw PresentationPreparationError.renderingFailed
         }
         let clock = ContinuousClock()
         let started = clock.now
 
-        await #expect(throws: ImageDecodingError.timedOut) {
-            _ = try await decoder.decode(
+        await #expect(throws: PresentationPreparationError.timedOut) {
+            _ = try await decoder.render(
                 URL(fileURLWithPath: "/tmp/slow.psd"),
-                frameIndex: 0,
+                itemIndex: 0,
                 maxPixelSize: 2048
             )
         }
@@ -26,13 +26,13 @@ struct QuickLookImageDecoderTests {
     }
 
     @Test func usesRendererOutputAsInferredPreviewGeometry() async throws {
-        let decoder = QuickLookImageDecoder(responseTimeout: .seconds(1)) { _, _ in
+        let decoder = QuickLookPreviewRenderer(responseTimeout: .seconds(1)) { _, _ in
             makeTestImage(width: 320, height: 180)
         }
 
-        let decoded = try await decoder.decode(
+        let decoded = try await decoder.render(
             URL(fileURLWithPath: "/tmp/vector.svg"),
-            frameIndex: 0,
+            itemIndex: 0,
             maxPixelSize: 2048
         )
 
@@ -40,14 +40,14 @@ struct QuickLookImageDecoderTests {
     }
 
     @Test func normalizesOpaqueSystemErrorsBeforeTheyReachTheViewer() async {
-        let decoder = QuickLookImageDecoder(responseTimeout: .seconds(1)) { _, _ in
+        let decoder = QuickLookPreviewRenderer(responseTimeout: .seconds(1)) { _, _ in
             throw NSError(domain: "QLThumbnailErrorDomain", code: 0)
         }
 
-        await #expect(throws: ImageDecodingError.renderingFailed) {
-            _ = try await decoder.decode(
+        await #expect(throws: PresentationPreparationError.renderingFailed) {
+            _ = try await decoder.render(
                 URL(fileURLWithPath: "/tmp/system-fallback.psd"),
-                frameIndex: 0,
+                itemIndex: 0,
                 maxPixelSize: 2048
             )
         }

@@ -7,19 +7,27 @@ extension ViewerModel {
     }
 
     var navigableFrameCount: Int {
-        guard case let .presented(asset, .raster(presentation)) = state,
+        guard case let .presented(asset, presentation) = state,
               selectedAsset?.id == asset.id
         else { return 1 }
-        return presentation.frame.frameCount
+        switch presentation {
+        case let .raster(raster):
+            return raster.container.frameCount
+        case let .pdf(pdf):
+            return pdf.pageCount
+        case .svg, .video, .text, .systemPreview:
+            return 1
+        }
     }
 
     var frameIndex: Int {
+        if case let .presented(_, .pdf(pdf)) = state { return pdf.pageIndex }
         guard let visibleDecoded else { return 0 }
         return visibleDecoded.isAnimated ? animation.frameIndex : visibleDecoded.frameIndex
     }
 
     var frameCount: Int {
-        visibleDecoded?.frameCount ?? 1
+        navigableFrameCount
     }
 
     var isAnimated: Bool {
@@ -99,9 +107,9 @@ extension ViewerModel {
         return document.isModified
     }
 
-    private var visibleDecoded: DecodedImage? {
+    private var visibleDecoded: RasterDecode? {
         guard case let .presented(_, .raster(presentation)) = state else { return nil }
-        return presentation.frame
+        return presentation.decode
     }
 
     var committedPresentation: PreparedPresentation? {
@@ -144,7 +152,6 @@ extension ViewerModel {
 
     func rememberCurrentPage() {
         guard case let .presented(asset, presentation) = state,
-              case .raster = presentation,
               presentation.capabilities.pagination != nil
         else { return }
         pageMemory.remember(frameTargetIndex, for: asset.id)

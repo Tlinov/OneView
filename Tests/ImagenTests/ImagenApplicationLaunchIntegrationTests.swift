@@ -11,7 +11,9 @@ struct ImagenApplicationLaunchIntegrationTests {
         let url = URL(fileURLWithPath: "/tmp/imagen-cold-open.png")
         let gate = LaunchDecodeGate()
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [ControlledLaunchImageDecoder(gate: gate)])
+            pipeline: RasterPipeline(decoder: ControlledLaunchRasterDecoder(gate: gate)),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
         let delegate = ImagenApplicationDelegate(viewer: viewer)
         let application = NSApplication.shared
@@ -45,7 +47,10 @@ struct ImagenApplicationLaunchIntegrationTests {
     @MainActor
     @Test func firstOpenAfterAnEmptyLaunchTracksThePendingTarget() async throws {
         let url = URL(fileURLWithPath: "/tmp/imagen-first-running-open.png")
-        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [LaunchImageDecoder()]))
+        let viewer = ViewerModel(
+            pipeline: RasterPipeline(decoder: LaunchRasterDecoder()),
+            presentationResolver: presentationResolverFixture(.raster)
+        )
         let delegate = ImagenApplicationDelegate(viewer: viewer)
         let application = NSApplication.shared
         let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
@@ -75,7 +80,9 @@ struct ImagenApplicationLaunchIntegrationTests {
         let url = URL(fileURLWithPath: "/tmp/imagen-first-running-open-blocked.png")
         let gate = LaunchDecodeGate()
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [ControlledLaunchImageDecoder(gate: gate)])
+            pipeline: RasterPipeline(decoder: ControlledLaunchRasterDecoder(gate: gate)),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
         let delegate = ImagenApplicationDelegate(viewer: viewer)
         let application = NSApplication.shared
@@ -106,7 +113,10 @@ struct ImagenApplicationLaunchIntegrationTests {
     @MainActor
     @Test func firstFileReopensAHiddenWindowOnlyAfterItsContentIsReady() async throws {
         let url = URL(fileURLWithPath: "/tmp/imagen-hidden-first-open.png")
-        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [LaunchImageDecoder()]))
+        let viewer = ViewerModel(
+            pipeline: RasterPipeline(decoder: LaunchRasterDecoder()),
+            presentationResolver: presentationResolverFixture(.raster)
+        )
         let delegate = ImagenApplicationDelegate(viewer: viewer)
         let application = NSApplication.shared
         let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
@@ -145,9 +155,11 @@ struct ImagenApplicationLaunchIntegrationTests {
         try Data().write(to: secondURL)
         let gate = LaunchDecodeGate()
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [
-                SelectivelyControlledLaunchImageDecoder(blockedURL: secondURL, gate: gate),
-            ])
+            pipeline: RasterPipeline(decoder: SelectivelyControlledLaunchRasterDecoder(
+                blockedURL: secondURL,
+                gate: gate
+            )),
+            presentationResolver: presentationResolverFixture(.raster)
         )
         let delegate = ImagenApplicationDelegate(viewer: viewer)
         let application = NSApplication.shared
@@ -189,9 +201,9 @@ struct ImagenApplicationLaunchIntegrationTests {
         try Data([1]).write(to: url)
         let gate = LaunchDecodeGate()
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [
-                ReloadControlledLaunchImageDecoder(gate: gate),
-            ])
+            pipeline: RasterPipeline(decoder: ReloadControlledLaunchRasterDecoder(gate: gate)),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
         let delegate = ImagenApplicationDelegate(viewer: viewer)
         let application = NSApplication.shared
@@ -277,7 +289,9 @@ struct ImagenApplicationLaunchIntegrationTests {
     @Test func coldFailurePresentsACompactReadableResultInsteadOfLeavingTheAppHidden() async throws {
         let url = URL(fileURLWithPath: "/tmp/imagen-cold-failure.unsupported")
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [FailingLaunchImageDecoder()])
+            pipeline: RasterPipeline(decoder: FailingLaunchRasterDecoder()),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
         let delegate = ImagenApplicationDelegate(viewer: viewer)
         let application = NSApplication.shared
@@ -376,7 +390,7 @@ private extension ViewerModel {
 
     var readyFormatForLaunchTest: String? {
         guard case let .presented(_, .raster(raster)) = state else { return nil }
-        return raster.frame.formatName
+        return raster.container.formatName
     }
 
     var svgAssetURLForLaunchTest: URL? {
@@ -406,8 +420,8 @@ private extension ViewerModel {
     }
 }
 
-private struct LaunchImageDecoder: ImageDecoder {
-    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> DecodedImage {
+private struct LaunchRasterDecoder: RasterDecoder {
+    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> RasterDecode {
         let context = CGContext(
             data: nil,
             width: 840,
@@ -419,13 +433,14 @@ private struct LaunchImageDecoder: ImageDecoder {
         )!
         context.setFillColor(NSColor.systemPink.cgColor)
         context.fill(CGRect(x: 0, y: 0, width: 840, height: 420))
-        return DecodedImage(
+        return RasterDecode(
             image: context.makeImage()!,
             sourceGeometry: .pixels(CGSize(width: 840, height: 420)),
             formatName: "TEST",
             frameIndex: frameIndex,
             frameCount: 1,
-            frameDuration: nil
+            frameDuration: nil,
+            temporalModel: .still
         )
     }
 }
@@ -460,13 +475,13 @@ private actor LaunchDecodeGate {
     }
 }
 
-private struct ControlledLaunchImageDecoder: ImageDecoder {
+private struct ControlledLaunchRasterDecoder: RasterDecoder {
     let gate: LaunchDecodeGate
 
-    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> RasterDecode {
         await gate.waitUntilReleased()
         try Task.checkCancellation()
-        return try await LaunchImageDecoder().decode(
+        return try await LaunchRasterDecoder().decode(
             url,
             frameIndex: frameIndex,
             maxPixelSize: maxPixelSize
@@ -474,16 +489,16 @@ private struct ControlledLaunchImageDecoder: ImageDecoder {
     }
 }
 
-private struct SelectivelyControlledLaunchImageDecoder: ImageDecoder {
+private struct SelectivelyControlledLaunchRasterDecoder: RasterDecoder {
     let blockedURL: URL
     let gate: LaunchDecodeGate
 
-    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> RasterDecode {
         if url.standardizedFileURL == blockedURL.standardizedFileURL {
             await gate.waitUntilReleased()
             try Task.checkCancellation()
         }
-        return try await LaunchImageDecoder().decode(
+        return try await LaunchRasterDecoder().decode(
             url,
             frameIndex: frameIndex,
             maxPixelSize: maxPixelSize
@@ -491,7 +506,7 @@ private struct SelectivelyControlledLaunchImageDecoder: ImageDecoder {
     }
 }
 
-private actor ReloadControlledLaunchImageDecoder: ImageDecoder {
+private actor ReloadControlledLaunchRasterDecoder: RasterDecoder {
     let gate: LaunchDecodeGate
     private var calls = 0
 
@@ -499,13 +514,13 @@ private actor ReloadControlledLaunchImageDecoder: ImageDecoder {
         self.gate = gate
     }
 
-    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> RasterDecode {
         calls += 1
         if calls > 1 {
             await gate.waitUntilReleased()
             try Task.checkCancellation()
         }
-        return try await LaunchImageDecoder().decode(
+        return try await LaunchRasterDecoder().decode(
             url,
             frameIndex: frameIndex,
             maxPixelSize: maxPixelSize
@@ -513,8 +528,8 @@ private actor ReloadControlledLaunchImageDecoder: ImageDecoder {
     }
 }
 
-private struct FailingLaunchImageDecoder: ImageDecoder {
-    func decode(_: URL, frameIndex _: Int, maxPixelSize _: Int) async throws -> DecodedImage {
-        throw ImageDecodingError.unsupported
+private struct FailingLaunchRasterDecoder: RasterDecoder {
+    func decode(_: URL, frameIndex _: Int, maxPixelSize _: Int) async throws -> RasterDecode {
+        throw PresentationPreparationError.unsupported
     }
 }

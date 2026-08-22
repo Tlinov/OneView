@@ -1,6 +1,6 @@
 import Foundation
 
-actor ImagePipeline {
+actor RasterPipeline {
     static let maximumIndexedSourceFrames = 128
 
     private struct SourceFrameKey: Hashable {
@@ -26,11 +26,6 @@ actor ImagePipeline {
         let decode: InFlightDecode
     }
 
-    private struct DecodeOutcome {
-        let decoded: DecodedImage
-        let dominanceSafe: Bool
-    }
-
     private struct DecodeRetry {
         let url: URL
         let requestedKey: DecodeKey
@@ -40,24 +35,19 @@ actor ImagePipeline {
 
     private struct InFlightDecode {
         let id: UUID
-        let task: Task<DecodeOutcome, Error>
+        let task: Task<RasterDecode, Error>
         var consumers: Set<UUID>
     }
 
-    private let decoders: [any ImageDecoder]
-    private let cache = NSCache<NSString, DecodedImageBox>()
+    private let decoder: any RasterDecoder
+    private let cache = NSCache<NSString, RasterDecodeBox>()
     private var cachedTiers: [SourceFrameKey: Set<Int>] = [:]
     private var cacheIndexSequenceBySource: [SourceFrameKey: UInt64] = [:]
     private var cacheIndexSequence: UInt64 = 0
     private var inFlight: [DecodeKey: InFlightDecode] = [:]
 
-    init(decoders: [any ImageDecoder] = [
-        PDFImageDecoder(),
-        ImageIOImageDecoder(),
-        SVGPreviewRenderer(),
-        QuickLookImageDecoder(),
-    ]) {
-        self.decoders = decoders
+    init(decoder: any RasterDecoder = ImageIORasterDecoder()) {
+        self.decoder = decoder
         cache.countLimit = 64
         cache.totalCostLimit = 280 * 1024 * 1024
     }
@@ -67,7 +57,7 @@ actor ImagePipeline {
         frameIndex: Int,
         maxPixelSize: Int,
         priority: TaskPriority? = nil
-    ) async throws -> DecodedImage {
+    ) async throws -> RasterDecode {
         let key = decodeKey(asset: asset, frameIndex: frameIndex, maxPixelSize: maxPixelSize)
         if let cached = cachedDecode(satisfying: key) { return cached }
 
@@ -85,7 +75,7 @@ actor ImagePipeline {
         frameIndex: Int,
         maxPixelSize: Int,
         priority: TaskPriority? = nil
-    ) async throws -> DecodedImage {
+    ) async throws -> RasterDecode {
         invalidate(asset)
         let key = decodeKey(asset: asset, frameIndex: frameIndex, maxPixelSize: maxPixelSize)
         return try await resolveDecode(
@@ -110,7 +100,7 @@ actor ImagePipeline {
         )
     }
 
-    func cachedPreview(_ asset: ImageAsset, frameIndex: Int = 0) -> DecodedImage? {
+    func cachedPreview(_ asset: ImageAsset, frameIndex: Int = 0) -> RasterDecode? {
         cachedDecoded(
             asset,
             frameIndex: frameIndex,
@@ -122,7 +112,7 @@ actor ImagePipeline {
         _ asset: ImageAsset,
         frameIndex: Int,
         satisfying maxPixelSize: Int
-    ) -> DecodedImage? {
+    ) -> RasterDecode? {
         cachedDecode(satisfying: decodeKey(
             asset: asset,
             frameIndex: frameIndex,
@@ -135,7 +125,7 @@ actor ImagePipeline {
     }
 }
 
-private extension ImagePipeline {
+private extension RasterPipeline {
     private func invalidate(_ asset: ImageAsset) {
         let sourcePrefix = "\(asset.url.standardizedFileURL.path)|"
         let cachedSources = cachedTiers.keys.filter { $0.source.hasPrefix(sourcePrefix) }
@@ -160,7 +150,7 @@ private extension ImagePipeline {
         consumerID: UUID,
         allowsDominatingFlight: Bool,
         priority: TaskPriority
-    ) async throws -> DecodedImage {
+    ) async throws -> RasterDecode {
         if let cached = cachedDecode(satisfying: requestedKey) { return cached }
         let acquired = acquireDecode(
             url: url,
@@ -170,9 +160,9 @@ private extension ImagePipeline {
             priority: priority
         )
         return try await withTaskCancellationHandler {
-            let outcome: DecodeOutcome
+            let decoded: RasterDecode
             do {
-                outcome = try await acquired.decode.task.value
+                decoded = try await acquired.decode.task.value
                 try Task.checkCancellation()
             } catch {
                 return try await resolveDecodeFailure(
@@ -187,21 +177,12 @@ private extension ImagePipeline {
                 )
             }
             completeDecode(
-                outcome,
+                decoded,
                 key: acquired.key,
                 decodeID: acquired.decode.id,
                 consumerID: consumerID
             )
-            if acquired.key != requestedKey, !outcome.dominanceSafe {
-                return try await resolveDecode(
-                    url: url,
-                    requestedKey: requestedKey,
-                    consumerID: consumerID,
-                    allowsDominatingFlight: false,
-                    priority: priority
-                )
-            }
-            return outcome.decoded
+            return decoded
         } onCancel: {
             Task {
                 await self.releaseConsumer(
@@ -217,7 +198,7 @@ private extension ImagePipeline {
         _ error: Error,
         acquired: AcquiredDecode,
         retry: DecodeRetry
-    ) async throws -> DecodedImage {
+    ) async throws -> RasterDecode {
         let wasCancelled = Task.isCancelled || error is CancellationError
         if wasCancelled {
             releaseConsumer(
@@ -269,33 +250,16 @@ private extension ImagePipeline {
 
         let decode = InFlightDecode(
             id: UUID(),
-            task: Task.detached(priority: priority) { [decoders] in
-                var lastError: Error = ImageDecodingError.unsupported
-                var dominanceSafe = true
-                for decoder in decoders {
-                    try Task.checkCancellation()
-                    do {
-                        let decoded = try await decoder.decode(ImageDecodeRequest(
-                            url: url,
-                            frameIndex: requestedKey.sourceFrame.frameIndex,
-                            maxPixelSize: requestedKey.maxPixelSize,
-                            priority: priority
-                        ))
-                        try Task.checkCancellation()
-                        return DecodeOutcome(
-                            decoded: decoded,
-                            dominanceSafe: dominanceSafe
-                        )
-                    } catch is CancellationError {
-                        throw CancellationError()
-                    } catch {
-                        lastError = error
-                        if error as? ImageDecodingError != .unsupported {
-                            dominanceSafe = false
-                        }
-                    }
-                }
-                throw lastError
+            task: Task.detached(priority: priority) { [decoder] in
+                try Task.checkCancellation()
+                let decoded = try await decoder.decode(RasterDecodeRequest(
+                    url: url,
+                    frameIndex: requestedKey.sourceFrame.frameIndex,
+                    maxPixelSize: requestedKey.maxPixelSize,
+                    priority: priority
+                ))
+                try Task.checkCancellation()
+                return decoded
             },
             consumers: [consumerID]
         )
@@ -304,7 +268,7 @@ private extension ImagePipeline {
     }
 
     private func completeDecode(
-        _ outcome: DecodeOutcome,
+        _ decoded: RasterDecode,
         key: DecodeKey,
         decodeID: UUID,
         consumerID: UUID
@@ -313,20 +277,17 @@ private extension ImagePipeline {
               decode.consumers.contains(consumerID)
         else { return }
         inFlight[key] = nil
-        let decoded = outcome.decoded
         let cost = decoded.image.bytesPerRow * decoded.image.height
         // Растр крупнее половины лимита вымыл бы весь кэш ради одного объекта —
         // такой кадр показываем без кэширования.
         guard cost <= cache.totalCostLimit / 2 else { return }
-        cache.setObject(DecodedImageBox(decoded), forKey: key.cacheKey, cost: cost)
-        if outcome.dominanceSafe {
-            if cachedTiers[key.sourceFrame] == nil {
-                cacheIndexSequence &+= 1
-                cacheIndexSequenceBySource[key.sourceFrame] = cacheIndexSequence
-            }
-            cachedTiers[key.sourceFrame, default: []].insert(key.maxPixelSize)
-            pruneCacheIndexIfNeeded(for: key.sourceFrame)
+        cache.setObject(RasterDecodeBox(decoded), forKey: key.cacheKey, cost: cost)
+        if cachedTiers[key.sourceFrame] == nil {
+            cacheIndexSequence &+= 1
+            cacheIndexSequenceBySource[key.sourceFrame] = cacheIndexSequence
         }
+        cachedTiers[key.sourceFrame, default: []].insert(key.maxPixelSize)
+        pruneCacheIndexIfNeeded(for: key.sourceFrame)
     }
 
     private func failDecode(key: DecodeKey, decodeID: UUID) {
@@ -346,7 +307,7 @@ private extension ImagePipeline {
         }
     }
 
-    private func cachedDecode(satisfying requestedKey: DecodeKey) -> DecodedImage? {
+    private func cachedDecode(satisfying requestedKey: DecodeKey) -> RasterDecode? {
         if let exact = cache.object(forKey: requestedKey.cacheKey)?.value {
             return exact
         }
@@ -410,9 +371,9 @@ private extension ImagePipeline {
     }
 }
 
-private final class DecodedImageBox: @unchecked Sendable {
-    let value: DecodedImage
-    init(_ value: DecodedImage) {
+private final class RasterDecodeBox: @unchecked Sendable {
+    let value: RasterDecode
+    init(_ value: RasterDecode) {
         self.value = value
     }
 }

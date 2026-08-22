@@ -12,7 +12,9 @@ struct ViewerWindowCanvasSyncIntegrationTests {
         let fixture = try WindowCanvasNavigationFixture()
         defer { fixture.remove() }
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [WindowCanvasTransitionDecoder(fixture: fixture)])
+            pipeline: RasterPipeline(decoder: WindowCanvasTransitionDecoder(fixture: fixture)),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
         let delegate = ImagenApplicationDelegate(viewer: viewer)
         let application = NSApplication.shared
@@ -62,7 +64,9 @@ struct ViewerWindowCanvasSyncIntegrationTests {
         let fixture = try WindowCanvasNavigationFixture()
         defer { fixture.remove() }
         let viewer = ViewerModel(
-            pipeline: ImagePipeline(decoders: [WindowCanvasTransitionDecoder(fixture: fixture)])
+            pipeline: RasterPipeline(decoder: WindowCanvasTransitionDecoder(fixture: fixture)),
+
+            presentationResolver: presentationResolverFixture(.raster)
         )
         let delegate = ImagenApplicationDelegate(viewer: viewer)
         let application = NSApplication.shared
@@ -211,16 +215,16 @@ private struct WindowCanvasNavigationFixture {
     }
 }
 
-private struct WindowCanvasTransitionDecoder: ImageDecoder {
+private struct WindowCanvasTransitionDecoder: RasterDecoder {
     let fixture: WindowCanvasNavigationFixture
 
-    func decode(_ url: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> DecodedImage {
+    func decode(_ url: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> RasterDecode {
         let size: CGSize
         switch url {
         case fixture.firstURL: size = CGSize(width: 1200, height: 500)
         case fixture.secondURL: size = CGSize(width: 480, height: 1200)
         case fixture.thirdURL: size = CGSize(width: 800, height: 800)
-        default: throw ImageDecodingError.unsupported
+        default: throw PresentationPreparationError.unsupported
         }
         let context = CGContext(
             data: nil,
@@ -231,13 +235,14 @@ private struct WindowCanvasTransitionDecoder: ImageDecoder {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
-        return DecodedImage(
+        return RasterDecode(
             image: context.makeImage()!,
             sourceGeometry: .points(size),
             formatName: "TEST",
             frameIndex: frameIndex,
             frameCount: 1,
-            frameDuration: nil
+            frameDuration: nil,
+            temporalModel: .still
         )
     }
 }

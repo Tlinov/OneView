@@ -1,19 +1,19 @@
 import Foundation
 
-struct ImageDecodeRequest {
+struct RasterDecodeRequest {
     let url: URL
     let frameIndex: Int
     let maxPixelSize: Int
     let priority: TaskPriority
 }
 
-protocol ImageDecoder: Sendable {
-    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage
-    func decode(_ request: ImageDecodeRequest) async throws -> DecodedImage
+protocol RasterDecoder: Sendable {
+    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> RasterDecode
+    func decode(_ request: RasterDecodeRequest) async throws -> RasterDecode
 }
 
-extension ImageDecoder {
-    func decode(_ request: ImageDecodeRequest) async throws -> DecodedImage {
+extension RasterDecoder {
+    func decode(_ request: RasterDecodeRequest) async throws -> RasterDecode {
         try await decode(
             request.url,
             frameIndex: request.frameIndex,
@@ -22,7 +22,7 @@ extension ImageDecoder {
     }
 }
 
-enum ImageDecodingError: LocalizedError, Equatable {
+enum PresentationPreparationError: LocalizedError, Equatable {
     case unreadable
     case unsupported
     case renderingFailed

@@ -7,7 +7,10 @@ struct ViewerLifecycleTests {
     @MainActor
     @Test func displayUpdatesDoNotDiscardCurrentDetailDemand() async throws {
         let requests = RenderDemandRequests()
-        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [RenderDemandDecoder(requests: requests)]))
+        let viewer = ViewerModel(
+            pipeline: RasterPipeline(decoder: RenderDemandDecoder(requests: requests)),
+            presentationResolver: presentationResolverFixture(.raster)
+        )
         viewer.updateRenderViewport(size: CGSize(width: 1512, height: 982), backingScale: 2)
         viewer.open(URL(fileURLWithPath: "/tmp/detail-pages.tiff"))
         try await waitUntil { await requests.contains(frame: 0, maxPixelSize: 3072) }
@@ -56,9 +59,13 @@ struct ViewerLifecycleTests {
         FileManager.default.createFile(atPath: firstURL.path, contents: Data())
         FileManager.default.createFile(atPath: secondURL.path, contents: Data())
         let probe = NavigationRaceProbe(blockedURL: secondURL)
-        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [
-            NavigationRaceDecoder(probe: probe, failingURL: secondURL),
-        ]))
+        let viewer = ViewerModel(
+            pipeline: RasterPipeline(decoder: NavigationRaceDecoder(
+                probe: probe,
+                failingURL: secondURL
+            )),
+            presentationResolver: presentationResolverFixture(.raster)
+        )
 
         viewer.open(firstURL)
         try await waitUntil { viewer.visibleReadyAssetID == firstURL && viewer.catalog.count == 2 }
@@ -83,7 +90,10 @@ struct ViewerLifecycleTests {
 
     @MainActor
     @Test func failedAnimatedFrameKeepsTheVisibleFrameAndStopsPlayback() async throws {
-        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [FailingAnimatedFrameDecoder()]))
+        let viewer = ViewerModel(
+            pipeline: RasterPipeline(decoder: FailingAnimatedFrameDecoder()),
+            presentationResolver: presentationResolverFixture(.raster)
+        )
         viewer.open(URL(fileURLWithPath: "/tmp/failing-animation.gif"))
         try await waitUntil { viewer.visibleReadyFrameIndex == 0 }
 
@@ -96,8 +106,11 @@ struct ViewerLifecycleTests {
 
     @MainActor
     @Test func failedDocumentPageKeepsTheVisiblePage() async throws {
-        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [FailingDocumentPageDecoder()]))
-        viewer.open(URL(fileURLWithPath: "/tmp/failing-pages.pdf"))
+        let viewer = ViewerModel(
+            pipeline: RasterPipeline(decoder: FailingDocumentPageDecoder()),
+            presentationResolver: presentationResolverFixture(.raster)
+        )
+        viewer.open(URL(fileURLWithPath: "/tmp/failing-pages.tiff"))
         try await waitUntil { viewer.visibleReadyFrameIndex == 0 }
 
         viewer.showFrame(at: 1)
@@ -109,7 +122,10 @@ struct ViewerLifecycleTests {
 
     @MainActor
     @Test func hiddenViewerSuspendsAnimatedPlayback() async throws {
-        let viewer = ViewerModel(pipeline: ImagePipeline(decoders: [StableAnimatedFrameDecoder()]))
+        let viewer = ViewerModel(
+            pipeline: RasterPipeline(decoder: StableAnimatedFrameDecoder()),
+            presentationResolver: presentationResolverFixture(.raster)
+        )
         viewer.open(URL(fileURLWithPath: "/tmp/hidden-animation.gif"))
         try await waitUntil { viewer.visibleReadyFrameIndex == 0 }
 
@@ -152,7 +168,7 @@ private extension ViewerModel {
 
     var visibleReadyFrameIndex: Int? {
         guard case let .presented(_, .raster(raster)) = state else { return nil }
-        return raster.frame.frameIndex
+        return raster.frame.index
     }
 }
 
@@ -168,10 +184,10 @@ private actor RenderDemandRequests {
     }
 }
 
-private struct RenderDemandDecoder: ImageDecoder {
+private struct RenderDemandDecoder: RasterDecoder {
     let requests: RenderDemandRequests
 
-    func decode(_: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+    func decode(_: URL, frameIndex: Int, maxPixelSize: Int) async throws -> RasterDecode {
         await requests.record(frame: frameIndex, maxPixelSize: maxPixelSize)
         let context = CGContext(
             data: nil,
@@ -182,13 +198,14 @@ private struct RenderDemandDecoder: ImageDecoder {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
-        return DecodedImage(
+        return RasterDecode(
             image: context.makeImage()!,
             sourceGeometry: .points(CGSize(width: 400, height: 300)),
             formatName: "TEST",
             frameIndex: frameIndex,
             frameCount: 2,
-            frameDuration: nil
+            frameDuration: nil,
+            temporalModel: .pages(count: 2)
         )
     }
 }
@@ -222,7 +239,7 @@ private actor NavigationRaceProbe {
     }
 }
 
-private struct NavigationRaceDecoder: ImageDecoder {
+private struct NavigationRaceDecoder: RasterDecoder {
     struct ExpectedFailure: LocalizedError {
         var errorDescription: String? {
             "Expected navigation decode failure"
@@ -232,7 +249,7 @@ private struct NavigationRaceDecoder: ImageDecoder {
     let probe: NavigationRaceProbe
     let failingURL: URL
 
-    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> RasterDecode {
         await probe.recordAndWaitIfNeeded(url: url, maxPixelSize: maxPixelSize)
         try Task.checkCancellation()
         if url == failingURL {
@@ -247,27 +264,28 @@ private struct NavigationRaceDecoder: ImageDecoder {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
-        return DecodedImage(
+        return RasterDecode(
             image: context.makeImage()!,
             sourceGeometry: .points(CGSize(width: 2, height: 1)),
             formatName: "TEST",
             frameIndex: frameIndex,
             frameCount: 1,
-            frameDuration: nil
+            frameDuration: nil,
+            temporalModel: .still
         )
     }
 }
 
-private struct FailingAnimatedFrameDecoder: ImageDecoder {
-    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> DecodedImage {
-        guard frameIndex == 0 else { throw ImageDecodingError.unsupported }
+private struct FailingAnimatedFrameDecoder: RasterDecoder {
+    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> RasterDecode {
+        guard frameIndex == 0 else { throw PresentationPreparationError.unsupported }
         return try StableAnimatedFrameDecoder().decodeImage(frameIndex: frameIndex)
     }
 }
 
-private struct FailingDocumentPageDecoder: ImageDecoder {
-    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> DecodedImage {
-        guard frameIndex == 0 else { throw ImageDecodingError.renderingFailed }
+private struct FailingDocumentPageDecoder: RasterDecoder {
+    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> RasterDecode {
+        guard frameIndex == 0 else { throw PresentationPreparationError.renderingFailed }
         let context = CGContext(
             data: nil,
             width: 2,
@@ -277,23 +295,24 @@ private struct FailingDocumentPageDecoder: ImageDecoder {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
-        return DecodedImage(
+        return RasterDecode(
             image: context.makeImage()!,
             sourceGeometry: .points(CGSize(width: 2, height: 1)),
             formatName: "TEST",
             frameIndex: 0,
             frameCount: 2,
-            frameDuration: nil
+            frameDuration: nil,
+            temporalModel: .pages(count: 2)
         )
     }
 }
 
-private struct StableAnimatedFrameDecoder: ImageDecoder {
-    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> DecodedImage {
+private struct StableAnimatedFrameDecoder: RasterDecoder {
+    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> RasterDecode {
         try decodeImage(frameIndex: frameIndex)
     }
 
-    func decodeImage(frameIndex: Int) throws -> DecodedImage {
+    func decodeImage(frameIndex: Int) throws -> RasterDecode {
         let context = CGContext(
             data: nil,
             width: 2,
@@ -303,13 +322,14 @@ private struct StableAnimatedFrameDecoder: ImageDecoder {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
-        return DecodedImage(
+        return RasterDecode(
             image: context.makeImage()!,
             sourceGeometry: .points(CGSize(width: 2, height: 1)),
             formatName: "TEST",
             frameIndex: frameIndex,
             frameCount: 2,
-            frameDuration: 10
+            frameDuration: 10,
+            temporalModel: .animation(RasterFrameTimeline(count: 2))
         )
     }
 }

@@ -97,12 +97,12 @@ struct PerformanceBenchmarkTests {
     ) async throws -> ColdDecodeMeasurement {
         var coldSamples: [Double] = []
         var memorySamples: [BenchmarkResidentMemory] = []
-        var representative: DecodedImage?
+        var representative: RasterDecode?
         for _ in 0 ..< 3 {
             representative = nil
-            let pipeline = ImagePipeline()
+            let pipeline = RasterPipeline()
             let measured: (
-                value: (value: DecodedImage, milliseconds: Double),
+                value: (value: RasterDecode, milliseconds: Double),
                 memory: BenchmarkResidentMemory
             )
             do {
@@ -144,7 +144,7 @@ struct PerformanceBenchmarkTests {
         frameIndex: Int,
         maxPixelSize: Int
     ) async throws -> Double {
-        let cachedPipeline = ImagePipeline()
+        let cachedPipeline = RasterPipeline()
         let asset = ImageAsset(url: media.url)
         _ = try await cachedPipeline.decode(
             asset,
@@ -211,7 +211,7 @@ struct PerformanceBenchmarkTests {
 }
 
 private struct ColdDecodeMeasurement {
-    let decoded: DecodedImage
+    let decoded: RasterDecode
     let milliseconds: Double
     let memory: BenchmarkResidentMemory
 }

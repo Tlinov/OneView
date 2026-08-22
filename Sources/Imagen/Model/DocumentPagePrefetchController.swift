@@ -9,17 +9,17 @@ final class DocumentPagePrefetchController {
         let maxPixelSize: Int
     }
 
-    private let pipeline: ImagePipeline
+    private let pipeline: RasterPipeline
     private var target: Target?
     private var task: Task<Void, Never>?
 
-    init(pipeline: ImagePipeline) {
+    init(pipeline: RasterPipeline) {
         self.pipeline = pipeline
     }
 
     func prefetchNeighbors(
         of asset: ImageAsset,
-        visibleFrame: DecodedImage,
+        visibleFrame: RasterDecode,
         maxPixelSize: Int = ImageRenderPolicy.prefetchMaxPixelSize
     ) {
         guard visibleFrame.isPaginated else {

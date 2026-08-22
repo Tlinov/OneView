@@ -89,6 +89,8 @@ struct ViewerScreen: View {
         switch presentation {
         case let .raster(raster):
             rasterContent(asset: asset, raster: raster)
+        case let .pdf(pdf):
+            pdfContent(asset: asset, presentation: pdf)
         case let .svg(svg):
             svgContent(asset: asset, presentation: svg)
         case let .video(playback):
@@ -113,6 +115,8 @@ struct ViewerScreen: View {
                 canNavigateHorizontally: canNavigateHorizontally,
                 navigateHorizontally: navigateHorizontally
             )
+        case let .systemPreview(systemPreview):
+            systemPreviewContent(asset: asset, presentation: systemPreview)
         }
     }
 
@@ -120,8 +124,8 @@ struct ViewerScreen: View {
         asset: ImageAsset,
         raster: RasterPresentation
     ) -> some View {
-        let decoded = raster.frame
-        let presentationID = MediaPresentationID(asset: asset, decoded: decoded)
+        let decoded = raster.decode
+        let presentationID = MediaPresentationID(asset: asset, raster: raster)
         return AnimationAwareImageCanvas(
             animation: raster.playback,
             baseFrame: decoded,
@@ -158,6 +162,46 @@ struct ViewerScreen: View {
             canNavigateHorizontally: canNavigateHorizontally,
             horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
             singleClick: viewer.handlePrimaryMediaClick,
+            accessibilityName: asset.name
+        )
+        .id(asset.presentationSessionID)
+    }
+
+    private func pdfContent(
+        asset: ImageAsset,
+        presentation: PDFPresentationController
+    ) -> some View {
+        ZoomablePDFCanvas(
+            presentation: presentation,
+            presentationID: MediaPresentationID(asset: asset),
+            command: controls.command,
+            resizeWindow: { presentationGeometry?.zoom(by: $0)?.contentSize },
+            fitWindow: fitWindow,
+            navigateHorizontally: navigateHorizontally,
+            canNavigateHorizontally: canNavigateHorizontally,
+            navigatePagesVertically: navigateDocumentVertically,
+            canNavigatePagesVertically: canNavigatePageVertically,
+            horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
+            verticalPageNavigationEnabled: preferences.verticalPageSwipeNavigation,
+            singleClick: viewer.handlePrimaryMediaClick,
+            accessibilityName: asset.name
+        )
+        .id(asset.presentationSessionID)
+    }
+
+    private func systemPreviewContent(
+        asset: ImageAsset,
+        presentation: SystemPreviewController
+    ) -> some View {
+        ZoomableSystemPreviewCanvas(
+            presentation: presentation,
+            presentationID: MediaPresentationID(asset: asset),
+            command: controls.command,
+            resizeWindow: { presentationGeometry?.zoom(by: $0)?.contentSize },
+            fitWindow: fitWindow,
+            navigateHorizontally: navigateHorizontally,
+            canNavigateHorizontally: canNavigateHorizontally,
+            horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
             accessibilityName: asset.name
         )
         .id(asset.presentationSessionID)
@@ -203,7 +247,7 @@ struct ViewerScreen: View {
     }
 
     private func verticalPageNavigation(
-        for decoded: DecodedImage
+        for decoded: RasterDecode
     ) -> ((NavigationDirection) -> Void)? {
         guard decoded.isPaginated else { return nil }
         return { direction in
@@ -225,7 +269,7 @@ struct ViewerScreen: View {
 /// обёртка и канва — остальной экран пере-оценивается лишь на крупных событиях.
 private struct AnimationAwareImageCanvas: View {
     @ObservedObject var animation: AnimationPlayback
-    let baseFrame: DecodedImage
+    let baseFrame: RasterDecode
     let presentationID: MediaPresentationID
     let command: ViewerControls.Event?
     let resizeWindow: (CGFloat) -> CGSize?
@@ -260,8 +304,8 @@ private struct AnimationAwareImageCanvas: View {
         )
     }
 
-    private var visibleFrame: DecodedImage {
-        guard baseFrame.isAnimated, let frame = animation.frame else { return baseFrame }
+    private var visibleFrame: RasterFrame {
+        guard baseFrame.isAnimated, let frame = animation.frame else { return baseFrame.frame }
         return frame
     }
 }

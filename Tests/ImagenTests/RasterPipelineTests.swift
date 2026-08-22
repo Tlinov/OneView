@@ -3,34 +3,9 @@ import Foundation
 @testable import Imagen
 import Testing
 
-struct ImagePipelineTests {
-    @Test func fallsBackToTheNextDecoder() async throws {
-        let pipeline = ImagePipeline(decoders: [FailingDecoder(), SuccessfulDecoder()])
-        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/example.rare"))
-
-        let decoded = try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 200)
-
-        #expect(decoded.formatName == "TEST")
-    }
-
-    @Test func triesDecodersSequentiallyWithoutPreflightUntilFirstSuccess() async throws {
-        let probe = DecodeSequenceProbe()
-        let pipeline = ImagePipeline(decoders: [
-            SequencedDecoder(name: "first", outcome: .unsupported, probe: probe),
-            SequencedDecoder(name: "second", outcome: .success, probe: probe),
-            SequencedDecoder(name: "third", outcome: .success, probe: probe),
-        ])
-        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/example.rare"))
-
-        let decoded = try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 200)
-
-        #expect(decoded.formatName == "TEST")
-        #expect(await probe.calls == ["first", "second"])
-        #expect(await probe.callCount(for: "second") == 1)
-    }
-
+struct RasterPipelineTests {
     @Test func exposesPrefetchedNeighborAsImmediatePreview() async {
-        let pipeline = ImagePipeline(decoders: [SuccessfulDecoder()])
+        let pipeline = RasterPipeline(decoder: SuccessfulDecoder())
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/neighbor.png"))
 
         #expect(await pipeline.cachedPreview(asset) == nil)
@@ -43,7 +18,7 @@ struct ImagePipelineTests {
 
     @Test func coalescesIdenticalConcurrentDecodes() async throws {
         let counter = DecodeCounter()
-        let pipeline = ImagePipeline(decoders: [CountingDecoder(counter: counter)])
+        let pipeline = RasterPipeline(decoder: CountingDecoder(counter: counter))
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/shared.tiff"))
 
         let first = Task { try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 2048) }
@@ -55,7 +30,7 @@ struct ImagePipelineTests {
 
     @Test func reusesALargerCachedDecodeForSmallerRenderBudgets() async throws {
         let counter = DecodeCounter()
-        let pipeline = ImagePipeline(decoders: [CountingDecoder(counter: counter)])
+        let pipeline = RasterPipeline(decoder: CountingDecoder(counter: counter))
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/dominating-cache.tiff"))
 
         _ = try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 4096)
@@ -66,7 +41,7 @@ struct ImagePipelineTests {
 
     @Test func coalescesASmallerRequestIntoALargerInFlightDecode() async throws {
         let probe = CancellableDecodeProbe()
-        let pipeline = ImagePipeline(decoders: [CancellableDecoder(probe: probe)])
+        let pipeline = RasterPipeline(decoder: CancellableDecoder(probe: probe))
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/dominating-flight.raw"))
 
         let large = Task {
@@ -86,7 +61,7 @@ struct ImagePipelineTests {
 
     @Test func startsANewDecodeWhenTheInFlightRasterCannotMeetHigherDemand() async throws {
         let probe = CancellableDecodeProbe()
-        let pipeline = ImagePipeline(decoders: [CancellableDecoder(probe: probe)])
+        let pipeline = RasterPipeline(decoder: CancellableDecoder(probe: probe))
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/non-dominating-flight.raw"))
 
         let small = Task {
@@ -104,7 +79,7 @@ struct ImagePipelineTests {
     }
 
     @Test func keepsFramesAsDistinctCacheEntries() async throws {
-        let pipeline = ImagePipeline(decoders: [SuccessfulDecoder()])
+        let pipeline = RasterPipeline(decoder: SuccessfulDecoder())
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/pages.tiff"))
 
         let first = try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 200)
@@ -116,9 +91,7 @@ struct ImagePipelineTests {
 
     @Test func boundsTheDominanceIndexAcrossLargeFolders() async throws {
         let probe = DecodeSequenceProbe()
-        let pipeline = ImagePipeline(decoders: [
-            SequencedDecoder(name: "decode", outcome: .success, probe: probe),
-        ])
+        let pipeline = RasterPipeline(decoder: SequencedDecoder(name: "decode", outcome: .success, probe: probe))
         var newestAsset: ImageAsset?
 
         for index in 0 ... 256 {
@@ -132,7 +105,7 @@ struct ImagePipelineTests {
             maxPixelSize: 160
         )
 
-        #expect(await pipeline.indexedSourceFrameCount <= ImagePipeline.maximumIndexedSourceFrames)
+        #expect(await pipeline.indexedSourceFrameCount <= RasterPipeline.maximumIndexedSourceFrames)
         #expect(await probe.calls.count == 257)
     }
 
@@ -142,7 +115,7 @@ struct ImagePipelineTests {
         defer { try? FileManager.default.removeItem(at: url) }
         try Data([0]).write(to: url)
         let counter = DecodeCounter()
-        let pipeline = ImagePipeline(decoders: [CountingDecoder(counter: counter)])
+        let pipeline = RasterPipeline(decoder: CountingDecoder(counter: counter))
         let staleAssetSnapshot = ImageAsset(url: url)
 
         _ = try await pipeline.decode(staleAssetSnapshot, frameIndex: 0, maxPixelSize: 200)
@@ -162,7 +135,7 @@ struct ImagePipelineTests {
         )
         let originalFingerprint = FileContentFingerprint.make(for: url)
         let counter = DecodeCounter()
-        let pipeline = ImagePipeline(decoders: [CountingDecoder(counter: counter)])
+        let pipeline = RasterPipeline(decoder: CountingDecoder(counter: counter))
         let asset = ImageAsset(url: url)
 
         _ = try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 200)
@@ -188,7 +161,7 @@ struct ImagePipelineTests {
         try Data([0]).write(to: targetURL)
         try FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: targetURL)
         let counter = DecodeCounter()
-        let pipeline = ImagePipeline(decoders: [CountingDecoder(counter: counter)])
+        let pipeline = RasterPipeline(decoder: CountingDecoder(counter: counter))
         let asset = ImageAsset(url: linkURL)
 
         _ = try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 200)
@@ -200,7 +173,7 @@ struct ImagePipelineTests {
 
     @Test func cancelsDecodeWorkWhenItsLastConsumerLeaves() async throws {
         let probe = CancellableDecodeProbe()
-        let pipeline = ImagePipeline(decoders: [CancellableDecoder(probe: probe)])
+        let pipeline = RasterPipeline(decoder: CancellableDecoder(probe: probe))
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/obsolete.raw"))
 
         let request = Task {
@@ -218,7 +191,7 @@ struct ImagePipelineTests {
 
     @Test func oneCancelledConsumerDoesNotAbortSharedDecode() async throws {
         let probe = CancellableDecodeProbe()
-        let pipeline = ImagePipeline(decoders: [CancellableDecoder(probe: probe)])
+        let pipeline = RasterPipeline(decoder: CancellableDecoder(probe: probe))
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/shared.raw"))
 
         let first = Task {
@@ -271,16 +244,16 @@ private enum SequencedDecoderOutcome {
     case success
 }
 
-private struct SequencedDecoder: ImageDecoder {
+private struct SequencedDecoder: RasterDecoder {
     let name: String
     let outcome: SequencedDecoderOutcome
     let probe: DecodeSequenceProbe
 
-    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> RasterDecode {
         await probe.record(name)
         switch outcome {
         case .unsupported:
-            throw ImageDecodingError.unsupported
+            throw PresentationPreparationError.unsupported
         case .success:
             return try await SuccessfulDecoder().decode(
                 url,
@@ -300,10 +273,10 @@ private actor DecodeCounter {
     }
 }
 
-private struct CountingDecoder: ImageDecoder {
+private struct CountingDecoder: RasterDecoder {
     let counter: DecodeCounter
 
-    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> RasterDecode {
         try await counter.record()
         return try await SuccessfulDecoder().decode(
             url,
@@ -313,14 +286,8 @@ private struct CountingDecoder: ImageDecoder {
     }
 }
 
-private struct FailingDecoder: ImageDecoder {
-    func decode(_: URL, frameIndex _: Int, maxPixelSize _: Int) async throws -> DecodedImage {
-        throw ImageDecodingError.unsupported
-    }
-}
-
-private struct SuccessfulDecoder: ImageDecoder {
-    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> DecodedImage {
+private struct SuccessfulDecoder: RasterDecoder {
+    func decode(_: URL, frameIndex: Int, maxPixelSize _: Int) async throws -> RasterDecode {
         let context = CGContext(
             data: nil,
             width: 2,
@@ -330,13 +297,14 @@ private struct SuccessfulDecoder: ImageDecoder {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
-        return DecodedImage(
+        return RasterDecode(
             image: context.makeImage()!,
             sourceGeometry: .pixels(CGSize(width: 2, height: 1)),
             formatName: "TEST",
             frameIndex: frameIndex,
             frameCount: 1,
-            frameDuration: nil
+            frameDuration: nil,
+            temporalModel: .still
         )
     }
 }
@@ -385,10 +353,10 @@ private actor CancellableDecodeProbe {
     }
 }
 
-private struct CancellableDecoder: ImageDecoder {
+private struct CancellableDecoder: RasterDecoder {
     let probe: CancellableDecodeProbe
 
-    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> DecodedImage {
+    func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> RasterDecode {
         try await probe.run()
         return try await SuccessfulDecoder().decode(
             url,

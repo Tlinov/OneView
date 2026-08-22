@@ -23,7 +23,7 @@ final class ViewerModel: ObservableObject {
     }
 
     let documentPagePreviews: DocumentPagePreviewProvider
-    let pipeline: ImagePipeline
+    let pipeline: RasterPipeline
     let presentationResolver: PresentationResolver
     private let catalogDiscovery: any FolderCatalogDiscovering
     let textDocumentLoader: TextDocumentLoading
@@ -53,7 +53,7 @@ final class ViewerModel: ObservableObject {
     private var observedBehavior: ViewerBehaviorSnapshot
 
     init(
-        pipeline: ImagePipeline = ImagePipeline(),
+        pipeline: RasterPipeline = RasterPipeline(),
         presentationResolver: PresentationResolver = PresentationResolver(),
         catalogDiscovery: any FolderCatalogDiscovering = FolderCatalogDiscovery(),
         preferences: ImagenPreferences = ImagenPreferences(),
@@ -135,8 +135,12 @@ final class ViewerModel: ObservableObject {
             switch presentation {
             case let .svg(svg):
                 svg.move(to: movedAsset.url)
+            case let .pdf(pdf):
+                pdf.move(to: movedAsset.url)
             case let .text(document):
                 document.acceptRenamedURL(movedAsset.url)
+            case let .systemPreview(systemPreview):
+                systemPreview.move(to: movedAsset.url)
             case .raster, .video:
                 break
             }
@@ -211,7 +215,11 @@ final class ViewerModel: ObservableObject {
         animation.setPlaying(!animation.isPlaying)
         if animation.isPlaying {
             if case let .presented(asset, .raster(presentation)) = state {
-                schedulePlayback(asset: asset, frame: animation.frame ?? presentation.frame)
+                let frame = animation.frame ?? presentation.frame
+                schedulePlayback(
+                    asset: asset,
+                    frame: RasterDecode(container: presentation.container, frame: frame)
+                )
             }
         } else {
             framePlayback.cancel()

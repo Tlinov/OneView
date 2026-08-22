@@ -4,7 +4,7 @@ import ImageIO
 import Testing
 import UniformTypeIdentifiers
 
-struct ImageIOImageDecoderTests {
+struct ImageIORasterDecoderTests {
     @Test func decodesAndDownsamplesARealPNG() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("imagen-test-\(UUID().uuidString).png")
@@ -32,13 +32,13 @@ struct ImageIOImageDecoderTests {
         try CGImageDestinationAddImage(destination, #require(context.makeImage()), nil)
         #expect(CGImageDestinationFinalize(destination))
 
-        let decoded = try await ImageIOImageDecoder().decode(url, frameIndex: 0, maxPixelSize: 200)
+        let decoded = try await ImageIORasterDecoder().decode(url, frameIndex: 0, maxPixelSize: 200)
         #expect(decoded.sourceGeometry == .pixels(CGSize(width: 800, height: 400)))
         #expect(decoded.image.width == 200)
         #expect(decoded.image.height == 100)
         #expect(decoded.formatName == "PNG")
 
-        let nativeSize = try await ImageIOImageDecoder().decode(url, frameIndex: 0, maxPixelSize: 1600)
+        let nativeSize = try await ImageIORasterDecoder().decode(url, frameIndex: 0, maxPixelSize: 1600)
         #expect(nativeSize.image.width == 800)
         #expect(nativeSize.image.height == 400)
     }
@@ -63,7 +63,7 @@ struct ImageIOImageDecoderTests {
         try CGImageDestinationAddImage(destination, solidImage(color: .systemBlue), frameProperties as CFDictionary)
         #expect(CGImageDestinationFinalize(destination))
 
-        let decoded = try await ImageIOImageDecoder().decode(url, frameIndex: 1, maxPixelSize: 200)
+        let decoded = try await ImageIORasterDecoder().decode(url, frameIndex: 1, maxPixelSize: 200)
 
         #expect(decoded.frameIndex == 1)
         #expect(decoded.frameCount == 2)
@@ -95,8 +95,8 @@ struct ImageIOImageDecoderTests {
         )
         #expect(CGImageDestinationFinalize(destination))
 
-        let first = try await ImageIOImageDecoder().decode(url, frameIndex: 0, maxPixelSize: 800)
-        let second = try await ImageIOImageDecoder().decode(url, frameIndex: 1, maxPixelSize: 800)
+        let first = try await ImageIORasterDecoder().decode(url, frameIndex: 0, maxPixelSize: 800)
+        let second = try await ImageIORasterDecoder().decode(url, frameIndex: 1, maxPixelSize: 800)
 
         #expect(first.sourceGeometry == .pixels(CGSize(width: 400, height: 300)))
         #expect(second.sourceGeometry == .pixels(CGSize(width: 180, height: 540)))
@@ -107,7 +107,7 @@ struct ImageIOImageDecoderTests {
     @Test func preservesHDRHeadroomAndKeepsSDRUntouched() async throws {
         let hdrURL = try HDRSampleImage.makeTemporaryPQHEIC()
         defer { try? FileManager.default.removeItem(at: hdrURL) }
-        let hdr = try await ImageIOImageDecoder().decode(hdrURL, frameIndex: 0, maxPixelSize: 64)
+        let hdr = try await ImageIORasterDecoder().decode(hdrURL, frameIndex: 0, maxPixelSize: 64)
         #expect(hdr.image.contentHeadroom > 1)
 
         let sdrURL = FileManager.default.temporaryDirectory
@@ -121,7 +121,7 @@ struct ImageIOImageDecoderTests {
         ))
         try CGImageDestinationAddImage(destination, sizedImage(width: 64, height: 40, color: .systemTeal), nil)
         #expect(CGImageDestinationFinalize(destination))
-        let sdr = try await ImageIOImageDecoder().decode(sdrURL, frameIndex: 0, maxPixelSize: 64)
+        let sdr = try await ImageIORasterDecoder().decode(sdrURL, frameIndex: 0, maxPixelSize: 64)
         #expect(sdr.image.contentHeadroom <= 1)
     }
 
@@ -134,7 +134,7 @@ struct ImageIOImageDecoderTests {
         ))
         try bytes.write(to: url)
 
-        let decoded = try await ImageIOImageDecoder().decode(url, frameIndex: 1, maxPixelSize: 64)
+        let decoded = try await ImageIORasterDecoder().decode(url, frameIndex: 1, maxPixelSize: 64)
 
         #expect(decoded.frameCount == 2)
         #expect(decoded.isAnimated)

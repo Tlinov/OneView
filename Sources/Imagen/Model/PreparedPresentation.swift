@@ -118,8 +118,8 @@ enum PreparedPresentation {
             presentation.invalidate()
         case let .video(playback):
             playback.invalidate()
-        case .text:
-            break
+        case let .text(document):
+            document.presentationSurface.invalidate()
         case let .systemPreview(presentation):
             presentation.invalidate()
         }
@@ -136,7 +136,7 @@ enum PreparedPresentation {
         case let (.video(lhs), .video(rhs)):
             lhs === rhs
         case let (.text(lhs), .text(rhs)):
-            lhs === rhs
+            lhs.presentationSurface === rhs.presentationSurface
         case let (.systemPreview(lhs), .systemPreview(rhs)):
             lhs === rhs
         default:

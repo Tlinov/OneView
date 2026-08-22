@@ -29,6 +29,8 @@ final class EditableTextDocument: ObservableObject {
 
     private(set) var url: URL
     let format: TextDocumentFormat
+    let presentationSessionID = UUID()
+    let presentationSurface: TextDocumentPresentationSurface
 
     func acceptRenamedURL(_ renamedURL: URL) {
         url = renamedURL
@@ -55,12 +57,14 @@ final class EditableTextDocument: ObservableObject {
         format: TextDocumentFormat,
         source: String,
         fileSnapshot: TextDocumentLoader.FileSnapshot? = nil,
+        presentationSurface: TextDocumentPresentationSurface = TextDocumentPresentationSurface(),
         writer: AsyncWriter? = nil
     ) {
         self.url = url
         self.format = format
         self.source = source
         self.fileSnapshot = fileSnapshot
+        self.presentationSurface = presentationSurface
         self.writer = if let writer {
             { source, url, snapshot in
                 try await writer(source, url)

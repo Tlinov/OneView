@@ -17,7 +17,9 @@ final class PresentationPreparationHostView: NSView {
             systemPreview.canvasView
         case let .video(video):
             video.canvasView
-        case .raster, .text, nil:
+        case let .text(document):
+            document.presentationSurface.canvasView
+        case .raster, nil:
             nil
         }
         if subviews.first === nextCanvas { return }

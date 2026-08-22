@@ -355,38 +355,6 @@ extension ViewerModel {
         }
     }
 
-    private func loadTextDocument(
-        _ asset: ImageAsset,
-        format: TextDocumentFormat,
-        epoch: UInt64
-    ) {
-        loadingTask = Task { [weak self, sourceRepository] in
-            do {
-                let loaded = try await sourceRepository.takeText(
-                    asset.url,
-                    format: format
-                )
-                guard let self, !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
-                    return
-                }
-                commit(.presented(
-                    asset,
-                    .text(EditableTextDocument(
-                        url: asset.url,
-                        format: loaded.format,
-                        source: loaded.source,
-                        fileSnapshot: loaded.fileSnapshot
-                    ))
-                ), for: asset, epoch: epoch)
-            } catch {
-                guard let self, !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
-                    return
-                }
-                commit(.failed(asset, error.localizedDescription), for: asset, epoch: epoch)
-            }
-        }
-    }
-
     private func acceptDecoded(
         _ decoded: RasterDecode,
         asset: ImageAsset,
@@ -481,7 +449,7 @@ extension ViewerModel {
         publishPendingAsset(nil)
     }
 
-    private func commit(_ nextState: State, for asset: ImageAsset, epoch: UInt64) {
+    func commit(_ nextState: State, for asset: ImageAsset, epoch: UInt64) {
         let signposter = PresentationInstrumentation.signposter
         let interval = signposter.beginInterval(
             "CommitPresentation",
@@ -515,7 +483,7 @@ extension ViewerModel {
         finishPendingLoad(of: asset)
     }
 
-    private func isCurrent(asset: ImageAsset, epoch: UInt64) -> Bool {
+    func isCurrent(asset: ImageAsset, epoch: UInt64) -> Bool {
         selectedAsset?.id == asset.id && operationEpoch == epoch
     }
 

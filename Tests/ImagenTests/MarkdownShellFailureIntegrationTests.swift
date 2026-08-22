@@ -108,8 +108,8 @@ struct MarkdownShellFailureIntegrationTests {
     private func makeCoordinator(
         shellProvider: FailableShellProvider,
         configuration: WKWebViewConfiguration
-    ) -> TextDocumentPreview.Coordinator {
-        let coordinator = TextDocumentPreview.Coordinator(
+    ) -> TextDocumentPreviewCoordinator {
+        let coordinator = TextDocumentPreviewCoordinator(
             replaceSource: { _ in true },
             shellProvider: shellProvider.callAsFunction
         )
@@ -119,14 +119,14 @@ struct MarkdownShellFailureIntegrationTests {
         )
         configuration.userContentController.add(
             coordinator,
-            name: TextDocumentPreview.Coordinator.messageHandlerName
+            name: TextDocumentPreviewCoordinator.messageHandlerName
         )
         return coordinator
     }
 
     private func tearDown(webView: WKWebView, configuration: WKWebViewConfiguration) {
         configuration.userContentController.removeScriptMessageHandler(
-            forName: TextDocumentPreview.Coordinator.messageHandlerName
+            forName: TextDocumentPreviewCoordinator.messageHandlerName
         )
         webView.navigationDelegate = nil
     }

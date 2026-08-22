@@ -2,15 +2,21 @@ import AppKit
 import Foundation
 import WebKit
 
+struct TextDocumentCommitReceipt: Equatable {
+    let documentID: String
+    let revision: Int
+}
+
 @MainActor
 final class TextDocumentPreviewCoordinator: NSObject {
     static let messageHandlerName = "imagenDocument"
 
-    var replaceSource: (String) -> Bool
+    var replaceSource: @MainActor (String) -> Bool
     let assetSchemeHandler = DocumentRendererAssetSchemeHandler()
     let resourceSchemeHandler = DocumentResourceSchemeHandler()
     private let shellProvider: () throws -> String
     private var loadedDocumentURL: URL?
+    private var loadedPresentationSessionID: UUID?
     private var loadedBaseURL: URL?
     private var documentID = ""
     private var documentResourceBaseURL: URL?
@@ -36,7 +42,7 @@ final class TextDocumentPreviewCoordinator: NSObject {
     private let referenceNavigator: DocumentReferenceNavigator
 
     init(
-        replaceSource: @escaping (String) -> Bool,
+        replaceSource: @escaping @MainActor (String) -> Bool,
         viewportMemory: TextDocumentViewportMemory = TextDocumentViewportMemory(),
         shellProvider: @escaping () throws -> String = TextDocumentHTML.shell,
         referenceNavigator: DocumentReferenceNavigator = DocumentReferenceNavigator()
@@ -47,16 +53,23 @@ final class TextDocumentPreviewCoordinator: NSObject {
         self.referenceNavigator = referenceNavigator
     }
 
+    @discardableResult
     func update(
         _ webView: WKWebView,
         source: String,
         sourceRevision: Int = -1,
+        presentationSessionID: UUID? = nil,
         presentationProfile: TextDocumentPresentationProfile,
         documentURL: URL,
         isEditable: Bool
-    ) {
+    ) -> TextDocumentCommitReceipt {
         let documentURL = documentURL.standardizedFileURL
-        if documentURL == loadedDocumentURL {
+        let presentationChanged = if let presentationSessionID {
+            presentationSessionID != loadedPresentationSessionID
+        } else {
+            loadedPresentationSessionID != nil || documentURL != loadedDocumentURL
+        }
+        if !presentationChanged {
             editingGate.updateCurrent(
                 documentID: documentID,
                 acceptsEdits: isEditable,
@@ -65,23 +78,24 @@ final class TextDocumentPreviewCoordinator: NSObject {
         }
         // Ревизия источника — O(1)-щит горячего пути ввода: эхо собственной
         // правки и повторные пере-оценки SwiftUI не платят строковых сравнений.
-        if documentURL == loadedDocumentURL, sourceRevision >= 0 {
-            if sourceRevision == lastSeenSourceRevision { return }
+        if !presentationChanged, sourceRevision >= 0 {
+            if sourceRevision == lastSeenSourceRevision { return currentCommitReceipt }
             lastSeenSourceRevision = sourceRevision
             if expectsSourceEcho {
                 expectsSourceEcho = false
                 latestSource = source
                 lastAcceptedSource = source
-                return
+                return currentCommitReceipt
             }
         }
         let baseURL = documentURL.deletingLastPathComponent()
-        if loadedDocumentURL != documentURL {
+        if presentationChanged {
             if !documentID.isEmpty {
                 transitionDocumentIDs.insert(documentID)
             }
             let previousDocumentURL = loadedDocumentURL
             loadedDocumentURL = documentURL
+            loadedPresentationSessionID = presentationSessionID
             loadedBaseURL = baseURL
             documentID = UUID().uuidString
             documentResourceBaseURL = resourceSchemeHandler.register(documentID: documentID, root: baseURL)
@@ -108,9 +122,15 @@ final class TextDocumentPreviewCoordinator: NSObject {
         guard lastAcceptedSource != source,
               pendingUpdate?.source != source || pendingUpdate?.presentationProfile != presentationProfile,
               !latestPostMatches
-        else { return }
+        else { return currentCommitReceipt }
 
-        enqueueBridgeUpdate(source, presentationProfile: presentationProfile, in: webView)
+        return enqueueBridgeUpdate(source, presentationProfile: presentationProfile, in: webView)
+    }
+
+    func hasCommitted(_ receipt: TextDocumentCommitReceipt) -> Bool {
+        documentID == receipt.documentID
+            && lastCommittedRevision >= receipt.revision
+            && editingGate.visibleDocumentID == receipt.documentID
     }
 
     func releaseDocumentResources() {
@@ -356,12 +376,15 @@ private extension TextDocumentPreviewCoordinator {
         }
     }
 
+    @discardableResult
     func enqueueBridgeUpdate(
         _ source: String,
         presentationProfile: TextDocumentPresentationProfile,
         in webView: WKWebView
-    ) {
-        guard let loadedBaseURL, let documentResourceBaseURL else { return }
+    ) -> TextDocumentCommitReceipt {
+        guard let loadedBaseURL, let documentResourceBaseURL else {
+            return currentCommitReceipt
+        }
         revisionHighWatermark += 1
         pendingUpdate = TextDocumentBridgeUpdate(
             documentID: documentID,
@@ -378,6 +401,14 @@ private extension TextDocumentPreviewCoordinator {
         } else if !isLoadingShell {
             loadShell(in: webView)
         }
+        return currentCommitReceipt
+    }
+
+    var currentCommitReceipt: TextDocumentCommitReceipt {
+        TextDocumentCommitReceipt(
+            documentID: documentID,
+            revision: revisionHighWatermark
+        )
     }
 
     func receiveVisibleDocument(_ body: [String: Any]) {

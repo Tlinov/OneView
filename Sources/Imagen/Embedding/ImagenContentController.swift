@@ -2,19 +2,6 @@ import AppKit
 import SwiftUI
 import WebKit
 
-public enum ImagenContentMode: String, Sendable {
-    case preview
-    case read
-    case edit
-}
-
-public enum ImagenContentState: Equatable, Sendable {
-    case empty
-    case loading(URL)
-    case ready(URL)
-    case failed(URL, String)
-}
-
 /// A window-free Imagen surface for cards and other native containers.
 /// The host owns activation and sizing; this controller owns exactly one file.
 @MainActor
@@ -290,8 +277,10 @@ public final class ImagenContentController: NSViewController {
         requestID: UUID
     ) async throws {
         let document: EditableTextDocument
+        let requiresPreparation: Bool
         if currentDocumentURL == fileURL, let currentDocument {
             document = currentDocument
+            requiresPreparation = false
         } else {
             let loaded = try await TextDocumentLoader.loadDocument(fileURL)
             try Task.checkCancellation()
@@ -304,6 +293,23 @@ public final class ImagenContentController: NSViewController {
             )
             currentDocument = document
             currentDocumentURL = fileURL
+            requiresPreparation = true
+        }
+        if requiresPreparation {
+            stage(.text(document), sourceSize: CGSize(width: 720, height: 520))
+            do {
+                try await document.presentationSurface.prepare(
+                    document,
+                    allowsEditing: allowsEditing
+                )
+            } catch {
+                discardText(document)
+                throw error
+            }
+            guard !Task.isCancelled, requestID == self.requestID else {
+                discardText(document)
+                return
+            }
         }
         presentTextReader(document, allowsEditing: allowsEditing)
     }
@@ -328,6 +334,14 @@ private extension ImagenContentController {
         playback.invalidate()
         guard videoPlayback === playback else { return }
         videoPlayback = nil
+        preparationHost?.removeFromSuperview()
+    }
+
+    private func discardText(_ document: EditableTextDocument) {
+        document.presentationSurface.invalidate()
+        guard currentDocument === document else { return }
+        currentDocument = nil
+        currentDocumentURL = nil
         preparationHost?.removeFromSuperview()
     }
 
@@ -535,6 +549,7 @@ private extension ImagenContentController {
         videoPlayback?.invalidate()
         videoPlayback = nil
         if currentDocumentURL != fileURL {
+            currentDocument?.presentationSurface.invalidate()
             currentDocument = nil
             currentDocumentURL = nil
         }
@@ -550,6 +565,7 @@ private extension ImagenContentController {
         systemPreviewPresentation?.invalidate()
         systemPreviewPresentation = nil
         preparationHost = nil
+        currentDocument?.presentationSurface.invalidate()
         currentDocument = nil
         currentDocumentURL = nil
         removeHostedController()

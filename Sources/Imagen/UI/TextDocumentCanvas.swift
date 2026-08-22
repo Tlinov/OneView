@@ -2,7 +2,8 @@ import SwiftUI
 
 struct TextDocumentCanvas: View {
     @ObservedObject var document: EditableTextDocument
-    @StateObject private var finder = TextDocumentFinder()
+    @ObservedObject private var finder: TextDocumentFinder
+    private let presentationSurface: TextDocumentPresentationSurface
     let allowsEditing: Bool
     let viewportMemory: TextDocumentViewportMemory
     let command: ViewerControls.Event?
@@ -22,6 +23,8 @@ struct TextDocumentCanvas: View {
         navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in }
     ) {
         self.document = document
+        presentationSurface = document.presentationSurface
+        _finder = ObservedObject(wrappedValue: document.presentationSurface.finder)
         self.allowsEditing = allowsEditing
         self.viewportMemory = viewportMemory
         self.command = command
@@ -45,12 +48,13 @@ struct TextDocumentCanvas: View {
 
     private var content: some View {
         TextDocumentPreview(
+            surface: presentationSurface,
             source: document.source,
             sourceRevision: document.sourceRevision,
+            presentationSessionID: document.presentationSessionID,
             presentationProfile: document.format.presentationProfile,
             documentURL: document.url,
             viewportMemory: viewportMemory,
-            finder: finder,
             isEditable: allowsEditing && document.acceptsEdits,
             command: command,
             windowScaler: windowScaler,

@@ -12,9 +12,21 @@ public actor ImagenPreviewService {
         let source: String
         let maximumPixelDimension: Int
 
-        var cacheKey: NSString {
-            "\(source)|\(maximumPixelDimension)" as NSString
+        var artifactKey: String {
+            "\(source)|\(maximumPixelDimension)"
         }
+    }
+
+    private struct CachedFrame {
+        let admissionID: UUID
+        let artifactID: PresentationResourceBudget.ArtifactID
+        let frame: ImagenPreviewFrame
+        var accessSequence: UInt64
+    }
+
+    private struct RenderedPreview {
+        let frame: ImagenPreviewFrame
+        let needsFrameCache: Bool
     }
 
     private struct RenderDependencies {
@@ -25,23 +37,34 @@ public actor ImagenPreviewService {
         let systemPreviewRenderer: QuickLookPreviewRenderer
     }
 
+    private static let maximumCachedFrames = 96
+
     private let renderDependencies: RenderDependencies
-    private let cache = NSCache<NSString, PreviewFrameBox>()
-    private var inFlight: [RequestKey: Task<ImagenPreviewFrame, Error>] = [:]
+    private let resourceBudget: PresentationResourceBudget
+    private let resourceOwnerID = UUID()
+    private var cache: [RequestKey: CachedFrame] = [:]
+    private var cacheAccessSequence: UInt64 = 0
+    private var inFlight: [RequestKey: Task<RenderedPreview, Error>] = [:]
 
     public init() {
+        let resourceBudget = PresentationResourceBudget.shared
         renderDependencies = RenderDependencies(
-            rasterPipeline: RasterPipeline(),
+            rasterPipeline: RasterPipeline(
+                resourceBudget: resourceBudget,
+                cacheRetention: .passive
+            ),
             presentationResolver: PresentationResolver(),
             pdfRenderer: PDFPreviewRenderer(),
             svgRenderer: SVGPreviewRenderer(),
             systemPreviewRenderer: QuickLookPreviewRenderer()
         )
-        cache.countLimit = 96
-        cache.totalCostLimit = 192 * 1024 * 1024
+        self.resourceBudget = resourceBudget
     }
 
-    init(pipeline: RasterPipeline) {
+    init(
+        pipeline: RasterPipeline,
+        resourceBudget: PresentationResourceBudget = .shared
+    ) {
         renderDependencies = RenderDependencies(
             rasterPipeline: pipeline,
             presentationResolver: PresentationResolver(),
@@ -49,8 +72,13 @@ public actor ImagenPreviewService {
             svgRenderer: SVGPreviewRenderer(),
             systemPreviewRenderer: QuickLookPreviewRenderer()
         )
-        cache.countLimit = 96
-        cache.totalCostLimit = 192 * 1024 * 1024
+        self.resourceBudget = resourceBudget
+    }
+
+    deinit {
+        let resourceBudget = resourceBudget
+        let resourceOwnerID = resourceOwnerID
+        Task { await resourceBudget.retireOwner(resourceOwnerID) }
     }
 
     public func preview(
@@ -63,11 +91,15 @@ public actor ImagenPreviewService {
             source: "\(fileURL.path)|\(FileContentFingerprint.make(for: fileURL))",
             maximumPixelDimension: maximumPixelDimension
         )
-        if let cached = cache.object(forKey: key.cacheKey)?.frame {
-            return cached
+        if var cached = cache[key] {
+            cacheAccessSequence &+= 1
+            cached.accessSequence = cacheAccessSequence
+            cache[key] = cached
+            await resourceBudget.touch(cached.artifactID)
+            return cached.frame
         }
         if let task = inFlight[key] {
-            return try await task.value
+            return try await task.value.frame
         }
 
         let renderDependencies = renderDependencies
@@ -80,13 +112,12 @@ public actor ImagenPreviewService {
         }
         inFlight[key] = task
         do {
-            let frame = try await task.value
+            let rendered = try await task.value
             inFlight[key] = nil
-            let cost = frame.image.bytesPerRow * frame.image.height
-            if cost <= cache.totalCostLimit / 3 {
-                cache.setObject(PreviewFrameBox(frame), forKey: key.cacheKey, cost: cost)
+            if rendered.needsFrameCache {
+                await cacheFrame(rendered.frame, for: key)
             }
-            return frame
+            return rendered.frame
         } catch {
             inFlight[key] = nil
             throw error
@@ -97,21 +128,13 @@ public actor ImagenPreviewService {
         _ fileURL: URL,
         maximumPixelDimension: Int,
         dependencies: RenderDependencies
-    ) async throws -> ImagenPreviewFrame {
+    ) async throws -> RenderedPreview {
         switch try await dependencies.presentationResolver.resolve(fileURL) {
         case .raster:
-            let decoded = try await dependencies.rasterPipeline.decode(
-                ImageAsset(url: fileURL),
-                frameIndex: 0,
-                maxPixelSize: maximumPixelDimension,
-                priority: .userInitiated
-            )
-            return ImagenPreviewFrame(
-                image: decoded.image,
-                sourceSize: decoded.sourceGeometry.size,
-                formatName: decoded.formatName,
-                kind: .image,
-                pageOrFrameCount: decoded.frameCount
+            return try await rasterPreview(
+                fileURL,
+                maximumPixelDimension: maximumPixelDimension,
+                pipeline: dependencies.rasterPipeline
             )
         case .pdf:
             let artifact = try await dependencies.pdfRenderer.render(
@@ -120,7 +143,7 @@ public actor ImagenPreviewService {
                 maxPixelSize: maximumPixelDimension,
                 priority: .userInitiated
             )
-            return previewFrame(from: artifact)
+            return RenderedPreview(frame: previewFrame(from: artifact), needsFrameCache: true)
         case .svg:
             let artifact = try await dependencies.svgRenderer.render(
                 fileURL,
@@ -128,25 +151,20 @@ public actor ImagenPreviewService {
                 maxPixelSize: maximumPixelDimension,
                 priority: .userInitiated
             )
-            return previewFrame(from: artifact)
+            return RenderedPreview(frame: previewFrame(from: artifact), needsFrameCache: true)
         case .video:
-            return try await videoPoster(
-                fileURL,
-                maximumPixelDimension: maximumPixelDimension
+            return try await RenderedPreview(
+                frame: videoPoster(
+                    fileURL,
+                    maximumPixelDimension: maximumPixelDimension
+                ),
+                needsFrameCache: true
             )
         case let .text(format):
-            let loaded = try await TextDocumentLoader.loadDocument(fileURL)
-            let rendered = try await EmbeddingTextPreviewRenderer.render(
-                source: loaded.source,
+            return try await textPreview(
+                fileURL,
                 format: format,
-                fileURL: fileURL,
                 maximumPixelDimension: maximumPixelDimension
-            )
-            return ImagenPreviewFrame(
-                image: rendered,
-                sourceSize: CGSize(width: rendered.width, height: rendered.height),
-                formatName: format.displayName,
-                kind: previewKind(for: format)
             )
         case .systemPreview:
             let artifact = try await dependencies.systemPreviewRenderer.render(
@@ -155,8 +173,109 @@ public actor ImagenPreviewService {
                 maxPixelSize: maximumPixelDimension,
                 priority: .userInitiated
             )
-            return previewFrame(from: artifact)
+            return RenderedPreview(frame: previewFrame(from: artifact), needsFrameCache: true)
         }
+    }
+
+    private static func rasterPreview(
+        _ fileURL: URL,
+        maximumPixelDimension: Int,
+        pipeline: RasterPipeline
+    ) async throws -> RenderedPreview {
+        let decoded = try await pipeline.decode(
+            ImageAsset(url: fileURL),
+            frameIndex: 0,
+            maxPixelSize: maximumPixelDimension,
+            priority: .userInitiated
+        )
+        return RenderedPreview(
+            frame: ImagenPreviewFrame(
+                image: decoded.image,
+                sourceSize: decoded.sourceGeometry.size,
+                formatName: decoded.formatName,
+                kind: .image,
+                pageOrFrameCount: decoded.frameCount
+            ),
+            needsFrameCache: false
+        )
+    }
+
+    private static func textPreview(
+        _ fileURL: URL,
+        format: TextDocumentFormat,
+        maximumPixelDimension: Int
+    ) async throws -> RenderedPreview {
+        let loaded = try await TextDocumentLoader.loadDocument(fileURL)
+        let rendered = try await EmbeddingTextPreviewRenderer.render(
+            source: loaded.source,
+            format: format,
+            fileURL: fileURL,
+            maximumPixelDimension: maximumPixelDimension
+        )
+        return RenderedPreview(
+            frame: ImagenPreviewFrame(
+                image: rendered,
+                sourceSize: CGSize(width: rendered.width, height: rendered.height),
+                formatName: format.displayName,
+                kind: previewKind(for: format)
+            ),
+            needsFrameCache: true
+        )
+    }
+
+    private func cacheFrame(_ frame: ImagenPreviewFrame, for key: RequestKey) async {
+        cacheAccessSequence &+= 1
+        let admissionID = UUID()
+        let artifactID = artifactID(for: key, admissionID: admissionID)
+        cache[key] = CachedFrame(
+            admissionID: admissionID,
+            artifactID: artifactID,
+            frame: frame,
+            accessSequence: cacheAccessSequence
+        )
+        let admitted = await resourceBudget.admit(
+            artifactID,
+            cost: frame.image.bytesPerRow * frame.image.height,
+            retention: .passive
+        ) { [weak self, admissionID] in
+            await self?.evictFromBudget(key, admissionID: admissionID)
+        }
+        guard admitted, cache[key]?.admissionID == admissionID else {
+            if cache[key]?.admissionID == admissionID {
+                cache[key] = nil
+            }
+            return
+        }
+        await pruneCacheIfNeeded()
+    }
+
+    private func pruneCacheIfNeeded() async {
+        guard cache.count > Self.maximumCachedFrames else { return }
+        let removalCount = cache.count - Self.maximumCachedFrames
+        let oldestKeys = cache
+            .sorted { $0.value.accessSequence < $1.value.accessSequence }
+            .prefix(removalCount)
+            .map(\.key)
+        for key in oldestKeys {
+            if let cached = cache.removeValue(forKey: key) {
+                await resourceBudget.remove(cached.artifactID)
+            }
+        }
+    }
+
+    private func artifactID(
+        for key: RequestKey,
+        admissionID: UUID
+    ) -> PresentationResourceBudget.ArtifactID {
+        PresentationResourceBudget.ArtifactID(
+            owner: resourceOwnerID,
+            key: "\(key.artifactKey)|\(admissionID.uuidString)"
+        )
+    }
+
+    private func evictFromBudget(_ key: RequestKey, admissionID: UUID) {
+        guard cache[key]?.admissionID == admissionID else { return }
+        cache[key] = nil
     }
 
     private static func previewFrame(from artifact: PassivePreviewArtifact) -> ImagenPreviewFrame {
@@ -199,13 +318,5 @@ public actor ImagenPreviewService {
         case .mermaid: .mermaid
         case .source: .text
         }
-    }
-}
-
-private final class PreviewFrameBox: @unchecked Sendable {
-    let frame: ImagenPreviewFrame
-
-    init(_ frame: ImagenPreviewFrame) {
-        self.frame = frame
     }
 }

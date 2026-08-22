@@ -71,6 +71,22 @@ struct PDFPreviewRendererTests {
         #expect(store.documentLoads == 1)
     }
 
+    @Test func processBudgetEvictionDropsTheParsedPassiveDocument() async throws {
+        let url = try makePDF(pages: 2)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let budget = PresentationResourceBudget(maximumBytes: 1024 * 1024)
+        let store = PDFDocumentStore(resourceBudget: budget)
+
+        _ = try await store.render(url) { $0.pageCount }
+        _ = try await store.render(url) { $0.pageCount }
+        #expect(store.documentLoads == 1)
+
+        await budget.handleMemoryPressure()
+        _ = try await store.render(url) { $0.pageCount }
+
+        #expect(store.documentLoads == 2)
+    }
+
     @Test func coalescesConcurrentColdDocumentLoads() async throws {
         let url = try makePDF(pages: 2)
         defer { try? FileManager.default.removeItem(at: url) }

@@ -6,7 +6,7 @@ import PDFKit
 struct PDFPreviewRenderer: PassivePreviewRendering {
     private let store: PDFDocumentStore
 
-    init(store: PDFDocumentStore = PDFDocumentStore()) {
+    init(store: PDFDocumentStore = .shared) {
         self.store = store
     }
 

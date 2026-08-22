@@ -39,6 +39,41 @@ struct RasterPipelineTests {
         #expect(await counter.value == 1)
     }
 
+    @Test func processBudgetEvictionRemovesTheMatchingCachedDecode() async throws {
+        let counter = DecodeCounter()
+        let budget = PresentationResourceBudget(maximumBytes: 1024)
+        let pipeline = RasterPipeline(
+            decoder: CountingDecoder(counter: counter),
+            resourceBudget: budget
+        )
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/budgeted-cache.tiff"))
+
+        _ = try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 200)
+        _ = try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 200)
+        #expect(await counter.value == 1)
+
+        await budget.handleMemoryPressure()
+        _ = try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 200)
+
+        #expect(await counter.value == 2)
+    }
+
+    @Test func rasterLargerThanTheProcessBudgetRemainsDisplayableButIsNotCached() async throws {
+        let counter = DecodeCounter()
+        let pipeline = RasterPipeline(
+            decoder: CountingDecoder(counter: counter),
+            resourceBudget: PresentationResourceBudget(maximumBytes: 1)
+        )
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/oversized-cache.tiff"))
+
+        let first = try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 200)
+        let second = try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 200)
+
+        #expect(first.image.width == 2)
+        #expect(second.image.width == 2)
+        #expect(await counter.value == 2)
+    }
+
     @Test func coalescesASmallerRequestIntoALargerInFlightDecode() async throws {
         let probe = CancellableDecodeProbe()
         let pipeline = RasterPipeline(decoder: CancellableDecoder(probe: probe))

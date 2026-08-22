@@ -1,24 +1,45 @@
 import Foundation
 import PDFKit
 
-/// Один распарсенный PDF живёт под отпечатком содержимого и переиспользуется
-/// на все страницы и размеры. Холодная загрузка коалесцируется, а отменённые
-/// ожидатели освобождаются сразу, не прерывая общий parse для живых потребителей.
+/// One parsed PDF lives under its content fingerprint and is reused across
+/// pages and preview sizes. Parsing runs away from the caller's executor;
+/// cancelled waiters leave immediately without cancelling a shared parse.
 final class PDFDocumentStore: @unchecked Sendable {
     typealias DocumentLoader = @Sendable (URL) -> PDFDocument?
 
+    static let shared = PDFDocumentStore()
+
+    private struct CachedDocument {
+        let admissionID: UUID
+        let artifactID: PresentationResourceBudget.ArtifactID
+        let entry: PDFDocumentEntry
+        var accessSequence: UInt64
+    }
+
     private let lock = NSLock()
-    private let cache = NSCache<NSString, PDFDocumentEntry>()
+    private let countLimit: Int
     private let documentLoader: DocumentLoader
+    private let resourceBudget: PresentationResourceBudget
+    private let resourceOwnerID = UUID()
+    private var cache: [String: CachedDocument] = [:]
     private var pendingLoads: [String: PDFPendingLoad] = [:]
+    private var cacheAccessSequence: UInt64 = 0
     private var completedLoads = 0
 
     init(
         countLimit: Int = 4,
-        documentLoader: @escaping DocumentLoader = { PDFDocument(url: $0) }
+        documentLoader: @escaping DocumentLoader = { PDFDocument(url: $0) },
+        resourceBudget: PresentationResourceBudget = .shared
     ) {
-        cache.countLimit = countLimit
+        self.countLimit = max(countLimit, 1)
         self.documentLoader = documentLoader
+        self.resourceBudget = resourceBudget
+    }
+
+    deinit {
+        let resourceBudget = resourceBudget
+        let resourceOwnerID = resourceOwnerID
+        Task { await resourceBudget.retireOwner(resourceOwnerID) }
     }
 
     var documentLoads: Int {
@@ -32,7 +53,7 @@ final class PDFDocumentStore: @unchecked Sendable {
         priority: TaskPriority = Task.currentPriority,
         _ body: (PDFDocument) throws -> T
     ) async throws -> T {
-        let entry = try await entry(for: url)
+        let entry = try await entry(for: url, priority: priority)
         try await entry.renderGate.acquire(priority: priority)
         do {
             try Task.checkCancellation()
@@ -46,12 +67,14 @@ final class PDFDocumentStore: @unchecked Sendable {
         }
     }
 
-    private func entry(for url: URL) async throws -> PDFDocumentEntry {
+    private func entry(for url: URL, priority: TaskPriority) async throws -> PDFDocumentEntry {
         let fingerprint = FileContentFingerprint.make(for: url)
-        let cacheKey = fingerprint as NSString
         let lookup = lock.withLock { () -> PDFEntryLookup in
-            if let cached = cache.object(forKey: cacheKey) {
-                return .cached(cached)
+            if var cached = cache[fingerprint] {
+                cacheAccessSequence &+= 1
+                cached.accessSequence = cacheAccessSequence
+                cache[fingerprint] = cached
+                return .cached(cached.entry, cached.artifactID)
             }
             if let pendingLoad = pendingLoads[fingerprint] {
                 return .pending(pendingLoad)
@@ -60,24 +83,80 @@ final class PDFDocumentStore: @unchecked Sendable {
             pendingLoads[fingerprint] = pendingLoad
             return .load(pendingLoad)
         }
-        let pendingLoad: PDFPendingLoad
         switch lookup {
-        case let .cached(entry):
+        case let .cached(entry, artifactID):
+            await resourceBudget.touch(artifactID)
             return entry
         case let .pending(load):
             return try await load.value()
         case let .load(load):
-            pendingLoad = load
+            startLoad(
+                url,
+                fingerprint: fingerprint,
+                pendingLoad: load,
+                priority: priority
+            )
+            return try await load.value()
         }
+    }
 
-        let result = documentLoader(url)
-            .map { Result<PDFDocumentEntry, PresentationPreparationError>.success(PDFDocumentEntry(document: $0)) }
-            ?? .failure(.unreadable)
+    private func startLoad(
+        _ url: URL,
+        fingerprint: String,
+        pendingLoad: PDFPendingLoad,
+        priority: TaskPriority
+    ) {
+        let documentLoader = documentLoader
+        Task.detached(priority: priority) { [self] in
+            let result = documentLoader(url)
+                .map {
+                    Result<PDFDocumentEntry, PresentationPreparationError>.success(
+                        PDFDocumentEntry(document: $0)
+                    )
+                }
+                ?? .failure(.unreadable)
+            await completeLoad(
+                result,
+                url: url,
+                fingerprint: fingerprint,
+                pendingLoad: pendingLoad
+            )
+        }
+    }
 
-        lock.withLock {
-            if case let .success(entry) = result {
+    private func completeLoad(
+        _ result: Result<PDFDocumentEntry, PresentationPreparationError>,
+        url: URL,
+        fingerprint: String,
+        pendingLoad: PDFPendingLoad
+    ) async {
+        if case let .success(entry) = result {
+            let admissionID = UUID()
+            let artifactID = artifactID(
+                fingerprint: fingerprint,
+                admissionID: admissionID
+            )
+            lock.withLock {
+                cacheAccessSequence &+= 1
                 completedLoads += 1
-                cache.setObject(entry, forKey: cacheKey)
+                cache[fingerprint] = CachedDocument(
+                    admissionID: admissionID,
+                    artifactID: artifactID,
+                    entry: entry,
+                    accessSequence: cacheAccessSequence
+                )
+            }
+            let admitted = await resourceBudget.admit(
+                artifactID,
+                cost: Self.sourceByteCost(for: url),
+                retention: .passive
+            ) { [weak self, admissionID] in
+                self?.evictFromBudget(fingerprint, admissionID: admissionID)
+            }
+            if admitted {
+                await pruneCacheIfNeeded()
+            } else {
+                evictFromBudget(fingerprint, admissionID: admissionID)
             }
         }
 
@@ -87,12 +166,54 @@ final class PDFDocumentStore: @unchecked Sendable {
                 pendingLoads.removeValue(forKey: fingerprint)
             }
         }
-        return try result.get()
+    }
+
+    private func pruneCacheIfNeeded() async {
+        let removed = lock.withLock { () -> [CachedDocument] in
+            guard cache.count > countLimit else { return [] }
+            let removalCount = cache.count - countLimit
+            let fingerprints = cache
+                .sorted { $0.value.accessSequence < $1.value.accessSequence }
+                .prefix(removalCount)
+                .map(\.key)
+            return fingerprints.compactMap { cache.removeValue(forKey: $0) }
+        }
+        for cached in removed {
+            await resourceBudget.remove(cached.artifactID)
+        }
+    }
+
+    private func artifactID(
+        fingerprint: String,
+        admissionID: UUID
+    ) -> PresentationResourceBudget.ArtifactID {
+        PresentationResourceBudget.ArtifactID(
+            owner: resourceOwnerID,
+            key: "\(fingerprint)|\(admissionID.uuidString)"
+        )
+    }
+
+    private func evictFromBudget(_ fingerprint: String, admissionID: UUID) {
+        lock.withLock {
+            guard cache[fingerprint]?.admissionID == admissionID else { return }
+            cache[fingerprint] = nil
+        }
+    }
+
+    /// PDFKit does not expose its private heap usage. The ledger therefore
+    /// charges the measurable allocated source bytes, while `countLimit`
+    /// independently bounds opaque PDFKit object overhead.
+    private static func sourceByteCost(for url: URL) -> Int {
+        let values = try? url.resourceValues(forKeys: [
+            .fileAllocatedSizeKey,
+            .fileSizeKey,
+        ])
+        return max(values?.fileAllocatedSize ?? values?.fileSize ?? 0, 1)
     }
 }
 
 private enum PDFEntryLookup {
-    case cached(PDFDocumentEntry)
+    case cached(PDFDocumentEntry, PresentationResourceBudget.ArtifactID)
     case pending(PDFPendingLoad)
     case load(PDFPendingLoad)
 }

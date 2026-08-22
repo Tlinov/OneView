@@ -16,8 +16,8 @@ actor RasterPipeline {
         let sourceFrame: SourceFrameKey
         let maxPixelSize: Int
 
-        var cacheKey: NSString {
-            "\(sourceFrame.cacheKeyPrefix)|\(maxPixelSize)" as NSString
+        var artifactKey: String {
+            "\(sourceFrame.cacheKeyPrefix)|\(maxPixelSize)"
         }
     }
 
@@ -39,17 +39,36 @@ actor RasterPipeline {
         var consumers: Set<UUID>
     }
 
+    private struct CachedDecode {
+        let admissionID: UUID
+        let artifactID: PresentationResourceBudget.ArtifactID
+        let value: RasterDecode
+    }
+
     private let decoder: any RasterDecoder
-    private let cache = NSCache<NSString, RasterDecodeBox>()
+    private let resourceBudget: PresentationResourceBudget
+    private let cacheRetention: PresentationResourceBudget.Retention
+    private let resourceOwnerID = UUID()
+    private var cache: [DecodeKey: CachedDecode] = [:]
     private var cachedTiers: [SourceFrameKey: Set<Int>] = [:]
     private var cacheIndexSequenceBySource: [SourceFrameKey: UInt64] = [:]
     private var cacheIndexSequence: UInt64 = 0
     private var inFlight: [DecodeKey: InFlightDecode] = [:]
 
-    init(decoder: any RasterDecoder = ImageIORasterDecoder()) {
+    init(
+        decoder: any RasterDecoder = ImageIORasterDecoder(),
+        resourceBudget: PresentationResourceBudget = .shared,
+        cacheRetention: PresentationResourceBudget.Retention = .neighbor
+    ) {
         self.decoder = decoder
-        cache.countLimit = 64
-        cache.totalCostLimit = 280 * 1024 * 1024
+        self.resourceBudget = resourceBudget
+        self.cacheRetention = cacheRetention
+    }
+
+    deinit {
+        let resourceBudget = resourceBudget
+        let resourceOwnerID = resourceOwnerID
+        Task { await resourceBudget.retireOwner(resourceOwnerID) }
     }
 
     func decode(
@@ -59,7 +78,7 @@ actor RasterPipeline {
         priority: TaskPriority? = nil
     ) async throws -> RasterDecode {
         let key = decodeKey(asset: asset, frameIndex: frameIndex, maxPixelSize: maxPixelSize)
-        if let cached = cachedDecode(satisfying: key) { return cached }
+        if let cached = await cachedDecode(satisfying: key) { return cached }
 
         return try await resolveDecode(
             url: asset.url,
@@ -76,7 +95,7 @@ actor RasterPipeline {
         maxPixelSize: Int,
         priority: TaskPriority? = nil
     ) async throws -> RasterDecode {
-        invalidate(asset)
+        await invalidate(asset)
         let key = decodeKey(asset: asset, frameIndex: frameIndex, maxPixelSize: maxPixelSize)
         return try await resolveDecode(
             url: asset.url,
@@ -100,8 +119,8 @@ actor RasterPipeline {
         )
     }
 
-    func cachedPreview(_ asset: ImageAsset, frameIndex: Int = 0) -> RasterDecode? {
-        cachedDecoded(
+    func cachedPreview(_ asset: ImageAsset, frameIndex: Int = 0) async -> RasterDecode? {
+        await cachedDecoded(
             asset,
             frameIndex: frameIndex,
             satisfying: ImageRenderPolicy.prefetchMaxPixelSize
@@ -112,8 +131,8 @@ actor RasterPipeline {
         _ asset: ImageAsset,
         frameIndex: Int,
         satisfying maxPixelSize: Int
-    ) -> RasterDecode? {
-        cachedDecode(satisfying: decodeKey(
+    ) async -> RasterDecode? {
+        await cachedDecode(satisfying: decodeKey(
             asset: asset,
             frameIndex: frameIndex,
             maxPixelSize: maxPixelSize
@@ -126,13 +145,15 @@ actor RasterPipeline {
 }
 
 private extension RasterPipeline {
-    private func invalidate(_ asset: ImageAsset) {
+    private func invalidate(_ asset: ImageAsset) async {
         let sourcePrefix = "\(asset.url.standardizedFileURL.path)|"
         let cachedSources = cachedTiers.keys.filter { $0.source.hasPrefix(sourcePrefix) }
         for sourceFrame in cachedSources {
             for tier in cachedTiers[sourceFrame] ?? [] {
                 let key = DecodeKey(sourceFrame: sourceFrame, maxPixelSize: tier)
-                cache.removeObject(forKey: key.cacheKey)
+                if let cached = cache.removeValue(forKey: key) {
+                    await resourceBudget.remove(cached.artifactID)
+                }
             }
             removeCacheIndex(for: sourceFrame)
         }
@@ -151,7 +172,7 @@ private extension RasterPipeline {
         allowsDominatingFlight: Bool,
         priority: TaskPriority
     ) async throws -> RasterDecode {
-        if let cached = cachedDecode(satisfying: requestedKey) { return cached }
+        if let cached = await cachedDecode(satisfying: requestedKey) { return cached }
         let acquired = acquireDecode(
             url: url,
             requestedKey: requestedKey,
@@ -176,7 +197,7 @@ private extension RasterPipeline {
                     )
                 )
             }
-            completeDecode(
+            await completeDecode(
                 decoded,
                 key: acquired.key,
                 decodeID: acquired.decode.id,
@@ -272,22 +293,38 @@ private extension RasterPipeline {
         key: DecodeKey,
         decodeID: UUID,
         consumerID: UUID
-    ) {
+    ) async {
         guard let decode = inFlight[key], decode.id == decodeID,
               decode.consumers.contains(consumerID)
         else { return }
         inFlight[key] = nil
         let cost = decoded.image.bytesPerRow * decoded.image.height
-        // Растр крупнее половины лимита вымыл бы весь кэш ради одного объекта —
-        // такой кадр показываем без кэширования.
-        guard cost <= cache.totalCostLimit / 2 else { return }
-        cache.setObject(RasterDecodeBox(decoded), forKey: key.cacheKey, cost: cost)
+        let admissionID = UUID()
+        let artifactID = artifactID(for: key, admissionID: admissionID)
+        cache[key] = CachedDecode(
+            admissionID: admissionID,
+            artifactID: artifactID,
+            value: decoded
+        )
+        let admitted = await resourceBudget.admit(
+            artifactID,
+            cost: cost,
+            retention: cacheRetention
+        ) { [weak self, admissionID] in
+            await self?.evictFromBudget(key, admissionID: admissionID)
+        }
+        guard admitted, cache[key]?.admissionID == admissionID else {
+            if cache[key]?.admissionID == admissionID {
+                cache[key] = nil
+            }
+            return
+        }
         if cachedTiers[key.sourceFrame] == nil {
             cacheIndexSequence &+= 1
             cacheIndexSequenceBySource[key.sourceFrame] = cacheIndexSequence
         }
         cachedTiers[key.sourceFrame, default: []].insert(key.maxPixelSize)
-        pruneCacheIndexIfNeeded(for: key.sourceFrame)
+        await pruneCacheIndexIfNeeded(for: key.sourceFrame)
     }
 
     private func failDecode(key: DecodeKey, decodeID: UUID) {
@@ -307,15 +344,17 @@ private extension RasterPipeline {
         }
     }
 
-    private func cachedDecode(satisfying requestedKey: DecodeKey) -> RasterDecode? {
-        if let exact = cache.object(forKey: requestedKey.cacheKey)?.value {
-            return exact
+    private func cachedDecode(satisfying requestedKey: DecodeKey) async -> RasterDecode? {
+        if let exact = cache[requestedKey] {
+            await resourceBudget.touch(exact.artifactID)
+            return exact.value
         }
         guard var tiers = cachedTiers[requestedKey.sourceFrame] else { return nil }
         for tier in tiers.filter({ $0 > requestedKey.maxPixelSize }).sorted() {
             let key = DecodeKey(sourceFrame: requestedKey.sourceFrame, maxPixelSize: tier)
-            if let decoded = cache.object(forKey: key.cacheKey)?.value {
-                return decoded
+            if let decoded = cache[key] {
+                await resourceBudget.touch(decoded.artifactID)
+                return decoded.value
             }
             tiers.remove(tier)
         }
@@ -327,14 +366,21 @@ private extension RasterPipeline {
         return nil
     }
 
-    private func pruneCacheIndexIfNeeded(for sourceFrame: SourceFrameKey) {
+    private func pruneCacheIndexIfNeeded(for sourceFrame: SourceFrameKey) async {
         if var tiers = cachedTiers[sourceFrame], tiers.count > 16 {
-            tiers = tiers.filter { tier in
-                let key = DecodeKey(sourceFrame: sourceFrame, maxPixelSize: tier)
-                return cache.object(forKey: key.cacheKey) != nil
-            }
+            tiers = tiers.filter { tier in cache[DecodeKey(
+                sourceFrame: sourceFrame,
+                maxPixelSize: tier
+            )] != nil }
             if tiers.count > 16 {
-                tiers = Set(tiers.sorted(by: >).prefix(16))
+                let retained = Set(tiers.sorted(by: >).prefix(16))
+                for tier in tiers.subtracting(retained) {
+                    let key = DecodeKey(sourceFrame: sourceFrame, maxPixelSize: tier)
+                    if let cached = cache.removeValue(forKey: key) {
+                        await resourceBudget.remove(cached.artifactID)
+                    }
+                }
+                tiers = retained
             }
             if tiers.isEmpty {
                 removeCacheIndex(for: sourceFrame)
@@ -344,13 +390,19 @@ private extension RasterPipeline {
         }
 
         guard cachedTiers.count > Self.maximumIndexedSourceFrames else { return }
-        let targetCount = cache.countLimit
+        let targetCount = 64
         let removalCount = cachedTiers.count - targetCount
         let oldestSources = cacheIndexSequenceBySource
             .sorted { $0.value < $1.value }
             .prefix(removalCount)
             .map(\.key)
         for sourceFrame in oldestSources {
+            for tier in cachedTiers[sourceFrame] ?? [] {
+                let key = DecodeKey(sourceFrame: sourceFrame, maxPixelSize: tier)
+                if let cached = cache.removeValue(forKey: key) {
+                    await resourceBudget.remove(cached.artifactID)
+                }
+            }
             removeCacheIndex(for: sourceFrame)
         }
     }
@@ -369,11 +421,26 @@ private extension RasterPipeline {
             maxPixelSize: maxPixelSize
         )
     }
-}
 
-private final class RasterDecodeBox: @unchecked Sendable {
-    let value: RasterDecode
-    init(_ value: RasterDecode) {
-        self.value = value
+    private func artifactID(
+        for key: DecodeKey,
+        admissionID: UUID
+    ) -> PresentationResourceBudget.ArtifactID {
+        PresentationResourceBudget.ArtifactID(
+            owner: resourceOwnerID,
+            key: "\(key.artifactKey)|\(admissionID.uuidString)"
+        )
+    }
+
+    private func evictFromBudget(_ key: DecodeKey, admissionID: UUID) {
+        guard cache[key]?.admissionID == admissionID else { return }
+        cache[key] = nil
+        guard var tiers = cachedTiers[key.sourceFrame] else { return }
+        tiers.remove(key.maxPixelSize)
+        if tiers.isEmpty {
+            removeCacheIndex(for: key.sourceFrame)
+        } else {
+            cachedTiers[key.sourceFrame] = tiers
+        }
     }
 }

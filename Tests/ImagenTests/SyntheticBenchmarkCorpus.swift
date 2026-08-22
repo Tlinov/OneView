@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 enum SyntheticBenchmarkCorpus {
     struct Result {
-        let media: [URL]
+        let rasterMedia: [URL]
         let folderSelection: URL
         let folderFileCount: Int
     }
@@ -19,11 +19,9 @@ enum SyntheticBenchmarkCorpus {
 
         let tiff = mediaDirectory.appendingPathComponent("huge-12000x8000.tiff")
         let gif = mediaDirectory.appendingPathComponent("animated-1600x900.gif")
-        let pdf = mediaDirectory.appendingPathComponent("two-page-6000x4000.pdf")
         let psd = mediaDirectory.appendingPathComponent("huge-10000x7000.psd")
         try writeTIFF(to: tiff)
         try writeGIF(to: gif)
-        try writePDF(to: pdf)
         try writePSD(to: psd)
 
         let navigation = root.appendingPathComponent("NavigationFolder", isDirectory: true)
@@ -36,7 +34,7 @@ enum SyntheticBenchmarkCorpus {
         }
 
         return Result(
-            media: [tiff, gif, pdf, psd],
+            rasterMedia: [tiff, gif, psd],
             folderSelection: navigation.appendingPathComponent("image-02500.png"),
             folderFileCount: folderFileCount
         )

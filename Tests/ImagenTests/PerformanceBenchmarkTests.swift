@@ -18,7 +18,7 @@ struct PerformanceBenchmarkTests {
         let external = environment["IMAGEN_BENCHMARK_CORPUS"].map {
             URL(fileURLWithPath: $0, isDirectory: true)
         }
-        let corpus = try BenchmarkCorpus(
+        let corpus = try await BenchmarkCorpus(
             workDirectory: output.deletingLastPathComponent().appendingPathComponent("SyntheticCorpus"),
             externalDirectory: external
         )

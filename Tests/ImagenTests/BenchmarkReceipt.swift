@@ -1,6 +1,19 @@
 import Darwin
 import Foundation
 
+enum BenchmarkEnvironmentProbe {
+    static var hardwareModel: String {
+        var length = 0
+        guard sysctlbyname("hw.model", nil, &length, nil, 0) == 0 else { return "unknown" }
+        var bytes = [CChar](repeating: 0, count: length)
+        guard sysctlbyname("hw.model", &bytes, &length, nil, 0) == 0 else { return "unknown" }
+        return String(
+            bytes: bytes.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) },
+            encoding: .utf8
+        ) ?? "unknown"
+    }
+}
+
 struct BenchmarkFileManifest: Codable {
     let name: String
     let origin: String
@@ -56,24 +69,13 @@ struct BenchmarkEnvironment: Codable {
         return Self(
             generatedAt: ISO8601DateFormatter().string(from: Date()),
             commit: process.environment["IMAGEN_BENCHMARK_COMMIT"] ?? "unknown",
-            hardwareModel: hardwareModel(),
+            hardwareModel: BenchmarkEnvironmentProbe.hardwareModel,
             operatingSystem: process.operatingSystemVersionString,
             processorCount: process.processorCount,
             physicalMemoryBytes: process.physicalMemory,
             screenDecodeBudget: screenDecodeBudget,
             detailDecodeBudget: detailDecodeBudget
         )
-    }
-
-    private static func hardwareModel() -> String {
-        var length = 0
-        guard sysctlbyname("hw.model", nil, &length, nil, 0) == 0 else { return "unknown" }
-        var bytes = [CChar](repeating: 0, count: length)
-        guard sysctlbyname("hw.model", &bytes, &length, nil, 0) == 0 else { return "unknown" }
-        return String(
-            bytes: bytes.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) },
-            encoding: .utf8
-        ) ?? "unknown"
     }
 }
 

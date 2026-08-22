@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 @testable import Imagen
 import Testing
@@ -208,7 +207,7 @@ private extension TextDocumentBenchmarkTests {
             generatedAt: ISO8601DateFormatter().string(from: Date()),
             commit: environment["IMAGEN_TEXT_BENCHMARK_COMMIT"] ?? "unknown",
             operatingSystem: ProcessInfo.processInfo.operatingSystemVersionString,
-            hardwareModel: hardwareModel(),
+            hardwareModel: BenchmarkEnvironmentProbe.hardwareModel,
             sampleCounts: counts,
             coldRuntime: TextDocumentBenchmarkMetric(samples.cold),
             warmSwitch: TextDocumentBenchmarkMetric(samples.warm),
@@ -310,17 +309,6 @@ private extension TextDocumentBenchmarkTests {
               let value = Int(raw), value > 0
         else { return defaultValue }
         return value
-    }
-
-    private static func hardwareModel() -> String {
-        var length = 0
-        guard sysctlbyname("hw.model", nil, &length, nil, 0) == 0 else { return "unknown" }
-        var bytes = [CChar](repeating: 0, count: length)
-        guard sysctlbyname("hw.model", &bytes, &length, nil, 0) == 0 else { return "unknown" }
-        return String(
-            bytes: bytes.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) },
-            encoding: .utf8
-        ) ?? "unknown"
     }
 
     private struct RendererMetadata: Decodable {

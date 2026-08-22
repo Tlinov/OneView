@@ -450,14 +450,33 @@ extension ViewerModel {
     }
 
     func commit(_ nextState: State, for asset: ImageAsset, epoch: UInt64) {
+        guard isCurrent(asset: asset, epoch: epoch) else { return }
+
+        let retainsCurrentPresentation: Bool = if case let .presented(
+            _, currentPresentation
+        ) = state, case let .presented(_, nextPresentation) = nextState {
+            currentPresentation.sharesLifecycleOwner(with: nextPresentation)
+        } else {
+            false
+        }
         let signposter = PresentationInstrumentation.signposter
-        let interval = signposter.beginInterval(
+        let commitInterval = retainsCurrentPresentation ? nil : signposter.beginInterval(
             "CommitPresentation",
             id: signposter.makeSignpostID()
         )
-        defer { signposter.endInterval("CommitPresentation", interval) }
+        let updateInterval = retainsCurrentPresentation ? signposter.beginInterval(
+            "UpdatePresentation",
+            id: signposter.makeSignpostID()
+        ) : nil
+        defer {
+            if let commitInterval {
+                signposter.endInterval("CommitPresentation", commitInterval)
+            }
+            if let updateInterval {
+                signposter.endInterval("UpdatePresentation", updateInterval)
+            }
+        }
 
-        guard isCurrent(asset: asset, epoch: epoch) else { return }
         if let pendingPresentation {
             let becomesCommitted: Bool = if case let .presented(_, nextPresentation) = nextState {
                 pendingPresentation.sharesLifecycleOwner(with: nextPresentation)
@@ -470,11 +489,6 @@ extension ViewerModel {
             publishPendingPresentation(nil)
         }
         if case let .presented(_, currentPresentation) = state {
-            let retainsCurrentPresentation: Bool = if case let .presented(_, nextPresentation) = nextState {
-                currentPresentation.sharesLifecycleOwner(with: nextPresentation)
-            } else {
-                false
-            }
             if !retainsCurrentPresentation {
                 currentPresentation.invalidate()
             }

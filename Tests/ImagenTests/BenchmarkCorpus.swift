@@ -7,7 +7,7 @@ struct BenchmarkCorpus {
     let folderSelection: URL
     let folderFileCount: Int
 
-    init(workDirectory: URL, externalDirectory: URL?) throws {
+    init(workDirectory: URL, externalDirectory: URL?) async throws {
         let fileManager = FileManager.default
         if fileManager.fileExists(atPath: workDirectory.path) {
             try fileManager.removeItem(at: workDirectory)
@@ -15,17 +15,21 @@ struct BenchmarkCorpus {
         try fileManager.createDirectory(at: workDirectory, withIntermediateDirectories: true)
 
         let synthetic = try SyntheticBenchmarkCorpus.create(in: workDirectory)
-        var media = try synthetic.media.map { try BenchmarkMedia(url: $0, origin: "synthetic") }
+        var media = try synthetic.rasterMedia.map {
+            try BenchmarkMedia(url: $0, origin: "synthetic")
+        }
         if let externalDirectory {
             let externalURLs = try fileManager.contentsOfDirectory(
                 at: externalDirectory,
                 includingPropertiesForKeys: [.isRegularFileKey],
                 options: [.skipsHiddenFiles]
             )
-            let externalMedia = try externalURLs
-                .filter { MediaFormatPolicy.kind(for: $0) == .image }
-                .sorted { $0.lastPathComponent < $1.lastPathComponent }
-                .map { try BenchmarkMedia(url: $0, origin: "external") }
+            let resolver = PresentationResolver()
+            var externalMedia: [BenchmarkMedia] = []
+            for url in externalURLs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                guard try await resolver.resolve(url) == .raster else { continue }
+                try externalMedia.append(BenchmarkMedia(url: url, origin: "external"))
+            }
             media.append(contentsOf: externalMedia)
         }
 

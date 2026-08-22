@@ -125,7 +125,7 @@ extension DiagramBenchmarkEnvironment {
             commit: process.environment["IMAGEN_DIAGRAM_BENCHMARK_COMMIT"]
                 ?? process.environment["IMAGEN_BENCHMARK_COMMIT"]
                 ?? "unknown",
-            hardwareModel: hardwareModel(),
+            hardwareModel: BenchmarkEnvironmentProbe.hardwareModel,
             operatingSystem: process.operatingSystemVersionString,
             processorCount: process.processorCount,
             physicalMemoryBytes: process.physicalMemory,
@@ -133,16 +133,5 @@ extension DiagramBenchmarkEnvironment {
                 "process, sampled after every render",
             sampleCounts: sampleCounts
         )
-    }
-
-    private static func hardwareModel() -> String {
-        var length = 0
-        guard sysctlbyname("hw.model", nil, &length, nil, 0) == 0 else { return "unknown" }
-        var bytes = [CChar](repeating: 0, count: length)
-        guard sysctlbyname("hw.model", &bytes, &length, nil, 0) == 0 else { return "unknown" }
-        return String(
-            bytes: bytes.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) },
-            encoding: .utf8
-        ) ?? "unknown"
     }
 }

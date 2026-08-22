@@ -1,10 +1,10 @@
-.PHONY: format lint test build app install default benchmark diagram-benchmark text-benchmark diagram-renderer-build diagram-renderer-verify verify
+.PHONY: format lint test build app install default benchmark diagram-benchmark text-benchmark native-presentation-benchmark presentation-trace trace-tools-verify diagram-renderer-build diagram-renderer-verify verify release-verify
 
 format:
-	swiftformat --swift-version 6.0 Sources Tests scripts/generate-app-icon.swift Package.swift
+	swiftformat --swift-version 6.0 Sources Tests scripts/*.swift Package.swift
 
 lint:
-	swiftformat --lint --swift-version 6.0 Sources Tests scripts/generate-app-icon.swift Package.swift
+	swiftformat --lint --swift-version 6.0 Sources Tests scripts/*.swift Package.swift
 	swiftlint lint --strict --quiet --cache-path .build/swiftlint-cache Sources Tests
 
 test:
@@ -53,12 +53,29 @@ text-benchmark:
 	IMAGEN_TEXT_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
 	swift test -c release --filter TextDocumentBenchmarkTests
 
+native-presentation-benchmark:
+	IMAGEN_NATIVE_PRESENTATION_BENCHMARK=1 \
+	IMAGEN_NATIVE_PRESENTATION_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/native-presentations-latest.json" \
+	IMAGEN_NATIVE_PRESENTATION_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
+	swift test -c release --filter NativePresentationBenchmarkTests
+
+presentation-trace: install
+	./scripts/profile-presentations.sh
+
+trace-tools-verify:
+	zsh -n scripts/profile-presentations.sh
+	swiftc -typecheck scripts/generate-presentation-trace-corpus.swift
+	swiftc -typecheck scripts/analyze-presentation-trace.swift
+	swift scripts/analyze-presentation-trace.swift --self-test
+
 diagram-renderer-build:
 	cd scripts/diagram-renderer && npm ci && npm run build && npm run verify
 
 diagram-renderer-verify:
 	cd scripts/diagram-renderer && npm run verify
 
-verify: lint test app diagram-renderer-verify
+verify: lint trace-tools-verify test app diagram-renderer-verify
 	plutil -lint Build/Imagen.app/Contents/Info.plist
 	codesign --verify --deep --strict Build/Imagen.app
+
+release-verify: verify benchmark diagram-benchmark text-benchmark native-presentation-benchmark presentation-trace

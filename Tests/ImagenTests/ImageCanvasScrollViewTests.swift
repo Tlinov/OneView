@@ -177,7 +177,7 @@ struct ImageCanvasScrollViewTests {
         let shrunkenMagnification = scrollView.magnification
         var resizeFactors: [CGFloat] = []
         var magnificationWhenResizing: CGFloat?
-        scrollView.resizeWindow = { factor in
+        scrollView.windowScaler = viewerWindowScalerFixture { factor in
             resizeFactors.append(factor)
             magnificationWhenResizing = scrollView.magnification
             return CGSize(width: 750, height: 500)
@@ -207,7 +207,7 @@ struct ImageCanvasScrollViewTests {
         let fittedMagnification = scrollView.magnification
         scrollView.changeMagnification(by: 1.25)
         var resizeFactors: [CGFloat] = []
-        scrollView.resizeWindow = { factor in
+        scrollView.windowScaler = viewerWindowScalerFixture { factor in
             resizeFactors.append(factor)
             return CGSize(width: 480, height: 320)
         }
@@ -227,7 +227,7 @@ struct ImageCanvasScrollViewTests {
     @Test func zoomOutStopsAtTheMinimumWindowInsteadOfDetachingTheCanvas() {
         let scrollView = makeScrollView()
         let fittedMagnification = scrollView.magnification
-        scrollView.resizeWindow = { _ in nil }
+        scrollView.windowScaler = .inert
 
         scrollView.zoom(by: 0.8)
 
@@ -240,7 +240,7 @@ struct ImageCanvasScrollViewTests {
         let imageSize = CGSize(width: 595, height: 842)
         let scrollView = makeScrollView(imageSize: imageSize, viewportSize: imageSize)
         var resizeFactors: [CGFloat] = []
-        scrollView.resizeWindow = { factor in
+        scrollView.windowScaler = viewerWindowScalerFixture { factor in
             resizeFactors.append(factor)
             return factor > 1
                 ? CGSize(width: 744, height: 1000)
@@ -258,7 +258,7 @@ struct ImageCanvasScrollViewTests {
     @Test func zoomRoundTripRestoresFittedLayoutTracking() {
         let imageSize = CGSize(width: 600, height: 400)
         let scrollView = makeScrollView(imageSize: imageSize, viewportSize: imageSize)
-        scrollView.resizeWindow = { factor in
+        scrollView.windowScaler = viewerWindowScalerFixture { factor in
             factor > 1
                 ? CGSize(width: 750, height: 500)
                 : imageSize
@@ -370,7 +370,72 @@ struct ImageCanvasScrollViewTests {
     }
 }
 
+@MainActor
+private final class WindowTargetSpyView: NSView, ImageCanvasWindowTargetResponding {
+    private(set) var surfaceDeformationStates: [Bool] = []
+
+    func imageCanvasWindowTargetDidChange(isActive: Bool) {
+        surfaceDeformationStates.append(isActive)
+    }
+}
+
 extension ImageCanvasScrollViewTests {
+    @MainActor
+    @Test func windowZoomCoversThePlannedAndAchievedViewportBeforeEitherCanAppear() {
+        let imageSize = CGSize(width: 400, height: 200)
+        let scrollView = makeScrollView(imageSize: imageSize, viewportSize: imageSize)
+        let plannedViewport = CGSize(
+            width: imageSize.width * 1.1,
+            height: imageSize.height * 1.1
+        )
+        let achievedViewport = CGSize(width: 441, height: 221)
+        var stagedSize: CGSize?
+        scrollView.windowScaler = viewerWindowScalerFixture(
+            plan: { _ in plannedViewport },
+            commit: { _ in
+                stagedSize = CGSize(
+                    width: imageSize.width * scrollView.magnification,
+                    height: imageSize.height * scrollView.magnification
+                )
+                scrollView.frame.size = achievedViewport
+                scrollView.layoutSubtreeIfNeeded()
+                return achievedViewport
+            }
+        )
+
+        scrollView.zoom(by: 1.1)
+
+        let observedStagedSize = stagedSize ?? .zero
+        #expect(observedStagedSize.width >= plannedViewport.width)
+        #expect(observedStagedSize.height >= plannedViewport.height)
+        let finalSize = CGSize(
+            width: imageSize.width * scrollView.magnification,
+            height: imageSize.height * scrollView.magnification
+        )
+        #expect(finalSize.width >= achievedViewport.width)
+        #expect(finalSize.height >= achievedViewport.height)
+        #expect(finalSize.width - achievedViewport.width <= 1.001)
+        #expect(finalSize.height - achievedViewport.height <= 1.001)
+    }
+
+    @MainActor
+    @Test func windowZoomDoesNotAdvertiseAFileShapeMorphToTheNativeRenderer() {
+        let size = CGSize(width: 400, height: 200)
+        let scrollView = ImageCanvasScrollView(frame: CGRect(origin: .zero, size: size))
+        let documentView = WindowTargetSpyView(frame: CGRect(origin: .zero, size: size))
+        scrollView.contentScalingMode = .documentResize
+        scrollView.documentView = documentView
+        scrollView.updateImagePointSize(size)
+        scrollView.fitImage()
+        scrollView.windowScaler = viewerWindowScalerFixture { _ in
+            CGSize(width: 440, height: 220)
+        }
+
+        scrollView.zoom(by: 1.1)
+
+        #expect(documentView.surfaceDeformationStates.isEmpty)
+    }
+
     @MainActor
     @Test func windowMorphStretchesOneRasterWithoutRenderChurn() throws {
         let imageSize = CGSize(width: 600, height: 1200)

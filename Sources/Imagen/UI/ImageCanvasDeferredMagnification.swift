@@ -22,7 +22,7 @@ struct ImageCanvasDeferredMagnificationState {
         let viewport: CGPoint
     }
 
-    var isInteractive = false
+    var isLiveTransformActive = false
     var layoutMagnification: CGFloat?
     var owner: ObjectIdentifier?
     var anchor: Anchor?
@@ -40,18 +40,21 @@ extension ImageCanvasScrollView {
         deferredMagnificationState.layoutMagnification =
             deferredDocumentScaling?.imageCanvasLayoutMagnification
         deferredMagnificationState.anchor = nil
-        deferredMagnificationState.isInteractive = false
+        deferredMagnificationState.isLiveTransformActive = false
     }
 
-    func beginInteractiveDocumentMagnification() {
+    @discardableResult
+    func beginDeferredDocumentMagnification() -> Bool {
         synchronizeDeferredLayoutOwner()
         guard contentScalingMode == .documentResize,
-              let deferredDocumentScaling
-        else { return }
-        deferredMagnificationState.isInteractive = true
+              let deferredDocumentScaling,
+              !deferredMagnificationState.isLiveTransformActive
+        else { return false }
+        deferredMagnificationState.isLiveTransformActive = true
         deferredMagnificationState.layoutMagnification =
             deferredDocumentScaling.imageCanvasLayoutMagnification
         deferredMagnificationState.anchor = nil
+        return true
     }
 
     func updateDeferredDocumentMagnification(
@@ -87,9 +90,9 @@ extension ImageCanvasScrollView {
         setMagnification(liveMagnification, centeredAt: point)
     }
 
-    func endInteractiveDocumentMagnification() {
-        guard deferredMagnificationState.isInteractive else { return }
-        deferredMagnificationState.isInteractive = false
+    func endDeferredDocumentMagnification() {
+        guard deferredMagnificationState.isLiveTransformActive else { return }
+        deferredMagnificationState.isLiveTransformActive = false
         guard let deferredDocumentScaling else { return }
         let target = presentationMagnification
         let layout = deferredMagnificationState.layoutMagnification

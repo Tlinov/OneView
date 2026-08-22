@@ -143,7 +143,7 @@ struct ViewerDocumentNavigationIntegrationTests {
             sourceGeometry: pdf.sourceGeometry,
             display: display
         )
-        _ = sizer.zoom(window: window, factor: 1.25, display: display)
+        _ = scaleViewerWindow(sizer, window: window, factor: 1.25, display: display)
         let zoomedFrame = window.frame
         let observation = viewer.$state.sink { state in
             guard case let .presented(asset, .pdf(pdf)) = state else { return }

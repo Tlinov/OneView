@@ -119,7 +119,9 @@ extension ViewerGeometryControllerTests {
             sourceGeometry: geometry,
             display: display
         )
-        #expect(sizer.zoom(window: window, factor: 1.25, display: display) != nil)
+        #expect(
+            scaleViewerWindow(sizer, window: window, factor: 1.25, display: display) != nil
+        )
         let zoomedFrame = window.frame
 
         sizer.fit(
@@ -148,8 +150,35 @@ extension ViewerGeometryControllerTests {
             display: display
         )
 
-        #expect(sizer.zoom(window: window, factor: 2, display: display) != nil)
+        #expect(scaleViewerWindow(sizer, window: window, factor: 2, display: display) != nil)
         #expect(window.frame == display.visibleFrame)
+    }
+
+    @MainActor
+    @Test func windowZoomPlanLeavesTheVisibleWindowUntouchedUntilItsCanvasIsReady() throws {
+        let window = makeWindow()
+        let sizer = ViewerPresentationGeometryController()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000),
+            backingScale: 1
+        )
+        sizer.fit(
+            window: window,
+            assetID: URL(fileURLWithPath: "/tmp/staged-window-zoom.png"),
+            sourceGeometry: .pixels(CGSize(width: 800, height: 500)),
+            display: display
+        )
+        let sourceFrame = window.frame
+        let scaler = sizer.windowScaler(for: window, display: display)
+
+        let plan = try #require(scaler.plan(1.25))
+
+        #expect(window.frame == sourceFrame)
+        #expect(plan.sourceFrame == sourceFrame)
+        #expect(plan.targetFrame != sourceFrame)
+        let transition = try #require(scaler.commit(plan))
+        #expect(window.frame == plan.targetFrame)
+        #expect(transition.contentSize == window.contentRect(forFrameRect: window.frame).size)
     }
 
     @MainActor
@@ -174,7 +203,9 @@ extension ViewerGeometryControllerTests {
         )
 
         #expect(window.frame == frame)
-        #expect(sizer.zoom(window: window, factor: 1.25, display: display) == nil)
+        #expect(
+            scaleViewerWindow(sizer, window: window, factor: 1.25, display: display) == nil
+        )
         #expect(window.frame == frame)
     }
 
@@ -193,9 +224,9 @@ extension ViewerGeometryControllerTests {
             display: display
         )
 
-        #expect(sizer.zoom(window: window, factor: 10, display: display) != nil)
+        #expect(scaleViewerWindow(sizer, window: window, factor: 10, display: display) != nil)
         #expect(window.frame == display.visibleFrame)
-        #expect(sizer.zoom(window: window, factor: 0.8, display: display) != nil)
+        #expect(scaleViewerWindow(sizer, window: window, factor: 0.8, display: display) != nil)
         #expect(window.frame.width < display.visibleFrame.width)
         #expect(window.frame.height < display.visibleFrame.height)
     }
@@ -226,10 +257,17 @@ extension ViewerGeometryControllerTests {
         let initialFrame = window.frame
         let initialMagnification = scrollView.magnification
         var magnificationWhenWindowResizes: CGFloat?
-        scrollView.resizeWindow = { factor in
-            magnificationWhenWindowResizes = scrollView.magnification
-            return sizer.zoom(window: window, factor: factor, display: display)?.contentSize
-        }
+        let scaler = sizer.windowScaler(for: window, display: display)
+        scrollView.windowScaler = ViewerWindowScaler(
+            plan: { factor in
+                let plan = scaler.plan(factor)
+                if plan != nil {
+                    magnificationWhenWindowResizes = scrollView.magnification
+                }
+                return plan
+            },
+            commit: scaler.commit
+        )
 
         scrollView.zoom(by: 1.25)
         scrollView.layoutSubtreeIfNeeded()
@@ -237,7 +275,11 @@ extension ViewerGeometryControllerTests {
         #expect(window.frame.width > initialFrame.width)
         #expect(window.frame.height == display.visibleFrame.height)
         #expect(abs((magnificationWhenWindowResizes ?? 0) - initialMagnification) < 0.001)
-        #expect(abs(scrollView.magnification - initialMagnification * 1.25) < 0.001)
+        let coveringMagnification = ImageDisplayGeometry.coveringMagnification(
+            imageSize: imageSize,
+            viewport: scrollView.contentSize
+        )
+        #expect(abs(scrollView.magnification - coveringMagnification) < 0.001)
         #expect(scrollView.allowsScrollPanning)
     }
 
@@ -313,7 +355,7 @@ extension ViewerGeometryControllerTests {
         let fittedContent = window.contentRect(forFrameRect: window.frame).size
 
         var transitions = 0
-        while sizer.zoom(window: window, factor: 1.25, display: display) != nil {
+        while scaleViewerWindow(sizer, window: window, factor: 1.25, display: display) != nil {
             transitions += 1
         }
 
@@ -445,7 +487,9 @@ private extension ViewerGeometryControllerTests {
         )
 
         #expect(window.frame == preservedFrame)
-        #expect(sizer.zoom(window: window, factor: 1.25, display: display) != nil)
+        #expect(
+            scaleViewerWindow(sizer, window: window, factor: 1.25, display: display) != nil
+        )
         #expect(abs(window.frame.width - preservedFrame.width * 1.25) < 1)
         #expect(abs(window.frame.height - preservedFrame.height * 1.25) < 1)
     }
@@ -478,7 +522,9 @@ private extension ViewerGeometryControllerTests {
             display: false
         )
 
-        #expect(sizer.zoom(window: window, factor: 1.25, display: display) != nil)
+        #expect(
+            scaleViewerWindow(sizer, window: window, factor: 1.25, display: display) != nil
+        )
 
         #expect(abs(window.frame.width - manuallyResizedFrameSize.width * 1.25) < 1)
         #expect(abs(window.frame.height - manuallyResizedFrameSize.height * 1.25) < 1)
@@ -506,7 +552,9 @@ private extension ViewerGeometryControllerTests {
             display: retinaDisplay
         )
         #expect(window.contentRect(forFrameRect: window.frame).size == CGSize(width: 1200, height: 600))
-        #expect(sizer.zoom(window: window, factor: 1.25, display: retinaDisplay) != nil)
+        #expect(
+            scaleViewerWindow(sizer, window: window, factor: 1.25, display: retinaDisplay) != nil
+        )
 
         sizer.fit(
             window: window,
@@ -516,7 +564,10 @@ private extension ViewerGeometryControllerTests {
         )
         #expect(window.contentRect(forFrameRect: window.frame).size == CGSize(width: 2400, height: 1200))
 
-        #expect(sizer.zoom(window: window, factor: 1.25, display: standardDisplay) != nil)
+        #expect(
+            scaleViewerWindow(sizer, window: window, factor: 1.25, display: standardDisplay)
+                != nil
+        )
         #expect(window.contentRect(forFrameRect: window.frame).size == CGSize(width: 3000, height: 1500))
     }
 }

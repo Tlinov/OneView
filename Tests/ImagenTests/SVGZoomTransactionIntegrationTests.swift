@@ -71,27 +71,13 @@ struct SVGZoomTransactionIntegrationTests {
             harness.presentation.canvasView.bounds,
             to: harness.scrollView
         )
-        #expect(
-            abs(liveRect.width - harness.scrollView.contentSize.width)
-                <= harness.physicalPixelTolerance
-        )
-        #expect(
-            abs(liveRect.height - harness.scrollView.contentSize.height)
-                <= harness.physicalPixelTolerance
-        )
+        harness.expectCoversWindow(liveRect.size)
         #expect(harness.presentation.canvasView.frame.size == harness.viewport)
         #expect(abs(harness.presentation.canvasView.renderingMagnification - 1) < 0.001)
 
         harness.pinch(.ended, magnification: 0, anchor: anchor)
         #expect(await harness.observeBufferAndExactTarget(target))
-        #expect(
-            abs(harness.presentation.canvasView.frame.width
-                - harness.scrollView.contentSize.width) <= harness.physicalPixelTolerance
-        )
-        #expect(
-            abs(harness.presentation.canvasView.frame.height
-                - harness.scrollView.contentSize.height) <= harness.physicalPixelTolerance
-        )
+        harness.expectCoversWindow(harness.presentation.canvasView.frame.size)
     }
 
     @MainActor
@@ -184,14 +170,27 @@ private final class SVGZoomHarness {
     }
 
     func enableWindowResizing() {
-        scrollView.resizeWindow = { [weak self] factor in
-            guard let self else { return nil }
-            let current = scrollView.contentSize
-            let target = CGSize(width: current.width * factor, height: current.height * factor)
-            window.setContentSize(target)
-            scrollView.layoutSubtreeIfNeeded()
-            return target
-        }
+        scrollView.windowScaler = viewerWindowScalerFixture(
+            plan: { [weak self] factor in
+                guard let self else { return nil }
+                let current = scrollView.contentSize
+                return CGSize(width: current.width * factor, height: current.height * factor)
+            },
+            commit: { [weak self] target in
+                guard let self else { return target }
+                window.setContentSize(target)
+                scrollView.layoutSubtreeIfNeeded()
+                return scrollView.contentSize
+            }
+        )
+    }
+
+    func expectCoversWindow(_ renderedSize: CGSize) {
+        let viewport = scrollView.contentSize
+        #expect(renderedSize.width >= viewport.width)
+        #expect(renderedSize.height >= viewport.height)
+        #expect(renderedSize.width - viewport.width <= physicalPixelTolerance)
+        #expect(renderedSize.height - viewport.height <= physicalPixelTolerance)
     }
 
     func expectStableLiveCompositor() async throws {

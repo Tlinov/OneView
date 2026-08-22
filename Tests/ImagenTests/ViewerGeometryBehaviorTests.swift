@@ -105,7 +105,9 @@ struct ViewerGeometryBehaviorTests {
         )
         let mediaFrame = window.frame
 
-        #expect(controller.zoom(window: window, factor: 1.25, display: display) == nil)
+        #expect(
+            scaleViewerWindow(controller, window: window, factor: 1.25, display: display) == nil
+        )
         #expect(window.frame == mediaFrame)
 
         controller.fitTextDocument(

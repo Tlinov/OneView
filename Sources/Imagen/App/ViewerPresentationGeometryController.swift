@@ -5,26 +5,11 @@ import SwiftUI
 final class ViewerPresentationGeometryController {
     static let emptyContentSize = CGSize(width: 360, height: 360)
 
-    private enum FitIntent {
-        case immediate
-        case visibleImageChange
-    }
-
-    private struct MediaFitRequest {
-        let assetID: URL
-        let presentationSessionID: UUID?
-        let browsingSessionID: UUID?
-        let sourceGeometry: ImageSourceGeometry
-        let display: ViewerDisplayContext?
-        let force: Bool
-        let intent: FitIntent
-    }
-
     private let policy: ViewerWindowSizingPolicy
     private let morphTimingPolicy: ViewerWindowMorphTimingPolicy
     private let preferences: ImagenPreferences
     private let shouldReduceMotion: () -> Bool
-    private weak var window: NSWindow?
+    private(set) weak var window: NSWindow?
     private var fittedRequest: ViewerFitRequest?
     private var activeBrowsingSessionID: UUID?
     private var fittedFrameSize: CGSize = .zero
@@ -49,27 +34,6 @@ final class ViewerPresentationGeometryController {
         self.window = window
     }
 
-    func zoom(by factor: CGFloat) -> ViewerWindowZoomTransition? {
-        guard let window else { return nil }
-        return zoom(window: window, factor: factor)
-    }
-
-    var textWindowScaler: TextDocumentWindowScaler {
-        TextDocumentWindowScaler(
-            plan: { [weak self] magnification in
-                guard let self, let window else { return nil }
-                return planTextDocumentScale(
-                    window: window,
-                    magnification: magnification
-                )
-            },
-            commit: { [weak self] plan in
-                guard let self, let window else { return nil }
-                return commitTextDocumentScale(window: window, plan: plan)
-            }
-        )
-    }
-
     func fitPresentedImage(
         _ presentationID: MediaPresentationID,
         sourceGeometry: ImageSourceGeometry,
@@ -78,7 +42,7 @@ final class ViewerPresentationGeometryController {
         guard let window else { return nil }
         return fit(
             window: window,
-            request: MediaFitRequest(
+            request: ViewerMediaFitRequest(
                 assetID: presentationID.assetID,
                 presentationSessionID: presentationID.presentationSessionID,
                 browsingSessionID: browsingSessionID,
@@ -131,7 +95,7 @@ extension ViewerPresentationGeometryController {
     ) -> CGSize? {
         fit(
             window: window,
-            request: MediaFitRequest(
+            request: ViewerMediaFitRequest(
                 assetID: assetID,
                 presentationSessionID: presentationSessionID,
                 browsingSessionID: browsingSessionID,
@@ -146,7 +110,7 @@ extension ViewerPresentationGeometryController {
     @discardableResult
     private func fit(
         window: NSWindow,
-        request mediaRequest: MediaFitRequest
+        request mediaRequest: ViewerMediaFitRequest
     ) -> CGSize? {
         guard let display = mediaRequest.display ?? ViewerDisplayContext(window: window) else { return nil }
         let imagePointSize = mediaRequest.sourceGeometry.naturalPointSize(
@@ -275,7 +239,7 @@ extension ViewerPresentationGeometryController {
         to window: NSWindow,
         force: Bool,
         preserveCurrentFrame: Bool = false,
-        intent: FitIntent = .immediate
+        intent: ViewerFitIntent = .immediate
     ) -> CGSize {
         guard !window.styleMask.contains(.fullScreen) else {
             return window.contentRect(forFrameRect: window.frame).size
@@ -339,7 +303,7 @@ extension ViewerPresentationGeometryController {
         _ proposedFrame: CGRect,
         to window: NSWindow,
         previousRequest: ViewerFitRequest?,
-        intent: FitIntent
+        intent: ViewerFitIntent
     ) -> CGSize {
         let backingScale = fittedRequest?.backingScale ?? window.backingScaleFactor
         let targetFrame = policy.pixelAlignedFrame(proposedFrame, backingScale: backingScale)
@@ -375,7 +339,7 @@ extension ViewerPresentationGeometryController {
 
     private func shouldMorphWindow(
         from previousRequest: ViewerFitRequest?,
-        intent: FitIntent,
+        intent: ViewerFitIntent,
         targetFrame: CGRect,
         window: NSWindow
     ) -> Bool {
@@ -398,11 +362,11 @@ extension ViewerPresentationGeometryController {
 }
 
 extension ViewerPresentationGeometryController {
-    func zoom(
+    func planWindowZoom(
         window: NSWindow,
         factor: CGFloat,
         display: ViewerDisplayContext? = nil
-    ) -> ViewerWindowZoomTransition? {
+    ) -> ViewerWindowZoomPlan? {
         guard preferences.zoomBehavior == .windowThenCanvas,
               fittedRequest != nil,
               !window.styleMask.contains(.fullScreen),
@@ -431,20 +395,47 @@ extension ViewerPresentationGeometryController {
             backingScale: display.backingScale
         )
         guard nextMagnification != currentMagnification else { return nil }
-        let targetFrame = policy.zoomedFrame(
-            around: anchor,
-            fittedFrameSize: fittedFrameSize,
-            visibleFrame: display.visibleFrame,
-            minimumFrameSize: bounds.minimumFrameSize,
-            magnification: nextMagnification
+        let targetFrame = policy.pixelAlignedFrame(
+            policy.zoomedFrame(
+                around: anchor,
+                fittedFrameSize: fittedFrameSize,
+                visibleFrame: display.visibleFrame,
+                minimumFrameSize: bounds.minimumFrameSize,
+                magnification: nextMagnification
+            ),
+            backingScale: display.backingScale
         )
 
-        window.setFrame(targetFrame, display: false)
+        return ViewerWindowZoomPlan(
+            sourceFrame: currentFrame,
+            targetFrame: targetFrame,
+            contentSize: window.contentRect(forFrameRect: targetFrame).size,
+            magnification: nextMagnification,
+            anchor: anchor,
+            backingScale: display.backingScale
+        )
+    }
+
+    func commitWindowZoom(
+        window: NSWindow,
+        plan: ViewerWindowZoomPlan
+    ) -> ViewerWindowZoomTransition? {
+        guard preferences.zoomBehavior == .windowThenCanvas,
+              fittedRequest != nil,
+              !window.styleMask.contains(.fullScreen)
+        else { return nil }
+        let pixelTolerance = 0.5 / max(plan.backingScale, 1)
+        guard framesMatch(window.frame, plan.sourceFrame, tolerance: pixelTolerance) else {
+            return nil
+        }
+        if plan.targetFrame != plan.sourceFrame {
+            window.setFrame(plan.targetFrame, display: false)
+        }
         let actualFrame = window.frame
         zoomState = ViewerWindowZoomState(
-            magnification: nextMagnification,
+            magnification: plan.magnification,
             frame: actualFrame,
-            anchor: anchor
+            anchor: plan.anchor
         )
         let contentSize = window.contentRect(forFrameRect: actualFrame).size
         return ViewerWindowZoomTransition(contentSize: contentSize)

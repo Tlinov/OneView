@@ -22,7 +22,7 @@ struct ViewerDocumentWindowSizingTests {
         )
         let fittedFrame = window.frame
 
-        #expect(sizer.zoom(window: window, factor: 2, display: display) != nil)
+        #expect(scaleViewerWindow(sizer, window: window, factor: 2, display: display) != nil)
         let zoomedFrame = window.frame
         #expect(zoomedFrame != fittedFrame)
 

@@ -83,6 +83,7 @@ final class SVGViewportTransaction {
                 return
             }
             canvasView.layoutSubtreeIfNeeded()
+            synchronizeTransitionViewFrame()
             webView.setMagnification(magnification, centeredAt: center)
             _ = await waitForExactFrame(
                 magnification: magnification,
@@ -108,12 +109,13 @@ final class SVGViewportTransaction {
         !isInvalidated && revision == requestRevision && !Task.isCancelled
     }
 
-    private func captureSnapshot() async -> NSImage? {
+    private func captureSnapshot(afterScreenUpdates: Bool) async -> NSImage? {
         guard let webView, webView.bounds.width > 0, webView.bounds.height > 0 else {
             return nil
         }
         let configuration = WKSnapshotConfiguration()
         configuration.rect = webView.bounds
+        configuration.afterScreenUpdates = afterScreenUpdates
         for _ in 0 ..< 3 {
             if Task.isCancelled { return nil }
             guard let snapshot = try? await webView.takeSnapshot(configuration: configuration)
@@ -128,7 +130,7 @@ final class SVGViewportTransaction {
 
     private func waitForTransitionSnapshot(_ requestRevision: UInt64) async -> NSImage? {
         while isCurrent(requestRevision) {
-            if let snapshot = await captureSnapshot() { return snapshot }
+            if let snapshot = await captureSnapshot(afterScreenUpdates: false) { return snapshot }
             try? await Task.sleep(for: .milliseconds(16))
         }
         return nil
@@ -136,18 +138,18 @@ final class SVGViewportTransaction {
 
     private func installTransitionView(_ image: NSImage) {
         guard transitionView == nil, let canvasView, let webView else { return }
-        let view = NSImageView(frame: canvasView.bounds)
+        let view = NSImageView(frame: .zero)
         view.image = image
         view.imageScaling = .scaleAxesIndependently
         view.imageAlignment = .alignCenter
         view.animates = false
-        view.autoresizingMask = [.width, .height]
         view.wantsLayer = true
         view.layer?.backgroundColor = NSColor.clear.cgColor
         view.layer?.magnificationFilter = .linear
         view.layer?.minificationFilter = .linear
         canvasView.addSubview(view, positioned: .above, relativeTo: webView)
         transitionView = view
+        synchronizeTransitionViewFrame()
         lastRefinementUsedBuffer = true
     }
 
@@ -164,7 +166,7 @@ final class SVGViewportTransaction {
             let hasExactViewport = await viewportMetrics().map {
                 viewportMatches($0, magnification: magnification)
             } ?? false
-            if hasExactViewport, await captureSnapshot() != nil {
+            if hasExactViewport, await captureSnapshot(afterScreenUpdates: true) != nil {
                 return true
             }
             try? await Task.sleep(for: .milliseconds(8))
@@ -210,5 +212,21 @@ final class SVGViewportTransaction {
         return abs(metrics.width - expectedWidth) <= dimensionTolerance
             && abs(metrics.height - expectedHeight) <= dimensionTolerance
             && abs(metrics.scale - magnification) <= scaleTolerance
+    }
+
+    func synchronizeTransitionViewFrame() {
+        guard let transitionView, let canvasView else { return }
+        let scale = max(canvasView.window?.backingScaleFactor ?? 1, 1)
+        let bounds = canvasView.bounds
+        let minX = (bounds.minX * scale).rounded(.down) / scale
+        let minY = (bounds.minY * scale).rounded(.down) / scale
+        let maxX = (bounds.maxX * scale).rounded(.up) / scale
+        let maxY = (bounds.maxY * scale).rounded(.up) / scale
+        transitionView.frame = CGRect(
+            x: minX,
+            y: minY,
+            width: maxX - minX,
+            height: maxY - minY
+        )
     }
 }

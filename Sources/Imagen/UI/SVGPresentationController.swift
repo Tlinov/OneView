@@ -388,6 +388,7 @@ final class SVGCanvasView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
+        layer?.masksToBounds = true
         webView.frame = bounds
         webView.autoresizingMask = [.width, .height]
         addSubview(webView)
@@ -410,6 +411,7 @@ final class SVGCanvasView: NSView {
         super.layout()
         webView.frame = bounds
         inputSurface.frame = bounds
+        viewportTransaction?.synchronizeTransitionViewFrame()
     }
 
     var hasMagnificationTransitionBuffer: Bool {

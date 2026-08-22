@@ -5,7 +5,7 @@ struct ZoomablePDFCanvas: NSViewRepresentable {
     @ObservedObject var presentation: PDFPresentationController
     let presentationID: MediaPresentationID
     let command: ViewerControls.Event?
-    let resizeWindow: (CGFloat) -> CGSize?
+    let windowScaler: ViewerWindowScaler
     let fitWindow: (MediaPresentationID, ImageSourceGeometry) -> CGSize?
     let navigateHorizontally: (NavigationDirection) -> Void
     let canNavigateHorizontally: (NavigationDirection) -> Bool
@@ -70,7 +70,7 @@ struct ZoomablePDFCanvas: NSViewRepresentable {
 
     private func configure(_ scrollView: ImageCanvasScrollView) {
         scrollView.contentScalingMode = .documentResize
-        scrollView.resizeWindow = resizeWindow
+        scrollView.windowScaler = windowScaler
         scrollView.navigateHorizontally = navigateHorizontally
         scrollView.canNavigateHorizontally = canNavigateHorizontally
         scrollView.navigatePagesVertically = navigatePagesVertically

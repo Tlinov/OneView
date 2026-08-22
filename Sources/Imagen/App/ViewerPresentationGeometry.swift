@@ -1,5 +1,20 @@
 import AppKit
 
+enum ViewerFitIntent {
+    case immediate
+    case visibleImageChange
+}
+
+struct ViewerMediaFitRequest {
+    let assetID: URL
+    let presentationSessionID: UUID?
+    let browsingSessionID: UUID?
+    let sourceGeometry: ImageSourceGeometry
+    let display: ViewerDisplayContext?
+    let force: Bool
+    let intent: ViewerFitIntent
+}
+
 enum ViewerFitSubject: Equatable {
     case empty
     case failureURL(URL)
@@ -67,6 +82,23 @@ struct ViewerDisplayContext: Equatable {
 
 struct ViewerWindowZoomTransition: Equatable {
     let contentSize: CGSize
+}
+
+struct ViewerWindowZoomPlan: Equatable {
+    let sourceFrame: CGRect
+    let targetFrame: CGRect
+    let contentSize: CGSize
+    let magnification: CGFloat
+    let anchor: CGPoint
+    let backingScale: CGFloat
+}
+
+@MainActor
+struct ViewerWindowScaler {
+    let plan: (_ factor: CGFloat) -> ViewerWindowZoomPlan?
+    let commit: (_ plan: ViewerWindowZoomPlan) -> ViewerWindowZoomTransition?
+
+    static let inert = Self(plan: { _ in nil }, commit: { _ in nil })
 }
 
 struct TextDocumentWindowScale: Equatable {

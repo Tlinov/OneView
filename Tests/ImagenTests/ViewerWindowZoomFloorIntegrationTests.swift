@@ -8,11 +8,7 @@ struct ViewerWindowZoomFloorIntegrationTests {
         let fixture = RetinaPortraitWindowFixture()
         let fittedFrame = fixture.window.frame
 
-        #expect(fixture.sizer.zoom(
-            window: fixture.window,
-            factor: 0.8,
-            display: fixture.display
-        ) == nil)
+        #expect(fixture.scaler.plan(0.8) == nil)
         #expect(fixture.window.frame == fittedFrame)
     }
 
@@ -22,11 +18,7 @@ struct ViewerWindowZoomFloorIntegrationTests {
         let fittedFrame = fixture.window.frame
         fixture.window.contentMinSize = .zero
 
-        #expect(fixture.sizer.zoom(
-            window: fixture.window,
-            factor: 0.8,
-            display: fixture.display
-        ) == nil)
+        #expect(fixture.scaler.plan(0.8) == nil)
         #expect(fixture.window.frame == fittedFrame)
     }
 
@@ -36,10 +28,10 @@ struct ViewerWindowZoomFloorIntegrationTests {
         let fittedFrame = fixture.window.frame
 
         for _ in 0 ..< 4 {
-            _ = fixture.sizer.zoom(window: fixture.window, factor: 1.25, display: fixture.display)
+            fixture.scaleWindow(by: 1.25)
         }
         for _ in 0 ..< 4 {
-            _ = fixture.sizer.zoom(window: fixture.window, factor: 0.8, display: fixture.display)
+            fixture.scaleWindow(by: 0.8)
         }
 
         #expect(fixture.window.frame == fittedFrame)
@@ -55,13 +47,7 @@ struct ViewerWindowZoomFloorIntegrationTests {
         fixture.window.contentView = canvas
         canvas.layoutSubtreeIfNeeded()
         canvas.fitImage()
-        canvas.resizeWindow = { factor in
-            fixture.sizer.zoom(
-                window: fixture.window,
-                factor: factor,
-                display: fixture.display
-            )?.contentSize
-        }
+        canvas.windowScaler = fixture.scaler
         let fittedFrame = fixture.window.frame
 
         canvas.zoom(by: 1.25)
@@ -85,6 +71,10 @@ private struct RetinaPortraitWindowFixture {
         backingScale: 2
     )
 
+    var scaler: ViewerWindowScaler {
+        sizer.windowScaler(for: window, display: display)
+    }
+
     init() {
         sizer.fit(
             window: window,
@@ -92,5 +82,10 @@ private struct RetinaPortraitWindowFixture {
             sourceGeometry: .pixels(CGSize(width: 595, height: 842)),
             display: display
         )
+    }
+
+    func scaleWindow(by factor: CGFloat) {
+        guard let plan = scaler.plan(factor) else { return }
+        _ = scaler.commit(plan)
     }
 }

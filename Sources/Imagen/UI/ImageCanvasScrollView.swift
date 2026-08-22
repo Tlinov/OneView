@@ -21,11 +21,6 @@ final class ImageCanvasScrollView: NSScrollView {
         case custom
     }
 
-    private struct WindowTarget {
-        let viewport: CGSize
-        let visibleFrame: CGRect?
-    }
-
     var imagePointSize: CGSize = .zero
     var contentScalingMode = CanvasContentScalingMode.scrollViewMagnification {
         didSet {
@@ -39,7 +34,7 @@ final class ImageCanvasScrollView: NSScrollView {
         }
     }
 
-    var resizeWindow: (CGFloat) -> CGSize? = { _ in nil }
+    var windowScaler = ViewerWindowScaler.inert
     var magnificationChanged: (CGFloat) -> Void = { _ in }
     var backingScaleChanged: (CGFloat) -> Void = { _ in }
     var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
@@ -53,7 +48,7 @@ final class ImageCanvasScrollView: NSScrollView {
     private var fittedMagnification: CGFloat = 1
     private(set) var presentationMagnification: CGFloat = 1
     private var magnificationMode: MagnificationMode = .fitted
-    private var windowTarget: WindowTarget?
+    private var windowTarget: ImageCanvasWindowTarget?
     private var magnificationGesture = MagnificationGestureAccumulator()
     private var scrollGestureRouter = MediaScrollGestureRouter()
     private var pendingMagnificationNotification = false
@@ -112,7 +107,7 @@ final class ImageCanvasScrollView: NSScrollView {
         centeredAt point: CGPoint?
     ) {
         if phase.contains(.began) {
-            beginInteractiveDocumentMagnification()
+            beginDeferredDocumentMagnification()
         }
         let factor = magnificationGesture.consume(
             phase: phase,
@@ -122,7 +117,7 @@ final class ImageCanvasScrollView: NSScrollView {
             zoom(by: factor, centeredAt: point)
         }
         if phase.contains(.ended) || phase.contains(.cancelled) {
-            endInteractiveDocumentMagnification()
+            endDeferredDocumentMagnification()
         }
     }
 
@@ -154,7 +149,11 @@ final class ImageCanvasScrollView: NSScrollView {
 
 extension ImageCanvasScrollView {
     func fitImage(viewport: CGSize? = nil) {
-        setWindowTargetViewport(viewport)
+        if let viewport, viewportMatchesContentSize(viewport) {
+            setWindowTargetViewport(nil)
+        } else {
+            setWindowTargetViewport(viewport)
+        }
         reconcileWindowTargetViewport()
         magnificationMode = .fitted
         applyFittedMagnification(viewport: windowTargetViewport)
@@ -175,6 +174,12 @@ extension ImageCanvasScrollView {
 
     func zoom(by factor: CGFloat, centeredAt point: CGPoint? = nil) {
         guard factor.isFinite, factor > 0, factor != 1 else { return }
+        let ownsDeferredTransform = beginDeferredDocumentMagnification()
+        defer {
+            if ownsDeferredTransform {
+                endDeferredDocumentMagnification()
+            }
+        }
         let center = point ?? CGPoint(x: documentVisibleRect.midX, y: documentVisibleRect.midY)
         let coupledMagnification = ImageDisplayGeometry.coveringMagnification(
             imageSize: imagePointSize,
@@ -197,24 +202,46 @@ extension ImageCanvasScrollView {
             return
         }
 
-        if let viewport = resizeWindow(factor) {
-            setWindowTargetViewport(viewport)
+        if let plan = windowScaler.plan(factor) {
+            prepareWindowResize(viewport: plan.contentSize, centeredAt: center)
+            layoutSubtreeIfNeeded()
+            guard let transition = windowScaler.commit(plan) else {
+                restoreCurrentWindowViewport(centeredAt: center)
+                return
+            }
+            prepareWindowResize(viewport: transition.contentSize, centeredAt: center)
             reconcileWindowTargetViewport()
-            updateFittedMagnification(viewport: viewport)
-            let targetMagnification = ImageDisplayGeometry.coveringMagnification(
-                imageSize: imagePointSize,
-                viewport: viewport
-            )
-            magnificationMode = abs(targetMagnification - fittedMagnification)
-                <= magnificationTolerance(for: fittedMagnification) ? .fitted : .custom
-            setCanvasMagnification(
-                constrainedMagnification(targetMagnification),
-                centeredAt: center
-            )
             updateDocumentFrameForWindowTransition()
         } else if factor > 1 {
             changeMagnification(by: factor, centeredAt: center)
         }
+    }
+
+    private func prepareWindowResize(viewport: CGSize, centeredAt point: CGPoint) {
+        guard viewport.width > 0, viewport.height > 0 else { return }
+        setWindowTargetViewport(viewport, kind: .preparedWindowResize)
+        updateFittedMagnification(viewport: viewport)
+        let targetMagnification = ImageDisplayGeometry.coveringMagnification(
+            imageSize: imagePointSize,
+            viewport: viewport
+        )
+        magnificationMode = abs(targetMagnification - fittedMagnification)
+            <= magnificationTolerance(for: fittedMagnification) ? .fitted : .custom
+        setCanvasMagnification(
+            constrainedMagnification(targetMagnification),
+            centeredAt: point
+        )
+        updateDocumentFrameForWindowTransition()
+        documentView?.layoutSubtreeIfNeeded()
+    }
+
+    private func restoreCurrentWindowViewport(centeredAt point: CGPoint) {
+        let viewport = contentSize
+        if viewport.width > 0, viewport.height > 0 {
+            prepareWindowResize(viewport: viewport, centeredAt: point)
+        }
+        setWindowTargetViewport(nil)
+        updateDocumentFrameForWindowTransition()
     }
 
     func changeMagnification(by factor: CGFloat, centeredAt point: CGPoint? = nil) {
@@ -292,15 +319,22 @@ extension ImageCanvasScrollView {
         }
     }
 
-    private func setWindowTargetViewport(_ viewport: CGSize?) {
-        let wasActive = windowTarget != nil
+    private func setWindowTargetViewport(
+        _ viewport: CGSize?,
+        kind: ImageCanvasWindowTargetKind = .animatedSurfaceDeformation
+    ) {
+        let wasDeformingSurface = windowTarget?.kind.deformsNativeSurface == true
         windowTarget = viewport.map {
-            WindowTarget(viewport: $0, visibleFrame: window?.screen?.visibleFrame)
+            ImageCanvasWindowTarget(
+                viewport: $0,
+                visibleFrame: window?.screen?.visibleFrame,
+                kind: kind
+            )
         }
-        let isActive = windowTarget != nil
-        if wasActive != isActive {
+        let deformsSurface = windowTarget?.kind.deformsNativeSurface == true
+        if wasDeformingSurface != deformsSurface {
             (documentView as? ImageCanvasWindowTargetResponding)?
-                .imageCanvasWindowTargetDidChange(isActive: isActive)
+                .imageCanvasWindowTargetDidChange(isActive: deformsSurface)
         }
     }
 
@@ -310,11 +344,16 @@ extension ImageCanvasScrollView {
         let frameSize: CGSize
         if contentScalingMode == .documentResize {
             let followsWindowTarget = windowTarget != nil
-                && !deferredMagnificationState.isInteractive
+                && !deferredMagnificationState.isLiveTransformActive
                 && contentSize.width > 0
                 && contentSize.height > 0
             if followsWindowTarget {
-                frameSize = contentSize
+                frameSize = switch windowTarget?.kind {
+                case .preparedWindowResize:
+                    windowTarget?.viewport ?? contentSize
+                case .animatedSurfaceDeformation, nil:
+                    contentSize
+                }
             } else {
                 let layoutMagnification = deferredDocumentScaling == nil
                     ? presentationMagnification
@@ -364,7 +403,7 @@ extension ImageCanvasScrollView {
             presentationMagnification = next
             setMagnification(next, centeredAt: point)
         case .documentResize:
-            if deferredMagnificationState.isInteractive, deferredDocumentScaling != nil {
+            if deferredMagnificationState.isLiveTransformActive, deferredDocumentScaling != nil {
                 updateDeferredDocumentMagnification(to: next, centeredAt: point)
             } else {
                 resizeDocument(to: next, centeredAt: point)
@@ -543,35 +582,5 @@ private extension ImageCanvasScrollView {
 
     private var movementTolerance: CGFloat {
         scrollTolerance
-    }
-}
-
-private final class ImageCenteringClipView: NSClipView {
-    override var mouseDownCanMoveWindow: Bool {
-        true
-    }
-
-    override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
-        var bounds = super.constrainBoundsRect(proposedBounds)
-        guard let documentView else { return bounds }
-
-        if documentView.frame.width < bounds.width {
-            bounds.origin.x = -(bounds.width - documentView.frame.width) / 2
-        }
-        if documentView.frame.height < bounds.height {
-            bounds.origin.y = -(bounds.height - documentView.frame.height) / 2
-        }
-        return bounds
-    }
-}
-
-extension NSView {
-    var enclosingImageCanvasScrollView: ImageCanvasScrollView? {
-        var candidate = superview
-        while let view = candidate {
-            if let scrollView = view as? ImageCanvasScrollView { return scrollView }
-            candidate = view.superview
-        }
-        return nil
     }
 }

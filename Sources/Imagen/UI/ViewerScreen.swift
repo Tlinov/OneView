@@ -136,7 +136,7 @@ struct ViewerScreen: View {
             baseFrame: decoded,
             presentationID: presentationID,
             command: controls.command,
-            resizeWindow: { presentationGeometry?.zoom(by: $0)?.contentSize },
+            windowScaler: presentationGeometry?.windowScaler ?? .inert,
             fitWindow: fitWindow,
             navigateHorizontally: navigateHorizontally,
             canNavigateHorizontally: canNavigateHorizontally,
@@ -161,7 +161,7 @@ struct ViewerScreen: View {
             presentation: presentation,
             presentationID: MediaPresentationID(asset: asset),
             command: controls.command,
-            resizeWindow: { presentationGeometry?.zoom(by: $0)?.contentSize },
+            windowScaler: presentationGeometry?.windowScaler ?? .inert,
             fitWindow: fitWindow,
             navigateHorizontally: navigateHorizontally,
             canNavigateHorizontally: canNavigateHorizontally,
@@ -180,7 +180,7 @@ struct ViewerScreen: View {
             presentation: presentation,
             presentationID: MediaPresentationID(asset: asset),
             command: controls.command,
-            resizeWindow: { presentationGeometry?.zoom(by: $0)?.contentSize },
+            windowScaler: presentationGeometry?.windowScaler ?? .inert,
             fitWindow: fitWindow,
             navigateHorizontally: navigateHorizontally,
             canNavigateHorizontally: canNavigateHorizontally,
@@ -202,7 +202,7 @@ struct ViewerScreen: View {
             presentation: presentation,
             presentationID: MediaPresentationID(asset: asset),
             command: controls.command,
-            resizeWindow: { presentationGeometry?.zoom(by: $0)?.contentSize },
+            windowScaler: presentationGeometry?.windowScaler ?? .inert,
             fitWindow: fitWindow,
             navigateHorizontally: navigateHorizontally,
             canNavigateHorizontally: canNavigateHorizontally,
@@ -277,7 +277,7 @@ private struct AnimationAwareImageCanvas: View {
     let baseFrame: RasterDecode
     let presentationID: MediaPresentationID
     let command: ViewerControls.Event?
-    let resizeWindow: (CGFloat) -> CGSize?
+    let windowScaler: ViewerWindowScaler
     let fitWindow: (MediaPresentationID, ImageSourceGeometry) -> CGSize?
     let navigateHorizontally: (NavigationDirection) -> Void
     let canNavigateHorizontally: (NavigationDirection) -> Bool
@@ -295,7 +295,7 @@ private struct AnimationAwareImageCanvas: View {
             presentationID: presentationID,
             sourceGeometry: baseFrame.sourceGeometry,
             command: command,
-            resizeWindow: resizeWindow,
+            windowScaler: windowScaler,
             fitWindow: fitWindow,
             navigateHorizontally: navigateHorizontally,
             canNavigateHorizontally: canNavigateHorizontally,

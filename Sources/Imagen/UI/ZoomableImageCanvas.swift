@@ -6,7 +6,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     let presentationID: MediaPresentationID
     let sourceGeometry: ImageSourceGeometry
     let command: ViewerControls.Event?
-    let resizeWindow: (CGFloat) -> CGSize?
+    let windowScaler: ViewerWindowScaler
     let fitWindow: (MediaPresentationID, ImageSourceGeometry) -> CGSize?
     let navigateHorizontally: (NavigationDirection) -> Void
     var canNavigateHorizontally: (NavigationDirection) -> Bool = { _ in true }
@@ -24,7 +24,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
 
     func makeNSView(context _: Context) -> ImageCanvasScrollView {
         let scrollView = ImageCanvasScrollView()
-        scrollView.resizeWindow = resizeWindow
+        scrollView.windowScaler = windowScaler
         scrollView.navigateHorizontally = navigateHorizontally
         scrollView.canNavigateHorizontally = canNavigateHorizontally
         scrollView.navigatePagesVertically = navigatePagesVertically
@@ -40,7 +40,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     }
 
     func updateNSView(_ scrollView: ImageCanvasScrollView, context: Context) {
-        scrollView.resizeWindow = resizeWindow
+        scrollView.windowScaler = windowScaler
         scrollView.navigateHorizontally = navigateHorizontally
         scrollView.canNavigateHorizontally = canNavigateHorizontally
         scrollView.navigatePagesVertically = navigatePagesVertically

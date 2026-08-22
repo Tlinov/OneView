@@ -101,8 +101,8 @@ extension ViewerModel {
                 loadSVG(asset, epoch: epoch)
             case .video:
                 loadVideo(asset, epoch: epoch)
-            case .text:
-                loadTextDocument(asset, epoch: epoch)
+            case let .text(format):
+                loadTextDocument(asset, format: format, epoch: epoch)
             case .systemPreview:
                 loadSystemPreview(asset, epoch: epoch)
             }
@@ -208,9 +208,9 @@ extension ViewerModel {
 
     private func loadSVG(_ asset: ImageAsset, epoch: UInt64) {
         let shouldAutoplay = preferences.autoplayAnimations
-        loadingTask = Task { [weak self] in
+        loadingTask = Task { [weak self, sourceRepository] in
             do {
-                let document = try await SVGDocumentLoader.load(asset.url)
+                let document = try await sourceRepository.takeSVG(asset.url)
                 try Task.checkCancellation()
                 let presentation = SVGPresentationController(
                     document: document,
@@ -244,10 +244,12 @@ extension ViewerModel {
 
     private func loadPDF(_ asset: ImageAsset, epoch: UInt64) {
         let requestedPageIndex = frameTargetIndex
-        loadingTask = Task { [weak self] in
+        loadingTask = Task { [weak self, sourceRepository] in
             do {
-                let presentation = try await PDFPresentationController.load(
-                    asset.url,
+                let source = try await sourceRepository.takePDF(asset.url)
+                try Task.checkCancellation()
+                let presentation = try PDFPresentationController.load(
+                    source,
                     pageIndex: requestedPageIndex
                 )
                 guard let self, isCurrent(asset: asset, epoch: epoch) else {
@@ -287,9 +289,11 @@ extension ViewerModel {
 
     private func loadVideo(_ asset: ImageAsset, epoch: UInt64) {
         let shouldAutoplay = preferences.autoplayVideos
-        loadingTask = Task { [weak self] in
+        loadingTask = Task { [weak self, sourceRepository] in
             do {
-                let playback = try await VideoPlaybackController.load(asset.url)
+                let source = try await sourceRepository.takeVideo(asset.url)
+                try Task.checkCancellation()
+                let playback = VideoPlaybackController.load(source)
                 guard let self, !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
                     playback.invalidate()
                     return
@@ -309,10 +313,14 @@ extension ViewerModel {
 
     private func loadSystemPreview(_ asset: ImageAsset, epoch: UInt64) {
         let shouldAutoplay = preferences.autoplayVideos
-        loadingTask = Task { [weak self] in
+        loadingTask = Task { [weak self, sourceRepository] in
+            let source = try? await sourceRepository.takeSystemPreview(asset.url)
+            guard !Task.isCancelled else { return }
             let presentation = SystemPreviewController(
                 url: asset.url,
-                autoplay: shouldAutoplay
+                autoplay: shouldAutoplay,
+                sourceGeometry: source?.sourceGeometry
+                    ?? .inferredPoints(CGSize(width: 900, height: 600))
             )
             guard let self, isCurrent(asset: asset, epoch: epoch) else {
                 presentation.invalidate()
@@ -339,10 +347,17 @@ extension ViewerModel {
         }
     }
 
-    private func loadTextDocument(_ asset: ImageAsset, epoch: UInt64) {
-        loadingTask = Task { [weak self, textDocumentLoader] in
+    private func loadTextDocument(
+        _ asset: ImageAsset,
+        format: TextDocumentFormat,
+        epoch: UInt64
+    ) {
+        loadingTask = Task { [weak self, sourceRepository] in
             do {
-                let loaded = try await textDocumentLoader(asset.url)
+                let loaded = try await sourceRepository.takeText(
+                    asset.url,
+                    format: format
+                )
                 guard let self, !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
                     return
                 }

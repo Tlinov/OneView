@@ -122,16 +122,18 @@ struct MediaFileActionControllerTests {
     }
 
     private func textViewer() -> ViewerModel {
-        ViewerModel(textDocumentLoader: { url in
-            TextDocumentLoader.LoadedDocument(
-                format: .source(.plain),
-                source: "content",
-                fileSnapshot: TextDocumentLoader.FileSnapshot(
-                    encoding: .utf8(hasBOM: false),
-                    fingerprint: FileContentFingerprint.make(for: url)
+        ViewerModel(
+            sourceRepository: PresentationSourceRepository { url in
+                TextDocumentLoader.LoadedDocument(
+                    format: .source(.plain),
+                    source: "content",
+                    fileSnapshot: TextDocumentLoader.FileSnapshot(
+                        encoding: .utf8(hasBOM: false),
+                        fingerprint: FileContentFingerprint.make(for: url)
+                    )
                 )
-            )
-        })
+            }
+        )
     }
 
     private func waitUntil(

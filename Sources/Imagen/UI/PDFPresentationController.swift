@@ -2,6 +2,31 @@ import AppKit
 import Foundation
 @preconcurrency import PDFKit
 
+struct PDFPreparedSource: @unchecked Sendable {
+    let url: URL
+    let document: PDFDocument
+
+    static func load(
+        _ url: URL,
+        priority: TaskPriority = Task.currentPriority
+    ) async throws -> PDFPreparedSource {
+        let normalizedURL = url.standardizedFileURL
+        let signposter = PresentationInstrumentation.signposter
+        let interval = signposter.beginInterval(
+            "PrepareSource",
+            id: signposter.makeSignpostID()
+        )
+        defer { signposter.endInterval("PrepareSource", interval) }
+
+        return try await Task.detached(priority: priority) {
+            guard let document = PDFDocument(url: normalizedURL) else {
+                throw PresentationPreparationError.unreadable
+            }
+            return PDFPreparedSource(url: normalizedURL, document: document)
+        }.value
+    }
+}
+
 @MainActor
 final class PDFPresentationController: ObservableObject {
     @Published private(set) var pageIndex: Int
@@ -36,17 +61,18 @@ final class PDFPresentationController: ObservableObject {
     }
 
     static func load(_ url: URL, pageIndex: Int) async throws -> PDFPresentationController {
-        let normalizedURL = url.standardizedFileURL
-        let handle = try await Task.detached(priority: .userInitiated) {
-            guard let document = PDFDocument(url: normalizedURL) else {
-                throw PresentationPreparationError.unreadable
-            }
-            return PDFDocumentHandle(document)
-        }.value
+        let source = try await PDFPreparedSource.load(url)
         try Task.checkCancellation()
-        return try PDFPresentationController(
-            url: normalizedURL,
-            document: handle.document,
+        return try load(source, pageIndex: pageIndex)
+    }
+
+    static func load(
+        _ source: PDFPreparedSource,
+        pageIndex: Int
+    ) throws -> PDFPresentationController {
+        try PDFPresentationController(
+            url: source.url,
+            document: source.document,
             pageIndex: pageIndex
         )
     }
@@ -109,14 +135,6 @@ final class PDFPresentationController: ObservableObject {
         let rotation = ((page.rotation % 360) + 360) % 360
         guard rotation == 90 || rotation == 270 else { return size }
         return CGSize(width: size.height, height: size.width)
-    }
-}
-
-private final class PDFDocumentHandle: @unchecked Sendable {
-    let document: PDFDocument
-
-    init(_ document: PDFDocument) {
-        self.document = document
     }
 }
 

@@ -3,7 +3,6 @@ import Observation
 
 @MainActor
 final class ViewerModel: ObservableObject {
-    typealias TextDocumentLoading = @Sendable (URL) async throws -> TextDocumentLoader.LoadedDocument
     typealias DocumentOpened = @MainActor ([URL]) -> Void
 
     @Published private(set) var state: State = .empty
@@ -25,8 +24,8 @@ final class ViewerModel: ObservableObject {
     let documentPagePreviews: DocumentPagePreviewProvider
     let pipeline: RasterPipeline
     let presentationResolver: PresentationResolver
+    let sourceRepository: PresentationSourceRepository
     private let catalogDiscovery: any FolderCatalogDiscovering
-    let textDocumentLoader: TextDocumentLoading
     private let documentOpened: DocumentOpened
     let neighborPrefetch: NeighborPrefetchController
     let documentPagePrefetch: DocumentPagePrefetchController
@@ -57,20 +56,21 @@ final class ViewerModel: ObservableObject {
         presentationResolver: PresentationResolver = PresentationResolver(),
         catalogDiscovery: any FolderCatalogDiscovering = FolderCatalogDiscovery(),
         preferences: ImagenPreferences = ImagenPreferences(),
-        textDocumentLoader: @escaping TextDocumentLoading = { try await TextDocumentLoader.loadDocument($0) },
+        sourceRepository: PresentationSourceRepository = .shared,
         documentOpened: @escaping DocumentOpened = { _ in }
     ) {
         self.pipeline = pipeline
         self.presentationResolver = presentationResolver
+        self.sourceRepository = sourceRepository
         self.preferences = preferences
         observedBehavior = preferences.snapshot
         documentPagePreviews = DocumentPagePreviewProvider(pipeline: pipeline)
         self.catalogDiscovery = catalogDiscovery
-        self.textDocumentLoader = textDocumentLoader
         self.documentOpened = documentOpened
         neighborPrefetch = NeighborPrefetchController(
             pipeline: pipeline,
-            presentationResolver: presentationResolver
+            presentationResolver: presentationResolver,
+            sourceRepository: sourceRepository
         )
         documentPagePrefetch = DocumentPagePrefetchController(pipeline: pipeline)
         observePreferences()

@@ -4,7 +4,7 @@ import Testing
 
 struct NeighborPrefetchControllerTests {
     @MainActor
-    @Test func prefetchesOnlyAdjacentImagesAtTheGuaranteedCacheableBudget() async throws {
+    @Test func prefetchesBothAdjacentAssetsAtTheGuaranteedCacheableBudget() async throws {
         let recorder = PrefetchRecorder()
         let controller = NeighborPrefetchController { asset, size in
             recorder.record(asset: asset, size: size)
@@ -18,13 +18,14 @@ struct NeighborPrefetchControllerTests {
         ]
 
         controller.prefetch(catalog: catalog, selectedIndex: 2, maxPixelSize: 3072)
-        try await recorder.waitForCalls(1)
+        try await recorder.waitForCalls(2)
         try await Task.sleep(for: .milliseconds(40))
 
         #expect(recorder.calls.map(\.size) == [
             ImageRenderPolicy.maximumCacheablePrefetchPixelSize,
+            ImageRenderPolicy.maximumCacheablePrefetchPixelSize,
         ])
-        #expect(recorder.calls.map(\.asset.name) == ["d.png"])
+        #expect(recorder.calls.map(\.asset.name).sorted() == ["b.mov", "d.png"])
     }
 
     @MainActor

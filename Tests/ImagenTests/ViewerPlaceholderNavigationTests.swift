@@ -12,12 +12,14 @@ struct ViewerPlaceholderNavigationTests {
         let fixture = try PlaceholderNavigationFixture(fileCount: 2)
         defer { try? FileManager.default.removeItem(at: fixture.directory) }
         let slowURL = fixture.urls[0]
-        let viewer = ViewerModel(textDocumentLoader: { url in
-            if url.standardizedFileURL == slowURL {
-                try await Task.sleep(for: .seconds(30))
+        let viewer = ViewerModel(
+            sourceRepository: PresentationSourceRepository { url in
+                if url.standardizedFileURL == slowURL {
+                    try await Task.sleep(for: .seconds(30))
+                }
+                return try await TextDocumentLoader.loadDocument(url)
             }
-            return try await TextDocumentLoader.loadDocument(url)
-        })
+        )
 
         viewer.open(slowURL)
         try await waitUntil("pending first file and discovered neighbor") {
@@ -40,12 +42,14 @@ struct ViewerPlaceholderNavigationTests {
         let fixture = try PlaceholderNavigationFixture(fileCount: 3)
         defer { try? FileManager.default.removeItem(at: fixture.directory) }
         let failedURL = fixture.urls[1]
-        let viewer = ViewerModel(textDocumentLoader: { url in
-            if url.standardizedFileURL == failedURL {
-                throw ExpectedNavigationFailure()
+        let viewer = ViewerModel(
+            sourceRepository: PresentationSourceRepository { url in
+                if url.standardizedFileURL == failedURL {
+                    throw ExpectedNavigationFailure()
+                }
+                return try await TextDocumentLoader.loadDocument(url)
             }
-            return try await TextDocumentLoader.loadDocument(url)
-        })
+        )
 
         viewer.open(fixture.urls[0])
         try await waitUntil("first document and complete catalog") {

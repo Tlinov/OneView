@@ -11,24 +11,15 @@ enum VideoPlaybackError: LocalizedError {
     }
 }
 
-@MainActor
-final class VideoPlaybackController: ObservableObject {
-    let player: AVPlayer
+struct VideoPreparedSource: @unchecked Sendable {
+    let url: URL
+    let asset: AVURLAsset
     let pixelSize: CGSize
     let duration: TimeInterval
 
-    @Published private(set) var currentTime: TimeInterval = 0
-    @Published private(set) var isPlaying = false
-
-    private var timeObserver: VideoObserverToken?
-    private var endObserver: VideoObserverToken?
-    private var interruptionObservers: [VideoObserverToken] = []
-    private var timeControlObserver: NSKeyValueObservation?
-    private var previewSeekTask: Task<Void, Never>?
-    private var isScrubbing = false
-
-    static func load(_ url: URL) async throws -> VideoPlaybackController {
+    static func load(_ url: URL) async throws -> VideoPreparedSource {
         try Task.checkCancellation()
+        let url = url.standardizedFileURL
         let asset = AVURLAsset(url: url)
         guard try await asset.load(.isPlayable),
               let track = try await asset.loadTracks(withMediaType: .video).first
@@ -46,10 +37,42 @@ final class VideoPlaybackController: ObservableObject {
         }
 
         try Task.checkCancellation()
-        return VideoPlaybackController(
-            playerItem: AVPlayerItem(asset: asset),
+        return VideoPreparedSource(
+            url: url,
+            asset: asset,
             pixelSize: pixelSize,
             duration: duration
+        )
+    }
+}
+
+@MainActor
+final class VideoPlaybackController: ObservableObject {
+    let player: AVPlayer
+    let pixelSize: CGSize
+    let duration: TimeInterval
+
+    @Published private(set) var currentTime: TimeInterval = 0
+    @Published private(set) var isPlaying = false
+
+    private var timeObserver: VideoObserverToken?
+    private var endObserver: VideoObserverToken?
+    private var interruptionObservers: [VideoObserverToken] = []
+    private var timeControlObserver: NSKeyValueObservation?
+    private var previewSeekTask: Task<Void, Never>?
+    private var isScrubbing = false
+
+    static func load(_ url: URL) async throws -> VideoPlaybackController {
+        let source = try await VideoPreparedSource.load(url)
+        try Task.checkCancellation()
+        return load(source)
+    }
+
+    static func load(_ source: VideoPreparedSource) -> VideoPlaybackController {
+        VideoPlaybackController(
+            playerItem: AVPlayerItem(asset: source.asset),
+            pixelSize: source.pixelSize,
+            duration: source.duration
         )
     }
 

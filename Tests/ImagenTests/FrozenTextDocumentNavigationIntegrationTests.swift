@@ -18,7 +18,9 @@ struct FrozenTextNavigationTests {
         let fixture = try FrozenTextNavigationFixture(fileExtension: fileExtension)
         defer { fixture.remove() }
         let loader = GatedTextDocumentLoader(blockedURL: fixture.secondURL)
-        let viewer = ViewerModel(textDocumentLoader: { try await loader.load($0) })
+        let viewer = ViewerModel(
+            sourceRepository: PresentationSourceRepository(textDocumentLoader: loader.load)
+        )
         viewer.open(fixture.firstURL)
         try await waitUntil("first text document") {
             viewer.currentFrozenTextDocument?.url == fixture.firstURL && viewer.catalog.count == 2

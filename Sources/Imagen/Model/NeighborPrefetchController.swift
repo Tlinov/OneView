@@ -26,20 +26,26 @@ final class NeighborPrefetchController {
 
     convenience init(
         pipeline: RasterPipeline,
-        presentationResolver: PresentationResolver = PresentationResolver()
+        presentationResolver: PresentationResolver = PresentationResolver(),
+        sourceRepository: PresentationSourceRepository = .shared
     ) {
         self.init { asset, maxPixelSize in
-            guard let plan = try? await presentationResolver.resolve(asset.url),
-                  plan == .raster
-            else {
-                return
+            guard let plan = try? await presentationResolver.resolve(asset.url) else { return }
+            switch plan {
+            case .raster:
+                await pipeline.prefetch(asset, maxPixelSize: maxPixelSize)
+            case .pdf, .svg, .video, .text, .systemPreview:
+                await sourceRepository.prefetch(
+                    asset,
+                    plan: plan,
+                    maxPixelSize: maxPixelSize
+                )
             }
-            await pipeline.prefetch(asset, maxPixelSize: maxPixelSize)
         }
     }
 
     func prefetch(catalog: [ImageAsset], selectedIndex: Int?, maxPixelSize: Int) {
-        let assets = neighboringImages(in: catalog, selectedIndex: selectedIndex)
+        let assets = neighboringAssets(in: catalog, selectedIndex: selectedIndex)
         let targetIDs = Set(assets.map(\.id))
         let selectedID = selectedIndex.flatMap { catalog.indices.contains($0) ? catalog[$0].id : nil }
         let obsoleteFlights = flights.filter { !targetIDs.contains($0.key) }
@@ -100,7 +106,7 @@ final class NeighborPrefetchController {
         flights[assetID] = nil
     }
 
-    private func neighboringImages(
+    private func neighboringAssets(
         in catalog: [ImageAsset],
         selectedIndex: Int?
     ) -> [ImageAsset] {
@@ -108,7 +114,6 @@ final class NeighborPrefetchController {
         return [selectedIndex - 1, selectedIndex + 1]
             .filter(catalog.indices.contains)
             .map { catalog[$0] }
-            .filter { MediaFormatPolicy.kind(for: $0.url) == .image }
     }
 
     private func markRunning(_ assetID: URL, flightID: UUID) {

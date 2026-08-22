@@ -60,7 +60,10 @@ private final class SVGRootSniffer: NSObject, XMLParserDelegate {
 }
 
 enum SVGDocumentLoader {
-    static func load(_ url: URL) async throws -> SVGDocument {
+    static func load(
+        _ url: URL,
+        priority: TaskPriority = Task.currentPriority
+    ) async throws -> SVGDocument {
         let signposter = PresentationInstrumentation.signposter
         let interval = signposter.beginInterval(
             "PrepareSource",
@@ -68,7 +71,7 @@ enum SVGDocumentLoader {
         )
         defer { signposter.endInterval("PrepareSource", interval) }
 
-        return try await Task.detached(priority: .userInitiated) {
+        return try await Task.detached(priority: priority) {
             try loadSynchronously(url)
         }.value
     }

@@ -23,6 +23,7 @@ struct RasterPlaybackOwnershipTests {
 
         viewer.open(firstURL)
         let first = try await waitForPresentation(firstURL, in: viewer)
+        try await waitUntil { viewer.catalog.count == 2 && viewer.canShowNext }
         #expect(first.playbackSession.isPlaying)
 
         viewer.showNext()

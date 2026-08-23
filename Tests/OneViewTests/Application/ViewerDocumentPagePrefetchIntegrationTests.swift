@@ -10,7 +10,9 @@ struct ViewerPagePrefetchTests {
     @Test func documentNavigationReusesThePrefetchedPage() async throws {
         let requests = DocumentPageDecodeRequests()
         let viewer = ViewerModel(
-            pipeline: RasterPipeline(decoder: DocumentPageDecoder(frameCount: 3, requests: requests)),
+            pipeline: isolatedPipeline(
+                decoder: DocumentPageDecoder(frameCount: 3, requests: requests)
+            ),
 
             presentationResolver: presentationResolverFixture(.raster)
         )
@@ -30,7 +32,9 @@ struct ViewerPagePrefetchTests {
     @Test func selectingADistantPageCancelsObsoletePrefetchBeforePresentingIt() async throws {
         let transition = DocumentPageTransitionProbe()
         let viewer = ViewerModel(
-            pipeline: RasterPipeline(decoder: DocumentPageDecoder(frameCount: 4, transition: transition)),
+            pipeline: isolatedPipeline(
+                decoder: DocumentPageDecoder(frameCount: 4, transition: transition)
+            ),
 
             presentationResolver: presentationResolverFixture(.raster)
         )
@@ -56,6 +60,16 @@ struct ViewerPagePrefetchTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(await condition())
+    }
+
+    private func isolatedPipeline(decoder: any RasterDecoder) -> RasterPipeline {
+        RasterPipeline(
+            decoder: decoder,
+            resourceBudget: PresentationMemoryBudget(
+                maximumRetainedBytes: 64 * 1024 * 1024,
+                maximumTransientBytes: 64 * 1024 * 1024
+            )
+        )
     }
 }
 

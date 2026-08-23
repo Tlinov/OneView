@@ -108,6 +108,7 @@ struct OneViewEmbeddingTests {
             window.orderOut(nil)
         }
         window.contentViewController = controller
+        window.setContentSize(NSSize(width: 640, height: 420))
         window.orderFrontRegardless()
         try await waitUntil("live SVG embedding") {
             controller.state == .ready(url) && findWebView(in: controller.view) != nil

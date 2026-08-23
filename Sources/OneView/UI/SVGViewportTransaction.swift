@@ -34,6 +34,7 @@ final class SVGViewportTransaction {
     private weak var canvasView: SVGCanvasView?
     private let frameProbe: WebKitFrameProbe
     private let readinessPolicy: SVGReadinessPolicy
+    private let readinessClock: PresentationReadinessClock
     private let recoveryRequest: RecoveryRequest
     private var refinementTask: Task<Void, Never>?
     private var coverView: NSImageView?
@@ -52,12 +53,14 @@ final class SVGViewportTransaction {
         canvasView: SVGCanvasView,
         frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
         readinessPolicy: SVGReadinessPolicy = .production,
+        readinessClock: PresentationReadinessClock = .continuous,
         recoveryRequest: @escaping RecoveryRequest = { _ in }
     ) {
         self.webView = webView
         self.canvasView = canvasView
         self.frameProbe = frameProbe
         self.readinessPolicy = readinessPolicy
+        self.readinessClock = readinessClock
         self.recoveryRequest = recoveryRequest
     }
 
@@ -151,10 +154,11 @@ final class SVGViewportTransaction {
               magnification.isFinite,
               magnification > 0
         else { throw PresentationPreparationError.renderingFailed }
+        let rollbackDeadline = readinessPolicy.rollbackDeadline(using: readinessClock)
         webView.setMagnification(magnification, centeredAt: point)
         try await proveExactFrame(
             magnification: magnification,
-            timeout: readinessPolicy.zoomExactFrameTimeout
+            deadline: rollbackDeadline
         )
         guard !isInvalidated else { throw CancellationError() }
         committedMagnification = magnification
@@ -177,35 +181,18 @@ private extension SVGViewportTransaction {
         )
         defer { signposter.endInterval("RefineVectorZoom", interval) }
 
-        guard await prepareTransitionCover(revision: requestRevision) else { return }
+        let zoomDeadline = readinessPolicy.zoomDeadline(using: readinessClock)
+        guard await prepareTransitionCover(
+            revision: requestRevision,
+            deadline: zoomDeadline
+        ) else { return }
         guard isCurrent(requestRevision) else { return }
 
-        guard let webView,
-              let canvasView
-        else {
-            await recoverUncommittedMutationIfNeeded(
-                revision: requestRevision,
-                applyGeometry: applyGeometry
-            )
-            return
-        }
-        layoutMagnification = magnification
-        guard let center = applyGeometry(magnification) else {
-            await recoverUncommittedMutationIfNeeded(
-                revision: requestRevision,
-                applyGeometry: applyGeometry
-            )
-            return
-        }
-        hasUncommittedMutation = true
-        canvasView.layoutSubtreeIfNeeded()
-        synchronizeTransitionViewFrame()
-        webView.setMagnification(magnification, centeredAt: center)
-
         do {
-            try await proveExactFrame(
-                magnification: magnification,
-                timeout: readinessPolicy.zoomExactFrameTimeout
+            try await mutateAndProveTarget(
+                magnification,
+                deadline: zoomDeadline,
+                applyGeometry: applyGeometry
             )
             guard isCurrent(requestRevision) else { return }
             committedMagnification = magnification
@@ -216,20 +203,47 @@ private extension SVGViewportTransaction {
             resolvePending(.committed(magnification: magnification))
         } catch {
             guard isCurrent(requestRevision) else { return }
-            await rollback(
+            await recoverUncommittedMutationIfNeeded(
                 revision: requestRevision,
                 applyGeometry: applyGeometry
             )
         }
     }
 
-    private func prepareTransitionCover(revision requestRevision: UInt64) async -> Bool {
+    private func mutateAndProveTarget(
+        _ magnification: CGFloat,
+        deadline: PresentationReadinessDeadline,
+        applyGeometry: @escaping GeometryApplication
+    ) async throws {
+        try deadline.check()
+        guard let webView, let canvasView else {
+            throw PresentationPreparationError.renderingFailed
+        }
+        layoutMagnification = magnification
+        guard let center = applyGeometry(magnification) else {
+            throw PresentationPreparationError.renderingFailed
+        }
+        hasUncommittedMutation = true
+        try deadline.check()
+        canvasView.layoutSubtreeIfNeeded()
+        synchronizeTransitionViewFrame()
+        webView.setMagnification(magnification, centeredAt: center)
+        try await proveExactFrame(
+            magnification: magnification,
+            deadline: deadline
+        )
+    }
+
+    private func prepareTransitionCover(
+        revision requestRevision: UInt64,
+        deadline: PresentationReadinessDeadline
+    ) async -> Bool {
         guard coverView == nil else { return true }
         let snapshot: NSImage
         do {
             snapshot = try await captureSnapshot(
                 afterScreenUpdates: false,
-                timeout: readinessPolicy.transitionSnapshotTimeout
+                deadline: deadline
             )
         } catch {
             guard isCurrent(requestRevision) else { return false }
@@ -271,6 +285,7 @@ private extension SVGViewportTransaction {
         revision requestRevision: UInt64,
         applyGeometry: @escaping GeometryApplication
     ) async {
+        let rollbackDeadline = readinessPolicy.rollbackDeadline(using: readinessClock)
         let rollbackMagnification = committedMagnification
         layoutMagnification = rollbackMagnification
         guard let center = applyGeometry(rollbackMagnification),
@@ -285,12 +300,21 @@ private extension SVGViewportTransaction {
         }
         canvasView.layoutSubtreeIfNeeded()
         synchronizeTransitionViewFrame()
+        do {
+            try rollbackDeadline.check()
+        } catch {
+            transferCoverToRecovery()
+            refinementTask = nil
+            resolvePending(.failed(magnification: rollbackMagnification))
+            recoveryRequest(rollbackMagnification)
+            return
+        }
         webView.setMagnification(rollbackMagnification, centeredAt: center)
 
         do {
             try await proveExactFrame(
                 magnification: rollbackMagnification,
-                timeout: readinessPolicy.zoomExactFrameTimeout
+                deadline: rollbackDeadline
             )
             guard isCurrent(requestRevision) else { return }
             layoutMagnification = rollbackMagnification
@@ -310,22 +334,21 @@ private extension SVGViewportTransaction {
 
     private func proveExactFrame(
         magnification: CGFloat,
-        timeout: Duration
+        deadline: PresentationReadinessDeadline
     ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
         guard let webView else { throw PresentationPreparationError.renderingFailed }
-        let evidenceTimeout = try remaining(until: deadline, clock: clock)
+        let receiptTimeout = try deadline.remaining()
         async let receipt = frameProbe.animationFrameViewportReceipt(
             in: webView,
-            timeout: evidenceTimeout
+            timeout: receiptTimeout
         )
         async let snapshotProof: Void = proveSnapshot(
             afterScreenUpdates: true,
-            timeout: evidenceTimeout
+            deadline: deadline
         )
         let metrics = try await receipt
         try await snapshotProof
+        try deadline.check()
         guard viewportMatches(metrics, magnification: magnification) else {
             throw PresentationPreparationError.renderingFailed
         }
@@ -333,7 +356,7 @@ private extension SVGViewportTransaction {
 
     private func captureSnapshot(
         afterScreenUpdates: Bool,
-        timeout: Duration
+        deadline: PresentationReadinessDeadline
     ) async throws -> NSImage {
         guard let webView, webView.bounds.width > 0, webView.bounds.height > 0 else {
             throw PresentationPreparationError.renderingFailed
@@ -341,20 +364,22 @@ private extension SVGViewportTransaction {
         let configuration = WKSnapshotConfiguration()
         configuration.rect = webView.bounds
         configuration.afterScreenUpdates = afterScreenUpdates
-        return try await frameProbe.snapshot(
+        let image = try await frameProbe.snapshot(
             of: webView,
             configuration: configuration,
-            timeout: timeout
+            timeout: deadline.remaining()
         )
+        try deadline.check()
+        return image
     }
 
     private func proveSnapshot(
         afterScreenUpdates: Bool,
-        timeout: Duration
+        deadline: PresentationReadinessDeadline
     ) async throws {
         _ = try await captureSnapshot(
             afterScreenUpdates: afterScreenUpdates,
-            timeout: timeout
+            deadline: deadline
         )
     }
 
@@ -370,15 +395,6 @@ private extension SVGViewportTransaction {
         return abs(metrics.width - expectedWidth) <= dimensionTolerance
             && abs(metrics.height - expectedHeight) <= dimensionTolerance
             && abs(metrics.scale - magnification) <= scaleTolerance
-    }
-
-    private func remaining(
-        until deadline: ContinuousClock.Instant,
-        clock: ContinuousClock
-    ) throws -> Duration {
-        let duration = clock.now.duration(to: deadline)
-        guard duration > .zero else { throw PresentationPreparationError.timedOut }
-        return duration
     }
 
     private func installCover(_ image: NSImage) {

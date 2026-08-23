@@ -58,7 +58,11 @@ final class MermaidCompatibilityHarness {
 }
 
 extension MermaidCompatibilityHarness {
-    func update(source: String, revision: Int) async throws {
+    func update(
+        source: String,
+        revision: Int,
+        vocabulary: TextRendererVocabulary = .localized()
+    ) async throws {
         let payload = try json([
             "version": TextDocumentBridge.protocolVersion,
             "revision": revision,
@@ -68,6 +72,7 @@ extension MermaidCompatibilityHarness {
             "documentBaseURL": FileManager.default.temporaryDirectory.absoluteString,
             "resourceBaseURL": "oneview-document://mermaid-compatibility/",
             "isEditable": true,
+            "vocabulary": vocabulary.bridgePayload,
         ])
         let script = """
         (() => {
@@ -163,7 +168,9 @@ extension MermaidCompatibilityHarness {
     }
 
     func probeWorkerTimeout() async throws -> MermaidWorkerTimeoutState {
+        let vocabulary = try json(TextRendererVocabulary.localized().bridgePayload)
         let value = try await callAsyncString("""
+        const vocabulary = \(vocabulary);
         const probe = new window.MermaidDiagramRenderer({
           beautifulWorkerSource: 'globalThis.onmessage = () => {}',
           officialMermaidURL: 'oneview-renderer://assets/mermaid.min.js',
@@ -173,7 +180,8 @@ extension MermaidCompatibilityHarness {
         const result = await probe.render('flowchart LR\\n A[Timeout] --> B[Fallback]', {
           revision: 999,
           index: 0,
-          nonce: 'timeout-probe'
+          nonce: 'timeout-probe',
+          vocabulary
         });
         return JSON.stringify({ engine: result.engine, worker: probe.inspect().worker });
         """)
@@ -184,7 +192,10 @@ extension MermaidCompatibilityHarness {
     }
 
     func probeWorkerRevisionSupersession() async throws -> MermaidWorkerSupersessionState {
-        let value = try await callAsyncString(Self.workerRevisionSupersessionScript)
+        let vocabulary = try json(TextRendererVocabulary.localized().bridgePayload)
+        let value = try await callAsyncString(
+            Self.workerRevisionSupersessionScript(vocabulary: vocabulary)
+        )
         guard let data = value.data(using: .utf8),
               let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { throw MermaidCompatibilityHarnessError("Could not decode worker supersession result") }
@@ -192,7 +203,9 @@ extension MermaidCompatibilityHarness {
     }
 
     func probeSVGSanitizer() async throws -> String {
-        try await callAsyncString("""
+        let vocabulary = try json(TextRendererVocabulary.localized().bridgePayload)
+        return try await callAsyncString("""
+        const vocabulary = \(vocabulary);
         const rawSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60">
           <style>@import url(https://evil.example/theme); .bad { fill:url(https://evil.example/paint) }</style>
           <script>globalThis.compromised = true</script>
@@ -216,7 +229,8 @@ extension MermaidCompatibilityHarness {
         const result = await probe.render('flowchart LR\\n A --> B', {
           revision: 777,
           index: 0,
-          nonce: 'sanitizer-probe'
+          nonce: 'sanitizer-probe',
+          vocabulary
         });
         return result.svg;
         """)
@@ -239,55 +253,60 @@ private extension MermaidCompatibilityHarness {
         throw MermaidCompatibilityHarnessError("Text document runtime did not become ready")
     }
 
-    static let workerRevisionSupersessionScript = """
-    const workerSource = `globalThis.onmessage = (event) => {
-      const request = event.data;
-      if (request.revision === 1) { while (true) {} }
-      globalThis.postMessage({
-        requestID: request.requestID,
-        revision: request.revision,
-        ok: true,
-        svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><text>Current revision</text></svg>'
-      });
-    }`;
-    const timeoutMS = 1200;
-    const probe = new window.MermaidDiagramRenderer({
-      beautifulWorkerSource: workerSource,
-      officialMermaidURL: 'oneview-renderer://assets/mermaid.min.js',
-      workerTimeoutMS: timeoutMS
-    });
-    probe.beginRevision(1);
-    const obsolete = probe.render('flowchart LR\\n A[Obsolete] --> B[Blocked]', {
-      revision: 1,
-      index: 0,
-      nonce: 'obsolete-revision'
-    }).then(
-      () => 'unexpected_success',
-      (error) => error?.diagnostics?.[0]?.code || 'missing_diagnostic'
-    );
-    for (let attempt = 0; attempt < 50 && probe.inspect().worker.pending === 0; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 2));
+    static func workerRevisionSupersessionScript(vocabulary: String) -> String {
+        """
+        const vocabulary = \(vocabulary);
+        const workerSource = `globalThis.onmessage = (event) => {
+          const request = event.data;
+          if (request.revision === 1) { while (true) {} }
+          globalThis.postMessage({
+            requestID: request.requestID,
+            revision: request.revision,
+            ok: true,
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><text>Current revision</text></svg>'
+          });
+        }`;
+        const timeoutMS = 1200;
+        const probe = new window.MermaidDiagramRenderer({
+          beautifulWorkerSource: workerSource,
+          officialMermaidURL: 'oneview-renderer://assets/mermaid.min.js',
+          workerTimeoutMS: timeoutMS
+        });
+        probe.beginRevision(1);
+        const obsolete = probe.render('flowchart LR\\n A[Obsolete] --> B[Blocked]', {
+          revision: 1,
+          index: 0,
+          nonce: 'obsolete-revision',
+          vocabulary
+        }).then(
+          () => 'unexpected_success',
+          (error) => error?.diagnostics?.[0]?.code || 'missing_diagnostic'
+        );
+        for (let attempt = 0; attempt < 50 && probe.inspect().worker.pending === 0; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 2));
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const startedAt = performance.now();
+        probe.beginRevision(2);
+        const current = await probe.render('flowchart LR\\n A[Current] --> B[Ready]', {
+          revision: 2,
+          index: 0,
+          nonce: 'current-revision',
+          vocabulary
+        });
+        const elapsedMS = performance.now() - startedAt;
+        const staleCode = await obsolete;
+        const inspection = probe.inspect();
+        return JSON.stringify({
+          engine: current.engine,
+          staleCode,
+          elapsedMS,
+          timeoutMS,
+          officialBundleLoads: inspection.officialBundleLoads,
+          worker: inspection.worker
+        });
+        """
     }
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    const startedAt = performance.now();
-    probe.beginRevision(2);
-    const current = await probe.render('flowchart LR\\n A[Current] --> B[Ready]', {
-      revision: 2,
-      index: 0,
-      nonce: 'current-revision'
-    });
-    const elapsedMS = performance.now() - startedAt;
-    const staleCode = await obsolete;
-    const inspection = probe.inspect();
-    return JSON.stringify({
-      engine: current.engine,
-      staleCode,
-      elapsedMS,
-      timeoutMS,
-      officialBundleLoads: inspection.officialBundleLoads,
-      worker: inspection.worker
-    });
-    """
 
     private func evaluateJSONObject(_ script: String) async throws -> [String: Any] {
         let value = try await evaluateString(script)
@@ -353,6 +372,7 @@ private extension MermaidCompatibilityHarness {
             .map((node) => node.textContent?.trim()).filter(Boolean) : [],
           svgString,
           cacheHit: host?.dataset.cacheHit || '',
+          diagnosticCodes: prepared.diagnosticCodes || [],
         };
       });
       return state;

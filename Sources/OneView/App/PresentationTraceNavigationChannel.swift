@@ -16,6 +16,7 @@ final class PresentationTraceNavigationChannel {
     private weak var viewer: ViewerModel?
     private var pendingRequest: PendingRequest?
     private var lastMountedAsset: ImageAsset?
+    private var lastMountedFamily: PresentationTraceWireProtocol.Family?
     private var completedResponses: [UUID: PresentationTraceWireProtocol.Response] = [:]
     private var completedRequestOrder: [UUID] = []
 
@@ -41,6 +42,8 @@ final class PresentationTraceNavigationChannel {
         transport.stop()
         viewer = nil
         pendingRequest = nil
+        lastMountedAsset = nil
+        lastMountedFamily = nil
     }
 
     func presentationDidMount(asset: ImageAsset, presentation: PreparedPresentation) {
@@ -50,6 +53,7 @@ final class PresentationTraceNavigationChannel {
               visiblePresentation.sharesLifecycleOwner(with: presentation)
         else { return }
         lastMountedAsset = asset
+        lastMountedFamily = presentation.traceFamily
 
         guard let pendingRequest,
               pendingRequest.expectedAsset.map({ expected in
@@ -57,7 +61,11 @@ final class PresentationTraceNavigationChannel {
                       && expected.presentationSessionID == asset.presentationSessionID
               }) ?? true
         else { return }
-        complete(pendingRequest.request, acknowledgement: .mounted)
+        complete(
+            pendingRequest.request,
+            acknowledgement: .mounted,
+            family: presentation.traceFamily
+        )
     }
 
     private func receive(_ payload: String, responseSink: PresentationTraceResponseSink) {
@@ -92,6 +100,7 @@ final class PresentationTraceNavigationChannel {
                 respond(
                     to: request,
                     acknowledgement: .mounted,
+                    family: lastMountedFamily,
                     responseSinks: [responseSink]
                 )
             } else {
@@ -161,7 +170,8 @@ final class PresentationTraceNavigationChannel {
 
     private func complete(
         _ request: PresentationTraceWireProtocol.Request,
-        acknowledgement: PresentationTraceWireProtocol.Acknowledgement
+        acknowledgement: PresentationTraceWireProtocol.Acknowledgement,
+        family: PresentationTraceWireProtocol.Family? = nil
     ) {
         let responseSinks = pendingRequest?.request.id == request.id
             ? pendingRequest?.responseSinks ?? []
@@ -172,6 +182,7 @@ final class PresentationTraceNavigationChannel {
         respond(
             to: request,
             acknowledgement: acknowledgement,
+            family: family,
             responseSinks: responseSinks
         )
     }
@@ -179,11 +190,13 @@ final class PresentationTraceNavigationChannel {
     private func respond(
         to request: PresentationTraceWireProtocol.Request,
         acknowledgement: PresentationTraceWireProtocol.Acknowledgement,
+        family: PresentationTraceWireProtocol.Family? = nil,
         responseSinks: [PresentationTraceResponseSink]
     ) {
         let response = PresentationTraceWireProtocol.Response(
             requestID: request.id,
-            acknowledgement: acknowledgement
+            acknowledgement: acknowledgement,
+            family: family
         )
         remember(response)
         send(response, to: responseSinks)
@@ -205,6 +218,20 @@ final class PresentationTraceNavigationChannel {
         let payload = PresentationTraceWireProtocol.encode(response)
         for responseSink in responseSinks {
             responseSink.send(payload)
+        }
+    }
+}
+
+@MainActor
+extension PreparedPresentation {
+    var traceFamily: PresentationTraceWireProtocol.Family {
+        switch self {
+        case .raster: .raster
+        case .pdf: .pdf
+        case .svg: .svg
+        case .video: .video
+        case .text: .text
+        case .systemPreview: .systemPreview
         }
     }
 }

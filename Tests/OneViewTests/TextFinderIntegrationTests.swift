@@ -30,6 +30,7 @@ struct TextFinderIntegrationTests {
             await (try? selectedText(in: webView)) == "невидимый хамелеон"
         }
         #expect(finder.hasMatch)
+        #expect(try await editorSearchPanelCount(in: webView) == "0")
 
         finder.query = "динозавр"
         finder.findNext()
@@ -64,6 +65,14 @@ struct TextFinderIntegrationTests {
         try await MermaidDiagramIntegrationHarness.evaluate(
             webView,
             "String(document.querySelectorAll('.cm-editor').length)"
+        )
+    }
+
+    @MainActor
+    private func editorSearchPanelCount(in webView: WKWebView) async throws -> String {
+        try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            "String(document.querySelectorAll('.cm-panel.cm-search').length)"
         )
     }
 

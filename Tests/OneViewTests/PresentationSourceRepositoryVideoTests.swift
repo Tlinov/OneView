@@ -15,14 +15,20 @@ struct PresentationSourceRepositoryVideoTests {
             videoSourceLoader: loader.load,
             resourceBudget: budget
         )
+        await repository.reconcileVideoNeighborTargets(VideoNeighborTargetLease(
+            ownerID: UUID(),
+            revision: 1,
+            targets: [url]
+        ))
 
-        await repository.prefetch(ImageAsset(url: url), plan: .video)
+        let outcome = await repository.prefetch(ImageAsset(url: url), plan: .video)
 
         let warmedSource = try #require(await loader.lastSource)
         let warmed = await budget.snapshot()
-        #expect(warmed.neighborArtifacts == 1)
-        #expect(warmed.retainedBytes == warmedSource.byteCost)
-        #expect(warmed.retainedBytes >= VideoWarmSource.conservativeRetainedByteCost)
+        #expect(outcome == .admitted)
+        #expect(warmed.neighborArtifacts == 0)
+        #expect(warmed.artifacts == 0)
+        #expect(warmed.retainedBytes == 0)
 
         let source = try await repository.takeVideo(url)
 
@@ -33,6 +39,105 @@ struct PresentationSourceRepositoryVideoTests {
         #expect(source.sourceFingerprint == FileContentFingerprint.make(for: url))
         #expect(await budget.snapshot().neighborArtifacts == 0)
         #expect(await budget.snapshot().reservedBytes == 0)
+    }
+
+    @MainActor
+    @Test func neighborTargetsBoundOpaqueWarmAssetsToTheCurrentTwoFiles() async throws {
+        let directory = try temporaryVideoDirectory(fileCount: 5)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let urls = (0 ..< 5).map {
+            directory.appendingPathComponent("\($0).mov")
+        }
+        let budget = PresentationMemoryBudget(
+            maximumRetainedBytes: 1024 * 1024,
+            maximumTransientBytes: 64 * 1024 * 1024
+        )
+        let loader = SyntheticVideoWarmSourceLoader()
+        let recorder = VideoPrefetchCompletionRecorder()
+        let repository = PresentationSourceRepository(
+            videoSourceLoader: loader.load,
+            resourceBudget: budget
+        )
+        let controller = NeighborPrefetchController(
+            memoryBudget: budget,
+            reconcileVideoNeighborTargets: { lease in
+                await repository.reconcileVideoNeighborTargets(lease)
+            },
+            resolvePlan: { _ in .video },
+            prefetchAsset: { asset, plan, _, token in
+                let outcome = await repository.prefetch(
+                    asset,
+                    plan: plan,
+                    workToken: token
+                )
+                await recorder.record(asset.url, outcome: outcome)
+                return outcome
+            }
+        )
+        let catalog = urls.map { ImageAsset(url: $0) }
+
+        controller.prefetch(catalog: catalog, selectedIndex: 2, maxPixelSize: 512)
+        try await recorder.waitUntilAdmitted([urls[1], urls[3]])
+        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 512)
+        try await recorder.waitUntilAdmitted([urls[0], urls[2]])
+
+        let firstTargetAsset = try #require(await loader.asset(for: urls[0]))
+        let secondTargetAsset = try #require(await loader.asset(for: urls[2]))
+        let firstTarget = try await repository.takeVideo(urls[0])
+        let secondTarget = try await repository.takeVideo(urls[2])
+        #expect(firstTarget.asset === firstTargetAsset)
+        #expect(secondTarget.asset === secondTargetAsset)
+        #expect(await loader.count(for: urls[0]) == 1)
+        #expect(await loader.count(for: urls[2]) == 1)
+
+        _ = try await repository.takeVideo(urls[1])
+        _ = try await repository.takeVideo(urls[3])
+        #expect(await loader.count(for: urls[1]) == 2)
+        #expect(await loader.count(for: urls[3]) == 2)
+        #expect(await budget.snapshot().retainedBytes == 0)
+        #expect(await budget.snapshot().artifacts == 0)
+    }
+
+    @Test func memoryPressureReleasesOpaqueWarmVideoWithoutPublishingItLate() async throws {
+        let directory = try temporaryVideoDirectory(fileCount: 1)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("0.mov")
+        let budget = PresentationMemoryBudget(
+            maximumRetainedBytes: 1024 * 1024,
+            maximumTransientBytes: 64 * 1024 * 1024
+        )
+        let loader = SyntheticVideoWarmSourceLoader()
+        let repository = PresentationSourceRepository(
+            videoSourceLoader: loader.load,
+            resourceBudget: budget
+        )
+        await repository.reconcileVideoNeighborTargets(VideoNeighborTargetLease(
+            ownerID: UUID(),
+            revision: 1,
+            targets: [url]
+        ))
+        #expect(await repository.prefetch(ImageAsset(url: url), plan: .video) == .admitted)
+        let warmedAsset = try #require(await loader.asset(for: url))
+
+        await budget.handleMemoryPressure()
+        let visible = try await repository.takeVideo(url)
+
+        #expect(visible.asset !== warmedAsset)
+        #expect(await loader.count(for: url) == 2)
+        #expect(await budget.snapshot().retainedBytes == 0)
+        #expect(await budget.snapshot().artifacts == 0)
+    }
+
+    @Test func warmVideoContainsAKeyedAssetAndNoPlaybackEngine() async throws {
+        let directory = try temporaryVideoDirectory(fileCount: 1)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("0.mov")
+        let source = try await SyntheticVideoWarmSourceLoader.makeSource(url)
+        let retainedObjects = Mirror(reflecting: source).children.map(\.value)
+
+        #expect(retainedObjects.contains { $0 is AVURLAsset })
+        #expect(!retainedObjects.contains { $0 is AVPlayer })
+        #expect(!retainedObjects.contains { $0 is AVPlayerItem })
     }
 
     @Test func warmSourceRejectsAChangedFilesystemIdentityBeforeTransfer() async throws {
@@ -61,6 +166,18 @@ struct PresentationSourceRepositoryVideoTests {
             subdirectory: "Fixtures"
         ))
     }
+
+    private func temporaryVideoDirectory(fileCount: Int) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-opaque-video-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for index in 0 ..< fileCount {
+            try Data("video-\(index)".utf8).write(
+                to: directory.appendingPathComponent("\(index).mov")
+            )
+        }
+        return directory
+    }
 }
 
 private actor RecordingVideoWarmSourceLoader {
@@ -82,4 +199,61 @@ private actor RecordingVideoWarmSourceLoader {
         lastSource = source
         return source
     }
+}
+
+private actor SyntheticVideoWarmSourceLoader {
+    private var counts: [URL: Int] = [:]
+    private var assets: [URL: AVURLAsset] = [:]
+
+    func load(_ url: URL, _: TaskPriority) async throws -> VideoWarmSource {
+        let url = url.standardizedFileURL
+        counts[url, default: 0] += 1
+        let source = try await Self.makeSource(url)
+        assets[url] = source.asset
+        return source
+    }
+
+    func count(for url: URL) -> Int {
+        counts[url.standardizedFileURL, default: 0]
+    }
+
+    func asset(for url: URL) -> AVURLAsset? {
+        assets[url.standardizedFileURL]
+    }
+
+    static func makeSource(_ url: URL) async throws -> VideoWarmSource {
+        let url = url.standardizedFileURL
+        return VideoWarmSource(
+            url: url,
+            asset: AVURLAsset(url: url),
+            sourceFingerprint: FileContentFingerprint.make(for: url),
+            pixelSize: CGSize(width: 32, height: 18),
+            duration: 1
+        )
+    }
+}
+
+private actor VideoPrefetchCompletionRecorder {
+    private var admitted: Set<URL> = []
+
+    func record(_ url: URL, outcome: PresentationPrefetchOutcome) {
+        guard outcome == .admitted else { return }
+        admitted.insert(url.standardizedFileURL)
+    }
+
+    func waitUntilAdmitted(_ urls: Set<URL>) async throws {
+        let urls = Set(urls.map(\.standardizedFileURL))
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(2))
+        while !urls.isSubset(of: admitted), clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        guard urls.isSubset(of: admitted) else {
+            throw VideoPrefetchTestError.timedOut
+        }
+    }
+}
+
+private enum VideoPrefetchTestError: Error {
+    case timedOut
 }

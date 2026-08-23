@@ -34,6 +34,27 @@ struct TextDocumentBridgeDocument {
     let documentBaseURL: URL
     let resourceBaseURL: URL
     let isEditable: Bool
+    let vocabulary: TextRendererVocabulary
+
+    init(
+        documentID: String,
+        revision: Int,
+        source: String,
+        presentationProfile: TextDocumentPresentationProfile,
+        documentBaseURL: URL,
+        resourceBaseURL: URL,
+        isEditable: Bool,
+        vocabulary: TextRendererVocabulary = .localized()
+    ) {
+        self.documentID = documentID
+        self.revision = revision
+        self.source = source
+        self.presentationProfile = presentationProfile
+        self.documentBaseURL = documentBaseURL
+        self.resourceBaseURL = resourceBaseURL
+        self.isEditable = isEditable
+        self.vocabulary = vocabulary
+    }
 
     var bridgePayload: [String: Any] {
         [
@@ -45,6 +66,7 @@ struct TextDocumentBridgeDocument {
             "documentBaseURL": documentBaseURL.absoluteString,
             "resourceBaseURL": resourceBaseURL.absoluteString,
             "isEditable": isEditable,
+            "vocabulary": vocabulary.bridgePayload,
         ]
     }
 }

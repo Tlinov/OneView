@@ -55,6 +55,34 @@ struct TextPresentationReadinessPolicy {
         firstExactFrameTimeout: .seconds(2),
         rollbackTimeout: .milliseconds(750)
     )
+
+    @MainActor
+    func preparationDeadline(
+        using clock: PresentationReadinessClock
+    ) -> PresentationReadinessDeadline {
+        clock.deadline(after: preparationTimeout)
+    }
+
+    @MainActor
+    func firstExactFrameDeadline(
+        using clock: PresentationReadinessClock
+    ) -> PresentationReadinessDeadline {
+        clock.deadline(after: firstExactFrameTimeout)
+    }
+
+    @MainActor
+    func acknowledgementDeadline(
+        using clock: PresentationReadinessClock
+    ) -> PresentationReadinessDeadline {
+        clock.deadline(after: rollbackTimeout)
+    }
+
+    @MainActor
+    func rollbackDeadline(
+        using clock: PresentationReadinessClock
+    ) -> PresentationReadinessDeadline {
+        clock.deadline(after: rollbackTimeout)
+    }
 }
 
 /// The native renderer owned by one `TextPresentationController`.
@@ -74,6 +102,7 @@ final class TextDocumentPresentationSurface {
     private let coordinator: TextDocumentBridgeCoordinator
     private let frameProbe: WebKitFrameProbe
     private let readinessPolicy: TextPresentationReadinessPolicy
+    private let readinessClock: PresentationReadinessClock
     private let injectedFirstFrameProof: FirstFrameProof?
     private var coverView: NSImageView?
     private var commitFinalizationTask: Task<Void, Never>?
@@ -84,12 +113,14 @@ final class TextDocumentPresentationSurface {
         viewportMemory: TextDocumentViewportMemory = TextDocumentViewportMemory(),
         frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
         readinessPolicy: TextPresentationReadinessPolicy = .production,
+        readinessClock: PresentationReadinessClock = .continuous,
         firstFrameProof: FirstFrameProof? = nil,
         referenceNavigator: DocumentReferenceNavigator = DocumentReferenceNavigator(),
         shellProvider: @escaping () throws -> String = TextDocumentHTML.shell
     ) {
         self.frameProbe = frameProbe
         self.readinessPolicy = readinessPolicy
+        self.readinessClock = readinessClock
         injectedFirstFrameProof = firstFrameProof
 
         let coordinator = TextDocumentBridgeCoordinator(
@@ -152,10 +183,12 @@ final class TextDocumentPresentationSurface {
             id: signposter.makeSignpostID()
         )
         defer { signposter.endInterval("PrepareSurface", interval) }
+        let preparationDeadline = readinessPolicy.preparationDeadline(using: readinessClock)
         try Task.checkCancellation()
         guard !isInvalidated else { throw CancellationError() }
         await finishCommitFinalization()
         try Task.checkCancellation()
+        _ = try preparationDeadline.remaining(timedOutAs: TextDocumentBridgeError.timedOut)
         ensureRenderableBounds()
         let candidate = coordinator.makeCandidate(update, in: webView)
         var installed = false
@@ -163,19 +196,25 @@ final class TextDocumentPresentationSurface {
             _ = try await coordinator.prepare(
                 candidate,
                 in: webView,
-                timeout: readinessPolicy.preparationTimeout
+                deadline: preparationDeadline
             )
             try Task.checkCancellation()
+            let firstFrameDeadline = readinessPolicy.firstExactFrameDeadline(
+                using: readinessClock
+            )
             if protectsCommittedFrame {
-                try await installExactCover()
+                try await installExactCover(deadline: firstFrameDeadline)
             }
             let receipt = try await coordinator.install(
                 candidate,
                 in: webView,
-                timeout: readinessPolicy.firstExactFrameTimeout
+                deadline: firstFrameDeadline
             )
             installed = true
-            try await proveFirstExactFrame(matching: receipt)
+            try await proveFirstExactFrame(
+                matching: receipt,
+                deadline: firstFrameDeadline
+            )
             try Task.checkCancellation()
             return candidate
         } catch {
@@ -193,11 +232,12 @@ final class TextDocumentPresentationSurface {
     /// the native A document still own what the user sees. A missing receipt is
     /// resolved by a proved rollback before this method returns an error.
     func acknowledgeCandidate(_ candidate: TextDocumentBridgeCandidate) async throws {
+        let deadline = readinessPolicy.acknowledgementDeadline(using: readinessClock)
         do {
             try await coordinator.acknowledgeInstalled(
                 candidate,
                 in: webView,
-                timeout: readinessPolicy.rollbackTimeout
+                deadline: deadline
             )
             try Task.checkCancellation()
         } catch {
@@ -221,13 +261,13 @@ final class TextDocumentPresentationSurface {
         retireCover()
         let coordinator = coordinator
         let webView = webView
-        let timeout = readinessPolicy.rollbackTimeout
+        let deadline = readinessPolicy.acknowledgementDeadline(using: readinessClock)
         commitFinalizationTask?.cancel()
         commitFinalizationTask = Task { @MainActor [weak self] in
             _ = try? await coordinator.finalizeInstalled(
                 candidate,
                 in: webView,
-                timeout: timeout
+                deadline: deadline
             )
             guard let self, !Task.isCancelled else { return }
             commitFinalizationTask = nil
@@ -235,15 +275,25 @@ final class TextDocumentPresentationSurface {
     }
 
     func rollbackCandidate(_ candidate: TextDocumentBridgeCandidate) async throws {
+        try await rollbackCandidate(
+            candidate,
+            deadline: readinessPolicy.rollbackDeadline(using: readinessClock)
+        )
+    }
+
+    private func rollbackCandidate(
+        _ candidate: TextDocumentBridgeCandidate,
+        deadline: PresentationReadinessDeadline
+    ) async throws {
         let receipt = try await coordinator.rollback(
             candidate,
             in: webView,
-            timeout: readinessPolicy.rollbackTimeout
+            deadline: deadline
         )
         try await proveExactFrame(
             documentID: receipt.visibleDocumentID,
             generation: receipt.visibleGeneration,
-            timeout: readinessPolicy.rollbackTimeout
+            deadline: deadline
         )
         retireCover()
     }
@@ -321,19 +371,16 @@ private extension TextDocumentPresentationSurface {
             return
         }
 
+        let deadline = readinessPolicy.rollbackDeadline(using: readinessClock)
         let cleanup = Task { @MainActor [self] in
-            try await coordinator.discard(
-                candidate,
-                in: webView,
-                timeout: readinessPolicy.rollbackTimeout
-            )
+            try await coordinator.discard(candidate, in: webView, deadline: deadline)
         }
         let receipt = try await cleanup.value
         if let receipt, receipt.status == "rolledBack" {
             try await proveExactFrame(
                 documentID: receipt.visibleDocumentID,
                 generation: receipt.visibleGeneration,
-                timeout: readinessPolicy.rollbackTimeout
+                deadline: deadline
             )
         }
         retireCover()
@@ -348,7 +395,7 @@ private extension TextDocumentPresentationSurface {
         webView.layoutSubtreeIfNeeded()
     }
 
-    func installExactCover() async throws {
+    func installExactCover(deadline: PresentationReadinessDeadline) async throws {
         guard coverView == nil else { return }
         let configuration = WKSnapshotConfiguration()
         configuration.rect = webView.bounds
@@ -356,8 +403,9 @@ private extension TextDocumentPresentationSurface {
         let image = try await frameProbe.snapshot(
             of: webView,
             configuration: configuration,
-            timeout: readinessPolicy.firstExactFrameTimeout
+            timeout: deadline.remaining()
         )
+        try deadline.check()
         try Task.checkCancellation()
         let cover = NSImageView(frame: canvasView.bounds)
         cover.image = image
@@ -373,7 +421,10 @@ private extension TextDocumentPresentationSurface {
         coverView = cover
     }
 
-    func proveFirstExactFrame(matching receipt: TextDocumentBridgeReceipt) async throws {
+    func proveFirstExactFrame(
+        matching receipt: TextDocumentBridgeReceipt,
+        deadline: PresentationReadinessDeadline
+    ) async throws {
         let signposter = PresentationInstrumentation.signposter
         let interval = signposter.beginInterval(
             "FirstExactFrame",
@@ -386,7 +437,7 @@ private extension TextDocumentPresentationSurface {
         try await proveExactFrame(
             documentID: receipt.visibleDocumentID,
             generation: receipt.visibleGeneration,
-            timeout: readinessPolicy.firstExactFrameTimeout,
+            deadline: deadline,
             skipsSnapshot: injectedFirstFrameProof != nil
         )
     }
@@ -394,18 +445,19 @@ private extension TextDocumentPresentationSurface {
     func proveExactFrame(
         documentID: String,
         generation: Int,
-        timeout: Duration,
+        deadline: PresentationReadinessDeadline,
         skipsSnapshot: Bool = false
     ) async throws {
         guard webView.bounds.width > 0, webView.bounds.height > 0 else {
             throw PresentationPreparationError.renderingFailed
         }
-        async let bridgeReceipt = frameProbe.animationFrameTextDocumentReceipt(
+        async let bridgeReceipt = try frameProbe.animationFrameTextDocumentReceipt(
             in: webView,
-            timeout: timeout
+            timeout: deadline.remaining()
         )
         if skipsSnapshot {
             let receipt = try await bridgeReceipt
+            try deadline.check()
             guard receipt.visibleDocumentID == documentID,
                   receipt.visibleGeneration == generation
             else { throw PresentationPreparationError.renderingFailed }
@@ -414,13 +466,14 @@ private extension TextDocumentPresentationSurface {
         let configuration = WKSnapshotConfiguration()
         configuration.rect = webView.bounds
         configuration.afterScreenUpdates = true
-        async let snapshot = frameProbe.snapshot(
+        async let snapshot = try frameProbe.snapshot(
             of: webView,
             configuration: configuration,
-            timeout: timeout
+            timeout: deadline.remaining()
         )
         let receipt = try await bridgeReceipt
         _ = try await snapshot
+        try deadline.check()
         guard receipt.visibleDocumentID == documentID,
               receipt.visibleGeneration == generation
         else { throw PresentationPreparationError.renderingFailed }

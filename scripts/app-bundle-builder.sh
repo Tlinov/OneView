@@ -248,7 +248,9 @@ build_bundle() {
     /usr/bin/swift "$ROOT/scripts/generate-info-plist.swift" \
         "$ROOT/Resources/Info.plist" \
         "$ROOT/Sources/OneView/Resources/SupportedFormats.json" \
-        "$contents/Info.plist"
+        "$ROOT/Sources/OneView/Resources/Localizable.xcstrings" \
+        "$contents/Info.plist" \
+        "$resources"
     /usr/bin/ditto "$ROOT/Resources/AppIcon.icns" "$resources/AppIcon.icns"
 
     local plist="$contents/Info.plist"

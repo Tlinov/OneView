@@ -7,6 +7,7 @@ enum TraceCorpusError: Error {
     case imageCreationFailed
     case destinationCreationFailed(URL)
     case destinationWriteFailed(URL)
+    case pdfCreationFailed(URL)
 }
 
 let arguments = CommandLine.arguments
@@ -22,22 +23,34 @@ try FileManager.default.createDirectory(
 )
 
 try writePNG(
-    to: outputDirectory.appendingPathComponent("wide.png"),
+    to: outputDirectory.appendingPathComponent("01-raster.png"),
     width: 1600,
     height: 500,
     seed: 19
 )
-try writePNG(
-    to: outputDirectory.appendingPathComponent("tall.png"),
-    width: 500,
-    height: 1600,
-    seed: 73
+try writePDF(
+    to: outputDirectory.appendingPathComponent("02-pdf.pdf")
 )
-try writePNG(
-    to: outputDirectory.appendingPathComponent("square.png"),
-    width: 900,
-    height: 900,
-    seed: 131
+try Data(
+    """
+    <svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+      <defs><linearGradient id="g"><stop stop-color="#0A84FF"/><stop offset="1" stop-color="#BF5AF2"/></linearGradient></defs>
+      <rect width="960" height="540" fill="url(#g)"/>
+      <text x="480" y="285" text-anchor="middle" font-size="64" fill="white">OneView SVG</text>
+    </svg>
+    """.utf8
+).write(to: outputDirectory.appendingPathComponent("03-svg.svg"), options: .atomic)
+try Data(
+    "# Every format. One view.\n\nThis exact source remains editable text.\n".utf8
+).write(to: outputDirectory.appendingPathComponent("05-text.md"), options: .atomic)
+let systemPreview = try PropertyListSerialization.data(
+    fromPropertyList: ["URL": "https://example.com/oneview-trace"],
+    format: .xml,
+    options: 0
+)
+try systemPreview.write(
+    to: outputDirectory.appendingPathComponent("06-system-preview.webloc"),
+    options: .atomic
 )
 let idleDirectory = outputDirectory.appendingPathComponent("Idle", isDirectory: true)
 try FileManager.default.createDirectory(at: idleDirectory, withIntermediateDirectories: true)
@@ -96,4 +109,18 @@ func writePNG(to url: URL, width: Int, height: Int, seed: UInt8) throws {
     guard CGImageDestinationFinalize(destination) else {
         throw TraceCorpusError.destinationWriteFailed(url)
     }
+}
+
+func writePDF(to url: URL) throws {
+    var mediaBox = CGRect(x: 0, y: 0, width: 720, height: 540)
+    guard let context = CGContext(url as CFURL, mediaBox: &mediaBox, nil) else {
+        throw TraceCorpusError.pdfCreationFailed(url)
+    }
+    context.beginPDFPage(nil)
+    context.setFillColor(CGColor(red: 0.04, green: 0.05, blue: 0.08, alpha: 1))
+    context.fill(mediaBox)
+    context.setFillColor(CGColor(red: 0.2, green: 0.78, blue: 0.75, alpha: 1))
+    context.fill(CGRect(x: 90, y: 150, width: 540, height: 240))
+    context.endPDFPage()
+    context.closePDF()
 }

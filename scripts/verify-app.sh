@@ -60,6 +60,59 @@ verify_stapled_ticket() {
     }
 }
 
+verify_bundle_metadata_localizations() {
+    local plist="$1"
+    local resources="$2"
+    (
+        set -e
+        local expected
+        expected="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/oneview-metadata.XXXXXX")"
+        trap '/bin/rm -rf "$expected"' EXIT
+        /usr/bin/swift "$ROOT/scripts/generate-info-plist.swift" \
+            "$ROOT/Resources/Info.plist" \
+            "$ROOT/Sources/OneView/Resources/SupportedFormats.json" \
+            "$ROOT/Sources/OneView/Resources/Localizable.xcstrings" \
+            "$expected/Info.plist" \
+            "$expected/Resources" || return 1
+
+        [[ "$(/usr/bin/plutil -extract CFBundleLocalizations raw "$plist")" == 2 ]] \
+            || return 1
+        [[ "$(/usr/bin/plutil -extract CFBundleLocalizations.0 raw "$plist")" == en ]] \
+            || return 1
+        [[ "$(/usr/bin/plutil -extract CFBundleLocalizations.1 raw "$plist")" == ru ]] \
+            || return 1
+
+        local language key value index count
+        for language in en ru; do
+            local strings="$resources/$language.lproj/InfoPlist.strings"
+            [[ -f "$strings" ]] || return 1
+            [[ "$(/usr/bin/find "$resources/$language.lproj" -mindepth 1 \
+                -maxdepth 1 -type f | /usr/bin/wc -l | /usr/bin/tr -d ' ')" == 1 ]] \
+                || return 1
+            /usr/bin/plutil -lint "$strings" >/dev/null || return 1
+            /usr/bin/cmp -s \
+                "$expected/Resources/$language.lproj/InfoPlist.strings" \
+                "$strings" || return 1
+
+            count="$(/usr/bin/plutil -extract CFBundleDocumentTypes raw "$plist")"
+            for (( index = 0; index < count; index += 1 )); do
+                key="$(/usr/bin/plutil -extract \
+                    "CFBundleDocumentTypes.$index.CFBundleTypeName" raw "$plist")"
+                value="$(/usr/libexec/PlistBuddy -c "Print :$key" "$strings")"
+                [[ -n "$value" ]] || return 1
+            done
+            count="$(/usr/bin/plutil -extract UTExportedTypeDeclarations raw "$plist")"
+            for (( index = 0; index < count; index += 1 )); do
+                key="$(/usr/bin/plutil -extract \
+                    "UTExportedTypeDeclarations.$index.UTTypeDescription" raw "$plist")"
+                value="$(/usr/libexec/PlistBuddy -c "Print :$key" "$strings")"
+                [[ -n "$value" ]] || return 1
+            done
+        done
+        return 0
+    )
+}
+
 expect_failure() {
     local message="$1"
     shift
@@ -72,7 +125,7 @@ expect_failure() {
 self_test() {
     validate_release_manifest
     local directory plist receipt app executable architecture_source expected_executable
-    local wrong_executable wrong_arch candidate
+    local wrong_executable wrong_arch candidate metadata_plist metadata_resources
     directory="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/oneview-verifier.XXXXXX")"
     plist="$directory/Info.plist"
     receipt="$directory/BuildReceipt.plist"
@@ -81,6 +134,8 @@ self_test() {
     architecture_source="$directory/architecture.c"
     expected_executable="$directory/ExpectedArchitecture"
     wrong_executable="$directory/WrongArchitecture"
+    metadata_plist="$directory/Metadata.plist"
+    metadata_resources="$directory/MetadataResources"
     trap '/bin/rm -rf "$directory"' EXIT
 
     /usr/bin/plutil -create xml1 "$plist"
@@ -163,6 +218,17 @@ Timestamp=Aug 23, 2026 at 00:00:00"
     expect_failure "notarized policy accepted an app without a stapled ticket" \
         verify_stapled_ticket "$app"
 
+    /usr/bin/swift "$ROOT/scripts/generate-info-plist.swift" \
+        "$ROOT/Resources/Info.plist" \
+        "$ROOT/Sources/OneView/Resources/SupportedFormats.json" \
+        "$ROOT/Sources/OneView/Resources/Localizable.xcstrings" \
+        "$metadata_plist" \
+        "$metadata_resources"
+    verify_bundle_metadata_localizations "$metadata_plist" "$metadata_resources"
+    print 'stale' >> "$metadata_resources/ru.lproj/InfoPlist.strings"
+    expect_failure "stale Russian Finder localization was accepted" \
+        verify_bundle_metadata_localizations "$metadata_plist" "$metadata_resources"
+
     trap - EXIT
     /bin/rm -rf "$directory"
     print "AppBundleVerifier self-test passed"
@@ -228,6 +294,8 @@ for resource in \
     "$MODULE_RESOURCES/ReleasePerformanceBudgets.json" \
     "$MODULE_RESOURCES/en.lproj/Localizable.strings" \
     "$MODULE_RESOURCES/ru.lproj/Localizable.strings" \
+    "$APP/Contents/Resources/en.lproj/InfoPlist.strings" \
+    "$APP/Contents/Resources/ru.lproj/InfoPlist.strings" \
     "$APP/Contents/Resources/AppIcon.icns" \
     "$MODULE_RESOURCES/DocumentRenderer/Licenses" \
     "$MODULE_RESOURCES/Licenses/Sparkle.txt"; do
@@ -242,8 +310,9 @@ done
 "$ROOT/scripts/verify-localizations.swift" \
     "$ROOT/Sources/OneView/Resources/Localizable.xcstrings" \
     "$MODULE_RESOURCES"
+verify_bundle_metadata_localizations "$PLIST" "$APP/Contents/Resources"
 for duplicate in DocumentRenderer SupportedFormats.json ReleasePerformanceBudgets.json \
-    en.lproj ru.lproj Licenses; do
+    Licenses; do
     if [[ -e "$APP/Contents/Resources/$duplicate" ]]; then
         print -u2 "duplicated OneView resource owner: Contents/Resources/$duplicate"
         exit 1

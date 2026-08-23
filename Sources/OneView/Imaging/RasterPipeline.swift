@@ -30,6 +30,7 @@ actor RasterPipeline {
         let requestedKey: DecodeKey
         let consumerID: UUID
         let priority: TaskPriority
+        let workToken: PresentationMemoryBudget.WorkToken?
         let remainingSourceChangeRetries: Int
     }
 
@@ -85,6 +86,7 @@ actor RasterPipeline {
                 requestedKey: key,
                 consumerID: UUID(),
                 priority: priority ?? Task.currentPriority,
+                workToken: nil,
                 remainingSourceChangeRetries: 1
             ),
             allowsDominatingFlight: true
@@ -105,23 +107,42 @@ actor RasterPipeline {
                 requestedKey: key,
                 consumerID: UUID(),
                 priority: priority ?? Task.currentPriority,
+                workToken: nil,
                 remainingSourceChangeRetries: 1
             ),
             allowsDominatingFlight: false
         )
     }
 
+    @discardableResult
     func prefetch(
         _ asset: ImageAsset,
         frameIndex: Int = 0,
-        maxPixelSize: Int = ImageRenderPolicy.prefetchMaxPixelSize
-    ) async {
-        _ = try? await decode(
-            asset,
-            frameIndex: frameIndex,
-            maxPixelSize: maxPixelSize,
-            priority: .utility
-        )
+        maxPixelSize: Int = ImageRenderPolicy.prefetchMaxPixelSize,
+        workToken: PresentationMemoryBudget.WorkToken? = nil
+    ) async -> PresentationPrefetchOutcome {
+        if let workToken {
+            return await prefetchWithinManagedWork(
+                asset,
+                frameIndex: frameIndex,
+                maxPixelSize: maxPixelSize,
+                workToken: workToken
+            )
+        }
+        do {
+            return try await resourceBudget.withManagedWork(priority: .prefetch) { token in
+                await self.prefetchWithinManagedWork(
+                    asset,
+                    frameIndex: frameIndex,
+                    maxPixelSize: maxPixelSize,
+                    workToken: token
+                )
+            }
+        } catch is CancellationError {
+            return .cancelled
+        } catch {
+            return Task.isCancelled ? .cancelled : .failed
+        }
     }
 
     func cachedPreview(_ asset: ImageAsset, frameIndex: Int = 0) async -> RasterDecode? {
@@ -146,6 +167,34 @@ actor RasterPipeline {
 }
 
 private extension RasterPipeline {
+    func prefetchWithinManagedWork(
+        _ asset: ImageAsset,
+        frameIndex: Int,
+        maxPixelSize: Int,
+        workToken: PresentationMemoryBudget.WorkToken
+    ) async -> PresentationPrefetchOutcome {
+        let key = decodeKey(asset: asset, frameIndex: frameIndex, maxPixelSize: maxPixelSize)
+        do {
+            _ = try await resolveDecode(
+                DecodeRetry(
+                    url: asset.url,
+                    requestedKey: key,
+                    consumerID: UUID(),
+                    priority: .utility,
+                    workToken: workToken,
+                    remainingSourceChangeRetries: 1
+                ),
+                allowsDominatingFlight: true
+            )
+            try Task.checkCancellation()
+            return await cachedDecode(satisfying: key) == nil ? .failed : .admitted
+        } catch is CancellationError {
+            return .cancelled
+        } catch {
+            return Task.isCancelled ? .cancelled : .failed
+        }
+    }
+
     private func invalidate(_ asset: ImageAsset) async {
         let sourcePath = asset.url.standardizedFileURL.path
         let cachedSources = cachedTiers.keys.filter { $0.sourcePath == sourcePath }
@@ -194,7 +243,8 @@ private extension RasterPipeline {
                 decoded,
                 key: acquired.key,
                 decodeID: acquired.decode.id,
-                consumerID: retry.consumerID
+                consumerID: retry.consumerID,
+                workToken: retry.workToken
             )
             return decoded
         } onCancel: {
@@ -238,6 +288,7 @@ private extension RasterPipeline {
                     requestedKey: refreshedKey,
                     consumerID: retry.consumerID,
                     priority: retry.priority,
+                    workToken: retry.workToken,
                     remainingSourceChangeRetries: retry.remainingSourceChangeRetries - 1
                 ),
                 allowsDominatingFlight: true
@@ -317,7 +368,8 @@ private extension RasterPipeline {
         _ decoded: RasterDecode,
         key: DecodeKey,
         decodeID: UUID,
-        consumerID: UUID
+        consumerID: UUID,
+        workToken: PresentationMemoryBudget.WorkToken?
     ) async {
         guard let decode = inFlight[key], decode.id == decodeID,
               decode.consumers.contains(consumerID)
@@ -334,7 +386,8 @@ private extension RasterPipeline {
         let admitted = await resourceBudget.admitArtifact(
             artifactID,
             cost: cost,
-            retention: cacheRetention
+            retention: cacheRetention,
+            workToken: workToken
         ) { [weak self, admissionID] in
             await self?.evictFromBudget(key, admissionID: admissionID)
         }

@@ -268,7 +268,7 @@
       this.coalescedRenders = 0;
       this.officialBundleLoads = 0;
       this.renderCount = 0;
-      this.lastBeautifulFailure = null;
+      this.lastBeautifulFailureCode = null;
     }
 
     beginRevision(revision) {
@@ -280,6 +280,11 @@
     }
 
     async render(source, context) {
+      if (!context?.vocabulary) {
+        throw new MermaidRenderError("Text renderer vocabulary is unavailable", [
+          diagnostic("vocabulary_missing", "Text renderer vocabulary is unavailable"),
+        ]);
+      }
       const startedAt = performance.now();
       const analysis = this.analyze(source);
       const preferredEngine = analysis.supported && analysis.fullyConsumed ? "beautiful" : "official";
@@ -291,7 +296,10 @@
         return { ...result, durationMS: performance.now() - startedAt };
       } catch (error) {
         if (preferredEngine !== "beautiful" || isStaleError(error)) throw error;
-        this.lastBeautifulFailure = errorMessage(error);
+        this.lastBeautifulFailureCode = firstDiagnosticCode(
+          error,
+          "beautiful_render_failed"
+        );
         const fallbackDiagnostic = diagnostic(
           "beautiful_runtime_fallback",
           `Beautiful Mermaid failed after compatibility analysis: ${errorMessage(error)}`
@@ -314,7 +322,12 @@
 
     async renderWithEngine(engine, source, sourceHash, context, analysis) {
       const version = engine === "beautiful" ? BEAUTIFUL_VERSION : OFFICIAL_VERSION;
-      const cacheKey = `${RENDERER_VERSION}|${version}|${sourceHash}|${FONT}|${LAYOUT_PROFILE}`;
+      const accessibilityProfile = JSON.stringify([
+        context.vocabulary.diagramTitle,
+        context.vocabulary.diagramDescriptionBeautiful,
+        context.vocabulary.diagramDescriptionOfficial,
+      ]);
+      const cacheKey = `${RENDERER_VERSION}|${version}|${sourceHash}|${FONT}|${LAYOUT_PROFILE}|${accessibilityProfile}`;
       const cached = this.cache.get(cacheKey);
       if (cached) {
         return {
@@ -345,7 +358,12 @@
         const rawSVG = engine === "beautiful"
           ? await this.worker.render(source, OneViewDiagramTheme.workerOptions, context.revision)
           : await this.renderOfficial(source, context);
-        const svg = prepareAccessibleSVG(rawSVG, source, engine, sourceHash);
+        const svg = prepareAccessibleSVG(
+          rawSVG,
+          engine,
+          sourceHash,
+          context.vocabulary
+        );
         const value = { engine, svg };
         this.cache.set(cacheKey, value);
         return value;
@@ -433,7 +451,13 @@
       return shadow;
     }
 
-    mountError(host, source, error, openSource) {
+    failure(error, fallbackCode = "diagram_render_failed") {
+      return Object.freeze({
+        diagnosticCodes: Object.freeze(diagnosticCodes(error, fallbackCode)),
+      });
+    }
+
+    mountError(host, source, failure, openSource, vocabulary) {
       const shadow = host.attachShadow({ mode: "open" });
       const style = document.createElement("style");
       style.textContent = OneViewDiagramTheme.shadowStyle;
@@ -441,22 +465,23 @@
       panel.className = "diagram-error";
       panel.setAttribute("role", "alert");
       const title = document.createElement("strong");
-      title.textContent = "Диаграмму не удалось отобразить";
+      title.textContent = vocabulary.diagramFailureTitle;
       const message = document.createElement("p");
-      message.textContent = errorMessage(error);
+      message.textContent = vocabulary.diagramFailureMessage;
       const button = document.createElement("button");
       button.type = "button";
-      button.textContent = "Открыть исходник";
+      button.textContent = vocabulary.diagramOpenSource;
       button.addEventListener("click", openSource);
       const details = document.createElement("details");
       const summary = document.createElement("summary");
-      summary.textContent = "Показать Mermaid-код";
+      summary.textContent = vocabulary.diagramShowSource;
       const code = document.createElement("pre");
       code.textContent = source;
       details.append(summary, code);
       panel.append(title, message, button, details);
       shadow.append(style, panel);
       host.dataset.engine = "error";
+      host.dataset.diagnosticCodes = failure.diagnosticCodes.join(",");
       return shadow;
     }
 
@@ -470,7 +495,7 @@
         renderCount: this.renderCount,
         inflight: this.inflight.size,
         coalescedRenders: this.coalescedRenders,
-        lastBeautifulFailure: this.lastBeautifulFailure,
+        lastBeautifulFailureCode: this.lastBeautifulFailureCode,
         worker: this.worker.inspect(),
         cache: this.cache.inspect(),
       };
@@ -1082,8 +1107,8 @@
     };
   }
 
-  function diagnostic(code, message, line = null, column = null) {
-    return { severity: "warning", code, message, line, column };
+  function diagnostic(code, _message, line = null, column = null) {
+    return { severity: "warning", code, line, column };
   }
 
   function staleRevisionError() {
@@ -1092,7 +1117,7 @@
     ]);
   }
 
-  function prepareAccessibleSVG(rawSVG, source, engine, hash) {
+  function prepareAccessibleSVG(rawSVG, engine, hash, vocabulary) {
     const documentNode = new DOMParser().parseFromString(rawSVG, "image/svg+xml");
     if (documentNode.querySelector("parsererror")) {
       throw new MermaidRenderError("Renderer returned malformed SVG", [
@@ -1140,11 +1165,13 @@
       .forEach((node) => node.remove());
     const title = documentNode.createElementNS("http://www.w3.org/2000/svg", "title");
     title.id = titleID;
-    title.textContent = authoredTitle || diagramTitle(source);
+    title.textContent = authoredTitle || vocabulary.diagramTitle;
     const desc = documentNode.createElementNS("http://www.w3.org/2000/svg", "desc");
     desc.id = descID;
     desc.textContent = authoredDescription
-      || `Mermaid diagram rendered by ${engine === "beautiful" ? "Beautiful Mermaid" : "official Mermaid"}.`;
+      || (engine === "beautiful"
+        ? vocabulary.diagramDescriptionBeautiful
+        : vocabulary.diagramDescriptionOfficial);
     svg.prepend(desc);
     svg.prepend(title);
     svg.setAttribute("role", "img");
@@ -1166,11 +1193,6 @@
       if (!match[2].trim().startsWith("#")) return true;
     }
     return false;
-  }
-
-  function diagramTitle(source) {
-    const first = String(source).split(/\r?\n/).map((line) => line.trim()).find((line) => line && !line.startsWith("%%"));
-    return first ? `${first} diagram` : "Mermaid diagram";
   }
 
   function normalizeOfficialPalette(svg) {
@@ -1224,6 +1246,20 @@
 
   function errorMessage(error) {
     return error instanceof Error ? error.message : String(error);
+  }
+
+  function diagnosticCodes(error, fallbackCode) {
+    const codes = Array.isArray(error?.diagnostics)
+      ? error.diagnostics.map((item) => item?.code)
+      : [];
+    const stable = [...new Set(codes.filter((code) => (
+      typeof code === "string" && /^[a-z][a-z0-9_]*$/u.test(code)
+    )))];
+    return stable.length > 0 ? stable : [fallbackCode];
+  }
+
+  function firstDiagnosticCode(error, fallbackCode) {
+    return diagnosticCodes(error, fallbackCode)[0];
   }
 
   Object.defineProperty(globalThis, "MermaidDiagramRenderer", {

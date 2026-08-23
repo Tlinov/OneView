@@ -122,8 +122,8 @@ private final class SVGRecoveryHarness {
             readinessPolicy: SVGReadinessPolicy(
                 navigationTimeout: .seconds(2),
                 firstFrameTimeout: .seconds(2),
-                transitionSnapshotTimeout: .milliseconds(100),
-                zoomExactFrameTimeout: .milliseconds(30)
+                zoomTimeout: .milliseconds(100),
+                rollbackTimeout: .milliseconds(30)
             )
         )
         let viewport = CGSize(width: 400, height: 200)

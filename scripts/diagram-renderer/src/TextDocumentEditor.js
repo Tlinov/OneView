@@ -18,7 +18,6 @@ import {
   findPrevious,
   search,
   SearchQuery,
-  searchKeymap,
   setSearchQuery,
 } from "@codemirror/search";
 import {
@@ -43,6 +42,7 @@ export class TextDocumentEditor {
     this.wrapCompartment = new Compartment();
     this.refreshPreviewEffect = StateEffect.define();
     this.profile = { kind: "markdown" };
+    this.vocabulary = emptyVocabulary;
     this.context = null;
     this.diagramBlocks = [];
     this.diagramResults = new Map();
@@ -61,7 +61,7 @@ export class TextDocumentEditor {
     this.standaloneMermaidSourceRevealed = false;
     this.view = new EditorView({
       parent,
-      state: this.createState("", this.profile, [], false),
+      state: this.createState("", this.profile, [], false, this.vocabulary),
     });
     this.preparedViewport = null;
     this.appliedViewportRevision = 0;
@@ -77,25 +77,33 @@ export class TextDocumentEditor {
     this.preparationRevision = payload.revision;
     this.pendingRevision = Math.max(this.pendingRevision, payload.revision);
     const profile = validateProfile(payload.presentationProfile);
+    const vocabulary = payload.vocabulary;
     const requestRevision = payload.revision;
     const languageExtension = await this.languageExtension(profile);
     if (requestRevision !== this.preparationRevision) return this.result("stale");
 
-    const nextState = this.createState(payload.source, profile, languageExtension, false);
+    const nextState = this.createState(
+      payload.source,
+      profile,
+      languageExtension,
+      false,
+      vocabulary
+    );
     if (profile.kind === "markdown") {
       ensureSyntaxTree(nextState, nextState.doc.length, 250);
     }
     const blocks = mermaidBlocks(nextState, profile);
-    const diagramResults = await this.renderDiagrams(blocks, requestRevision);
+    const diagramResults = await this.renderDiagrams(blocks, requestRevision, vocabulary);
     if (requestRevision !== this.preparationRevision) return this.result("stale");
 
     this.preparedDocument = {
       payload,
       profile,
+      vocabulary,
       state: nextState,
       blocks,
       diagramResults,
-      lastError: firstDiagramError(diagramResults),
+      lastError: firstDiagramFailureCode(diagramResults),
     };
     return this.result("prepared");
   }
@@ -210,6 +218,7 @@ export class TextDocumentEditor {
     return {
       context: this.context,
       profile: this.profile,
+      vocabulary: this.vocabulary,
       state: this.view.state,
       diagramBlocks: this.diagramBlocks,
       diagramResults: this.diagramResults,
@@ -226,6 +235,7 @@ export class TextDocumentEditor {
   applyCandidate(candidate) {
     this.context = candidate.payload;
     this.profile = candidate.profile;
+    this.vocabulary = candidate.vocabulary;
     this.standaloneMermaidSourceRevealed = false;
     this.diagramBlocks = candidate.blocks;
     this.diagramResults = candidate.diagramResults;
@@ -242,6 +252,7 @@ export class TextDocumentEditor {
   restorePresentation(previous) {
     this.context = previous.context;
     this.profile = previous.profile;
+    this.vocabulary = previous.vocabulary;
     this.diagramBlocks = previous.diagramBlocks;
     this.diagramResults = previous.diagramResults;
     this.lastError = previous.lastError;
@@ -262,7 +273,7 @@ export class TextDocumentEditor {
     if (this.installedDocument?.acknowledged) this.installedDocument = null;
   }
 
-  createState(source, profile, languageExtension, editable) {
+  createState(source, profile, languageExtension, editable, vocabulary) {
     const lineSeparator = preferredLineSeparator(source);
     return EditorState.create({
       doc: source,
@@ -270,18 +281,19 @@ export class TextDocumentEditor {
       extensions: [
         EditorState.lineSeparator.of(lineSeparator),
         EditorState.allowMultipleSelections.of(true),
+        EditorState.phrases.of(vocabulary.codeMirrorPhrases),
         history(),
         drawSelection(),
         dropCursor(),
         highlightActiveLine(),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-        keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
-        search({ top: true }),
+        keymap.of([...defaultKeymap, ...historyKeymap]),
+        search(),
         this.editableCompartment.of(EditorView.editable.of(editable)),
         this.readOnlyCompartment.of(EditorState.readOnly.of(!editable)),
         this.wrapCompartment.of(profileWrapsLines(profile) ? EditorView.lineWrapping : []),
         languageExtension,
-        livePreviewExtension(this),
+        livePreviewExtension(this, vocabulary),
         EditorView.updateListener.of((update) => this.receiveViewUpdate(update)),
         EditorView.domEventHandlers({
           click: (event, view) => this.handleClick(event, view),
@@ -503,7 +515,7 @@ export class TextDocumentEditor {
     return this.languageRegistry.extension(profile.language);
   }
 
-  async renderDiagrams(blocks, revision) {
+  async renderDiagrams(blocks, revision, vocabulary) {
     this.diagramRenderer.beginRevision(revision);
     const results = new Map();
     await Promise.all(blocks.map(async (block) => {
@@ -513,10 +525,11 @@ export class TextDocumentEditor {
           revision,
           index: block.index,
           nonce: `${revision}-${block.index}`,
+          vocabulary,
         });
         results.set(key, { result });
       } catch (error) {
-        results.set(key, { error });
+        results.set(key, { failure: this.diagramRenderer.failure(error) });
       }
     }));
     return results;
@@ -551,11 +564,11 @@ export class TextDocumentEditor {
         ensureSyntaxTree(this.view.state, this.view.state.doc.length, 100);
       }
       const blocks = mermaidBlocks(this.view.state, this.profile);
-      const results = await this.renderDiagrams(blocks, revision);
+      const results = await this.renderDiagrams(blocks, revision, this.vocabulary);
       if (token !== this.localRenderToken || revision !== this.committedRevision) return;
       this.diagramBlocks = blocks;
       this.diagramResults = results;
-      this.lastError = firstDiagramError(results);
+      this.lastError = firstDiagramFailureCode(results);
       this.refreshPreview();
     }, 120);
   }
@@ -723,7 +736,7 @@ export class TextDocumentEditor {
   get engines() {
     return this.diagramBlocks.map((block) => {
       const prepared = this.diagramResults.get(`${block.from}:${block.to}`);
-      return prepared?.result?.engine || (prepared?.error ? "error" : "pending");
+      return prepared?.result?.engine || (prepared?.failure ? "error" : "pending");
     });
   }
 }
@@ -872,9 +885,24 @@ function preferredLineSeparator(source) {
   return crlf > lf ? "\r\n" : "\n";
 }
 
-function firstDiagramError(results) {
+function firstDiagramFailureCode(results) {
   for (const prepared of results.values()) {
-    if (prepared.error) return String(prepared.error?.message || prepared.error);
+    if (prepared.failure) return prepared.failure.diagnosticCodes[0];
   }
   return null;
 }
+
+const emptyVocabulary = Object.freeze({
+  version: 1,
+  taskMarkComplete: "",
+  taskMarkIncomplete: "",
+  imageUnavailable: "",
+  diagramFailureTitle: "",
+  diagramFailureMessage: "",
+  diagramOpenSource: "",
+  diagramShowSource: "",
+  diagramTitle: "",
+  diagramDescriptionBeautiful: "",
+  diagramDescriptionOfficial: "",
+  codeMirrorPhrases: Object.freeze({}),
+});

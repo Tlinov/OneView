@@ -50,7 +50,6 @@ struct ViewerLoadingState: View {
         .padding(28)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(OneViewL10n.string("viewer.loading", assetName))
-        .accessibilityIdentifier("viewer.coldLoading")
     }
 }
 
@@ -77,6 +76,9 @@ struct ViewerFailureState: View {
                 .focusEffectDisabled()
         }
         .padding(40)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(assetName)
+        .accessibilityValue(message)
     }
 }
 
@@ -112,6 +114,8 @@ struct ViewerReplacementFailureNotice: View {
         .frame(maxWidth: 520)
         .padding(.horizontal, 24)
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(assetName)
+        .accessibilityValue(message)
     }
 }
 

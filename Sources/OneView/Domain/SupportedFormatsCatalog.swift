@@ -19,9 +19,14 @@ struct SupportedFormatDefinition: Codable, Equatable {
     let systemDependent: Bool
 }
 
+struct SupportedFormatCategoryDefinition: Codable, Equatable {
+    let category: FileCategory
+    let displayNameKey: String
+}
+
 struct SupportedExportedTypeDefinition: Codable, Equatable {
     let identifier: String
-    let description: String
+    let descriptionKey: String
     let conformsTo: [String]
     let mimeType: String
     let extensions: [String]
@@ -29,12 +34,13 @@ struct SupportedExportedTypeDefinition: Codable, Equatable {
 
 struct SupportedFormatsManifest: Codable, Equatable {
     let schemaVersion: Int
+    let categories: [SupportedFormatCategoryDefinition]
     let exportedTypes: [SupportedExportedTypeDefinition]
     let formats: [SupportedFormatDefinition]
 }
 
 enum SupportedFormatsCatalog {
-    static let currentSchemaVersion = 1
+    static let currentSchemaVersion = 2
 
     static let shared: SupportedFormatsManifest = {
         do {
@@ -56,6 +62,13 @@ enum SupportedFormatsCatalog {
 
     static func definition(for extensionName: String) -> SupportedFormatDefinition? {
         definitionsByExtension[extensionName.lowercased()]
+    }
+
+    static func displayNameKey(for category: FileCategory) -> String {
+        guard let definition = categoriesByIdentifier[category] else {
+            preconditionFailure("Missing format category: \(category.rawValue)")
+        }
+        return definition.displayNameKey
     }
 
     static var bundledResourceURL: URL {
@@ -106,6 +119,10 @@ enum SupportedFormatsCatalog {
         uniqueKeysWithValues: shared.formats.map { ($0.extension, $0) }
     )
 
+    private static let categoriesByIdentifier = Dictionary(
+        uniqueKeysWithValues: shared.categories.map { ($0.category, $0) }
+    )
+
     private static func resourceURL() throws -> URL {
         let package = bundledResourceURL
         if FileManager.default.fileExists(atPath: package.path) {
@@ -121,10 +138,25 @@ enum SupportedFormatsCatalog {
         guard !manifest.formats.isEmpty else {
             throw SupportedFormatsCatalogError.emptyCatalog
         }
+        try validateCategories(manifest.categories)
         let definitions = try validateFormats(manifest.formats)
         try validateExportedTypes(manifest.exportedTypes, definitions: definitions)
         guard definitions["html"]?.defaultAssociation == false else {
             throw SupportedFormatsCatalogError.invalidHTMLAssociation
+        }
+    }
+
+    private static func validateCategories(
+        _ categories: [SupportedFormatCategoryDefinition]
+    ) throws {
+        let categorySet = Set(categories.map(\.category))
+        guard categories.count == categorySet.count,
+              categorySet == Set(FileCategory.allCases),
+              categories.allSatisfy({ definition in
+                  definition.displayNameKey == "format.category.\(definition.category.rawValue)"
+              })
+        else {
+            throw SupportedFormatsCatalogError.invalidCategories
         }
     }
 
@@ -195,6 +227,7 @@ enum SupportedFormatsCatalog {
         var exportedIdentifiers: Set<String> = []
         for exportedType in exportedTypes {
             guard !exportedType.identifier.isEmpty,
+                  exportedType.descriptionKey.hasPrefix("format.exported."),
                   !exportedType.extensions.isEmpty,
                   exportedIdentifiers.insert(exportedType.identifier).inserted,
                   Set(exportedType.extensions).count == exportedType.extensions.count,
@@ -211,6 +244,7 @@ enum SupportedFormatsCatalog {
 enum SupportedFormatsCatalogError: LocalizedError, Equatable {
     case unsupportedSchema(Int)
     case emptyCatalog
+    case invalidCategories
     case invalidExtension(String)
     case duplicateExtension(String)
     case invalidTextContract(String)
@@ -226,6 +260,8 @@ enum SupportedFormatsCatalogError: LocalizedError, Equatable {
             "Unsupported format catalog schema \(version)."
         case .emptyCatalog:
             "The format catalog is empty."
+        case .invalidCategories:
+            "The format catalog has invalid categories."
         case let .invalidExtension(extensionName):
             "Invalid format extension: \(extensionName)."
         case let .duplicateExtension(extensionName):

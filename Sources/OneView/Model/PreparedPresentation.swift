@@ -72,7 +72,9 @@ enum PreparedPresentation {
                     ? .authored
                     : nil,
                 editing: nil,
-                interaction: .media,
+                interaction: presentation.hasInteractiveDocument
+                    ? .interactiveDocument
+                    : .media,
                 copyRepresentations: [.svgSource, .file]
             )
         case let .video(playback):
@@ -179,6 +181,7 @@ enum PresentationEditingCapability: Equatable {
 
 enum PresentationInteractionCapability: Equatable {
     case media
+    case interactiveDocument
     case selectableDocument
     case editableDocument
     case systemDocument

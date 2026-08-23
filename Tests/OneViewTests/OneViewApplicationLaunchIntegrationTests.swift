@@ -39,6 +39,14 @@ struct OneViewApplicationLaunchIntegrationTests {
         #expect(window.title == url.lastPathComponent)
         await gate.waitUntilStarted()
         #expect(!window.isVisible)
+        let loadingEvidence = try #require(OneViewRuntimeVerification.accessibilityElement(
+            identifier: "viewer.coldLoading",
+            in: window
+        ))
+        #expect(loadingEvidence.treeValues.contains(OneViewL10n.string(
+            "viewer.loading",
+            url.lastPathComponent
+        )))
 
         await gate.release()
         try await expectHostedImage(viewer: viewer, window: window)
@@ -322,6 +330,14 @@ struct OneViewApplicationLaunchIntegrationTests {
         try await waitUntil {
             viewer.failedAssetURLForLaunchTest == url && window.isVisible
         }
+        let failureEvidence = try #require(OneViewRuntimeVerification.accessibilityElement(
+            identifier: "viewer.coldFailure",
+            in: window
+        ))
+        #expect(failureEvidence.treeValues.contains(url.lastPathComponent))
+        #expect(failureEvidence.treeValues.contains(
+            PresentationPreparationError.unsupported.localizedDescription
+        ))
         #expect(
             window.contentRect(forFrameRect: window.frame).size
                 == ViewerPresentationGeometryController.emptyContentSize
@@ -343,6 +359,8 @@ extension OneViewApplicationLaunchIntegrationTests {
                 && imageView.frame.width > 0
                 && imageView.frame.height > 0
         }
+        let imageView = try #require(findLaunchImageView(in: window.contentView))
+        #expect(imageView.accessibilityIdentifier() == "viewer.presentation.raster")
     }
 
     @MainActor

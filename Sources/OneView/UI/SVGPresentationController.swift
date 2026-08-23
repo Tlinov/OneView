@@ -11,14 +11,16 @@ final class SVGPresentationController: NSObject, ObservableObject {
     @Published private(set) var fileURL: URL
     @Published private(set) var isPlaying: Bool
     @Published private(set) var hasAnimation: Bool
+    @Published private(set) var hasInteractiveDocument: Bool
 
     let canvasView: SVGCanvasView
 
-    private let webView: OneViewSVGWebView
+    private let webView: WKWebView
     private let resourceHandler: SVGResourceSchemeHandler
     private let scriptPolicy: SVGScriptPolicy
     private let frameProbe: WebKitFrameProbe
     private let readinessPolicy: SVGReadinessPolicy
+    private let readinessClock: PresentationReadinessClock
     private var preparationTask: Task<Void, Error>?
     private var recoveryTask: Task<Void, Never>?
     private var viewportRecoveryTask: Task<Void, Never>?
@@ -34,6 +36,7 @@ final class SVGPresentationController: NSObject, ObservableObject {
         canvasView: canvasView,
         frameProbe: frameProbe,
         readinessPolicy: readinessPolicy,
+        readinessClock: readinessClock,
         recoveryRequest: { [weak self] magnification in
             self?.beginViewportRecovery(at: magnification)
         }
@@ -44,15 +47,18 @@ final class SVGPresentationController: NSObject, ObservableObject {
         autoplay: Bool,
         scriptPolicy: SVGScriptPolicy = .isolated,
         frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
-        readinessPolicy: SVGReadinessPolicy = .production
+        readinessPolicy: SVGReadinessPolicy = .production,
+        readinessClock: PresentationReadinessClock = .continuous
     ) {
         self.source = source
         fileURL = source.sourceURL
         self.scriptPolicy = scriptPolicy
         self.frameProbe = frameProbe
         self.readinessPolicy = readinessPolicy
+        self.readinessClock = readinessClock
         isPlaying = autoplay
         hasAnimation = false
+        hasInteractiveDocument = false
         let resourceHandler = SVGResourceSchemeHandler(source: source)
         self.resourceHandler = resourceHandler
         let configuration = WKWebViewConfiguration()
@@ -62,7 +68,7 @@ final class SVGPresentationController: NSObject, ObservableObject {
             resourceHandler,
             forURLScheme: SVGResourceSchemeHandler.scheme
         )
-        webView = OneViewSVGWebView(frame: .zero, configuration: configuration)
+        webView = WKWebView(frame: .zero, configuration: configuration)
         canvasView = SVGCanvasView(webView: webView)
         super.init()
 
@@ -128,6 +134,11 @@ final class SVGPresentationController: NSObject, ObservableObject {
         canvasView.inputSurface.assetURL = fileURL
     }
 
+    @discardableResult
+    func copyContent(to pasteboard: NSPasteboard = .general) -> Bool {
+        copyDocument(to: pasteboard)
+    }
+
     func invalidate() {
         guard !isInvalidated else { return }
         isInvalidated = true
@@ -141,11 +152,22 @@ final class SVGPresentationController: NSObject, ObservableObject {
         navigationReceipt?.cancel()
         navigationReceipt = nil
         viewportTransaction.invalidate()
+        canvasView.invalidateInteractionRouting()
         webView.stopLoading()
         webView.navigationDelegate = nil
     }
 
     func runtimeState() async throws -> RuntimeState {
+        try await runtimeState(
+            deadline: readinessPolicy.firstFrameDeadline(using: readinessClock)
+        )
+    }
+
+    private func runtimeState(
+        deadline: PresentationReadinessDeadline
+    ) async throws -> RuntimeState {
+        let authoredScript = scriptPolicy.allowsJavaScript && source.hasAuthoredScript
+        let authoredHandlersAllowed = scriptPolicy.allowsJavaScript
         let value = try await frameProbe.evaluateJavaScript(
             """
             (() => {
@@ -153,25 +175,54 @@ final class SVGPresentationController: NSObject, ObservableObject {
               if (document.readyState !== 'complete'
                   || !root
                   || root.localName?.toLowerCase() !== 'svg') {
-                return { ready: false, hasAnimation: false };
+                return { ready: false, hasAnimation: false, hasInteraction: false };
               }
               const smil = document.querySelector('animate, animateMotion, animateTransform, set');
               const animations = document.getAnimations ? document.getAnimations() : [];
+              const authoredLink = document.querySelector('[tabindex], foreignObject')
+                || Array.from(document.querySelectorAll('a')).some(link =>
+                  link.hasAttribute('href')
+                  || link.hasAttributeNS('http://www.w3.org/1999/xlink', 'href')
+                );
+              const authoredScript = \(authoredScript ? "true" : "false");
+              const authoredHandler = \(authoredHandlersAllowed ? "true" : "false")
+                && Array.from(document.querySelectorAll('*')).some(element =>
+                  Array.from(element.attributes || []).some(attribute =>
+                    attribute.name.toLowerCase().startsWith('on')
+                  )
+                );
+              const interactiveStyle = Array.from(document.styleSheets || []).some(sheet => {
+                try {
+                  const visitsPointerState = rules => Array.from(rules || []).some(rule =>
+                    String(rule.selectorText || '').includes(':hover')
+                    || String(rule.selectorText || '').includes(':active')
+                    || visitsPointerState(rule.cssRules)
+                  );
+                  return visitsPointerState(sheet.cssRules);
+                } catch (_) {
+                  return false;
+                }
+              });
               return {
                 ready: true,
-                hasAnimation: Boolean(smil || animations.length)
+                hasAnimation: Boolean(smil || animations.length),
+                hasInteraction: Boolean(
+                  authoredLink || authoredScript || authoredHandler || interactiveStyle
+                )
               };
             })()
             """,
             in: webView,
-            timeout: readinessPolicy.firstFrameTimeout
+            timeout: deadline.remaining()
         )
+        try deadline.check()
         guard let payload = value as? [String: Any] else {
-            return RuntimeState(ready: false, hasAnimation: false)
+            return RuntimeState(ready: false, hasAnimation: false, hasInteraction: false)
         }
         return RuntimeState(
             ready: payload["ready"] as? Bool ?? false,
-            hasAnimation: payload["hasAnimation"] as? Bool ?? false
+            hasAnimation: payload["hasAnimation"] as? Bool ?? false,
+            hasInteraction: payload["hasInteraction"] as? Bool ?? false
         )
     }
 
@@ -191,6 +242,7 @@ final class SVGPresentationController: NSObject, ObservableObject {
     struct RuntimeState: Equatable {
         let ready: Bool
         let hasAnimation: Bool
+        let hasInteraction: Bool
     }
 }
 
@@ -205,32 +257,40 @@ private extension SVGPresentationController {
 
         try Task.checkCancellation()
         guard !isInvalidated else { throw CancellationError() }
+        let navigationDeadline = readinessPolicy.navigationDeadline(using: readinessClock)
         let networkIsolationRule = try await SVGWebIsolation.networkBlockRule(
             frameProbe: frameProbe,
-            timeout: readinessPolicy.navigationTimeout
+            deadline: navigationDeadline
         )
         webView.configuration.userContentController.removeAllContentRuleLists()
         webView.configuration.userContentController.add(networkIsolationRule)
+        try navigationDeadline.check()
         guard let navigation = webView.load(URLRequest(url: resourceHandler.presentationURL)) else {
             throw PresentationPreparationError.renderingFailed
         }
-        try await waitForNavigation(navigation)
+        try await waitForNavigation(navigation, deadline: navigationDeadline)
+        try navigationDeadline.check()
         try Task.checkCancellation()
-        let state = try await runtimeState()
+        let firstFrameDeadline = readinessPolicy.firstFrameDeadline(using: readinessClock)
+        let state = try await runtimeState(deadline: firstFrameDeadline)
         guard state.ready else { throw PresentationPreparationError.renderingFailed }
         hasAnimation = state.hasAnimation
+        hasInteractiveDocument = state.hasInteraction
+        canvasView.setDocumentInteraction(state.hasInteraction)
         if !hasAnimation { isPlaying = false }
         _ = try await frameProbe.evaluateJavaScript(
             playbackStateScript,
             in: webView,
-            timeout: readinessPolicy.firstFrameTimeout
+            timeout: firstFrameDeadline.remaining()
         )
+        try firstFrameDeadline.check()
         _ = try await frameProbe.evaluateJavaScript(
             morphStateScript,
             in: webView,
-            timeout: readinessPolicy.firstFrameTimeout
+            timeout: firstFrameDeadline.remaining()
         )
-        try await prepareFirstCompositorFrame()
+        try firstFrameDeadline.check()
+        try await prepareFirstCompositorFrame(deadline: firstFrameDeadline)
         isPrepared = true
     }
 
@@ -240,7 +300,9 @@ private extension SVGPresentationController {
         applyMorphState()
     }
 
-    private func prepareFirstCompositorFrame() async throws {
+    private func prepareFirstCompositorFrame(
+        deadline: PresentationReadinessDeadline
+    ) async throws {
         let signposter = PresentationInstrumentation.signposter
         let interval = signposter.beginInterval(
             "FirstExactFrame",
@@ -257,8 +319,9 @@ private extension SVGPresentationController {
         _ = try await frameProbe.snapshot(
             of: webView,
             configuration: configuration,
-            timeout: readinessPolicy.firstFrameTimeout
+            timeout: deadline.remaining()
         )
+        try deadline.check()
     }
 
     private func beginViewportRecovery(at magnification: CGFloat) {
@@ -314,7 +377,10 @@ private extension SVGPresentationController {
         sessionFailureHandler?(error)
     }
 
-    private func waitForNavigation(_ navigation: WKNavigation) async throws {
+    private func waitForNavigation(
+        _ navigation: WKNavigation,
+        deadline: PresentationReadinessDeadline
+    ) async throws {
         let receipt = frameProbe.navigationReceipt(for: navigation)
         navigationReceipt = receipt
         defer {
@@ -323,7 +389,7 @@ private extension SVGPresentationController {
         try await withTaskCancellationHandler {
             try await frameProbe.waitForNavigation(
                 receipt,
-                timeout: readinessPolicy.navigationTimeout
+                timeout: deadline.remaining()
             )
         } onCancel: {
             Task { @MainActor [weak self] in
@@ -484,20 +550,24 @@ private enum SVGWebIsolation {
 
     static func networkBlockRule(
         frameProbe: WebKitFrameProbe,
-        timeout: Duration
+        deadline: PresentationReadinessDeadline
     ) async throws -> WKContentRuleList {
-        if let cachedRule { return cachedRule }
+        if let cachedRule {
+            try deadline.check()
+            return cachedRule
+        }
         let rule = try await compileNetworkBlockRule(
             frameProbe: frameProbe,
-            timeout: timeout
+            deadline: deadline
         )
+        try deadline.check()
         cachedRule = rule
         return rule
     }
 
     private static func compileNetworkBlockRule(
         frameProbe: WebKitFrameProbe,
-        timeout: Duration
+        deadline: PresentationReadinessDeadline
     ) async throws -> WKContentRuleList {
         let source = """
         [
@@ -518,7 +588,7 @@ private enum SVGWebIsolation {
         return try await frameProbe.compileContentRuleList(
             identifier: "com.oneview.viewer.svg-network-isolation-v1",
             source: source,
-            timeout: timeout
+            timeout: deadline.remaining()
         )
     }
 }

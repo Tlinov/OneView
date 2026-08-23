@@ -154,6 +154,7 @@ private extension PresentationParityCapabilities {
     static func name(of interaction: PresentationInteractionCapability) -> String {
         switch interaction {
         case .media: "media"
+        case .interactiveDocument: "interactiveDocument"
         case .selectableDocument: "selectableDocument"
         case .editableDocument: "editableDocument"
         case .systemDocument: "systemDocument"

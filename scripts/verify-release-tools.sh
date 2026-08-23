@@ -96,16 +96,20 @@ scripts/verify-sparkle-update-integration.sh --self-test
 /usr/bin/swift scripts/verify-update-feed.swift --self-test
 
 OUTPUT="$ROOT/.build/release-tools/Info.plist"
+INFO_PLIST_LOCALIZATIONS="$ROOT/.build/release-tools/InfoPlistResources"
 /bin/mkdir -p "${OUTPUT:h}"
+/bin/rm -rf "$INFO_PLIST_LOCALIZATIONS"
 /usr/bin/swift scripts/generate-info-plist.swift Resources/Info.plist \
-    Sources/OneView/Resources/SupportedFormats.json "$OUTPUT"
+    Sources/OneView/Resources/SupportedFormats.json \
+    Sources/OneView/Resources/Localizable.xcstrings \
+    "$OUTPUT" "$INFO_PLIST_LOCALIZATIONS"
 /usr/bin/plutil -lint "$OUTPUT" >/dev/null
 [[ "$(/usr/bin/plutil -extract CFBundleDocumentTypes raw "$OUTPUT")" == 5 ]]
 for contract in \
-    '0:Images:Viewer:Default' \
-    '1:PDF Documents:Viewer:Default' \
-    '2:Video:Viewer:Default' \
-    '3:Text and Code:Editor:Default'; do
+    '0:format.category.images:Viewer:Default' \
+    '1:format.category.pdf:Viewer:Default' \
+    '2:format.category.video:Viewer:Default' \
+    '3:format.category.text:Editor:Default'; do
     IFS=: read -r index typeName role rank <<< "$contract"
     [[ "$(/usr/bin/plutil -extract "CFBundleDocumentTypes.$index.CFBundleTypeName" raw "$OUTPUT")" == "$typeName" ]]
     [[ "$(/usr/bin/plutil -extract "CFBundleDocumentTypes.$index.CFBundleTypeRole" raw "$OUTPUT")" == "$role" ]]
@@ -114,6 +118,17 @@ done
 [[ "$(/usr/bin/plutil -extract CFBundleDocumentTypes.4.LSHandlerRank raw "$OUTPUT")" == Alternate ]]
 [[ "$(/usr/bin/plutil -extract CFBundleDocumentTypes.4.CFBundleTypeExtensions.0 raw "$OUTPUT")" == html ]]
 [[ "$(/usr/bin/plutil -extract UTExportedTypeDeclarations.0.UTTypeIdentifier raw "$OUTPUT")" == com.oneview.mermaid ]]
+[[ "$(/usr/bin/plutil -extract UTExportedTypeDeclarations.0.UTTypeDescription raw "$OUTPUT")" == format.exported.mermaid ]]
+for language in en ru; do
+    strings="$INFO_PLIST_LOCALIZATIONS/$language.lproj/InfoPlist.strings"
+    /usr/bin/plutil -lint "$strings" >/dev/null
+    [[ -n "$(/usr/libexec/PlistBuddy -c 'Print :format.category.images' "$strings")" ]]
+    [[ -n "$(/usr/libexec/PlistBuddy -c 'Print :format.exported.mermaid' "$strings")" ]]
+done
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :format.category.images' \
+    "$INFO_PLIST_LOCALIZATIONS/en.lproj/InfoPlist.strings")" == Images ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :format.category.images' \
+    "$INFO_PLIST_LOCALIZATIONS/ru.lproj/InfoPlist.strings")" == Изображения ]]
 if /usr/bin/plutil -extract CFBundleDocumentTypes.4.LSItemContentTypes raw "$OUTPUT" >/dev/null 2>&1; then
     print -u2 "explicit HTML declaration must not claim a broad content type"
     exit 1

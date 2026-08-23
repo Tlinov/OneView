@@ -4,6 +4,7 @@ import SwiftUI
 
 struct VideoCanvas: NSViewRepresentable {
     let surface: VideoSurfaceView
+    let accessibilityName: String
     let singleClick: () -> Void
     var presentationDidMount: () -> Void = {}
 
@@ -14,6 +15,7 @@ struct VideoCanvas: NSViewRepresentable {
     func makeNSView(context _: Context) -> VideoSurfaceView {
         PresentationMountMeasurement.make {
             surface.singleClick = singleClick
+            surface.updateAccessibility(name: accessibilityName)
             return surface
         }
     }
@@ -21,6 +23,7 @@ struct VideoCanvas: NSViewRepresentable {
     func updateNSView(_ view: VideoSurfaceView, context: Context) {
         context.coordinator.mountReceipt.update(onFirstMount: presentationDidMount) {
             view.singleClick = singleClick
+            view.updateAccessibility(name: accessibilityName)
         }
     }
 
@@ -65,6 +68,11 @@ final class VideoSurfaceView: NSView {
         videoLayer.player = nil
         representedURL = nil
         removeFromSuperview()
+    }
+
+    func updateAccessibility(name: String) {
+        setAccessibilityRole(.image)
+        setAccessibilityLabel(name)
     }
 
     override func makeBackingLayer() -> CALayer {

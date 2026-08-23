@@ -80,6 +80,7 @@ enum MermaidDiagramIntegrationHarness {
             "source": source,
             "presentationProfile": TextDocumentPresentationProfile.markdown.bridgePayload,
             "isEditable": true,
+            "vocabulary": TextRendererVocabulary.localized().bridgePayload,
         ])
         let script = """
         JSON.stringify((() => {
@@ -120,6 +121,7 @@ enum MermaidDiagramIntegrationHarness {
             "source": source,
             "presentationProfile": TextDocumentPresentationProfile.markdown.bridgePayload,
             "isEditable": true,
+            "vocabulary": TextRendererVocabulary.localized().bridgePayload,
         ])
         let script = """
         (() => {
@@ -152,6 +154,7 @@ enum MermaidDiagramIntegrationHarness {
             "source": oldSource,
             "presentationProfile": TextDocumentPresentationProfile.markdown.bridgePayload,
             "isEditable": true,
+            "vocabulary": TextRendererVocabulary.localized().bridgePayload,
         ])
         let newPayload = try json([
             "version": TextDocumentBridge.protocolVersion,
@@ -159,6 +162,7 @@ enum MermaidDiagramIntegrationHarness {
             "source": newSource,
             "presentationProfile": TextDocumentPresentationProfile.markdown.bridgePayload,
             "isEditable": true,
+            "vocabulary": TextRendererVocabulary.localized().bridgePayload,
         ])
         let script = """
         (() => {
@@ -249,7 +253,7 @@ struct MermaidIntegrationState: CustomStringConvertible {
     let diagrams: [MermaidIntegrationDiagramState]
     let resourceURLs: [String]
     let lastError: String?
-    let beautifulFailure: String?
+    let beautifulFailureCode: String?
 
     init(_ payload: [String: Any]) {
         shellLoadCount = payload["shellLoadCount"] as? Int ?? 0
@@ -280,13 +284,13 @@ struct MermaidIntegrationState: CustomStringConvertible {
         diagrams = (payload["diagrams"] as? [[String: Any]] ?? []).map(MermaidIntegrationDiagramState.init)
         resourceURLs = payload["resourceURLs"] as? [String] ?? []
         lastError = payload["lastError"] as? String
-        beautifulFailure = renderer["lastBeautifulFailure"] as? String
+        beautifulFailureCode = renderer["lastBeautifulFailureCode"] as? String
     }
 
     static let empty = MermaidIntegrationState([:])
 
     var description: String {
-        let failure = beautifulFailure ?? "none"
+        let failure = beautifulFailureCode ?? "none"
         let error = lastError ?? "none"
         return "revision=\(committedRevision), commits=\(commitCount), engines=\(engines), " +
             "beautifulFailure=\(failure), error=\(error)"

@@ -24,7 +24,7 @@ struct SourceRepositoryAdmissionTests {
 
         try await harness.releaseBlocker()
         _ = try await visibleLoad.value
-        await neighborPrefetch.value
+        _ = await neighborPrefetch.value
 
         #expect(await harness.loader.startedNames == ["2.txt", "1.txt"])
     }
@@ -53,7 +53,7 @@ struct SourceRepositoryAdmissionTests {
             return priorities == [.prefetch, .visible] && waitingReservations == 1
         }
         await harness.budget.handleMemoryPressure()
-        await prefetch.value
+        _ = await prefetch.value
         try await harness.releaseBlocker()
 
         let document = try await visible.value
@@ -78,7 +78,7 @@ struct SourceRepositoryAdmissionTests {
         }
 
         prefetch.cancel()
-        await prefetch.value
+        _ = await prefetch.value
         try await waitUntil {
             await harness.budget.snapshot().waitingReservations == 0
         }
@@ -104,7 +104,7 @@ struct SourceRepositoryAdmissionTests {
         }
 
         await harness.budget.handleMemoryPressure()
-        await prefetch.value
+        _ = await prefetch.value
         try await harness.releaseBlocker()
         try await Task.sleep(for: .milliseconds(20))
 

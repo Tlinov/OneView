@@ -92,14 +92,14 @@ final class TextDocumentBridgeCoordinator: NSObject {
     func prepare(
         _ candidate: TextDocumentBridgeCandidate,
         in webView: TextDocumentWebView,
-        timeout: Duration
+        deadline: PresentationReadinessDeadline
     ) async throws -> TextDocumentBridgeReceipt {
-        try await ensureRuntime(in: webView, timeout: timeout)
+        try await ensureRuntime(in: webView, deadline: deadline)
         let receipt = try await invoke(
             "prepareDocument",
             candidate: candidate,
             in: webView,
-            timeout: timeout
+            deadline: deadline
         )
         guard receipt.status == "prepared" else {
             throw TextDocumentBridgeError.failed(code: "prepare_\(receipt.status)")
@@ -110,13 +110,13 @@ final class TextDocumentBridgeCoordinator: NSObject {
     func install(
         _ candidate: TextDocumentBridgeCandidate,
         in webView: TextDocumentWebView,
-        timeout: Duration
+        deadline: PresentationReadinessDeadline
     ) async throws -> TextDocumentBridgeReceipt {
         let receipt = try await invoke(
             "installPreparedDocument",
             candidate: candidate,
             in: webView,
-            timeout: timeout
+            deadline: deadline
         )
         guard receipt.status == "installed",
               receipt.visibleDocumentID == candidate.document.documentID
@@ -127,13 +127,13 @@ final class TextDocumentBridgeCoordinator: NSObject {
     func acknowledgeInstalled(
         _ candidate: TextDocumentBridgeCandidate,
         in webView: TextDocumentWebView,
-        timeout: Duration
+        deadline: PresentationReadinessDeadline
     ) async throws {
         let receipt = try await invoke(
             "acknowledgeCommit",
             candidate: candidate,
             in: webView,
-            timeout: timeout
+            deadline: deadline
         )
         guard receipt.status == "committed",
               receipt.visibleDocumentID == candidate.document.documentID
@@ -143,13 +143,13 @@ final class TextDocumentBridgeCoordinator: NSObject {
     func finalizeInstalled(
         _ candidate: TextDocumentBridgeCandidate,
         in webView: TextDocumentWebView,
-        timeout: Duration
+        deadline: PresentationReadinessDeadline
     ) async throws {
         let receipt = try await invoke(
             "finalizeCommit",
             candidate: candidate,
             in: webView,
-            timeout: timeout
+            deadline: deadline
         )
         guard receipt.status == "finalized",
               receipt.visibleDocumentID == candidate.document.documentID
@@ -167,13 +167,13 @@ final class TextDocumentBridgeCoordinator: NSObject {
     func rollback(
         _ candidate: TextDocumentBridgeCandidate,
         in webView: TextDocumentWebView,
-        timeout: Duration
+        deadline: PresentationReadinessDeadline
     ) async throws -> TextDocumentBridgeReceipt {
         let receipt = try await invoke(
             "rollbackCommit",
             candidate: candidate,
             in: webView,
-            timeout: timeout
+            deadline: deadline
         )
         guard receipt.status == "rolledBack",
               receipt.visibleDocumentID == activeDocumentID
@@ -187,7 +187,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
     func discard(
         _ candidate: TextDocumentBridgeCandidate,
         in webView: TextDocumentWebView,
-        timeout: Duration
+        deadline: PresentationReadinessDeadline
     ) async throws -> TextDocumentBridgeReceipt? {
         var receipt: TextDocumentBridgeReceipt?
         if hasLoadedShell {
@@ -195,7 +195,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
                 "discardPreparedDocument",
                 candidate: candidate,
                 in: webView,
-                timeout: timeout
+                deadline: deadline
             )
             guard outcome.status == "discarded" || outcome.status == "rolledBack" else {
                 throw TextDocumentBridgeError.failed(code: "discard_\(outcome.status)")
@@ -324,7 +324,7 @@ extension TextDocumentBridgeCoordinator: WKScriptMessageHandler {
 private extension TextDocumentBridgeCoordinator {
     func ensureRuntime(
         in webView: TextDocumentWebView,
-        timeout: Duration
+        deadline: PresentationReadinessDeadline
     ) async throws {
         if hasLoadedShell { return }
         if let terminalRuntimeFailure { throw terminalRuntimeFailure }
@@ -335,6 +335,7 @@ private extension TextDocumentBridgeCoordinator {
         }
         let gate = TextDocumentRuntimeGate()
         runtimeGate = gate
+        let timeout = try deadline.remaining(timedOutAs: TextDocumentBridgeError.timedOut)
         let task = Task { @MainActor in
             try await gate.value(timeout: timeout)
         }
@@ -348,6 +349,9 @@ private extension TextDocumentBridgeCoordinator {
         } catch {
             runtimeFlight = nil
             runtimeGate = nil
+            isLoadingShell = false
+            shellNavigation = nil
+            webView.stopLoading()
             throw error
         }
     }
@@ -376,6 +380,7 @@ private extension TextDocumentBridgeCoordinator {
     }
 
     func receiveRuntimeReady(_ body: [String: Any], in webView: WKWebView?) {
+        guard runtimeGate != nil else { return }
         guard body["version"] as? Int == TextDocumentBridge.protocolVersion,
               let webView,
               terminalRuntimeFailure == nil
@@ -410,7 +415,7 @@ private extension TextDocumentBridgeCoordinator {
         _ operation: String,
         candidate: TextDocumentBridgeCandidate,
         in webView: WKWebView,
-        timeout: Duration
+        deadline: PresentationReadinessDeadline
     ) async throws -> TextDocumentBridgeReceipt {
         let value: Any?
         do {
@@ -422,8 +427,9 @@ private extension TextDocumentBridgeCoordinator {
                     "revision": candidate.document.revision,
                 ],
                 in: webView,
-                timeout: timeout
+                timeout: deadline.remaining(timedOutAs: TextDocumentBridgeError.timedOut)
             )
+            try deadline.check(timedOutAs: TextDocumentBridgeError.timedOut)
         } catch PresentationPreparationError.timedOut {
             throw TextDocumentBridgeError.timedOut
         }

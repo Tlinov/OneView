@@ -28,12 +28,14 @@ struct SVGPreparedSource: Equatable {
     let sourceFingerprint: String
     let contentHash: String
     let sourceGeometry: ImageSourceGeometry
+    let hasAuthoredScript: Bool
 
     init(
         sourceURL: URL,
         sourceData: Data,
         sourceFingerprint: String,
-        sourceGeometry: ImageSourceGeometry
+        sourceGeometry: ImageSourceGeometry,
+        hasAuthoredScript: Bool
     ) {
         self.sourceURL = sourceURL.standardizedFileURL
         resourceRoot = sourceURL.standardizedFileURL
@@ -45,6 +47,7 @@ struct SVGPreparedSource: Equatable {
             .map { String(format: "%02x", $0) }
             .joined()
         self.sourceGeometry = sourceGeometry
+        self.hasAuthoredScript = hasAuthoredScript
     }
 }
 
@@ -135,7 +138,8 @@ enum SVGPreparedSourceLoader {
             sourceURL: url,
             sourceData: data,
             sourceFingerprint: snapshot.fingerprint,
-            sourceGeometry: .points(metadata.intrinsicSize)
+            sourceGeometry: .points(metadata.intrinsicSize),
+            hasAuthoredScript: metadata.hasAuthoredScript
         )
     }
 }
@@ -143,6 +147,7 @@ enum SVGPreparedSourceLoader {
 private final class SVGMetadataParser: NSObject, XMLParserDelegate {
     private var rootAttributes: [String: String]?
     private(set) var isSVG = false
+    private(set) var hasAuthoredScript = false
 
     var intrinsicSize: CGSize {
         let attributes = rootAttributes ?? [:]
@@ -179,6 +184,9 @@ private final class SVGMetadataParser: NSObject, XMLParserDelegate {
         if rootAttributes == nil {
             isSVG = localName == "svg"
             rootAttributes = attributeDict
+        }
+        if localName == "script" {
+            hasAuthoredScript = true
         }
     }
 }

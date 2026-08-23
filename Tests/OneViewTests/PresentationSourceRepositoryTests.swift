@@ -38,17 +38,19 @@ struct PresentationSourceRepositoryTests {
         }
         let asset = ImageAsset(url: url)
 
-        async let first: Void = repository.prefetch(
+        async let first = repository.prefetch(
             asset,
             plan: .text(.source(.plain))
         )
-        async let second: Void = repository.prefetch(
+        async let second = repository.prefetch(
             asset,
             plan: .text(.source(.plain))
         )
-        _ = await (first, second)
+        let outcomes = await (first, second)
 
         #expect(await loader.count == 1)
+        #expect(outcomes.0 == .admitted)
+        #expect(outcomes.1 == .admitted)
     }
 
     @Test func memoryPressureMakesTheNextVisibleLoadPrepareTheSourceAgain() async throws {
@@ -70,6 +72,38 @@ struct PresentationSourceRepositoryTests {
         _ = try await repository.takeText(url, format: .source(.plain))
 
         #expect(await loader.count == 2)
+    }
+
+    @Test func pressureWhileResolvingCannotPublishLateSourceAndRetryCanAdmit() async throws {
+        let url = try temporaryTextFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let loader = PressureBoundTextSourceLoader()
+        let budget = PresentationMemoryBudget(
+            maximumRetainedBytes: 1024 * 1024,
+            maximumTransientBytes: 1024 * 1024
+        )
+        let repository = PresentationSourceRepository(
+            textDocumentLoader: loader.load,
+            resourceBudget: budget
+        )
+        let asset = ImageAsset(url: url)
+        let first = Task {
+            await repository.prefetch(asset, plan: .text(.source(.plain)))
+        }
+        await loader.waitUntilFirstLoadStarted()
+
+        await budget.handleMemoryPressure()
+        await loader.releaseFirstLoad()
+
+        #expect(await first.value == .cancelled)
+        #expect(await budget.snapshot().neighborArtifacts == 0)
+        #expect(await loader.count == 1)
+
+        let retry = await repository.prefetch(asset, plan: .text(.source(.plain)))
+
+        #expect(retry == .admitted)
+        #expect(await loader.count == 2)
+        #expect(await budget.snapshot().neighborArtifacts == 1)
     }
 
     @Test func byteBudgetRetainsMoreThanTheFormerSourceCountLimit() async throws {
@@ -288,6 +322,38 @@ private actor BlockingTextSourceLoader {
         wasReleased = true
         releaseContinuation?.resume()
         releaseContinuation = nil
+    }
+}
+
+private actor PressureBoundTextSourceLoader {
+    private(set) var count = 0
+    private var firstLoadStarted = false
+    private var firstLoadStartedWaiters: [CheckedContinuation<Void, Never>] = []
+    private var firstLoadRelease: CheckedContinuation<Void, Never>?
+
+    func load(_ url: URL) async throws -> TextDocumentLoader.LoadedDocument {
+        count += 1
+        if count == 1 {
+            firstLoadStarted = true
+            firstLoadStartedWaiters.forEach { $0.resume() }
+            firstLoadStartedWaiters.removeAll()
+            await withCheckedContinuation { continuation in
+                firstLoadRelease = continuation
+            }
+        }
+        return loadedTextDocument(url)
+    }
+
+    func waitUntilFirstLoadStarted() async {
+        guard !firstLoadStarted else { return }
+        await withCheckedContinuation { continuation in
+            firstLoadStartedWaiters.append(continuation)
+        }
+    }
+
+    func releaseFirstLoad() {
+        firstLoadRelease?.resume()
+        firstLoadRelease = nil
     }
 }
 

@@ -128,6 +128,7 @@ struct ViewerScreen: View {
             ) {
                 VideoCanvas(
                     surface: playback.canvasView,
+                    accessibilityName: asset.name,
                     singleClick: viewer.handlePrimaryMediaClick,
                     presentationDidMount: didMount
                 )

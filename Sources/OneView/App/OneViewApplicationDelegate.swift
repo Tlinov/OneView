@@ -9,6 +9,7 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
     private let associations: DefaultApplicationAssociationService
     private let updates: any OneViewUpdateChecking
     private let presentationTraceChannel: PresentationTraceNavigationChannel?
+    private let runtimeVerification: OneViewRuntimeVerification?
     private var window: NSWindow?
     private weak var preparationHostView: PresentationPreparationHostView?
     private weak var viewerHostingView: NSHostingView<ViewerWindowRoot>?
@@ -35,14 +36,18 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
         preferences: OneViewPreferences? = nil,
         associations: DefaultApplicationAssociationService? = nil,
         updates: (any OneViewUpdateChecking)? = nil,
-        presentationTraceChannel: PresentationTraceNavigationChannel? = nil
+        presentationTraceChannel: PresentationTraceNavigationChannel? = nil,
+        runtimeVerification: OneViewRuntimeVerification? = nil
     ) {
         let associationService = associations ?? DefaultApplicationAssociationService()
         self.associations = associationService
         self.updates = updates ?? UnavailableUpdateChecker.shared
         self.presentationTraceChannel = presentationTraceChannel
+        self.runtimeVerification = runtimeVerification
         if let viewer {
             self.viewer = viewer
+        } else if let runtimeVerification {
+            self.viewer = runtimeVerification.makeViewer()
         } else {
             let preferences = preferences ?? OneViewPreferences(defaults: .standard)
             let discovery = FolderCatalogDiscovery(resolveAssignments: { [weak associationService] urls in
@@ -83,8 +88,9 @@ extension OneViewApplicationDelegate {
         let window = viewerWindow()
         let openedAssetID = openPendingFile()
         requestPresentation(of: window, awaiting: openedAssetID)
-        if OneViewRuntimeVerification.isRequested {
-            OneViewRuntimeVerification.writeIfRequested(
+        if let runtimeVerification {
+            runtimeVerification.start(
+                viewer: viewer,
                 viewerWindow: window,
                 settingsController: settingsWindowController,
                 helpController: helpWindowController
@@ -292,6 +298,7 @@ private extension OneViewApplicationDelegate {
         window.contentView = container
         window.setContentSize(ViewerPresentationGeometryController.emptyContentSize)
         window.title = "OneView"
+        window.setAccessibilityIdentifier("viewer.window")
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
         window.titleVisibility = .hidden
@@ -307,6 +314,7 @@ private extension OneViewApplicationDelegate {
 
     private func observe(_ window: NSWindow) {
         observeViewerChrome(in: window)
+        observeViewerAccessibility()
 
         viewer.$pendingCandidate
             .sink { [weak self] candidate in
@@ -391,6 +399,20 @@ private extension OneViewApplicationDelegate {
         }
     }
 
+    private func observeViewerAccessibility() {
+        viewer.$state.combineLatest(viewer.$pendingAsset, viewer.$replacementFailure)
+            .sink { [weak self, weak viewerHostingView] state, pendingAsset, replacementFailure in
+                guard let self, let viewerHostingView else { return }
+                applyViewerAccessibility(
+                    state: state,
+                    pendingAsset: pendingAsset,
+                    replacementFailure: replacementFailure,
+                    to: viewerHostingView
+                )
+            }
+            .store(in: &observations)
+    }
+
     private func applyViewerChromeVisibility(_ isVisible: Bool, to window: NSWindow) {
         for buttonType in [
             NSWindow.ButtonType.closeButton,
@@ -399,6 +421,47 @@ private extension OneViewApplicationDelegate {
         ] {
             window.standardWindowButton(buttonType)?.isHidden = !isVisible
         }
+    }
+
+    private func applyViewerAccessibility(
+        state: ViewerModel.State,
+        pendingAsset: ImageAsset?,
+        replacementFailure: ViewerModel.ReplacementFailure?,
+        to view: NSView
+    ) {
+        let identifier: String
+        let label: String
+        let value: String?
+        if let replacementFailure {
+            identifier = "viewer.hotReplacementFailure"
+            label = replacementFailure.asset.name
+            value = replacementFailure.message
+        } else {
+            switch state {
+            case .empty:
+                if let pendingAsset {
+                    identifier = "viewer.coldLoading"
+                    label = OneViewL10n.string("viewer.loading", pendingAsset.name)
+                    value = pendingAsset.name
+                } else {
+                    identifier = "viewer.empty"
+                    label = "OneView"
+                    value = nil
+                }
+            case let .presented(asset, _):
+                identifier = "viewer.content"
+                label = asset.name
+                value = nil
+            case let .failed(asset, message):
+                identifier = "viewer.coldFailure"
+                label = asset.name
+                value = message
+            }
+        }
+        view.setAccessibilityRole(.group)
+        view.setAccessibilityIdentifier(identifier)
+        view.setAccessibilityLabel(label)
+        view.setAccessibilityValue(value)
     }
 
     private func updateDisplay(for window: NSWindow) {

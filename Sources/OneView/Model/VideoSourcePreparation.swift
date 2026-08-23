@@ -2,6 +2,27 @@
 import CoreGraphics
 import Foundation
 
+/// One revision of the two file-adjacent targets owned by the neighbor
+/// prefetch lifecycle. The repository uses it only for opaque warmed video.
+struct VideoNeighborTargetLease {
+    let ownerID: UUID
+    let revision: UInt64
+    let targets: Set<URL>
+    let retiresOwner: Bool
+
+    init(
+        ownerID: UUID,
+        revision: UInt64,
+        targets: Set<URL>,
+        retiresOwner: Bool = false
+    ) {
+        self.ownerID = ownerID
+        self.revision = revision
+        self.targets = targets
+        self.retiresOwner = retiresOwner
+    }
+}
+
 enum VideoPlaybackError: LocalizedError {
     case unreadable
 
@@ -26,26 +47,15 @@ struct VideoPreparationMemoryPolicy {
 ///
 /// Warming loads keys on one `AVURLAsset`. Selection transfers that same asset
 /// to the visible `AVPlayerItem`, where the playback engine begins its
-/// lifecycle.
+/// lifecycle. AVFoundation's retained source state is opaque, so its warm
+/// lifetime is bounded by the two neighbor-target leases rather than a
+/// fabricated byte estimate.
 struct VideoWarmSource: @unchecked Sendable {
-    /// AVFoundation's retained source state is opaque. Charging the same
-    /// conservative 16 MiB used by source preparation keeps the process-wide
-    /// retained budget capable of evicting older warmed video assets.
-    static let conservativeRetainedByteCost = VideoPreparationMemoryPolicy.standard
-        .reservedWorkingBytes
-
     let url: URL
     let asset: AVURLAsset
     let sourceFingerprint: String
     let pixelSize: CGSize
     let duration: TimeInterval
-
-    var byteCost: Int {
-        max(
-            Self.conservativeRetainedByteCost,
-            MemoryLayout<Self>.stride + sourceFingerprint.utf8.count
-        )
-    }
 
     static func load(
         _ url: URL,

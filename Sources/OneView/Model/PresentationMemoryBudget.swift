@@ -55,6 +55,16 @@ actor PresentationMemoryBudget {
         let key: String
     }
 
+    /// Identity of one preparation lifetime owned by this budget.
+    ///
+    /// The epoch makes a pressure event a hard boundary: work that began
+    /// before that boundary cannot publish a retained artifact afterwards.
+    struct WorkToken: Hashable {
+        fileprivate let id: UUID
+        fileprivate let pressureEpoch: UInt64
+        fileprivate let priority: WorkPriority
+    }
+
     struct Snapshot: Equatable {
         let limits: Limits
         let retainedBytes: Int
@@ -67,6 +77,7 @@ actor PresentationMemoryBudget {
     }
 
     typealias Eviction = @Sendable () async -> Void
+    typealias PressureRelease = @Sendable () async -> Void
 
     static let shared: PresentationMemoryBudget = {
         let budget = PresentationMemoryBudget(limits: .current)
@@ -96,6 +107,12 @@ actor PresentationMemoryBudget {
         var cancellationRequested = false
     }
 
+    private struct ManagedWorkEntry {
+        let pressureEpoch: UInt64
+        let priority: WorkPriority
+        let cancel: @Sendable () -> Void
+    }
+
     private let limits: Limits
     private var entries: [ArtifactID: ArtifactEntry] = [:]
     private var retainedBytes = 0
@@ -104,6 +121,9 @@ actor PresentationMemoryBudget {
     private var waiters: [UUID: ReservationWaiter] = [:]
     private var accessSequence: UInt64 = 0
     private var reservationSequence: UInt64 = 0
+    private var pressureEpoch: UInt64 = 0
+    private var managedWork: [UUID: ManagedWorkEntry] = [:]
+    private var pressureReleases: [UUID: PressureRelease] = [:]
     private var memoryPressureMonitor: PresentationMemoryPressureMonitor?
 
     init(limits: Limits) {
@@ -124,8 +144,12 @@ actor PresentationMemoryBudget {
         _ id: ArtifactID,
         cost: Int,
         retention: ArtifactRetention,
+        workToken: WorkToken? = nil,
         evict: @escaping Eviction
     ) async -> Bool {
+        if let workToken, !allowsArtifactAdmission(for: workToken) {
+            return false
+        }
         let cost = max(cost, 0)
         if let previous = entries.removeValue(forKey: id) {
             retainedBytes -= previous.cost
@@ -146,11 +170,75 @@ actor PresentationMemoryBudget {
         return !evictions.removedIDs.contains(id)
     }
 
+    /// Owns the complete lifetime of non-visible preparation, including work
+    /// that happens before its first byte reservation. Memory pressure can
+    /// therefore cancel resolution and invalidate every later admission from
+    /// that same lifetime.
+    func withManagedWork<Value: Sendable>(
+        priority: WorkPriority,
+        operation: @escaping @Sendable (WorkToken) async throws -> Value
+    ) async throws -> Value {
+        try Task.checkCancellation()
+        let token = WorkToken(
+            id: UUID(),
+            pressureEpoch: pressureEpoch,
+            priority: priority
+        )
+        let worker = Task(priority: Task.currentPriority) {
+            let value = try await operation(token)
+            try Task.checkCancellation()
+            return value
+        }
+        managedWork[token.id] = ManagedWorkEntry(
+            pressureEpoch: token.pressureEpoch,
+            priority: priority,
+            cancel: { worker.cancel() }
+        )
+
+        return try await withTaskCancellationHandler {
+            do {
+                let value = try await worker.value
+                guard allowsArtifactAdmission(for: token) else {
+                    managedWork[token.id] = nil
+                    throw CancellationError()
+                }
+                managedWork[token.id] = nil
+                return value
+            } catch {
+                worker.cancel()
+                managedWork[token.id] = nil
+                throw error
+            }
+        } onCancel: {
+            worker.cancel()
+            Task { await self.cancelManagedWork(token.id) }
+        }
+    }
+
     func touch(_ id: ArtifactID) {
         guard var entry = entries[id] else { return }
         accessSequence &+= 1
         entry.accessSequence = accessSequence
         entries[id] = entry
+    }
+
+    /// Opaque native sources are lifecycle-bounded rather than byte-counted.
+    /// Their owners register only the release action that belongs to the
+    /// process-wide pressure boundary; no artifact or invented byte charge is
+    /// added to this budget.
+    func registerPressureRelease(
+        owner: UUID,
+        release: @escaping PressureRelease
+    ) {
+        pressureReleases[owner] = release
+    }
+
+    func removePressureRelease(owner: UUID) {
+        pressureReleases[owner] = nil
+    }
+
+    func permitsRetainedPublication(for token: WorkToken) -> Bool {
+        allowsArtifactAdmission(for: token)
     }
 
     func removeArtifact(_ id: ArtifactID) {
@@ -199,6 +287,7 @@ actor PresentationMemoryBudget {
     }
 
     func handleMemoryPressure() async {
+        pressureEpoch &+= 1
         let artifactIDs = entries
             .sorted(by: artifactEvictionOrder)
             .map(\.key)
@@ -208,10 +297,16 @@ actor PresentationMemoryBudget {
             .map(\.id)
         let continuations = cancelledWaiters.compactMap { waiters.removeValue(forKey: $0)?.continuation }
         let reservationCancellations = requestNonVisibleReservationCancellation()
+        let workCancellations = cancelNonVisibleManagedWork()
+        let opaqueReleases = Array(pressureReleases.values)
         reservationCancellations.forEach { $0() }
+        workCancellations.forEach { $0() }
         continuations.forEach { $0.resume(throwing: CancellationError()) }
         for action in actions {
             await action()
+        }
+        for release in opaqueReleases {
+            await release()
         }
     }
 
@@ -237,6 +332,31 @@ actor PresentationMemoryBudget {
 }
 
 private extension PresentationMemoryBudget {
+    func allowsArtifactAdmission(for token: WorkToken) -> Bool {
+        guard let entry = managedWork[token.id],
+              entry.pressureEpoch == token.pressureEpoch,
+              entry.priority == token.priority
+        else { return false }
+        return token.priority == .visible || token.pressureEpoch == pressureEpoch
+    }
+
+    func cancelManagedWork(_ id: UUID) {
+        guard let entry = managedWork.removeValue(forKey: id) else { return }
+        entry.cancel()
+    }
+
+    func cancelNonVisibleManagedWork() -> [@Sendable () -> Void] {
+        var cancellations: [@Sendable () -> Void] = []
+        for id in Array(managedWork.keys) {
+            guard let entry = managedWork[id], entry.priority != .visible else {
+                continue
+            }
+            managedWork[id] = nil
+            cancellations.append(entry.cancel)
+        }
+        return cancellations
+    }
+
     func acquireReservation(cost: Int, priority: WorkPriority) async throws -> UUID {
         try Task.checkCancellation()
         let cost = max(cost, 0)

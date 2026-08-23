@@ -7,6 +7,8 @@ final class SVGCanvasView: NSView {
     weak var viewportTransaction: SVGViewportTransaction?
 
     private let webView: WKWebView
+    private(set) var presentsInteractiveDocument = false
+    private var interactionMonitor: Any?
 
     init(webView: WKWebView) {
         self.webView = webView
@@ -51,23 +53,84 @@ final class SVGCanvasView: NSView {
     var lastZoomRefinementUsedBuffer: Bool {
         viewportTransaction?.lastRefinementUsedBuffer == true
     }
-}
 
-final class OneViewSVGWebView: WKWebView {
-    override func scrollWheel(with event: NSEvent) {
-        guard let outerScrollView = enclosingImageCanvasScrollView else {
-            super.scrollWheel(with: event)
-            return
-        }
-        outerScrollView.scrollWheel(with: event)
+    var renderingView: WKWebView {
+        webView
     }
 
-    override func magnify(with event: NSEvent) {
-        guard let outerScrollView = enclosingImageCanvasScrollView else {
-            super.magnify(with: event)
-            return
+    func setDocumentInteraction(_ isInteractive: Bool) {
+        guard presentsInteractiveDocument != isInteractive else { return }
+        presentsInteractiveDocument = isInteractive
+        inputSurface.isHidden = isInteractive
+        if isInteractive {
+            installInteractionMonitor()
+        } else {
+            removeInteractionMonitor()
         }
-        outerScrollView.magnify(with: event)
+        if !isInteractive, webView.window?.firstResponder === webView {
+            webView.window?.makeFirstResponder(inputSurface)
+        }
+    }
+
+    func invalidateInteractionRouting() {
+        presentsInteractiveDocument = false
+        removeInteractionMonitor()
+    }
+
+    private func installInteractionMonitor() {
+        guard interactionMonitor == nil else { return }
+        interactionMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.scrollWheel, .magnify, .keyDown]
+        ) { [weak self] event in
+            self?.routeInteractiveDocumentEvent(event) ?? event
+        }
+    }
+
+    private func removeInteractionMonitor() {
+        guard let interactionMonitor else { return }
+        NSEvent.removeMonitor(interactionMonitor)
+        self.interactionMonitor = nil
+    }
+
+    private func routeInteractiveDocumentEvent(_ event: NSEvent) -> NSEvent? {
+        guard presentsInteractiveDocument,
+              let window,
+              event.window === window
+        else { return event }
+        switch event.type {
+        case .scrollWheel, .magnify:
+            guard eventTargetsWebDocument(event, in: window),
+                  let outerScrollView = enclosingImageCanvasScrollView
+            else { return event }
+            if event.type == .scrollWheel {
+                outerScrollView.scrollWheel(with: event)
+            } else {
+                outerScrollView.magnify(with: event)
+            }
+            return nil
+        case .keyDown:
+            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard modifiers == .command,
+                  event.charactersIgnoringModifiers?.lowercased() == "c",
+                  firstResponderBelongsToWebDocument(in: window)
+            else { return event }
+            inputSurface.copyContent(to: .general)
+            return nil
+        default:
+            return event
+        }
+    }
+
+    private func eventTargetsWebDocument(_ event: NSEvent, in window: NSWindow) -> Bool {
+        guard let contentView = window.contentView else { return false }
+        let point = contentView.convert(event.locationInWindow, from: nil)
+        guard let target = contentView.hitTest(point) else { return false }
+        return target === webView || target.isDescendant(of: webView)
+    }
+
+    private func firstResponderBelongsToWebDocument(in window: NSWindow) -> Bool {
+        guard let responder = window.firstResponder as? NSView else { return false }
+        return responder === webView || responder.isDescendant(of: webView)
     }
 }
 

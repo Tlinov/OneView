@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 
 enum OneViewSettingsTab: Hashable {
@@ -5,30 +6,40 @@ enum OneViewSettingsTab: Hashable {
     case files
 }
 
+@MainActor
+@Observable
+final class OneViewSettingsSelection {
+    var selectedTab: OneViewSettingsTab
+
+    init(selectedTab: OneViewSettingsTab = .viewing) {
+        self.selectedTab = selectedTab
+    }
+}
+
 struct OneViewSettingsView: View {
     static let contentSize = CGSize(width: 580, height: 430)
 
     @Bindable var preferences: OneViewPreferences
     @Bindable var associations: DefaultApplicationAssociationService
+    @Bindable var selection: OneViewSettingsSelection
     let associationsDidChange: () -> Void
 
     @State private var showsResetConfirmation = false
-    @State private var selectedTab: OneViewSettingsTab
 
     init(
         preferences: OneViewPreferences,
         associations: DefaultApplicationAssociationService,
-        initialTab: OneViewSettingsTab = .viewing,
+        selection: OneViewSettingsSelection,
         associationsDidChange: @escaping () -> Void
     ) {
         self.preferences = preferences
         self.associations = associations
+        self.selection = selection
         self.associationsDidChange = associationsDidChange
-        _selectedTab = State(initialValue: initialTab)
     }
 
     var body: some View {
-        TabView(selection: $selectedTab) {
+        TabView(selection: $selection.selectedTab) {
             Tab(OneViewL10n.string("settings.tab.viewing"), systemImage: "play.rectangle", value: .viewing) {
                 viewingSettings
             }
@@ -268,12 +279,7 @@ private extension DefaultApplicationAssociationCoverage {
 
 private extension FileCategory {
     var settingsTitle: String {
-        switch self {
-        case .images: OneViewL10n.string("format.category.images")
-        case .pdf: OneViewL10n.string("format.category.pdf")
-        case .video: OneViewL10n.string("format.category.video")
-        case .text: OneViewL10n.string("format.category.text")
-        }
+        OneViewL10n.string(SupportedFormatsCatalog.displayNameKey(for: self))
     }
 
     var settingsSymbol: String {

@@ -1,10 +1,28 @@
 {
+  "categories": [
+    {
+      "category": "images",
+      "displayNameKey": "format.category.images"
+    },
+    {
+      "category": "pdf",
+      "displayNameKey": "format.category.pdf"
+    },
+    {
+      "category": "video",
+      "displayNameKey": "format.category.video"
+    },
+    {
+      "category": "text",
+      "displayNameKey": "format.category.text"
+    }
+  ],
   "exportedTypes": [
     {
       "conformsTo": [
         "public.plain-text"
       ],
-      "description": "Mermaid Diagram",
+      "descriptionKey": "format.exported.mermaid",
       "extensions": [
         "mmd",
         "mermaid"
@@ -1326,5 +1344,5 @@
       "textSyntax": "shell"
     }
   ],
-  "schemaVersion": 1
+  "schemaVersion": 2
 }

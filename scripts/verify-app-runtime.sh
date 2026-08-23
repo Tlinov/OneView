@@ -95,7 +95,8 @@ verify_isolated_launch() {
         --env "CFFIXED_USER_HOME=$temporary_home" \
         --env "ONEVIEW_RUNTIME_VERIFICATION=1" \
         --env "ONEVIEW_RUNTIME_VERIFICATION_OUTPUT=$receipt" \
-        "$APP" --args -AppleLanguages "($language)" -AppleLocale "$locale"
+        "$APP" --args --verify-installed-runtime \
+        -AppleLanguages "($language)" -AppleLocale "$locale"
 
     local pid=""
     local candidate actual
@@ -114,7 +115,7 @@ verify_isolated_launch() {
         print -u2 "the exact OneView app did not launch for AppleLanguages=$language: $EXPECTED"
         return 1
     }
-    for _ in {1..100}; do
+    for _ in {1..300}; do
         [[ ! -f "$receipt" && ! -f "$failure" ]] || break
         /bin/kill -0 "$pid"
         /bin/sleep 0.1
@@ -136,6 +137,20 @@ verify_isolated_launch() {
     }
     print -r -- "$environment" | /usr/bin/grep -Fq "CFFIXED_USER_HOME=$temporary_home" || {
         print -u2 "runtime verification did not receive isolated preferences for $language"
+        return 1
+    }
+    print -r -- "$environment" | /usr/bin/grep -Fq \
+        "ONEVIEW_RUNTIME_VERIFICATION_OUTPUT=$receipt" || {
+        print -u2 "runtime verification did not receive its exact receipt path for $language"
+        return 1
+    }
+    print -r -- "$environment" | /usr/bin/grep -Fq \
+        "ONEVIEW_RUNTIME_VERIFICATION=1" || {
+        print -u2 "runtime verification did not receive its environment intent for $language"
+        return 1
+    }
+    print -r -- "$actual" | /usr/bin/grep -Fq -- "--verify-installed-runtime" || {
+        print -u2 "runtime verification did not receive its explicit launch intent for $language"
         return 1
     }
     print -r -- "$actual" | /usr/bin/grep -Fq -- "-AppleLanguages ($language)" || {

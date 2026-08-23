@@ -192,6 +192,7 @@ private extension EmbeddedPresentationRenderer {
             controller.canvasView.singleClick = { [weak controller] in
                 controller?.togglePlayback()
             }
+            controller.canvasView.updateAccessibility(name: asset.name)
             return Surface(view: controller.canvasView, hostedController: nil)
         case let .text(controller):
             controller.update(allowsEditing: allowsEditing, behavior: .staging)

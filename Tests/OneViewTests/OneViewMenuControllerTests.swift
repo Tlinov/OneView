@@ -1,8 +1,10 @@
 import AppKit
 @testable import OneView
 import Testing
+import UniformTypeIdentifiers
 
 @MainActor
+@Suite(.serialized)
 struct OneViewMenuControllerTests {
     @Test func mainMenuContainsNativeEditMenu() throws {
         let menu = makeMainMenu()
@@ -112,9 +114,10 @@ struct OneViewMenuControllerTests {
         try expectItem(
             editMenu,
             title: OneViewL10n.string("menu.edit.copy"),
-            action: #selector(NSText.copy(_:)),
+            action: NSSelectorFromString("copyContent:"),
             key: "c"
         )
+        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.copy"))?.target === controller)
         try expectItem(
             editMenu,
             title: OneViewL10n.string("menu.edit.paste"),
@@ -134,22 +137,126 @@ struct OneViewMenuControllerTests {
         #expect(controlSelectAll.target is OneViewMenuController)
     }
 
-    @Test func clipboardCommandsAreOwnedByResponderChain() throws {
+    @Test func genericClipboardCommandsUseResponderChainAndCopyUsesTheFormatOwner() throws {
         let controller = OneViewMenuController(viewer: ViewerModel(), controls: ViewerControls())
         let editMenu = try #require(
             controller.makeMainMenu()
                 .item(withTitle: OneViewL10n.string("menu.edit"))?.submenu
         )
-        let commandTitles = [
+        let responderCommandTitles = [
             OneViewL10n.string("menu.edit.cut"),
-            OneViewL10n.string("menu.edit.copy"),
             OneViewL10n.string("menu.edit.paste"),
         ]
 
-        for title in commandTitles {
+        for title in responderCommandTitles {
             let item = try #require(editMenu.item(withTitle: title))
             #expect(item.target == nil)
         }
+        let copy = try #require(editMenu.item(withTitle: OneViewL10n.string("menu.edit.copy")))
+        #expect(copy.target === controller)
+        #expect(copy.action == NSSelectorFromString("copyContent:"))
+    }
+
+    @Test func copyCommandUsesTheCommittedSVGExactSourceAndCurrentFileURL() throws {
+        let fixture = try StaticStyledSVGFixture()
+        defer { fixture.cleanUp() }
+        let source = try SVGPreparedSourceLoader.loadSynchronously(fixture.url)
+        let presentation = SVGPresentationController(source: source, autoplay: false)
+        defer { presentation.invalidate() }
+        let viewerWindow = NSWindow(
+            contentRect: CGRect(x: 100, y: 100, width: 320, height: 180),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        viewerWindow.contentView = presentation.canvasView
+        viewerWindow.makeKeyAndOrderFront(nil)
+        #expect(viewerWindow.makeFirstResponder(presentation.canvasView.inputSurface))
+        defer { viewerWindow.orderOut(nil) }
+        let viewer = ViewerModel()
+        let asset = ImageAsset(url: fixture.url)
+        viewer.publishState(.presented(asset, .svg(presentation)))
+        let pasteboard = NSPasteboard(name: .init("oneview-menu-svg-copy-\(UUID().uuidString)"))
+        var requestedPasteboardCount = 0
+        let controller = OneViewMenuController(
+            viewer: viewer,
+            controls: ViewerControls(),
+            copyPasteboard: {
+                requestedPasteboardCount += 1
+                return pasteboard
+            },
+            applicationKeyWindow: { viewerWindow }
+        )
+        let editMenu = try #require(
+            controller.makeMainMenu()
+                .item(withTitle: OneViewL10n.string("menu.edit"))?.submenu
+        )
+        let copy = try #require(editMenu.item(withTitle: OneViewL10n.string("menu.edit.copy")))
+
+        controller.perform(copy.action, with: copy)
+
+        #expect(requestedPasteboardCount == 1)
+        #expect(
+            pasteboard.data(forType: .init(UTType.svg.identifier)) == source.sourceData
+        )
+        #expect(pasteboard.string(forType: .fileURL) == fixture.url.absoluteString)
+    }
+
+    @Test func copyInAnotherKeyWindowKeepsTheNativeResponderChainAsOwner() throws {
+        let fixture = try StaticStyledSVGFixture()
+        defer { fixture.cleanUp() }
+        let presentation = try SVGPresentationController(
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
+            autoplay: false
+        )
+        defer { presentation.invalidate() }
+        let viewerWindow = NSWindow(
+            contentRect: CGRect(x: 100, y: 100, width: 320, height: 180),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        viewerWindow.contentView = presentation.canvasView
+        viewerWindow.orderFrontRegardless()
+        defer { viewerWindow.orderOut(nil) }
+        let viewer = ViewerModel()
+        viewer.publishState(.presented(ImageAsset(url: fixture.url), .svg(presentation)))
+        var requestedSVGPasteboardCount = 0
+        let textResponder = CopyResponder(frame: CGRect(x: 0, y: 0, width: 100, height: 30))
+        let textWindow = NSWindow(
+            contentRect: CGRect(x: 450, y: 100, width: 200, height: 100),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        textWindow.contentView = textResponder
+        textWindow.makeKeyAndOrderFront(nil)
+        #expect(textWindow.makeFirstResponder(textResponder))
+        defer { textWindow.orderOut(nil) }
+        let controller = OneViewMenuController(
+            viewer: viewer,
+            controls: ViewerControls(),
+            copyPasteboard: {
+                requestedSVGPasteboardCount += 1
+                return .general
+            },
+            applicationKeyWindow: { textWindow },
+            sendApplicationAction: { selector, target, sender in
+                #expect(selector == #selector(NSText.copy(_:)))
+                #expect(target == nil)
+                return textResponder.tryToPerform(selector, with: sender)
+            }
+        )
+        let copy = try #require(
+            controller.makeMainMenu()
+                .item(withTitle: OneViewL10n.string("menu.edit"))?.submenu?
+                .item(withTitle: OneViewL10n.string("menu.edit.copy"))
+        )
+
+        controller.perform(copy.action, with: copy)
+
+        #expect(requestedSVGPasteboardCount == 0)
+        #expect(textResponder.copyCount == 1)
     }
 
     @Test func unmodifiedArrowShortcutsNeverStealTextEditingNavigation() async throws {
@@ -235,6 +342,19 @@ private final class UpdateCheckerSpy: OneViewUpdateChecking {
 
     func checkForUpdates() {
         checkCount += 1
+    }
+}
+
+@MainActor
+private final class CopyResponder: NSView {
+    private(set) var copyCount = 0
+
+    override var acceptsFirstResponder: Bool {
+        true
+    }
+
+    @objc func copy(_: Any?) {
+        copyCount += 1
     }
 }
 

@@ -48,6 +48,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
         let imageView = CanvasImageView()
         imageView.singleClick = singleClick
         imageView.setAccessibilityRole(.image)
+        imageView.setAccessibilityIdentifier("viewer.presentation.raster")
         scrollView.documentView = imageView
         return scrollView
     }

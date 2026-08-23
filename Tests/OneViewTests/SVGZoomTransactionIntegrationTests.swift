@@ -112,8 +112,8 @@ extension SVGZoomTransactionIntegrationTests {
         let policy = SVGReadinessPolicy(
             navigationTimeout: .milliseconds(50),
             firstFrameTimeout: .milliseconds(50),
-            transitionSnapshotTimeout: .milliseconds(20),
-            zoomExactFrameTimeout: .milliseconds(30)
+            zoomTimeout: .milliseconds(30),
+            rollbackTimeout: .milliseconds(30)
         )
         let transaction = SVGViewportTransaction(
             webView: webView,
@@ -356,8 +356,8 @@ extension SVGZoomTransactionIntegrationTests {
         SVGReadinessPolicy(
             navigationTimeout: .milliseconds(50),
             firstFrameTimeout: .milliseconds(50),
-            transitionSnapshotTimeout: .milliseconds(20),
-            zoomExactFrameTimeout: .milliseconds(30)
+            zoomTimeout: .milliseconds(30),
+            rollbackTimeout: .milliseconds(30)
         )
     }
 

@@ -168,7 +168,58 @@ struct AppBundleMetadataTests {
                     == Set(definition.extensions)
             )
             #expect(tags["public.mime-type"] as? String == definition.mimeType)
+            #expect(
+                declaration["UTTypeDescription"] as? String
+                    == definition.descriptionKey
+            )
         }
+    }
+
+    @Test func finderDisplayNamesAreGeneratedForEnglishAndRussian() throws {
+        let metadata = try generatedMetadata()
+        let documentTypes = try #require(
+            metadata.plist["CFBundleDocumentTypes"] as? [[String: Any]]
+        )
+        let exportedTypes = try #require(
+            metadata.plist["UTExportedTypeDeclarations"] as? [[String: Any]]
+        )
+        let displayKeys = Set(documentTypes.compactMap {
+            $0["CFBundleTypeName"] as? String
+        } + exportedTypes.compactMap {
+            $0["UTTypeDescription"] as? String
+        })
+        let expectedKeys = Set(
+            SupportedFormatsCatalog.shared.categories.map(\.displayNameKey)
+                + SupportedFormatsCatalog.shared.exportedTypes.map(\.descriptionKey)
+        )
+
+        #expect(displayKeys == expectedKeys)
+        #expect(metadata.plist["CFBundleLocalizations"] as? [String] == ["en", "ru"])
+
+        let catalog = try localizationCatalog()
+        for language in ["en", "ru"] {
+            let generated = try #require(metadata.infoPlistStrings[language])
+            let expected = try Dictionary(uniqueKeysWithValues: expectedKeys.map { key in
+                let entry = try #require(catalog[key])
+                let localizations = try #require(
+                    entry["localizations"] as? [String: Any]
+                )
+                let localization = try #require(
+                    localizations[language] as? [String: Any]
+                )
+                let unit = try #require(localization["stringUnit"] as? [String: String])
+                return try (key, #require(unit["value"]))
+            })
+            #expect(generated == expected)
+        }
+        #expect(
+            metadata.infoPlistStrings["en"]?["format.category.images"]
+                == "Images"
+        )
+        #expect(
+            metadata.infoPlistStrings["ru"]?["format.category.images"]
+                == "Изображения"
+        )
     }
 
     private func infoPlist() throws -> [String: Any] {
@@ -192,13 +243,22 @@ struct AppBundleMetadataTests {
     }
 
     private func generatedInfoPlist() throws -> [String: Any] {
+        try generatedMetadata().plist
+    }
+
+    private func generatedMetadata() throws -> GeneratedAppMetadata {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let output = FileManager.default.temporaryDirectory
             .appendingPathComponent("OneView-Info-\(UUID().uuidString).plist")
-        defer { try? FileManager.default.removeItem(at: output) }
+        let resources = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OneView-Info-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: output)
+            try? FileManager.default.removeItem(at: resources)
+        }
         let process = Process()
         let diagnostics = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
@@ -208,7 +268,11 @@ struct AppBundleMetadataTests {
             root.appendingPathComponent(
                 "Sources/OneView/Resources/SupportedFormats.json"
             ).path,
+            root.appendingPathComponent(
+                "Sources/OneView/Resources/Localizable.xcstrings"
+            ).path,
             output.path,
+            resources.path,
         ]
         process.standardError = diagnostics
         try process.run()
@@ -219,9 +283,40 @@ struct AppBundleMetadataTests {
         ) ?? ""
         #expect(process.terminationStatus == 0, Comment(rawValue: diagnostic))
         let data = try Data(contentsOf: output)
-        return try #require(
+        let plist = try #require(
             PropertyListSerialization.propertyList(from: data, format: nil)
                 as? [String: Any]
         )
+        var localizations: [String: [String: String]] = [:]
+        for language in ["en", "ru"] {
+            let url = resources
+                .appendingPathComponent("\(language).lproj", isDirectory: true)
+                .appendingPathComponent("InfoPlist.strings")
+            let data = try Data(contentsOf: url)
+            localizations[language] = try #require(
+                PropertyListSerialization.propertyList(from: data, format: nil)
+                    as? [String: String]
+            )
+        }
+        return GeneratedAppMetadata(plist: plist, infoPlistStrings: localizations)
     }
+
+    private func localizationCatalog() throws -> [String: [String: Any]] {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent(
+            "Sources/OneView/Resources/Localizable.xcstrings"
+        ))
+        let object = try #require(
+            JSONSerialization.jsonObject(with: data) as? [String: Any]
+        )
+        return try #require(object["strings"] as? [String: [String: Any]])
+    }
+}
+
+private struct GeneratedAppMetadata {
+    let plist: [String: Any]
+    let infoPlistStrings: [String: [String: String]]
 }

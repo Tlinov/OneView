@@ -173,10 +173,41 @@ struct SVGPresentationIntegrationTests {
 
 extension SVGPresentationIntegrationTests {
     @MainActor
+    @Test func legacyNamespacedLinkReceivesNativePointerInteraction() async throws {
+        let fixture = try LegacyLinkSVGFixture()
+        defer { fixture.cleanUp() }
+        let presentation = try SVGPresentationController(
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
+            autoplay: false
+        )
+        let window = mountedWindow(for: presentation)
+        defer {
+            presentation.invalidate()
+            window.orderOut(nil)
+        }
+
+        try await presentation.prepare()
+
+        #expect(presentation.capabilitySnapshot.interaction == .interactiveDocument)
+        #expect(presentation.canvasView.inputSurface.isHidden)
+        let target = presentation.canvasView.hitTest(
+            CGPoint(
+                x: presentation.canvasView.bounds.midX,
+                y: presentation.canvasView.bounds.midY
+            )
+        )
+        #expect(
+            target === presentation.canvasView.renderingView
+                || target?.isDescendant(of: presentation.canvasView.renderingView) == true
+        )
+    }
+
+    @MainActor
     @Test func scriptPolicyControlsAuthoredScriptsWithoutRemovingSVGAnimation() async throws {
         let fixture = try ScriptedSVGFixture()
         defer { fixture.cleanUp() }
         let document = try SVGPreparedSourceLoader.loadSynchronously(fixture.url)
+        #expect(document.hasAuthoredScript)
 
         let disabled = SVGPresentationController(
             source: document,
@@ -196,6 +227,8 @@ extension SVGPresentationIntegrationTests {
         #expect(disabledScriptResult == nil || disabledScriptResult is NSNull)
         #expect(disabled.hasAnimation)
         #expect(disabled.capabilitySnapshot.playback == .authored)
+        #expect(disabled.capabilitySnapshot.interaction == .media)
+        #expect(!disabled.canvasView.inputSurface.isHidden)
 
         disabled.invalidate()
         disabledWindow.orderOut(nil)
@@ -213,10 +246,17 @@ extension SVGPresentationIntegrationTests {
         let isolatedScriptResult = try await isolated.evaluateInSVGDocument(
             "document.documentElement.getAttribute('data-script')"
         )
+        let liveScriptElement = try await isolated.evaluateInSVGDocument(
+            "document.querySelector('script')"
+        )
 
         #expect(isolatedScriptResult as? String == "executed")
+        #expect(liveScriptElement == nil || liveScriptElement is NSNull)
         #expect(isolated.hasAnimation)
         #expect(isolated.capabilitySnapshot.playback == .authored)
+        #expect(isolated.capabilitySnapshot.interaction == .interactiveDocument)
+        #expect(isolated.canvasView.inputSurface.isHidden)
+        try await assertPointerDelivery(to: isolated, in: isolatedWindow)
     }
 
     @MainActor
@@ -227,8 +267,8 @@ extension SVGPresentationIntegrationTests {
         let policy = SVGReadinessPolicy(
             navigationTimeout: .seconds(2),
             firstFrameTimeout: .milliseconds(200),
-            transitionSnapshotTimeout: .milliseconds(20),
-            zoomExactFrameTimeout: .milliseconds(20)
+            zoomTimeout: .milliseconds(20),
+            rollbackTimeout: .milliseconds(20)
         )
         let presentation = try SVGPresentationController(
             source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
@@ -297,65 +337,6 @@ extension SVGPresentationIntegrationTests {
     }
 
     @MainActor
-    @Test func zoomedLiveSVGHandsAnEdgeDragToFileNavigationWithoutOverscroll() async throws {
-        let fixture = try LiveSVGFixture()
-        defer { fixture.cleanUp() }
-        let presentation = try SVGPresentationController(
-            source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
-            autoplay: false
-        )
-        let window = mountedWindow(for: presentation)
-        defer {
-            presentation.invalidate()
-            window.orderOut(nil)
-        }
-        try await presentation.prepare()
-
-        let viewport = CGSize(width: 400, height: 200)
-        let scrollView = ImageCanvasScrollView(frame: CGRect(origin: .zero, size: viewport))
-        scrollView.contentScalingMode = .documentResize
-        scrollView.documentView = presentation.canvasView
-        scrollView.updateImagePointSize(presentation.source.sourceGeometry.size)
-        window.contentView = scrollView
-        scrollView.layoutSubtreeIfNeeded()
-        scrollView.fitImage()
-        let fittedMagnification = scrollView.presentationMagnification
-        scrollView.changeMagnification(by: 2)
-        scrollView.contentView.scroll(to: CGPoint(x: 200, y: 0))
-        scrollView.reflectScrolledClipView(scrollView.contentView)
-        var directions: [NavigationDirection] = []
-        scrollView.navigateHorizontally = { directions.append($0) }
-        let webView = try #require(
-            presentation.canvasView.subviews.compactMap { $0 as? WKWebView }.first
-        )
-
-        try webView.scrollWheel(with: #require(horizontalScrollEvent(
-            delta: 20,
-            phase: .began
-        )))
-        #expect(directions.isEmpty)
-        scrollView.contentView.scroll(to: CGPoint(x: 0, y: 0))
-        scrollView.reflectScrolledClipView(scrollView.contentView)
-        let edgeOrigin = scrollView.contentView.bounds.origin
-        try webView.scrollWheel(with: #require(horizontalScrollEvent(
-            delta: 47,
-            phase: .changed
-        )))
-        #expect(directions.isEmpty)
-        #expect(scrollView.contentView.bounds.origin == edgeOrigin)
-        try webView.scrollWheel(with: #require(horizontalScrollEvent(
-            delta: 1,
-            phase: .changed
-        )))
-
-        #expect(directions == [.next])
-        #expect(scrollView.contentView.bounds.origin == edgeOrigin)
-        #expect(
-            abs(presentation.canvasView.renderingMagnification - fittedMagnification * 2) < 0.001
-        )
-    }
-
-    @MainActor
     @Test func copyPreservesTheExactSVGSourceRepresentation() throws {
         let fixture = try StaticStyledSVGFixture()
         defer { fixture.cleanUp() }
@@ -415,23 +396,50 @@ extension SVGPresentationIntegrationTests {
         }
     }
 
-    private func horizontalScrollEvent(
-        delta: Int32,
-        phase: CGScrollPhase
-    ) -> NSEvent? {
-        guard let event = CGEvent(
-            scrollWheelEvent2Source: nil,
-            units: .pixel,
-            wheelCount: 2,
-            wheel1: 0,
-            wheel2: delta,
-            wheel3: 0
-        ) else { return nil }
-        event.setIntegerValueField(
-            .scrollWheelEventScrollPhase,
-            value: Int64(phase.rawValue)
+    @MainActor
+    private func assertPointerDelivery(
+        to presentation: SVGPresentationController,
+        in window: NSWindow
+    ) async throws {
+        let canvas = presentation.canvasView
+        let center = CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY)
+        let pointerTarget = canvas.hitTest(center)
+        #expect(
+            pointerTarget === canvas.renderingView
+                || pointerTarget?.isDescendant(of: canvas.renderingView) == true
         )
-        return NSEvent(cgEvent: event)
+        let windowPoint = canvas.convert(center, to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            try window.sendEvent(#require(mouseEvent(
+                type: type,
+                location: windowPoint,
+                windowNumber: window.windowNumber
+            )))
+        }
+        try await waitUntil("scripted SVG pointer delivery") {
+            let value = try? await presentation.evaluateInSVGDocument(
+                "document.documentElement.getAttribute('data-pointer')"
+            )
+            return value as? String == "received"
+        }
+    }
+
+    private func mouseEvent(
+        type: NSEvent.EventType,
+        location: CGPoint,
+        windowNumber: Int
+    ) -> NSEvent? {
+        NSEvent.mouseEvent(
+            with: type,
+            location: location,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: windowNumber,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 1
+        )
     }
 }
 

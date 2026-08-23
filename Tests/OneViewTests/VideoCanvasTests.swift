@@ -1,5 +1,7 @@
 import AppKit
+@preconcurrency import AVFoundation
 @testable import OneView
+import SwiftUI
 import Testing
 
 struct VideoCanvasTests {
@@ -29,6 +31,50 @@ struct VideoCanvasTests {
 
         #expect(pasteboard.clearCount == 1)
         #expect(pasteboard.urls == [url])
+    }
+
+    @MainActor
+    @Test func mainVideoCanvasPublishesTheVisibleAssetName() {
+        let surface = VideoSurfaceView()
+        let hosting = NSHostingController(rootView: VideoCanvas(
+            surface: surface,
+            accessibilityName: "main-video.mov",
+            singleClick: {}
+        ))
+        hosting.view.frame = CGRect(x: 0, y: 0, width: 640, height: 360)
+        hosting.view.layoutSubtreeIfNeeded()
+
+        #expect(surface.accessibilityRole() == .image)
+        #expect(surface.accessibilityLabel() == "main-video.mov")
+    }
+
+    @MainActor
+    @Test func embeddedVideoRendererPublishesTheVisibleAssetName() {
+        let url = URL(fileURLWithPath: "/tmp/embedded-video.mov")
+        let source = VideoPreparedSource(
+            url: url,
+            asset: AVURLAsset(url: url),
+            sourceFingerprint: "fixture",
+            pixelSize: CGSize(width: 640, height: 360),
+            duration: 1
+        )
+        let playback = VideoPlaybackController.load(source) { _, _ in }
+        let parent = NSViewController()
+        let renderer = EmbeddedPresentationRenderer(parentController: parent)
+        parent.view = renderer.view
+        defer {
+            renderer.clear()
+            playback.invalidate()
+        }
+
+        renderer.commit(
+            .video(playback),
+            asset: ImageAsset(url: url),
+            allowsEditing: false
+        )
+
+        #expect(playback.canvasView.accessibilityRole() == .image)
+        #expect(playback.canvasView.accessibilityLabel() == "embedded-video.mov")
     }
 
     private func mouseEvent(type: NSEvent.EventType) -> NSEvent? {

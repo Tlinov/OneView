@@ -8,6 +8,9 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
     private let updates: any OneViewUpdateChecking
     private let presentSettings: @MainActor () -> Void
     private let presentHelp: @MainActor () -> Void
+    private let copyPasteboard: @MainActor () -> NSPasteboard
+    private let applicationKeyWindow: @MainActor () -> NSWindow?
+    private let sendApplicationAction: @MainActor (Selector, Any?, Any?) -> Bool
     private var recentMenuItem: NSMenuItem?
 
     init(
@@ -16,7 +19,12 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         recentDocuments: RecentDocumentsStore = .shared,
         updates: (any OneViewUpdateChecking)? = nil,
         presentSettings: @escaping @MainActor () -> Void = {},
-        presentHelp: @escaping @MainActor () -> Void = {}
+        presentHelp: @escaping @MainActor () -> Void = {},
+        copyPasteboard: @escaping @MainActor () -> NSPasteboard = { .general },
+        applicationKeyWindow: @escaping @MainActor () -> NSWindow? = { NSApp.keyWindow },
+        sendApplicationAction: @escaping @MainActor (Selector, Any?, Any?) -> Bool = {
+            NSApp.sendAction($0, to: $1, from: $2)
+        }
     ) {
         self.viewer = viewer
         self.controls = controls
@@ -24,6 +32,9 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         self.updates = updates ?? UnavailableUpdateChecker.shared
         self.presentSettings = presentSettings
         self.presentHelp = presentHelp
+        self.copyPasteboard = copyPasteboard
+        self.applicationKeyWindow = applicationKeyWindow
+        self.sendApplicationAction = sendApplicationAction
     }
 
     func makeMainMenu() -> NSMenu {
@@ -123,7 +134,7 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         ))
         menu.addItem(.separator())
         menu.addItem(responderItem(OneViewL10n.string("menu.edit.cut"), action: #selector(NSText.cut(_:)), key: "x"))
-        menu.addItem(responderItem(OneViewL10n.string("menu.edit.copy"), action: #selector(NSText.copy(_:)), key: "c"))
+        menu.addItem(item(OneViewL10n.string("menu.edit.copy"), action: #selector(copyContent), key: "c"))
         menu.addItem(responderItem(
             OneViewL10n.string("menu.edit.paste"),
             action: #selector(NSText.paste(_:)),
@@ -303,6 +314,27 @@ private extension OneViewMenuController {
         viewer.saveTextDocument()
     }
 
+    @objc private func copyContent(_ sender: Any?) {
+        if let presentation = focusedSVGPresentation(in: applicationKeyWindow()) {
+            presentation.copyContent(to: copyPasteboard())
+            return
+        }
+        _ = sendApplicationAction(
+            #selector(NSText.copy(_:)),
+            nil,
+            sender
+        )
+    }
+
+    private func focusedSVGPresentation(in keyWindow: NSWindow?) -> SVGPresentationController? {
+        guard case let .svg(presentation)? = viewer.committedPresentation,
+              let keyWindow,
+              presentation.canvasView.window === keyWindow,
+              Self.responder(keyWindow.firstResponder, belongsTo: presentation.canvasView)
+        else { return nil }
+        return presentation
+    }
+
     @objc private func selectAll(_ sender: Any?) {
         let responder = NSApp.keyWindow?.firstResponder
         guard let webView = Self.textDocumentWebView(containing: responder) else {
@@ -434,6 +466,11 @@ private extension OneViewMenuController {
         return sequence(first: view, next: \.superview)
             .compactMap { $0 as? TextDocumentWebView }
             .first
+    }
+
+    private static func responder(_ responder: NSResponder?, belongsTo ancestor: NSView) -> Bool {
+        guard let view = responder as? NSView else { return false }
+        return view === ancestor || view.isDescendant(of: ancestor)
     }
 }
 

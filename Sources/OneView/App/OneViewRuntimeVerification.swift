@@ -1,265 +1,425 @@
 import AppKit
 import Foundation
 
-/// The installed-app gate asks the real process for this receipt. The receipt
-/// is written only after the localized menu, Settings, and Help accessibility
-/// trees exist in the packaged resource environment.
+/// Drives the packaged application through an explicitly requested release
+/// journey. Only source decoding is deterministic; `ViewerModel`,
+/// `ViewerScreen`, native mounting, Settings, and Help remain production owners.
 @MainActor
-enum OneViewRuntimeVerification {
-    private static let outputEnvironmentKey = "ONEVIEW_RUNTIME_VERIFICATION_OUTPUT"
-    private static let localizedKeys = [
-        "menu.file",
-        "menu.edit",
-        "menu.view",
-        "menu.window",
-        "menu.help",
-        "menu.help.oneview_help",
-        "help.window.title",
-        "help.tagline",
-        "help.section.open.title",
-        "help.section.open.body",
-        "help.section.zoom.title",
-        "help.section.zoom.body",
-        "help.section.documents.title",
-        "help.section.documents.body",
-        "help.section.edit.title",
-        "help.section.edit.body",
-        "settings.window.title",
-        "settings.tab.viewing",
-        "settings.tab.files",
-        "viewer.loading",
-        "error.preview",
-        "error.pdf_password",
-        "file.rename.title",
-        "viewer.open.title",
-        "text.save",
-        "format.category.images",
-    ]
+final class OneViewRuntimeVerification {
+    static let launchArgument = "--verify-installed-runtime"
 
-    static var isRequested: Bool {
-        ProcessInfo.processInfo.environment[outputEnvironmentKey]?.isEmpty == false
+    private static let requestEnvironmentKey = "ONEVIEW_RUNTIME_VERIFICATION"
+    private static let outputEnvironmentKey = "ONEVIEW_RUNTIME_VERIFICATION_OUTPUT"
+    private static let emptyViewerSize = ViewerPresentationGeometryController.emptyContentSize
+
+    private let outputURL: URL
+    private let fixtures: FixtureSet
+    private let decoder: RuntimeVerificationRasterDecoder
+    private var task: Task<Void, Never>?
+
+    static func makeIfRequested(
+        arguments: [String],
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) throws -> OneViewRuntimeVerification? {
+        let hasLaunchArgument = arguments.contains(launchArgument)
+        let hasEnvironmentIntent = environment[requestEnvironmentKey] == "1"
+        let outputPath = environment[outputEnvironmentKey]
+        let hasOutput = outputPath?.isEmpty == false
+
+        guard hasLaunchArgument || hasEnvironmentIntent || hasOutput else { return nil }
+        guard hasLaunchArgument, hasEnvironmentIntent, let outputPath, !outputPath.isEmpty,
+              arguments.count(where: { $0 == launchArgument }) == 1
+        else {
+            throw OneViewRuntimeVerificationError.incompleteLaunchIntent
+        }
+        return try OneViewRuntimeVerification(outputURL: URL(fileURLWithPath: outputPath))
     }
 
-    static func writeIfRequested(
+    static func applicationArguments(removingLaunchIntentFrom arguments: [String]) -> [String] {
+        arguments.filter { $0 != launchArgument }
+    }
+
+    private init(outputURL: URL) throws {
+        self.outputURL = outputURL.standardizedFileURL
+        fixtures = try FixtureSet.create(beside: self.outputURL)
+        decoder = RuntimeVerificationRasterDecoder(fixtures: fixtures)
+    }
+
+    func makeViewer() -> ViewerModel {
+        let pipeline = RasterPipeline(decoder: decoder)
+        let resolver = PresentationResolver(resolutionOverride: { _ in .raster })
+        let sourceRepository = PresentationSourceRepository()
+        let catalogDiscovery = FolderCatalogDiscovery(buildCatalog: { selectedURL, _ in
+            FolderCatalog(
+                selectedURL: selectedURL,
+                candidates: [.init(url: selectedURL, category: .images)],
+                mode: .sameCategory,
+                assignedExtensions: []
+            )
+        })
+        return ViewerModel(
+            pipeline: pipeline,
+            presentationResolver: resolver,
+            catalogDiscovery: catalogDiscovery,
+            preferences: OneViewPreferences(defaults: nil),
+            sourceRepository: sourceRepository
+        )
+    }
+
+    func start(
+        viewer: ViewerModel,
         viewerWindow: NSWindow,
         settingsController: OneViewSettingsWindowController,
         helpController: OneViewHelpWindowController
     ) {
-        guard let outputPath = ProcessInfo.processInfo.environment[outputEnvironmentKey],
-              !outputPath.isEmpty
-        else { return }
+        guard task == nil else { return }
+        try? FileManager.default.removeItem(at: outputURL)
+        try? FileManager.default.removeItem(
+            at: URL(fileURLWithPath: outputURL.path + ".error")
+        )
 
-        Task { @MainActor in
+        task = Task { @MainActor [weak self] in
+            guard let self else { return }
             do {
-                settingsController.present()
-                helpController.present()
-                guard let settingsWindow = settingsController.window,
-                      let helpWindow = helpController.window,
-                      let mainMenu = NSApp.mainMenu
-                else { throw OneViewRuntimeVerificationError.missingInterface }
-                let localizedStrings = Dictionary(uniqueKeysWithValues: localizedKeys.map {
-                    ($0, OneViewL10n.string($0))
-                })
-                let evidence = try await waitForInterfaceEvidence(
-                    mainMenu: mainMenu,
-                    settingsWindow: settingsWindow,
-                    helpWindow: helpWindow,
-                    localizedStrings: localizedStrings
+                let receipt = try await exerciseInstalledApplication(
+                    viewer: viewer,
+                    viewerWindow: viewerWindow,
+                    settingsController: settingsController,
+                    helpController: helpController
                 )
-                viewerWindow.contentView?.layoutSubtreeIfNeeded()
-
-                let receipt = Receipt(
-                    schemaVersion: 2,
-                    language: activeLanguage(),
-                    localizedStrings: localizedStrings,
-                    menuTitles: evidence.menuTitles,
-                    settingsAccessibilityStrings: evidence.settingsAccessibility,
-                    helpAccessibilityStrings: evidence.helpAccessibility,
-                    userFacingExamples: [
-                        "loading": OneViewL10n.string("viewer.loading", "fixture.svg"),
-                        "previewError": OneViewPreviewError.renderingFailed.localizedDescription,
-                        "pdfPasswordError": PresentationPreparationError.passwordProtected
-                            .localizedDescription,
-                    ],
-                    viewerContentSize: .init(viewerWindow.contentView?.bounds.size ?? .zero),
-                    settingsContentSize: .init(settingsWindow.contentView?.bounds.size ?? .zero),
-                    helpContentSize: .init(helpWindow.contentView?.bounds.size ?? .zero)
-                )
-                let output = URL(fileURLWithPath: outputPath)
-                try FileManager.default.createDirectory(
-                    at: output.deletingLastPathComponent(),
-                    withIntermediateDirectories: true
-                )
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                var data = try encoder.encode(receipt)
-                data.append(0x0A)
-                try data.write(to: output, options: .atomic)
-                settingsWindow.orderOut(nil)
-                helpWindow.orderOut(nil)
+                try write(receipt)
+                settingsController.window?.orderOut(nil)
+                helpController.window?.orderOut(nil)
             } catch {
-                let failure = URL(fileURLWithPath: outputPath + ".error")
+                let failure = URL(fileURLWithPath: outputURL.path + ".error")
                 try? Data(String(describing: error).utf8).write(to: failure, options: .atomic)
             }
         }
     }
-
-    private static func waitForInterfaceEvidence(
-        mainMenu: NSMenu,
-        settingsWindow: NSWindow,
-        helpWindow: NSWindow,
-        localizedStrings: [String: String]
-    ) async throws -> InterfaceEvidence {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(4))
-        repeat {
-            settingsWindow.contentView?.layoutSubtreeIfNeeded()
-            helpWindow.contentView?.layoutSubtreeIfNeeded()
-            let menuTitles = menuTitles(in: mainMenu)
-            let settingsAccessibility = accessibilityStrings(in: settingsWindow)
-            let helpAccessibility = accessibilityStrings(in: helpWindow)
-            if (try? requireInterfaceEvidence(
-                localizedStrings: localizedStrings,
-                menuTitles: menuTitles,
-                settingsAccessibility: settingsAccessibility,
-                helpAccessibility: helpAccessibility
-            )) != nil {
-                return InterfaceEvidence(
-                    menuTitles: menuTitles,
-                    settingsAccessibility: settingsAccessibility,
-                    helpAccessibility: helpAccessibility
-                )
-            }
-            try await Task.sleep(for: .milliseconds(50))
-        } while clock.now < deadline
-        throw OneViewRuntimeVerificationError.missingAccessibility
-    }
-
-    private static func requireInterfaceEvidence(
-        localizedStrings: [String: String],
-        menuTitles: [String],
-        settingsAccessibility: [String],
-        helpAccessibility: [String]
-    ) throws {
-        for key in [
-            "menu.file", "menu.edit", "menu.view", "menu.window", "menu.help",
-            "menu.help.oneview_help",
-        ] {
-            guard localizedStrings[key].map(menuTitles.contains) == true else {
-                throw OneViewRuntimeVerificationError.missingInterface
-            }
-        }
-        for key in ["settings.window.title", "settings.tab.viewing", "settings.tab.files"] {
-            guard localizedStrings[key].map(settingsAccessibility.contains) == true else {
-                throw OneViewRuntimeVerificationError.missingAccessibility
-            }
-        }
-        for key in [
-            "help.window.title",
-            "help.tagline",
-            "help.section.open.title",
-            "help.section.open.body",
-            "help.section.zoom.title",
-            "help.section.zoom.body",
-            "help.section.documents.title",
-            "help.section.documents.body",
-            "help.section.edit.title",
-            "help.section.edit.body",
-        ] {
-            guard localizedStrings[key].map(helpAccessibility.contains) == true else {
-                throw OneViewRuntimeVerificationError.missingAccessibility
-            }
-        }
-    }
-
-    private static func menuTitles(in menu: NSMenu) -> [String] {
-        var titles: [String] = []
-        for item in menu.items {
-            if !item.title.isEmpty { titles.append(item.title) }
-            if let submenu = item.submenu {
-                titles.append(contentsOf: menuTitles(in: submenu))
-            }
-        }
-        return Array(Set(titles)).sorted()
-    }
-
-    private static func accessibilityStrings(
-        in root: any NSAccessibilityProtocol
-    ) -> [String] {
-        var values: Set<String> = []
-        var visited: Set<ObjectIdentifier> = []
-        collectAccessibilityStrings(from: root, values: &values, visited: &visited)
-        return values.sorted()
-    }
-
-    private static func collectAccessibilityStrings(
-        from root: any NSAccessibilityProtocol,
-        values: inout Set<String>,
-        visited: inout Set<ObjectIdentifier>
-    ) {
-        let object = root as AnyObject
-        guard visited.insert(ObjectIdentifier(object)).inserted else { return }
-        for value in [
-            root.accessibilityTitle(),
-            root.accessibilityLabel(),
-            root.accessibilityValue() as? String,
-        ].compactMap(\.self) where !value.isEmpty {
-            values.insert(value)
-        }
-
-        var children = root.accessibilityChildren() ?? []
-        if let window = root as? NSWindow, let contentView = window.contentView {
-            children.append(contentView)
-        }
-        if let view = root as? NSView {
-            children.append(contentsOf: view.subviews)
-        }
-        for child in children {
-            guard let child = child as? any NSAccessibilityProtocol else { continue }
-            collectAccessibilityStrings(from: child, values: &values, visited: &visited)
-        }
-    }
-
-    private static func activeLanguage() -> String {
-        Locale.preferredLanguages.first?
-            .lowercased()
-            .split(whereSeparator: { $0 == "-" || $0 == "_" })
-            .first.map(String.init) ?? "en"
-    }
 }
 
 private extension OneViewRuntimeVerification {
-    struct InterfaceEvidence {
-        let menuTitles: [String]
-        let settingsAccessibility: [String]
-        let helpAccessibility: [String]
+    func exerciseInstalledApplication(
+        viewer: ViewerModel,
+        viewerWindow: NSWindow,
+        settingsController: OneViewSettingsWindowController,
+        helpController: OneViewHelpWindowController
+    ) async throws -> Receipt {
+        let viewerStages = try await exerciseViewerJourney(
+            viewer: viewer,
+            window: viewerWindow
+        )
+        let auxiliary = try await exerciseAuxiliaryWindows(
+            settingsController: settingsController,
+            helpController: helpController
+        )
+        guard let mainMenu = NSApp.mainMenu else {
+            throw OneViewRuntimeVerificationError.missingInterface("main menu")
+        }
+        return Receipt(
+            schemaVersion: 3,
+            language: Self.activeLanguage(),
+            menuTitles: Self.menuTitles(in: mainMenu),
+            viewerStages: viewerStages,
+            settingsTabs: auxiliary.settingsTabs,
+            help: auxiliary.help
+        )
     }
 
-    struct Receipt: Encodable {
-        let schemaVersion: Int
-        let language: String
-        let localizedStrings: [String: String]
-        let menuTitles: [String]
-        let settingsAccessibilityStrings: [String]
-        let helpAccessibilityStrings: [String]
-        let userFacingExamples: [String: String]
-        let viewerContentSize: Size
-        let settingsContentSize: Size
-        let helpContentSize: Size
+    func exerciseViewerJourney(
+        viewer: ViewerModel,
+        window: NSWindow
+    ) async throws -> [ViewerStageEvidence] {
+        viewer.open(fixtures.coldFailure)
+        let coldLoading = try await waitForViewerStage(
+            viewer: viewer,
+            window: window,
+            expectation: coldLoadingExpectation()
+        )
+
+        await decoder.releaseColdFailure()
+        let localizedFailure = PresentationPreparationError.renderingFailed.localizedDescription
+        let coldFailure = try await waitForViewerStage(
+            viewer: viewer,
+            window: window,
+            expectation: coldFailureExpectation(message: localizedFailure)
+        )
+
+        viewer.open(fixtures.committed)
+        let committed = try await waitForViewerStage(
+            viewer: viewer,
+            window: window,
+            expectation: committedExpectation()
+        )
+
+        viewer.open(fixtures.hotFailure)
+        let hotFailure = try await waitForViewerStage(
+            viewer: viewer,
+            window: window,
+            expectation: hotFailureExpectation(
+                message: localizedFailure,
+                size: CGSize(
+                    width: committed.viewerContentSize.width,
+                    height: committed.viewerContentSize.height
+                )
+            )
+        )
+        return [coldLoading, coldFailure, committed, hotFailure]
     }
 
-    struct Size: Encodable {
-        let width: Double
-        let height: Double
+    func coldLoadingExpectation() -> ViewerStageExpectation {
+        let loadingLabel = OneViewL10n.string(
+            "viewer.loading",
+            fixtures.coldFailure.lastPathComponent
+        )
+        return ViewerStageExpectation(
+            name: .coldLoading,
+            elementIdentifier: "viewer.coldLoading",
+            model: ModelEvidence(
+                state: "empty",
+                visibleAsset: nil,
+                pendingAsset: fixtures.coldFailure.lastPathComponent,
+                replacementFailureAsset: nil,
+                message: nil
+            ),
+            size: Self.emptyViewerSize,
+            values: [loadingLabel]
+        )
+    }
 
-        init(_ size: CGSize) {
-            width = size.width
-            height = size.height
+    func coldFailureExpectation(message: String) -> ViewerStageExpectation {
+        ViewerStageExpectation(
+            name: .coldFailure,
+            elementIdentifier: "viewer.coldFailure",
+            model: ModelEvidence(
+                state: "failed",
+                visibleAsset: fixtures.coldFailure.lastPathComponent,
+                pendingAsset: nil,
+                replacementFailureAsset: nil,
+                message: message
+            ),
+            size: Self.emptyViewerSize,
+            values: [fixtures.coldFailure.lastPathComponent, message]
+        )
+    }
+
+    func committedExpectation() -> ViewerStageExpectation {
+        ViewerStageExpectation(
+            name: .committed,
+            elementIdentifier: "viewer.presentation.raster",
+            model: ModelEvidence(
+                state: "presented",
+                visibleAsset: fixtures.committed.lastPathComponent,
+                pendingAsset: nil,
+                replacementFailureAsset: nil,
+                message: nil
+            ),
+            size: nil,
+            values: [fixtures.committed.lastPathComponent]
+        )
+    }
+
+    func hotFailureExpectation(message: String, size: CGSize) -> ViewerStageExpectation {
+        ViewerStageExpectation(
+            name: .hotReplacementFailure,
+            elementIdentifier: "viewer.hotReplacementFailure",
+            model: ModelEvidence(
+                state: "presented",
+                visibleAsset: fixtures.committed.lastPathComponent,
+                pendingAsset: nil,
+                replacementFailureAsset: fixtures.hotFailure.lastPathComponent,
+                message: message
+            ),
+            size: size,
+            values: [fixtures.hotFailure.lastPathComponent, message]
+        )
+    }
+
+    func exerciseAuxiliaryWindows(
+        settingsController: OneViewSettingsWindowController,
+        helpController: OneViewHelpWindowController
+    ) async throws -> AuxiliaryEvidence {
+        settingsController.present(tab: .viewing)
+        let viewingSettings = try await waitForAuxiliaryInterface(
+            window: settingsController.window,
+            elementIdentifier: "settings.tab.viewing.content",
+            expectedSize: OneViewSettingsView.contentSize,
+            requiredValues: [OneViewL10n.string("settings.tab.viewing")],
+            isSelected: { settingsController.selectedTab == .viewing }
+        )
+
+        settingsController.present(tab: .files)
+        let fileSettings = try await waitForAuxiliaryInterface(
+            window: settingsController.window,
+            elementIdentifier: "settings.tab.files.content",
+            expectedSize: OneViewSettingsView.contentSize,
+            requiredValues: [OneViewL10n.string("settings.tab.files")],
+            isSelected: { settingsController.selectedTab == .files }
+        )
+
+        helpController.present()
+        let help = try await waitForAuxiliaryInterface(
+            window: helpController.window,
+            elementIdentifier: "help.content",
+            expectedSize: OneViewHelpView.contentSize,
+            requiredValues: [OneViewL10n.string("help.tagline")] + OneViewHelpView.topics.flatMap {
+                [OneViewL10n.string($0.titleKey), OneViewL10n.string($0.bodyKey)]
+            },
+            isSelected: { true }
+        )
+        return AuxiliaryEvidence(
+            settingsTabs: [
+                SettingsTabEvidence(name: "viewing", interface: viewingSettings),
+                SettingsTabEvidence(name: "files", interface: fileSettings),
+            ],
+            help: help
+        )
+    }
+
+    func waitForViewerStage(
+        viewer: ViewerModel,
+        window: NSWindow,
+        expectation: ViewerStageExpectation
+    ) async throws -> ViewerStageEvidence {
+        do {
+            let expectedSize: CGSize
+            if let size = expectation.size {
+                expectedSize = size
+            } else {
+                _ = try await waitUntil(description: expectation.name.rawValue) {
+                    self.matchingViewerStage(
+                        viewer: viewer,
+                        window: window,
+                        expectation: expectation,
+                        expectedSize: nil
+                    )
+                }
+                expectedSize = try await waitForStableSize(of: window)
+            }
+            return try await waitUntil(description: expectation.name.rawValue) {
+                self.matchingViewerStage(
+                    viewer: viewer,
+                    window: window,
+                    expectation: expectation,
+                    expectedSize: expectedSize
+                )
+            }
+        } catch {
+            let model = Self.modelEvidence(for: viewer)
+            let size = Self.size(window)
+            let element = Self.accessibilityElement(
+                identifier: expectation.elementIdentifier,
+                in: window
+            )
+            throw OneViewRuntimeVerificationError.timedOut(
+                "\(expectation.name.rawValue); model=\(model); size=\(size); element=\(String(describing: element))"
+            )
         }
     }
-}
 
-private enum OneViewRuntimeVerificationError: Error {
-    case missingInterface
-    case missingAccessibility
+    func matchingViewerStage(
+        viewer: ViewerModel,
+        window: NSWindow,
+        expectation: ViewerStageExpectation,
+        expectedSize: CGSize?
+    ) -> ViewerStageEvidence? {
+        let model = Self.modelEvidence(for: viewer)
+        let size = Self.size(window)
+        guard model == expectation.model,
+              expectedSize.map(size.isApproximatelyEqual) ?? true,
+              let windowElement = Self.accessibilityElement(
+                  identifier: "viewer.window",
+                  in: window
+              ),
+              let element = Self.accessibilityElement(
+                  identifier: expectation.elementIdentifier,
+                  in: window
+              ),
+              expectation.values.allSatisfy(element.treeValues.contains)
+        else { return nil }
+        return ViewerStageEvidence(
+            name: expectation.name.rawValue,
+            model: model,
+            viewerContentSize: Size(size),
+            windowAccessibility: windowElement,
+            accessibility: element
+        )
+    }
+
+    func waitForStableSize(of window: NSWindow) async throws -> CGSize {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(2))
+        var candidate = Self.size(window)
+        var stableSince = clock.now
+        repeat {
+            try await Task.sleep(for: .milliseconds(25))
+            let current = Self.size(window)
+            if current.isApproximatelyEqual(to: candidate) {
+                if stableSince.duration(to: clock.now) >= .milliseconds(250) { return current }
+            } else {
+                candidate = current
+                stableSince = clock.now
+            }
+        } while clock.now < deadline
+        throw OneViewRuntimeVerificationError.timedOut("stable viewer geometry")
+    }
+
+    func waitForAuxiliaryInterface(
+        window: NSWindow?,
+        elementIdentifier: String,
+        expectedSize: CGSize,
+        requiredValues: [String],
+        isSelected: @escaping @MainActor () -> Bool
+    ) async throws -> InterfaceEvidence {
+        try await waitUntil(description: elementIdentifier) {
+            guard let window else { return nil }
+            let windowIdentifier = window.accessibilityIdentifier()
+            guard window.isVisible, isSelected(), !windowIdentifier.isEmpty,
+                  Self.size(window).isApproximatelyEqual(to: expectedSize),
+                  let windowElement = Self.accessibilityElement(
+                      identifier: windowIdentifier,
+                      in: window
+                  ),
+                  let element = Self.accessibilityElement(
+                      identifier: elementIdentifier,
+                      in: window
+                  ),
+                  requiredValues.allSatisfy(element.treeValues.contains)
+            else { return nil }
+            return InterfaceEvidence(
+                contentSize: Size(Self.size(window)),
+                windowAccessibility: windowElement,
+                accessibility: element
+            )
+        }
+    }
+
+    func waitUntil<Value>(
+        description: String,
+        operation: @escaping @MainActor () -> Value?
+    ) async throws -> Value {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(8))
+        repeat {
+            for window in NSApp.windows {
+                window.contentView?.layoutSubtreeIfNeeded()
+                window.contentView?.displayIfNeeded()
+            }
+            if let value = operation() { return value }
+            try await Task.sleep(for: .milliseconds(25))
+        } while clock.now < deadline
+        throw OneViewRuntimeVerificationError.timedOut(description)
+    }
+
+    func write(_ receipt: Receipt) throws {
+        try FileManager.default.createDirectory(
+            at: outputURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        var data = try encoder.encode(receipt)
+        data.append(0x0A)
+        try data.write(to: outputURL, options: .atomic)
+    }
 }

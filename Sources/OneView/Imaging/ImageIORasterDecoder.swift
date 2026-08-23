@@ -84,7 +84,7 @@ struct ImageIORasterDecoder: RasterDecoder {
             return RasterDecode(
                 container: decoded.container,
                 frame: decoded.frame,
-                effectiveMaxPixelSize: plan.effectiveMaxPixelSize
+                effectiveMaxPixelSize: max(decoded.frame.image.width, decoded.frame.image.height)
             )
         }
     }
@@ -149,7 +149,7 @@ struct ImageIORasterDecoder: RasterDecoder {
                 index: frameIndex,
                 duration: duration
             ),
-            effectiveMaxPixelSize: prepared.description.targetMaxPixelSize
+            effectiveMaxPixelSize: max(image.width, image.height)
         )
     }
 
@@ -226,7 +226,10 @@ struct ImageIORasterDecoder: RasterDecoder {
             count: count,
             description: description,
             formatName: formatName,
-            temporalModel: temporalModel(source: source, frameCount: count)
+            temporalModel: RasterContainerTemporalPolicy.model(
+                typeIdentifier: typeIdentifier,
+                frameCount: count
+            )
         )
     }
 
@@ -260,22 +263,6 @@ struct ImageIORasterDecoder: RasterDecoder {
 
     private static func number(_ value: Any?) -> CGFloat {
         (value as? NSNumber).map { CGFloat(truncating: $0) } ?? 0
-    }
-
-    private static func temporalModel(
-        source: CGImageSource,
-        frameCount: Int
-    ) -> RasterTemporalModel {
-        guard frameCount > 1 else { return .still }
-        let probes = 0 ..< min(frameCount, 3)
-        let hasAuthoredTiming = probes.contains { index in
-            let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil)
-                as? [CFString: Any]
-            return frameDuration(properties) != nil
-        }
-        return hasAuthoredTiming
-            ? .animation(RasterFrameTimeline(count: frameCount))
-            : .pages(count: frameCount)
     }
 
     private static func frameDuration(_ properties: [CFString: Any]?) -> TimeInterval? {
@@ -313,5 +300,26 @@ struct ImageIORasterDecoder: RasterDecoder {
             return max(TimeInterval(number(value)), 0.02)
         }
         return nil
+    }
+}
+
+enum RasterContainerTemporalPolicy {
+    private static let animatedContainerTypes: Set<String> = [
+        UTType.gif.identifier,
+        UTType.png.identifier,
+        UTType.webP.identifier,
+        "public.heics",
+        "public.avis",
+    ]
+
+    static func model(
+        typeIdentifier: String?,
+        frameCount: Int
+    ) -> RasterTemporalModel {
+        guard frameCount > 1 else { return .still }
+        if typeIdentifier.map(animatedContainerTypes.contains) == true {
+            return .animation(RasterFrameTimeline(count: frameCount))
+        }
+        return .pages(count: frameCount)
     }
 }

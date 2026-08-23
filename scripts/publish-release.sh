@@ -8,6 +8,7 @@ OUTPUT="$ROOT/Build/Releases"
 ARCHIVE="$OUTPUT/OneView-arm64.zip"
 CHECKSUM="$ARCHIVE.sha256"
 RECEIPT="$OUTPUT/ReleaseReceipt.json"
+NOTES="$OUTPUT/release-notes.md"
 VERSION="$(manifest_value marketingVersion string)"
 TAG="$(release_tag)"
 RELEASE_ROLE="$(release_role)"
@@ -33,6 +34,19 @@ assert_same_file() {
     [[ "$(/usr/bin/stat -f %z "$actual")" == "$(/usr/bin/stat -f %z "$expected")" && \
        "$(sha256_file "$actual")" == "$(sha256_file "$expected")" ]] || {
         print -u2 "$label does not match the exact release input"
+        return 1
+    }
+}
+
+verify_release_notes_receipt() {
+    local receipt="$1" notes="$2"
+    [[ -f "$notes" && \
+       "$(/usr/bin/plutil -extract releaseNotesName raw "$receipt")" == "${notes:t}" && \
+       "$(/usr/bin/plutil -extract releaseNotesBytes raw "$receipt")" == \
+           "$(/usr/bin/stat -f %z "$notes")" && \
+       "$(/usr/bin/plutil -extract releaseNotesSHA256 raw "$receipt")" == \
+           "$(sha256_file "$notes")" ]] || {
+        print -u2 "release notes receipt does not match its exact source artifact"
         return 1
     }
 }
@@ -346,12 +360,13 @@ publish_bootstrap_release() {
 }
 
 self_test_manifest_contract() {
-    local fixture original_manifest stable_manifest bootstrap_manifest
+    local fixture original_manifest stable_manifest bootstrap_manifest missing_notes_manifest
     local predecessor_archive predecessor_receipt predecessor_sha
     fixture="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/oneview-release-manifest.XXXXXX")"
     original_manifest="$ONEVIEW_RELEASE_MANIFEST"
     stable_manifest="$fixture/stable.json"
     bootstrap_manifest="$fixture/bootstrap.json"
+    missing_notes_manifest="$fixture/missing-notes.json"
     /bin/cp "$original_manifest" "$stable_manifest"
     ONEVIEW_RELEASE_MANIFEST="$stable_manifest"
     validate_release_manifest
@@ -377,6 +392,16 @@ JSON
         return 1
     fi
     print -rn predecessor > "$predecessor_archive"
+
+    /bin/cp "$stable_manifest" "$missing_notes_manifest"
+    /usr/bin/plutil -replace marketingVersion -string 1.0.1 "$missing_notes_manifest"
+    /usr/bin/plutil -replace releaseTag -string v1.0.1 "$missing_notes_manifest"
+    ONEVIEW_RELEASE_MANIFEST="$missing_notes_manifest"
+    if validate_release_manifest >/dev/null 2>&1; then
+        print -u2 "manifest self-test accepted a release without source-owned notes"
+        return 1
+    fi
+    ONEVIEW_RELEASE_MANIFEST="$stable_manifest"
 
     /usr/bin/python3 - "$stable_manifest" "$bootstrap_manifest" <<'PY'
 import json
@@ -424,6 +449,18 @@ self_test_publication_state() {
     print -rn checksum > "$CHECKSUM"
     print -rn receipt > "$RECEIPT"
     print -rn notes > "$NOTES"
+    cat > "$fixture/release-notes-receipt.json" <<JSON
+{"releaseNotesName":"${NOTES:t}","releaseNotesBytes":$(/usr/bin/stat -f %z "$NOTES"),"releaseNotesSHA256":"$(sha256_file "$NOTES")"}
+JSON
+    verify_release_notes_receipt "$fixture/release-notes-receipt.json" "$NOTES"
+    /usr/bin/plutil -replace releaseNotesSHA256 -string \
+        0000000000000000000000000000000000000000000000000000000000000000 \
+        "$fixture/release-notes-receipt.json"
+    if verify_release_notes_receipt \
+        "$fixture/release-notes-receipt.json" "$NOTES" >/dev/null 2>&1; then
+        print -u2 "publication self-test accepted release notes outside their receipt"
+        return 1
+    fi
     /bin/cp "$ARCHIVE" "$fixture/remote-assets/1"
     /bin/cp "$CHECKSUM" "$fixture/remote-assets/2"
     /bin/cp "$RECEIPT" "$fixture/remote-assets/3"
@@ -573,6 +610,9 @@ CURRENT_COMMIT="$(git -C "$ROOT" rev-parse --verify HEAD)"
 [[ "$(/usr/bin/plutil -extract sourceCommit raw "$RECEIPT")" == "$CURRENT_COMMIT" ]]
 [[ "$(/usr/bin/plutil -extract archiveName raw "$RECEIPT")" == "${ARCHIVE:t}" ]]
 [[ "$(/usr/bin/plutil -extract archiveBytes raw "$RECEIPT")" == "$ARCHIVE_BYTES" ]]
+SOURCE_NOTES="$(release_notes_path)"
+assert_same_file "$SOURCE_NOTES" "$NOTES" "source-owned release notes"
+verify_release_notes_receipt "$RECEIPT" "$NOTES"
 [[ "$(/usr/bin/plutil -extract minimumSystemVersion raw "$RECEIPT")" == \
     "$(manifest_value minimumSystemVersion string)" ]]
 [[ "$(/usr/bin/plutil -extract notaryStatus raw "$RECEIPT")" == Accepted ]]
@@ -630,19 +670,6 @@ IMMUTABLE="$(gh api -H 'X-GitHub-Api-Version: 2026-03-10' \
     print -u2 "public release checkout is not clean"
     exit 2
 }
-
-NOTES="$OUTPUT/release-notes.md"
-if [[ ! -f "$NOTES" ]]; then
-    if [[ "$RELEASE_ROLE" == bootstrapPredecessor ]]; then
-        cat > "$NOTES" <<EOF
-OneView $VERSION bootstrap predecessor
-
-This notarized prerelease exists only to prove the real Sparkle upgrade into OneView 1.0.0.
-EOF
-    else
-        print -- "OneView $VERSION" > "$NOTES"
-    fi
-fi
 
 SITE_REMOTE="$(git -C "$ONEVIEW_RELEASE_SITE_CHECKOUT" remote get-url origin)"
 SITE="$TEMPORARY_ROOT/public-release-site"

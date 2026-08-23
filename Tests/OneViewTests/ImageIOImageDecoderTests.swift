@@ -71,7 +71,7 @@ struct ImageIORasterDecoderTests {
         let decoded = try await decoder.decode(url, frameIndex: 0, maxPixelSize: 800)
 
         #expect(decoded.effectiveMaxPixelSize < 800)
-        #expect(max(decoded.image.width, decoded.image.height) <= decoded.effectiveMaxPixelSize)
+        #expect(max(decoded.image.width, decoded.image.height) == decoded.effectiveMaxPixelSize)
         #expect(await budget.snapshot().reservedBytes == 0)
     }
 
@@ -102,6 +102,21 @@ struct ImageIORasterDecoderTests {
         #expect(decoded.isAnimated)
         #expect(!decoded.isPaginated)
         #expect(abs((decoded.frameDuration ?? 0) - 0.12) < 0.001)
+    }
+
+    @Test func containerTypeOwnsTemporalPhysicsWithoutFrameTimingEvidence() {
+        #expect(
+            RasterContainerTemporalPolicy.model(
+                typeIdentifier: UTType.gif.identifier,
+                frameCount: 2
+            ) == .animation(RasterFrameTimeline(count: 2))
+        )
+        #expect(
+            RasterContainerTemporalPolicy.model(
+                typeIdentifier: UTType.tiff.identifier,
+                frameCount: 2
+            ) == .pages(count: 2)
+        )
     }
 
     @Test func usesEachPageGeometryForDifferentlyShapedMultipageImages() async throws {

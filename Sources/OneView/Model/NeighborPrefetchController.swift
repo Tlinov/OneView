@@ -33,7 +33,11 @@ final class NeighborPrefetchController {
     typealias PrefetchAsset = @Sendable (
         _ asset: ImageAsset,
         _ plan: PresentationPlan,
-        _ demand: NeighborPrefetchDemand
+        _ demand: NeighborPrefetchDemand,
+        _ workToken: PresentationMemoryBudget.WorkToken
+    ) async -> PresentationPrefetchOutcome
+    typealias ReconcileVideoNeighborTargets = @Sendable (
+        VideoNeighborTargetLease
     ) async -> Void
 
     private enum FlightPhase: Equatable {
@@ -55,15 +59,29 @@ final class NeighborPrefetchController {
         let demand: NeighborPrefetchDemand
     }
 
+    private struct PrefetchReceipt {
+        let demand: NeighborPrefetchDemand
+        let outcome: PresentationPrefetchOutcome
+    }
+
+    private let memoryBudget: PresentationMemoryBudget
+    private let videoLeaseOwnerID = UUID()
+    private let reconcileVideoNeighborTargets: ReconcileVideoNeighborTargets
     private let resolvePlan: ResolvePlan
     private let prefetchAsset: PrefetchAsset
     private var flights: [URL: Flight] = [:]
     private var completedDemands: [URL: CompletedDemand] = [:]
+    private var videoLeaseRevision: UInt64 = 0
+    private var targetReconciliationTask: Task<Void, Never>?
 
     init(
+        memoryBudget: PresentationMemoryBudget = .shared,
+        reconcileVideoNeighborTargets: @escaping ReconcileVideoNeighborTargets = { _ in },
         resolvePlan: @escaping ResolvePlan,
         prefetchAsset: @escaping PrefetchAsset
     ) {
+        self.memoryBudget = memoryBudget
+        self.reconcileVideoNeighborTargets = reconcileVideoNeighborTargets
         self.resolvePlan = resolvePlan
         self.prefetchAsset = prefetchAsset
     }
@@ -71,25 +89,53 @@ final class NeighborPrefetchController {
     convenience init(
         pipeline: RasterPipeline,
         presentationResolver: PresentationResolver = PresentationResolver(),
-        sourceRepository: PresentationSourceRepository = .shared
+        sourceRepository: PresentationSourceRepository = .shared,
+        memoryBudget: PresentationMemoryBudget = .shared
     ) {
         self.init(
+            memoryBudget: memoryBudget,
+            reconcileVideoNeighborTargets: { lease in
+                await sourceRepository.reconcileVideoNeighborTargets(lease)
+            },
             resolvePlan: { asset in
                 try await presentationResolver.resolve(asset.url)
             },
-            prefetchAsset: { asset, plan, demand in
+            prefetchAsset: { asset, plan, demand, workToken in
                 switch (plan, demand) {
                 case let (.raster, .raster(maxPixelSize)):
-                    await pipeline.prefetch(asset, maxPixelSize: maxPixelSize)
+                    return await pipeline.prefetch(
+                        asset,
+                        maxPixelSize: maxPixelSize,
+                        workToken: workToken
+                    )
                 case (.pdf, .semantic), (.svg, .semantic), (.video, .semantic),
                      (.text, .semantic), (.systemPreview, .semantic):
-                    await sourceRepository.prefetch(asset, plan: plan)
+                    return await sourceRepository.prefetch(
+                        asset,
+                        plan: plan,
+                        workToken: workToken
+                    )
                 case (.raster, .semantic), (.pdf, .raster), (.svg, .raster),
                      (.video, .raster), (.text, .raster), (.systemPreview, .raster):
                     assertionFailure("Neighbor prefetch demand must match its presentation family")
+                    return .failed
                 }
             }
         )
+    }
+
+    deinit {
+        targetReconciliationTask?.cancel()
+        let lease = VideoNeighborTargetLease(
+            ownerID: videoLeaseOwnerID,
+            revision: videoLeaseRevision &+ 1,
+            targets: [],
+            retiresOwner: true
+        )
+        let reconcileVideoNeighborTargets = reconcileVideoNeighborTargets
+        Task {
+            await reconcileVideoNeighborTargets(lease)
+        }
     }
 
     func prefetch(catalog: [ImageAsset], selectedIndex: Int?, maxPixelSize: Int) {
@@ -101,12 +147,36 @@ final class NeighborPrefetchController {
             max(maxPixelSize, ImageRenderPolicy.prefetchMaxPixelSize),
             ImageRenderPolicy.maximumCacheablePrefetchPixelSize
         )
-        for asset in assets {
-            requestPrefetch(
-                asset,
-                sourceFingerprint: FileContentFingerprint.make(for: asset.url),
-                rasterMaxPixelSize: rasterMaxPixelSize
-            )
+        reconcileVideoTargetsThenPrefetch(
+            assets,
+            rasterMaxPixelSize: rasterMaxPixelSize
+        )
+    }
+
+    private func reconcileVideoTargetsThenPrefetch(
+        _ assets: [ImageAsset],
+        rasterMaxPixelSize: Int
+    ) {
+        videoLeaseRevision &+= 1
+        let lease = VideoNeighborTargetLease(
+            ownerID: videoLeaseOwnerID,
+            revision: videoLeaseRevision,
+            targets: Set(assets.map(\.id))
+        )
+        targetReconciliationTask?.cancel()
+        targetReconciliationTask = Task { @MainActor [weak self, reconcileVideoNeighborTargets] in
+            await reconcileVideoNeighborTargets(lease)
+            guard let self,
+                  !Task.isCancelled,
+                  videoLeaseRevision == lease.revision
+            else { return }
+            for asset in assets {
+                requestPrefetch(
+                    asset,
+                    sourceFingerprint: FileContentFingerprint.make(for: asset.url),
+                    rasterMaxPixelSize: rasterMaxPixelSize
+                )
+            }
         }
     }
 
@@ -179,28 +249,34 @@ final class NeighborPrefetchController {
     ) {
         let assetID = asset.id
         let flightID = UUID()
+        let memoryBudget = memoryBudget
         let task = Task(priority: .utility) { [weak self, resolvePlan, prefetchAsset] in
-            await Task.yield()
             guard let self, !Task.isCancelled else { return }
-            let plan: PresentationPlan
+            let receipt: PrefetchReceipt
             do {
-                plan = try await resolvePlan(asset)
+                receipt = try await memoryBudget.withManagedWork(priority: .prefetch) { token in
+                    try Task.checkCancellation()
+                    let plan = try await resolvePlan(asset)
+                    try Task.checkCancellation()
+                    guard let demand = await self.beginPrefetch(
+                        assetID,
+                        flightID: flightID,
+                        plan: plan
+                    ) else {
+                        throw CancellationError()
+                    }
+                    let outcome = await prefetchAsset(asset, plan, demand, token)
+                    return PrefetchReceipt(demand: demand, outcome: outcome)
+                }
             } catch {
                 finish(assetID, flightID: flightID, demand: nil, completed: false)
                 return
             }
-            guard !Task.isCancelled,
-                  let demand = beginPrefetch(assetID, flightID: flightID, plan: plan)
-            else {
-                finish(assetID, flightID: flightID, demand: nil, completed: false)
-                return
-            }
-            await prefetchAsset(asset, plan, demand)
             finish(
                 assetID,
                 flightID: flightID,
-                demand: demand,
-                completed: !Task.isCancelled
+                demand: receipt.demand,
+                completed: receipt.outcome == .admitted
             )
         }
         flights[assetID] = Flight(

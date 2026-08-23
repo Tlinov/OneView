@@ -11,7 +11,11 @@ TRACE="$OUTPUT_ROOT/animation-hitches.trace"
 POI_XML="$OUTPUT_ROOT/points-of-interest.xml"
 HITCHES_XML="$OUTPUT_ROOT/hitches.xml"
 HANGS_XML="$OUTPUT_ROOT/potential-hangs.xml"
-RSS_TXT="$OUTPUT_ROOT/rss-bytes.txt"
+BOUNDARY_RSS="$OUTPUT_ROOT/rss-exact-mount-boundaries.jsonl"
+CONTINUOUS_RSS="$OUTPUT_ROOT/rss-continuous.jsonl"
+PROCESS_BASELINE="$OUTPUT_ROOT/prelaunch-engine-pids.txt"
+PROCESS_COHORT="$OUTPUT_ROOT/presentation-process-cohort.json"
+FAMILY_ACKNOWLEDGEMENTS="$OUTPUT_ROOT/navigation-acknowledgements.txt"
 SVG_CPU_RECEIPT="$OUTPUT_ROOT/paused-svg-core-percent.json"
 VIDEO_CPU_RECEIPT="$OUTPUT_ROOT/paused-video-core-percent.json"
 RECEIPT="$OUTPUT_ROOT/receipt.json"
@@ -19,8 +23,14 @@ BUDGETS="$ROOT/Sources/OneView/Resources/ReleasePerformanceBudgets.json"
 IDLE_SVG="$CORPUS/Idle/paused-animation.svg"
 IDLE_VIDEO="$CORPUS/Idle/paused-video.mov"
 TRACE_CLIENT="$OUTPUT_ROOT/oneview-presentation-trace-client"
+PROCESS_SAMPLER="$OUTPUT_ROOT/oneview-process-sampler"
+CONTINUOUS_SAMPLE_INTERVAL_MILLISECONDS=15
+CONTINUOUS_SAMPLER_READY="$OUTPUT_ROOT/continuous-rss.ready"
+CONTINUOUS_SAMPLER_START="$OUTPUT_ROOT/continuous-rss.start"
+CONTINUOUS_SAMPLER_STOP="$OUTPUT_ROOT/continuous-rss.stop"
 notify_pid=""
 trace_pid=""
+continuous_sampler_pid=""
 pid=""
 trace_channel=""
 
@@ -38,6 +48,10 @@ cleanup_trace_endpoints() {
 cleanup_background_jobs() {
     [[ -n "$notify_pid" ]] && kill "$notify_pid" >/dev/null 2>&1 || true
     [[ -n "$trace_pid" ]] && kill "$trace_pid" >/dev/null 2>&1 || true
+    if [[ -n "$continuous_sampler_pid" ]]; then
+        : > "$CONTINUOUS_SAMPLER_STOP"
+        kill "$continuous_sampler_pid" >/dev/null 2>&1 || true
+    fi
     [[ -n "$pid" ]] && kill -TERM "$pid" >/dev/null 2>&1 || true
     cleanup_trace_endpoints
 }
@@ -76,6 +90,10 @@ build_trace_client() {
         "$ROOT/scripts/oneview-presentation-trace-client.swift" \
         -o "$TRACE_CLIENT"
     "$TRACE_CLIENT" --self-test > "$OUTPUT_ROOT/trace-client-self-test.txt"
+    swiftc \
+        "$ROOT/scripts/sample-oneview-idle-cpu.swift" \
+        -o "$PROCESS_SAMPLER"
+    "$PROCESS_SAMPLER" --self-test > "$OUTPUT_ROOT/process-sampler-self-test.txt"
 }
 
 launch_oneview() {
@@ -106,21 +124,69 @@ launch_oneview() {
     fi
 }
 
-trace_command() {
+trace_control_command() {
     local command="$1"
     local timeout="${2:-10}"
+    local receipt="${3:-$FAMILY_ACKNOWLEDGEMENTS}"
     "$TRACE_CLIENT" "$trace_channel" "$command" "$timeout" \
-        >> "$OUTPUT_ROOT/navigation-acknowledgements.txt"
+        >> "$receipt"
 }
 
-record_rss() {
-    local rss_kilobytes
-    rss_kilobytes="$(ps -o rss= -p "$pid" | tr -d ' ')"
-    [[ -n "$rss_kilobytes" ]] || {
-        print -u2 "OneView process $pid disappeared during profiling"
-        exit 70
-    }
-    print $(( rss_kilobytes * 1024 )) >> "$RSS_TXT"
+trace_navigation_command() {
+    local command="$1"
+    local target_ordinal="$2"
+    local timeout="${3:-10}"
+    local receipt="${4:-$FAMILY_ACKNOWLEDGEMENTS}"
+    "$TRACE_CLIENT" \
+        "$trace_channel" \
+        "$command" \
+        "$timeout" \
+        "$target_ordinal" \
+        >> "$receipt"
+}
+
+record_boundary_rss() {
+    "$PROCESS_SAMPLER" \
+        --append-next-rss \
+        "$CONTINUOUS_RSS" \
+        "$BOUNDARY_RSS" \
+        2000
+}
+
+start_continuous_rss_sampler() {
+    rm -f \
+        "$CONTINUOUS_SAMPLER_READY" \
+        "$CONTINUOUS_SAMPLER_START" \
+        "$CONTINUOUS_SAMPLER_STOP"
+    : > "$CONTINUOUS_RSS"
+    "$PROCESS_SAMPLER" \
+        --continuous-rss \
+        "$pid" \
+        "$PROCESS_BASELINE" \
+        "$PROCESS_COHORT" \
+        "$CONTINUOUS_RSS" \
+        "$CONTINUOUS_SAMPLE_INTERVAL_MILLISECONDS" \
+        "$CONTINUOUS_SAMPLER_START" \
+        "$CONTINUOUS_SAMPLER_STOP" \
+        "$CONTINUOUS_SAMPLER_READY" &
+    continuous_sampler_pid=$!
+    for _ in {1..200}; do
+        [[ -s "$CONTINUOUS_SAMPLER_READY" ]] && return
+        if ! kill -0 "$continuous_sampler_pid" >/dev/null 2>&1; then
+            wait "$continuous_sampler_pid"
+            exit 70
+        fi
+        sleep 0.01
+    done
+    print -u2 "Continuous RSS sampler did not initialize"
+    exit 70
+}
+
+stop_continuous_rss_sampler() {
+    [[ -n "$continuous_sampler_pid" ]] || return
+    : > "$CONTINUOUS_SAMPLER_STOP"
+    wait "$continuous_sampler_pid"
+    continuous_sampler_pid=""
 }
 
 measure_paused_cpu() {
@@ -129,14 +195,11 @@ measure_paused_cpu() {
     local label="$3"
     local baseline_processes="$output.baseline-engine-pids.txt"
     stop_oneview
-    ps -axo pid=,comm= | /usr/bin/awk '
-        BEGIN { IGNORECASE = 1 }
-        /WebKit|VTDecoder|VideoToolbox|MediaToolbox|CoreMedia/ { print $1 }
-    ' > "$baseline_processes"
+    "$PROCESS_SAMPLER" --write-baseline "$baseline_processes"
     launch_oneview "$label" "$file"
-    trace_command pause 10
+    trace_control_command pause 10 "$output.pause-acknowledgement.txt"
     sleep 5
-    swift "$ROOT/scripts/sample-oneview-idle-cpu.swift" \
+    "$PROCESS_SAMPLER" \
         "$pid" \
         com.oneview.viewer \
         "$baseline_processes" \
@@ -146,8 +209,8 @@ measure_paused_cpu() {
     stop_oneview
 }
 
-[[ "$TRANSITIONS" == <-> ]] && (( TRANSITIONS >= 20 )) || {
-    print -u2 "ONEVIEW_PRESENTATION_PROFILE_TRANSITIONS must be at least 20"
+[[ "$TRANSITIONS" == 20 ]] || {
+    print -u2 "ONEVIEW_PRESENTATION_PROFILE_TRANSITIONS must be exactly 20"
     exit 64
 }
 [[ -d "$APP" ]] || { print -u2 "OneView.app not found: $APP"; exit 66; }
@@ -158,20 +221,46 @@ command -v uuidgen >/dev/null
 mkdir -p "$CORPUS"
 build_trace_client
 swift "$ROOT/scripts/generate-presentation-trace-corpus.swift" "$CORPUS"
-/usr/bin/ditto "$ROOT/Tests/OneViewTests/Fixtures/video-playback.mov" "$IDLE_VIDEO"
+/usr/bin/ditto \
+    "$ROOT/Tests/OneViewTests/Fixtures/video-playback.mov" \
+    "$CORPUS/04-video.mov"
+/usr/bin/ditto "$CORPUS/04-video.mov" "$IDLE_VIDEO"
+
+"$PROCESS_SAMPLER" --write-baseline "$PROCESS_BASELINE"
 
 launch_oneview transitions \
-    "$CORPUS/wide.png" \
-    "$CORPUS/tall.png" \
-    "$CORPUS/square.png"
+    "$CORPUS/01-raster.png" \
+    "$CORPUS/02-pdf.pdf" \
+    "$CORPUS/03-svg.svg" \
+    "$CORPUS/04-video.mov" \
+    "$CORPUS/05-text.md" \
+    "$CORPUS/06-system-preview.webloc"
 
-warm_commands=(next next previous previous)
-for _ in {1..3}; do
-    for command in "${warm_commands[@]}"; do
-        trace_command "$command" 10
+warmup_receipt="$OUTPUT_ROOT/warmup-navigation-acknowledgements.txt"
+: > "$warmup_receipt"
+position=0
+direction=1
+for _ in {1..2}; do
+    for _ in {1..10}; do
+        if (( position == 5 )); then direction=-1; fi
+        if (( position == 0 )); then direction=1; fi
+        if (( direction > 0 )); then command=next; else command=previous; fi
+        target=$(( position + direction ))
+        trace_navigation_command \
+            "$command" \
+            "$target" \
+            10 \
+            "$warmup_receipt"
+        position=$target
         sleep 0.05
     done
 done
+"$PROCESS_SAMPLER" \
+    --capture-cohort \
+    "$pid" \
+    "$PROCESS_BASELINE" \
+    "$PROCESS_COHORT"
+start_continuous_rss_sampler
 
 # The trace remains open long enough for every exact-frame acknowledgement and
 # the final retargetable window morph to complete on a loaded release runner.
@@ -206,16 +295,24 @@ done
 [[ "$trace_ready" == true ]] || { print -u2 "Instruments did not start tracing"; exit 70; }
 wait "$notify_pid"
 notify_pid=""
-: > "$RSS_TXT"
-record_rss
-commands=(next next previous previous)
+: > "$BOUNDARY_RSS"
+: > "$FAMILY_ACKNOWLEDGEMENTS"
+: > "$CONTINUOUS_SAMPLER_START"
+record_boundary_rss
+position=0
+direction=1
 for (( index = 1; index <= TRANSITIONS; index++ )); do
-    command="${commands[$(( (index - 1) % ${#commands[@]} + 1 ))]}"
-    trace_command "$command" 10
-    record_rss
+    if (( position == 5 )); then direction=-1; fi
+    if (( position == 0 )); then direction=1; fi
+    if (( direction > 0 )); then command=next; else command=previous; fi
+    target=$(( position + direction ))
+    trace_navigation_command "$command" "$target" 10
+    position=$target
+    record_boundary_rss
     sleep 0.1
 done
 sleep 1
+stop_continuous_rss_sampler
 wait "$trace_pid"
 trace_pid=""
 
@@ -241,13 +338,17 @@ swift "$ROOT/scripts/analyze-presentation-trace.swift" \
     "$POI_XML" \
     "$HITCHES_XML" \
     "$HANGS_XML" \
-    "$RSS_TXT" \
+    "$BOUNDARY_RSS" \
+    "$CONTINUOUS_RSS" \
+    "$PROCESS_COHORT" \
+    "$FAMILY_ACKNOWLEDGEMENTS" \
     "$SVG_CPU_RECEIPT" \
     "$VIDEO_CPU_RECEIPT" \
     "$BUDGETS" \
     "$CORPUS" \
     "$RECEIPT" \
     "$TRANSITIONS" \
+    "$CONTINUOUS_SAMPLE_INTERVAL_MILLISECONDS" \
     "$commit" \
     "$instruments_version"
 

@@ -92,6 +92,7 @@ struct PerformanceBenchmarkTests {
             frameIndex: frameIndex,
             frameCount: decoded.frameCount,
             requestedMaxPixelSize: maxPixelSize,
+            effectiveMaxPixelSize: decoded.effectiveMaxPixelSize,
             sourceWidth: Int(decoded.sourceGeometry.size.width),
             sourceHeight: Int(decoded.sourceGeometry.size.height),
             rasterWidth: decoded.image.width,

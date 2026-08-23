@@ -10,10 +10,25 @@ package enum OneViewApplication {
             return
         }
 
+        let arguments = Array(CommandLine.arguments.dropFirst())
+        let runtimeVerification: OneViewRuntimeVerification?
+        let applicationArguments: [String]
+        do {
+            runtimeVerification = try OneViewRuntimeVerification.makeIfRequested(
+                arguments: arguments
+            )
+            applicationArguments = OneViewRuntimeVerification.applicationArguments(
+                removingLaunchIntentFrom: arguments
+            )
+        } catch {
+            FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+            Foundation.exit(EX_USAGE)
+        }
+
         let traceConfiguration: PresentationTraceLaunchConfiguration?
         do {
             traceConfiguration = try PresentationTraceLaunchConfiguration.parse(
-                arguments: Array(CommandLine.arguments.dropFirst())
+                arguments: applicationArguments
             )
         } catch {
             FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
@@ -27,7 +42,8 @@ package enum OneViewApplication {
         let application = NSApplication.shared
         let delegate = OneViewApplicationDelegate(
             updates: updates,
-            presentationTraceChannel: traceChannel
+            presentationTraceChannel: traceChannel,
+            runtimeVerification: runtimeVerification
         )
         do {
             try traceChannel?.start(viewer: delegate.viewer)

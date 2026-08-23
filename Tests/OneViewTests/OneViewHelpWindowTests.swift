@@ -24,6 +24,16 @@ struct OneViewHelpWindowTests {
         #expect(window.contentView?.bounds.size == OneViewHelpView.contentSize)
         #expect(window.title == OneViewL10n.string("help.window.title"))
         #expect(window.accessibilityTitle() == OneViewL10n.string("help.window.title"))
+        #expect(window.accessibilityIdentifier() == "help.window")
+        #expect(window.contentView?.accessibilityIdentifier() == "help.content")
+        #expect(window.contentView?.accessibilityLabel() == OneViewL10n.string(
+            "help.window.title"
+        ))
+        let helpEvidence = try #require(OneViewRuntimeVerification.accessibilityElement(
+            identifier: "help.content",
+            in: window
+        ))
+        #expect(helpEvidence.treeValues.contains(OneViewL10n.string("help.tagline")))
 
         let accessibleStrings = accessibilityStrings(in: window)
         for key in [

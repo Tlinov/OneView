@@ -29,16 +29,27 @@ struct OneViewSettingsWindowTests {
         let window = try #require(controller.window)
         let originalWindow = window
 
-        controller.present()
-        controller.present()
         defer { window.orderOut(nil) }
-        try await Task.sleep(for: .milliseconds(100))
+        try await requireTab(
+            .viewing,
+            identifier: "settings.tab.viewing.content",
+            labelKey: "settings.tab.viewing",
+            controller: controller,
+            window: window
+        )
 
         #expect(controller.window === originalWindow)
         #expect(!window.isReleasedWhenClosed)
         #expect(window.styleMask.contains(.titled))
         #expect(window.styleMask.contains(.closable))
         #expect(window.contentView?.bounds.size == OneViewSettingsView.contentSize)
+        try await requireTab(
+            .files,
+            identifier: "settings.tab.files.content",
+            labelKey: "settings.tab.files",
+            controller: controller,
+            window: window
+        )
 
         let settingsWindow = try #require(findElement(
             in: window,
@@ -57,6 +68,36 @@ struct OneViewSettingsWindowTests {
         ) != nil)
     }
 
+    private func requireTab(
+        _ tab: OneViewSettingsTab,
+        identifier: String,
+        labelKey: String,
+        controller: OneViewSettingsWindowController,
+        window: NSWindow
+    ) async throws {
+        controller.present(tab: tab)
+        try await Task.sleep(for: .milliseconds(100))
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(controller.selectedTab == tab)
+        #expect(findElement(in: window, identifier: identifier) != nil)
+        let evidence = try #require(OneViewRuntimeVerification.accessibilityElement(
+            identifier: identifier,
+            in: window
+        ))
+        #expect(evidence.label == OneViewL10n.string(labelKey))
+    }
+
+    private func findElement(
+        in root: any NSAccessibilityProtocol,
+        identifier: String
+    ) -> (any NSAccessibilityProtocol)? {
+        if root.accessibilityIdentifier() == identifier { return root }
+        for child in accessibilityChildren(of: root) {
+            if let match = findElement(in: child, identifier: identifier) { return match }
+        }
+        return nil
+    }
+
     private func findElement(
         in root: any NSAccessibilityProtocol,
         role: NSAccessibility.Role,
@@ -71,15 +112,7 @@ struct OneViewSettingsWindowTests {
         if roleMatches, titleMatches, labelMatches, valueMatches {
             return root
         }
-        var children = root.accessibilityChildren() ?? []
-        if let window = root as? NSWindow, let contentView = window.contentView {
-            children.append(contentView)
-        }
-        if let view = root as? NSView {
-            children.append(contentsOf: view.subviews)
-        }
-        for child in children {
-            guard let child = child as? any NSAccessibilityProtocol else { continue }
+        for child in accessibilityChildren(of: root) {
             if let match = findElement(
                 in: child,
                 role: role,
@@ -91,6 +124,19 @@ struct OneViewSettingsWindowTests {
             }
         }
         return nil
+    }
+
+    private func accessibilityChildren(
+        of root: any NSAccessibilityProtocol
+    ) -> [any NSAccessibilityProtocol] {
+        var children = root.accessibilityChildren() ?? []
+        if let window = root as? NSWindow, let contentView = window.contentView {
+            children.append(contentView)
+        }
+        if let view = root as? NSView {
+            children.append(contentsOf: view.subviews)
+        }
+        return children.compactMap { $0 as? any NSAccessibilityProtocol }
     }
 
     private func makeApplicationBundle() throws -> URL {

@@ -76,6 +76,7 @@ verifyDependencyVersions()
 verifyRuntimeGraph()
 await verifyLicenses()
 await verifyRemovedPath()
+await verifyVocabularyBoundary()
 verifyReferenceLabels()
 
 const rendererText = await readFile(resolve(outDir, 'mermaid-diagram-renderer.min.js'), 'utf8')
@@ -241,6 +242,26 @@ async function verifyRemovedPath() {
   for (const obsolete of ['MarkdownBlockEditor', 'MarkdownLiveEditor', 'mermaid.run']) {
     requireValue(!runtimeText.includes(obsolete), `obsolete runtime path remains: ${obsolete}`)
   }
+}
+
+async function verifyVocabularyBoundary() {
+  const runtime = await readFile(resolve(here, 'src/TextDocumentRuntime.js'), 'utf8')
+  const editor = await readFile(resolve(here, 'src/TextDocumentEditor.js'), 'utf8')
+  const preview = await readFile(resolve(here, 'src/TextDocumentLivePreview.js'), 'utf8')
+  const renderer = await readFile(resolve(here, 'src/MermaidDiagramRenderer.js'), 'utf8')
+  requireValue(runtime.includes('validateVocabulary(payload.vocabulary)'),
+    'prepareDocument does not require the native vocabulary')
+  requireValue(editor.includes('EditorState.phrases.of(vocabulary.codeMirrorPhrases)'),
+    'CodeMirror phrases are not sourced from the native vocabulary')
+  requireValue(!editor.includes('searchKeymap'), 'embedded search UI still owns a keyboard path')
+  requireValue(preview.includes('this.vocabulary.imageUnavailable'),
+    'image failure does not use the candidate vocabulary')
+  requireValue(renderer.includes('message.textContent = vocabulary.diagramFailureMessage'),
+    'diagram failure does not use the candidate vocabulary')
+  requireValue(renderer.includes('host.dataset.diagnosticCodes'),
+    'diagram failure does not expose stable diagnostic codes')
+  requireValue(!/[А-Яа-яЁё]/u.test(`${runtime}\n${editor}\n${preview}\n${renderer}`),
+    'renderer source contains a second, hard-coded Russian vocabulary')
 }
 
 function verifyReferenceLabels() {

@@ -59,6 +59,7 @@ struct DecodeBenchmarkMeasurement: Codable, Equatable {
     let frameIndex: Int
     let frameCount: Int
     let requestedMaxPixelSize: Int
+    let effectiveMaxPixelSize: Int
     let sourceWidth: Int
     let sourceHeight: Int
     let rasterWidth: Int
@@ -78,6 +79,13 @@ struct BenchmarkResidentMemory: Codable, Equatable {
         self.baselineResidentBytes = baselineResidentBytes
         peakResidentBytes = max(baselineResidentBytes, observedPeakResidentBytes)
         peakIncreaseBytes = peakResidentBytes - baselineResidentBytes
+    }
+
+    func validate() throws {
+        guard baselineResidentBytes > 0,
+              peakResidentBytes >= baselineResidentBytes,
+              peakIncreaseBytes == peakResidentBytes - baselineResidentBytes
+        else { throw BenchmarkValidationError.invalidResidentMemory }
     }
 }
 
@@ -172,21 +180,7 @@ struct BenchmarkReceipt: Codable, Equatable {
             throw BenchmarkValidationError.missingTier(tier)
         }
         for measurement in measurements {
-            guard measurement.requestedMaxPixelSize == expectedDimension else {
-                throw BenchmarkValidationError.dimension(
-                    tier: tier,
-                    expected: expectedDimension,
-                    actual: measurement.requestedMaxPixelSize
-                )
-            }
-            guard measurement.sourceWidth > 0, measurement.sourceHeight > 0,
-                  measurement.rasterWidth > 0, measurement.rasterHeight > 0,
-                  measurement.rasterBytes > 0
-            else {
-                throw BenchmarkValidationError.invalidRaster(measurement.file)
-            }
-            try measurement.pipelineCold.validate()
-            try measurement.cacheHit.validate()
+            try validateMeasurement(measurement, tier: tier, expectedDimension: expectedDimension)
         }
         let coldSamples = measurements.flatMap(\.pipelineCold.samples)
         guard coldSamples.count >= 20 else {
@@ -215,6 +209,48 @@ struct BenchmarkReceipt: Codable, Equatable {
             )
         }
     }
+
+    private func validateMeasurement(
+        _ measurement: DecodeBenchmarkMeasurement,
+        tier: RasterBenchmarkTier,
+        expectedDimension: Int
+    ) throws {
+        guard measurement.requestedMaxPixelSize == expectedDimension else {
+            throw BenchmarkValidationError.dimension(
+                tier: tier,
+                expected: expectedDimension,
+                actual: measurement.requestedMaxPixelSize
+            )
+        }
+        guard measurement.sourceWidth > 0, measurement.sourceHeight > 0,
+              measurement.rasterWidth > 0, measurement.rasterHeight > 0,
+              measurement.rasterBytes > 0
+        else {
+            throw BenchmarkValidationError.invalidRaster(measurement.file)
+        }
+        let naturalTarget = min(
+            measurement.requestedMaxPixelSize,
+            max(measurement.sourceWidth, measurement.sourceHeight)
+        )
+        let decodedEdge = max(measurement.rasterWidth, measurement.rasterHeight)
+        guard measurement.effectiveMaxPixelSize == decodedEdge else {
+            throw BenchmarkValidationError.effectiveDimension(
+                tier: tier,
+                expected: decodedEdge,
+                actual: measurement.effectiveMaxPixelSize
+            )
+        }
+        guard (1 ... naturalTarget).contains(decodedEdge) else {
+            throw BenchmarkValidationError.rasterDimension(
+                tier: tier,
+                maximum: naturalTarget,
+                actual: decodedEdge
+            )
+        }
+        try measurement.pipelineCold.validate()
+        try measurement.cacheHit.validate()
+        try measurement.coldResidentMemory.validate()
+    }
 }
 
 enum BenchmarkValidationError: Error, Equatable {
@@ -224,6 +260,9 @@ enum BenchmarkValidationError: Error, Equatable {
     case invalidRaster(String)
     case missingTier(RasterBenchmarkTier)
     case dimension(tier: RasterBenchmarkTier, expected: Int, actual: Int)
+    case effectiveDimension(tier: RasterBenchmarkTier, expected: Int, actual: Int)
+    case rasterDimension(tier: RasterBenchmarkTier, maximum: Int, actual: Int)
+    case invalidResidentMemory
     case insufficientColdSamples(tier: RasterBenchmarkTier, actual: Int)
     case cold(tier: RasterBenchmarkTier, milliseconds: Double)
     case cache(milliseconds: Double)

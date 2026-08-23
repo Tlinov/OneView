@@ -21,6 +21,15 @@ enum PresentationTraceWireProtocol {
         case unavailable
     }
 
+    enum Family: String, CaseIterable, Equatable {
+        case raster
+        case pdf
+        case svg
+        case video
+        case text
+        case systemPreview
+    }
+
     struct Request: Equatable {
         let id: UUID
         let command: Command
@@ -29,6 +38,17 @@ enum PresentationTraceWireProtocol {
     struct Response: Equatable {
         let requestID: UUID
         let acknowledgement: Acknowledgement
+        let family: Family?
+
+        init(
+            requestID: UUID,
+            acknowledgement: Acknowledgement,
+            family: Family? = nil
+        ) {
+            self.requestID = requestID
+            self.acknowledgement = acknowledgement
+            self.family = family
+        }
     }
 
     static func canonicalNamespace(_ rawValue: String) -> String? {
@@ -54,18 +74,31 @@ enum PresentationTraceWireProtocol {
     }
 
     static func encode(_ response: Response) -> String {
-        "v1|\(response.requestID.uuidString.lowercased())|\(response.acknowledgement.rawValue)"
+        "v2|\(response.requestID.uuidString.lowercased())|\(response.acknowledgement.rawValue)"
+            + "|\(response.family?.rawValue ?? "-")"
     }
 
     static func decodeResponse(_ payload: String?) -> Response? {
         guard let payload else { return nil }
         let fields = payload.split(separator: "|", omittingEmptySubsequences: false)
-        guard fields.count == 3,
-              fields[0] == "v1",
+        guard fields.count == 4,
+              fields[0] == "v2",
               let requestID = exactUUID(String(fields[1])),
               let acknowledgement = Acknowledgement(rawValue: String(fields[2]))
         else { return nil }
-        return Response(requestID: requestID, acknowledgement: acknowledgement)
+        let family: Family?
+        if acknowledgement == .mounted {
+            guard let mountedFamily = Family(rawValue: String(fields[3])) else { return nil }
+            family = mountedFamily
+        } else {
+            guard fields[3] == "-" else { return nil }
+            family = nil
+        }
+        return Response(
+            requestID: requestID,
+            acknowledgement: acknowledgement,
+            family: family
+        )
     }
 
     private static func exactUUID(_ rawValue: String) -> UUID? {

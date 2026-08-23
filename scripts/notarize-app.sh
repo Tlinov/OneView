@@ -7,6 +7,7 @@ APP="${1:-$ROOT/Build/OneView.app}"
 OUTPUT="$ROOT/Build/Releases"
 validate_release_publication_contract
 "$ROOT/scripts/verify-app.sh" --policy=distribution "$APP"
+SOURCE_NOTES="$(release_notes_path)"
 
 AUTH=()
 if [[ -n "${ONEVIEW_NOTARY_KEYCHAIN_PROFILE:-}" ]]; then
@@ -63,6 +64,9 @@ CERTIFICATE_SHA256="$(/usr/bin/openssl x509 -inform DER -in "${CERTIFICATE_PREFI
 
 RECEIPT="$OUTPUT/ReleaseReceipt.json"
 RECEIPT_PLIST="$OUTPUT/.ReleaseReceipt.plist"
+NOTES="$OUTPUT/release-notes.md"
+/usr/bin/ditto "$SOURCE_NOTES" "$NOTES"
+NOTES_SHA256="$(/usr/bin/shasum -a 256 "$NOTES" | /usr/bin/awk '{print $1}')"
 /usr/bin/plutil -create xml1 "$RECEIPT_PLIST"
 /usr/bin/plutil -insert schemaVersion -integer 2 "$RECEIPT_PLIST"
 /usr/bin/plutil -insert version -string "$(manifest_value marketingVersion string)" "$RECEIPT_PLIST"
@@ -86,6 +90,10 @@ fi
 /usr/bin/plutil -insert archiveName -string "${ARCHIVE:t}" "$RECEIPT_PLIST"
 /usr/bin/plutil -insert archiveBytes -integer "$(/usr/bin/stat -f %z "$ARCHIVE")" "$RECEIPT_PLIST"
 /usr/bin/plutil -insert archiveSHA256 -string "$SHA256" "$RECEIPT_PLIST"
+/usr/bin/plutil -insert releaseNotesName -string "${NOTES:t}" "$RECEIPT_PLIST"
+/usr/bin/plutil -insert releaseNotesBytes -integer \
+    "$(/usr/bin/stat -f %z "$NOTES")" "$RECEIPT_PLIST"
+/usr/bin/plutil -insert releaseNotesSHA256 -string "$NOTES_SHA256" "$RECEIPT_PLIST"
 /usr/bin/plutil -insert minimumSystemVersion -string "$(manifest_value minimumSystemVersion string)" "$RECEIPT_PLIST"
 /usr/bin/plutil -insert architectures -array "$RECEIPT_PLIST"
 /usr/bin/plutil -insert architectures.0 -string "$(manifest_value architecture string)" "$RECEIPT_PLIST"

@@ -189,9 +189,110 @@ struct MermaidDiagramCompatibilityTests {
         #expect(svg.contains("stroke=\"url(#paint)\""))
         #expect(svg.contains("role=\"img\""))
     }
+
+    @MainActor
+    @Test("Swift vocabulary owns renderer DOM, accessibility, and stable failure codes")
+    func rendererUsesTheCandidateVocabularyWithoutLeakingEngineErrors() async throws {
+        let harness = try await MermaidCompatibilityHarness.loadShell()
+        defer { harness.close() }
+        let source = """
+        ```mermaid
+        flowchart LR
+          A[Start] --> B[Ready]
+        ```
+        """
+
+        let english = TextRendererVocabulary.localized(preferredLanguages: ["en"])
+        try await harness.update(source: source, revision: 1, vocabulary: english)
+        let englishState = try await harness.waitForState(description: "English SVG vocabulary") {
+            $0.commitCount == 1 && $0.engines == ["beautiful"]
+        }
+        #expect(englishState.diagrams.first?.title == english.diagramTitle)
+        #expect(
+            englishState.diagrams.first?.desc == english.diagramDescriptionBeautiful
+        )
+
+        let russian = TextRendererVocabulary.localized(preferredLanguages: ["ru"])
+        try await harness.update(source: source, revision: 2, vocabulary: russian)
+        let russianState = try await harness.waitForState(description: "Russian SVG vocabulary") {
+            $0.commitCount == 2 && $0.engines == ["beautiful"]
+        }
+        #expect(russianState.diagrams.first?.title == russian.diagramTitle)
+        #expect(
+            russianState.diagrams.first?.desc == russian.diagramDescriptionBeautiful
+        )
+        #expect(russianState.diagrams.first?.role == "img")
+        #expect(russianState.diagrams.first?.ariaLabelledBy?.isEmpty == false)
+
+        try await Self.expectLocalizedFailureDOM(in: harness, vocabulary: russian)
+    }
 }
 
 private extension MermaidDiagramCompatibilityTests {
+    @MainActor
+    static func expectLocalizedFailureDOM(
+        in harness: MermaidCompatibilityHarness,
+        vocabulary: TextRendererVocabulary
+    ) async throws {
+        let source = """
+        # Проверка
+
+        - [ ] задача
+
+        ![Недоступно](https://example.invalid/image.png)
+
+        ```mermaid
+        this is deliberately invalid Mermaid syntax
+        ```
+        """
+        try await harness.update(source: source, revision: 3, vocabulary: vocabulary)
+        let failure = try await harness.waitForState(description: "localized failure DOM") {
+            $0.commitCount == 3 && $0.engines == ["error"]
+        }
+        #expect(failure.diagrams.first?.diagnosticCodes == ["official_render_failed"])
+
+        let dom = try await localizedFailureDOM(in: harness)
+        #expect(dom["taskLabel"] as? String == vocabulary.taskMarkComplete)
+        #expect(dom["imageText"] as? String == vocabulary.imageUnavailable)
+        #expect(dom["imageRole"] as? String == "button")
+        #expect(dom["title"] as? String == vocabulary.diagramFailureTitle)
+        #expect(dom["message"] as? String == vocabulary.diagramFailureMessage)
+        #expect(dom["button"] as? String == vocabulary.diagramOpenSource)
+        #expect(dom["summary"] as? String == vocabulary.diagramShowSource)
+        #expect(dom["diagnosticCodes"] as? String == "official_render_failed")
+        #expect(dom["lastError"] as? String == "official_render_failed")
+        #expect(dom["webSearchPanels"] as? Int == 0)
+    }
+
+    @MainActor
+    static func localizedFailureDOM(
+        in harness: MermaidCompatibilityHarness
+    ) async throws -> [String: Any] {
+        let json = try await harness.evaluateJavaScript("""
+        JSON.stringify((() => {
+          const diagram = document.querySelector('.oneview-diagram');
+          const panel = diagram?.shadowRoot?.querySelector('.diagram-error');
+          const image = document.querySelector('.oneview-image-widget.is-error');
+          return {
+            taskLabel: document.querySelector('.oneview-task-checkbox')?.getAttribute('aria-label') || '',
+            imageText: image?.textContent || '',
+            imageRole: image?.getAttribute('role') || '',
+            title: panel?.querySelector('strong')?.textContent || '',
+            message: panel?.querySelector('p')?.textContent || '',
+            button: panel?.querySelector('button')?.textContent || '',
+            summary: panel?.querySelector('summary')?.textContent || '',
+            diagnosticCodes: diagram?.dataset.diagnosticCodes || '',
+            lastError: window.OneViewDocumentBridge.inspect().lastError || '',
+            webSearchPanels: document.querySelectorAll('.cm-panel.cm-search').length
+          };
+        })())
+        """)
+        let data = try #require(json.data(using: .utf8))
+        return try #require(
+            JSONSerialization.jsonObject(with: data) as? [String: Any]
+        )
+    }
+
     private static func expectDocumentContract(_ state: MermaidCompatibilityRendererState) {
         #expect(state.shellLoadCount == 1)
         #expect(state.navigationCount == 0)

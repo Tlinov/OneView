@@ -21,6 +21,10 @@ release_role() {
     manifest_value releaseRole string
 }
 
+release_notes_path() {
+    print -r -- "$ONEVIEW_ROOT/Resources/ReleaseNotes/$(release_tag).md"
+}
+
 required_predecessor_value() {
     manifest_value "requiredPredecessor.$1" "$2"
 }
@@ -38,7 +42,7 @@ validate_release_manifest() {
         print -u2 "unsupported ReleaseManifest schema"
         return 1
     }
-    local product bundle version build minimum architecture team sparkle feed repository
+    local product bundle version build minimum architecture team sparkle feed repository notes
     local tag role predecessor_tag predecessor_role predecessor_version predecessor_build predecessor_sha
     product="$(manifest_value productName string)"
     bundle="$(manifest_value bundleIdentifier string)"
@@ -52,6 +56,7 @@ validate_release_manifest() {
     repository="$(manifest_value releaseRepository string)"
     tag="$(release_tag)"
     role="$(release_role)"
+    notes="$(release_notes_path)"
     [[ "$product" == OneView ]] || { print -u2 "unexpected productName: $product"; return 1; }
     [[ "$bundle" == com.oneview.viewer ]] || {
         print -u2 "unexpected bundleIdentifier: $bundle"
@@ -72,6 +77,10 @@ validate_release_manifest() {
     }
     [[ "$repository" == AmirTlinov/OneView-Releases ]] || {
         print -u2 "unexpected release repository: $repository"
+        return 1
+    }
+    [[ -f "$notes" && -s "$notes" ]] || {
+        print -u2 "release notes are missing for $tag: $notes"
         return 1
     }
 

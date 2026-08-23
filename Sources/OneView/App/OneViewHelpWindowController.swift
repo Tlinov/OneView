@@ -15,6 +15,7 @@ final class OneViewHelpWindowController: NSWindowController {
         let title = OneViewL10n.string("help.window.title")
         window.title = title
         window.setAccessibilityTitle(title)
+        window.setAccessibilityIdentifier("help.window")
         window.tabbingMode = .disallowed
         window.isRestorable = false
         window.isReleasedWhenClosed = false
@@ -53,13 +54,17 @@ private final class OneViewHelpHostView: NSView {
             hostingView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         setAccessibilityRole(.group)
+        setAccessibilityIdentifier("help.content")
+        setAccessibilityLabel(OneViewL10n.string("help.window.title"))
         let tagline = NSAccessibilityElement()
         tagline.setAccessibilityRole(.staticText)
+        tagline.setAccessibilityIdentifier("help.tagline")
         tagline.setAccessibilityValue(OneViewL10n.string("help.tagline"))
         tagline.setAccessibilityParent(self)
-        helpElements = [tagline] + OneViewHelpView.topics.map { topic in
+        helpElements = [tagline] + OneViewHelpView.topics.enumerated().map { index, topic in
             let element = NSAccessibilityElement()
             element.setAccessibilityRole(.group)
+            element.setAccessibilityIdentifier("help.topic.\(index)")
             element.setAccessibilityLabel(OneViewL10n.string(topic.titleKey))
             element.setAccessibilityValue(OneViewL10n.string(topic.bodyKey))
             element.setAccessibilityParent(self)

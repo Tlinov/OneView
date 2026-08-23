@@ -49,16 +49,19 @@ class ReferenceWidget extends WidgetType {
 }
 
 class TaskWidget extends WidgetType {
-  constructor(checked, from, to, editor) {
+  constructor(checked, from, to, editor, vocabulary) {
     super();
     this.checked = checked;
     this.from = from;
     this.to = to;
     this.editor = editor;
+    this.vocabulary = vocabulary;
   }
 
   eq(other) {
-    return other.checked === this.checked && other.from === this.from;
+    return other.checked === this.checked
+      && other.from === this.from
+      && other.vocabulary === this.vocabulary;
   }
 
   toDOM() {
@@ -67,7 +70,12 @@ class TaskWidget extends WidgetType {
     checkbox.type = "checkbox";
     checkbox.checked = this.checked;
     checkbox.disabled = !this.editor.isEditable;
-    checkbox.setAttribute("aria-label", this.checked ? "Отметить как невыполненное" : "Отметить как выполненное");
+    checkbox.setAttribute(
+      "aria-label",
+      this.checked
+        ? this.vocabulary.taskMarkIncomplete
+        : this.vocabulary.taskMarkComplete
+    );
     checkbox.addEventListener("mousedown", (event) => event.stopPropagation());
     checkbox.addEventListener("change", (event) => {
       event.stopPropagation();
@@ -121,27 +129,39 @@ class TableWidget extends WidgetType {
 }
 
 class ImageWidget extends WidgetType {
-  constructor(source, from, editor) {
+  constructor(source, from, editor, vocabulary) {
     super();
     this.source = source;
     this.from = from;
     this.editor = editor;
+    this.vocabulary = vocabulary;
   }
 
-  eq(other) { return other.source === this.source && other.from === this.from; }
+  eq(other) {
+    return other.source === this.source
+      && other.from === this.from
+      && other.vocabulary === this.vocabulary;
+  }
 
   toDOM() {
     const host = document.createElement("figure");
     host.className = "oneview-image-widget";
     const parsed = this.source.match(/^!\[([^\]]*)\]\((\S+?)(?:\s+["']([^"']*)["'])?\)$/su);
     const url = parsed ? this.editor.resourceURL(parsed[2]) : null;
-    if (!parsed || !url) {
+    const showFailure = () => {
+      host.replaceChildren();
       host.classList.add("is-error");
-      host.textContent = "Изображение недоступно. Нажмите, чтобы открыть исходник.";
+      host.setAttribute("role", "button");
+      host.setAttribute("aria-label", this.vocabulary.imageUnavailable);
+      host.textContent = this.vocabulary.imageUnavailable;
+    };
+    if (!parsed || !url) {
+      showFailure();
     } else {
       const image = document.createElement("img");
       image.alt = parsed[1];
       image.src = url;
+      image.addEventListener("error", showFailure, { once: true });
       if (parsed[3]) image.title = parsed[3];
       host.append(image);
       if (parsed[1]) {
@@ -152,6 +172,11 @@ class ImageWidget extends WidgetType {
     }
     host.tabIndex = 0;
     host.addEventListener("click", () => this.editor.revealSource(this.from));
+    host.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      this.editor.revealSource(this.from);
+    });
     return host;
   }
 
@@ -159,17 +184,19 @@ class ImageWidget extends WidgetType {
 }
 
 class MermaidWidget extends WidgetType {
-  constructor(block, prepared, editor) {
+  constructor(block, prepared, editor, vocabulary) {
     super();
     this.block = block;
     this.prepared = prepared;
     this.editor = editor;
+    this.vocabulary = vocabulary;
   }
 
   eq(other) {
     return other.block.from === this.block.from
       && other.block.source === this.block.source
-      && other.prepared === this.prepared;
+      && other.prepared === this.prepared
+      && other.vocabulary === this.vocabulary;
   }
 
   toDOM() {
@@ -180,12 +207,14 @@ class MermaidWidget extends WidgetType {
     if (this.prepared?.result) {
       this.editor.diagramRenderer.mount(host, this.prepared.result);
     } else {
-      const error = this.prepared?.error || new Error("Диаграмма ещё не готова");
+      const failure = this.prepared?.failure
+        || this.editor.diagramRenderer.failure(null, "diagram_not_ready");
       this.editor.diagramRenderer.mountError(
         host,
         this.block.source,
-        error,
-        () => this.editor.revealSource(this.block.from)
+        failure,
+        () => this.editor.revealSource(this.block.from),
+        this.vocabulary
       );
     }
     host.addEventListener("click", (event) => {
@@ -201,10 +230,10 @@ class MermaidWidget extends WidgetType {
   ignoreEvent() { return false; }
 }
 
-export function livePreviewExtension(editor) {
+export function livePreviewExtension(editor, vocabulary) {
   const blockDecorations = StateField.define({
     create(state) {
-      return buildBlockDecorations(state, editor);
+      return buildBlockDecorations(state, editor, vocabulary);
     },
     update(value, transaction) {
       if (
@@ -212,7 +241,7 @@ export function livePreviewExtension(editor) {
         || !transaction.startState.selection.eq(transaction.state.selection)
         || transaction.effects.some((effect) => effect.is(editor.refreshPreviewEffect))
       ) {
-        return buildBlockDecorations(transaction.state, editor);
+        return buildBlockDecorations(transaction.state, editor, vocabulary);
       }
       return value;
     },
@@ -220,7 +249,7 @@ export function livePreviewExtension(editor) {
   });
   const inlineDecorations = ViewPlugin.fromClass(class {
     constructor(view) {
-      this.decorations = buildDecorations(view, editor);
+      this.decorations = buildDecorations(view, editor, vocabulary);
     }
 
     update(update) {
@@ -233,7 +262,7 @@ export function livePreviewExtension(editor) {
           (effect) => effect.is(editor.refreshPreviewEffect)
         ))
       ) {
-        this.decorations = buildDecorations(update.view, editor);
+        this.decorations = buildDecorations(update.view, editor, vocabulary);
       }
     }
   }, { decorations: (plugin) => plugin.decorations });
@@ -261,7 +290,7 @@ export function mermaidBlocks(state, profile) {
   return blocks;
 }
 
-function buildDecorations(view, editor) {
+function buildDecorations(view, editor, vocabulary) {
   if (editor.profile.kind !== "markdown" && editor.profile.kind !== "mermaid") {
     return Decoration.none;
   }
@@ -297,7 +326,12 @@ function buildDecorations(view, editor) {
         }
         if (node.name === "Image" && !active) {
           decorations.push(Decoration.replace({
-            widget: new ImageWidget(state.sliceDoc(node.from, node.to), node.from, editor),
+            widget: new ImageWidget(
+              state.sliceDoc(node.from, node.to),
+              node.from,
+              editor,
+              vocabulary
+            ),
           }).range(node.from, node.to));
           covered.push({ from: node.from, to: node.to });
           return false;
@@ -341,7 +375,13 @@ function buildDecorations(view, editor) {
       for (const match of line.text.matchAll(/\[( |x|X)\]/gu)) {
         const from = line.from + match.index;
         decorations.push(Decoration.replace({
-          widget: new TaskWidget(match[1].toLocaleLowerCase() === "x", from, from + 3, editor),
+          widget: new TaskWidget(
+            match[1].toLocaleLowerCase() === "x",
+            from,
+            from + 3,
+            editor,
+            vocabulary
+          ),
         }).range(from, from + 3));
       }
       for (const reference of referenceRanges(line.text)) {
@@ -361,7 +401,7 @@ function buildDecorations(view, editor) {
   return Decoration.set(decorations, true);
 }
 
-function buildBlockDecorations(state, editor) {
+function buildBlockDecorations(state, editor, vocabulary) {
   if (editor.profile.kind !== "markdown" && editor.profile.kind !== "mermaid") {
     return Decoration.none;
   }
@@ -374,7 +414,7 @@ function buildBlockDecorations(state, editor) {
     return Decoration.set([
       Decoration.replace({
         block: true,
-        widget: new MermaidWidget(diagram, prepared, editor),
+        widget: new MermaidWidget(diagram, prepared, editor, vocabulary),
       }).range(diagram.from, diagram.to),
     ], true);
   }
@@ -389,7 +429,12 @@ function buildBlockDecorations(state, editor) {
       if (diagram && !selectionRevealsSource) {
         decorations.push(Decoration.replace({
           block: true,
-          widget: new MermaidWidget(diagram, editor.diagramResults.get(key), editor),
+          widget: new MermaidWidget(
+            diagram,
+            editor.diagramResults.get(key),
+            editor,
+            vocabulary
+          ),
         }).range(node.from, node.to));
         return false;
       }

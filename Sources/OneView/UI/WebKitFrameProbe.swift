@@ -332,15 +332,43 @@ struct WebKitFrameProbe {
 struct SVGReadinessPolicy {
     let navigationTimeout: Duration
     let firstFrameTimeout: Duration
-    let transitionSnapshotTimeout: Duration
-    let zoomExactFrameTimeout: Duration
+    let zoomTimeout: Duration
+    let rollbackTimeout: Duration
 
     static let production = Self(
         navigationTimeout: .seconds(8),
         firstFrameTimeout: .seconds(2),
-        transitionSnapshotTimeout: .milliseconds(750),
-        zoomExactFrameTimeout: .milliseconds(750)
+        zoomTimeout: .milliseconds(750),
+        rollbackTimeout: .milliseconds(750)
     )
+
+    @MainActor
+    func navigationDeadline(
+        using clock: PresentationReadinessClock
+    ) -> PresentationReadinessDeadline {
+        clock.deadline(after: navigationTimeout)
+    }
+
+    @MainActor
+    func firstFrameDeadline(
+        using clock: PresentationReadinessClock
+    ) -> PresentationReadinessDeadline {
+        clock.deadline(after: firstFrameTimeout)
+    }
+
+    @MainActor
+    func zoomDeadline(
+        using clock: PresentationReadinessClock
+    ) -> PresentationReadinessDeadline {
+        clock.deadline(after: zoomTimeout)
+    }
+
+    @MainActor
+    func rollbackDeadline(
+        using clock: PresentationReadinessClock
+    ) -> PresentationReadinessDeadline {
+        clock.deadline(after: rollbackTimeout)
+    }
 }
 
 private struct WebKitCallbackValue<Value>: @unchecked Sendable {

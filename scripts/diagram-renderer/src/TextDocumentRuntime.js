@@ -49,7 +49,43 @@ function validate(payload) {
   if (documentBase.protocol !== "file:" || resourceBase.protocol !== "oneview-document:") {
     throw new TypeError("Document resource context uses an unsupported scheme");
   }
-  return payload;
+  return { ...payload, vocabulary: validateVocabulary(payload.vocabulary) };
+}
+
+function validateVocabulary(raw) {
+  const keys = [
+    "taskMarkComplete",
+    "taskMarkIncomplete",
+    "imageUnavailable",
+    "diagramFailureTitle",
+    "diagramFailureMessage",
+    "diagramOpenSource",
+    "diagramShowSource",
+    "diagramTitle",
+    "diagramDescriptionBeautiful",
+    "diagramDescriptionOfficial",
+  ];
+  const phraseKeys = [
+    "Control character",
+    "Selection deleted",
+    "current match",
+    "on line",
+  ];
+  if (!raw || raw.version !== 1
+      || keys.some((key) => typeof raw[key] !== "string" || raw[key].length === 0)
+      || !raw.codeMirrorPhrases
+      || phraseKeys.some((key) => typeof raw.codeMirrorPhrases[key] !== "string"
+        || raw.codeMirrorPhrases[key].length === 0)) {
+    const error = new TypeError("Text renderer vocabulary is invalid");
+    error.code = "invalid_vocabulary";
+    throw error;
+  }
+  const vocabulary = Object.fromEntries(keys.map((key) => [key, raw[key]]));
+  vocabulary.version = raw.version;
+  vocabulary.codeMirrorPhrases = Object.freeze(Object.fromEntries(
+    phraseKeys.map((key) => [key, raw.codeMirrorPhrases[key]])
+  ));
+  return Object.freeze(vocabulary);
 }
 
 function inspect() {
@@ -75,7 +111,8 @@ function inspect() {
     engines: editor.engines,
     diagrams: editor.diagramBlocks.map((block) => {
       const host = root.querySelector(`.oneview-diagram[data-block-index="${block.index}"]`);
-      const prepared = editor.diagramResults.get(`${block.from}:${block.to}`)?.result;
+      const entry = editor.diagramResults.get(`${block.from}:${block.to}`);
+      const prepared = entry?.result;
       const detached = prepared?.svg
         ? new DOMParser().parseFromString(prepared.svg, "image/svg+xml").documentElement
         : null;
@@ -85,12 +122,13 @@ function inspect() {
         from: block.from,
         to: block.to,
         engine: prepared?.engine || "error",
-        hasShadowRoot: Boolean(host?.shadowRoot || prepared || editor.diagramResults.get(`${block.from}:${block.to}`)?.error),
+        hasShadowRoot: Boolean(host?.shadowRoot || prepared || editor.diagramResults.get(`${block.from}:${block.to}`)?.failure),
         svgPresent: Boolean(svg),
         ids: svg ? [...svg.querySelectorAll("[id]")].map((node) => node.id) : [],
         labels: svg ? [...svg.querySelectorAll("text")].map((node) => node.textContent || "") : [],
         role: svg?.getAttribute("role") || null,
         ariaLabelledBy: svg?.getAttribute("aria-labelledby") || null,
+        diagnosticCodes: entry?.failure?.diagnosticCodes || [],
       };
     }),
     officialLoaded: rendererState.officialLoaded,
@@ -99,6 +137,7 @@ function inspect() {
     language: editor.languageRegistry.inspect(),
     cmEditorCount: root.querySelectorAll(".cm-editor").length,
     lastError: editor.lastError,
+    vocabulary: editor.vocabulary,
     resourceURLs: performance.getEntriesByType("resource").map((entry) => entry.name),
   };
 }

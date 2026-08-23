@@ -2,8 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// The one cache for immutable, format-native source artifacts that can be
-/// prepared before a neighboring file becomes visible. It retains source
-/// bytes, metadata, and keyed assets; visible family controllers create their
+/// prepared before a neighboring file becomes visible. Visible controllers create their
 /// native surfaces after take. Flights coalesce the same exact source only;
 /// `PresentationMemoryBudget` alone orders and admits their working sets.
 actor PresentationSourceRepository {
@@ -57,14 +56,14 @@ actor PresentationSourceRepository {
         case text(TextDocumentLoader.LoadedDocument)
         case systemPreview(SystemPreviewSource)
 
-        var byteCost: Int {
+        var measuredByteCost: Int? {
             switch self {
             case let .pdf(metadata):
                 metadata.byteCost
             case let .svg(document):
                 max(document.sourceData.count, 1)
-            case let .video(source):
-                source.byteCost
+            case .video:
+                nil
             case let .text(document):
                 max(
                     document.source.utf8.count,
@@ -99,16 +98,23 @@ actor PresentationSourceRepository {
         let artifact: SourceArtifact
     }
 
+    private enum CacheRetention {
+        case measured(PresentationMemoryBudget.ArtifactID)
+        case opaqueVideo
+    }
+
     private struct CachedSource {
         let loaded: LoadedSource
-        let artifactID: PresentationMemoryBudget.ArtifactID
+        let retention: CacheRetention
     }
 
     private struct SourceFlight {
         let id: UUID
-        let pendingLoad: PresentationSourcePendingLoad
+        let url: URL
+        let pendingLoad: PendingSourceLoad<LoadedSource>
         let task: Task<Void, Never>
         let priority: TaskPriority
+        let workToken: PresentationMemoryBudget.WorkToken?
     }
 
     private struct PreparationDependencies {
@@ -127,6 +133,8 @@ actor PresentationSourceRepository {
     private let resourceOwnerID = UUID()
     private var cache: [SourceKey: CachedSource] = [:]
     private var flights: [SourceKey: SourceFlight] = [:]
+    private var videoNeighborLease: VideoNeighborTargetLease?
+    private var pressureReleaseRegistered = false
 
     init(
         textDocumentLoader: TextDocumentLoading? = nil,
@@ -151,14 +159,67 @@ actor PresentationSourceRepository {
     deinit {
         let resourceBudget = resourceBudget
         let resourceOwnerID = resourceOwnerID
-        Task { await resourceBudget.retireOwner(resourceOwnerID) }
+        Task {
+            await resourceBudget.retireOwner(resourceOwnerID)
+            await resourceBudget.removePressureRelease(owner: resourceOwnerID)
+        }
     }
 }
 
 extension PresentationSourceRepository {
-    func prefetch(_ asset: ImageAsset, plan: PresentationPlan) async {
-        guard Family(plan) != nil else { return }
-        _ = try? await load(asset.url, plan: plan, priority: .utility)
+    /// Replaces the sole opaque-video lease with the neighbor controller's
+    /// current two targets. Revisions make rapid target changes monotonic even
+    /// when their actor hops complete out of order.
+    func reconcileVideoNeighborTargets(_ lease: VideoNeighborTargetLease) async {
+        let targets = Set(lease.targets.map(\.standardizedFileURL))
+        guard targets.count <= 2 else {
+            assertionFailure("Neighbor video retention accepts at most two targets")
+            return
+        }
+        let isStaleRevision = videoNeighborLease?.ownerID == lease.ownerID
+            && (videoNeighborLease?.revision ?? 0) >= lease.revision
+        if isStaleRevision { return }
+        let retiresAnotherOwner = lease.retiresOwner
+            && videoNeighborLease?.ownerID != lease.ownerID
+        if retiresAnotherOwner { return }
+
+        await ensurePressureReleaseRegistered()
+        videoNeighborLease = VideoNeighborTargetLease(
+            ownerID: lease.ownerID,
+            revision: lease.revision,
+            targets: targets
+        )
+        await retireOpaqueVideoSources(outside: targets)
+        await cancelOpaqueVideoPrefetchFlights(outside: targets)
+    }
+
+    @discardableResult
+    func prefetch(
+        _ asset: ImageAsset,
+        plan: PresentationPlan,
+        workToken: PresentationMemoryBudget.WorkToken? = nil
+    ) async -> PresentationPrefetchOutcome {
+        guard Family(plan) != nil else { return .failed }
+        if let workToken {
+            return await prefetchWithinManagedWork(
+                asset,
+                plan: plan,
+                workToken: workToken
+            )
+        }
+        do {
+            return try await resourceBudget.withManagedWork(priority: .prefetch) { token in
+                await self.prefetchWithinManagedWork(
+                    asset,
+                    plan: plan,
+                    workToken: token
+                )
+            }
+        } catch is CancellationError {
+            return .cancelled
+        } catch {
+            return Task.isCancelled ? .cancelled : .failed
+        }
     }
 
     func takePDF(_ url: URL) async throws -> PDFPreparedSource {
@@ -211,10 +272,17 @@ extension PresentationSourceRepository {
     }
 
     private func take(_ url: URL, plan: PresentationPlan) async throws -> SourceArtifact {
-        let loaded = try await load(url, plan: plan, priority: .userInitiated)
+        let loaded = try await load(
+            url,
+            plan: plan,
+            priority: .userInitiated,
+            workToken: nil
+        )
         if let cached = cache[loaded.key], cached.loaded.admissionID == loaded.admissionID {
             cache[loaded.key] = nil
-            await resourceBudget.removeArtifact(cached.artifactID)
+            if case let .measured(artifactID) = cached.retention {
+                await resourceBudget.removeArtifact(artifactID)
+            }
         }
         return loaded.artifact
     }
@@ -222,18 +290,20 @@ extension PresentationSourceRepository {
     private func load(
         _ url: URL,
         plan: PresentationPlan,
-        priority: TaskPriority
+        priority: TaskPriority,
+        workToken: PresentationMemoryBudget.WorkToken?
     ) async throws -> LoadedSource {
-        guard let family = Family(plan) else {
-            throw PresentationPreparationError.unsupported
-        }
+        guard let family = Family(plan) else { throw PresentationPreparationError.unsupported }
         let url = url.standardizedFileURL
         let key = SourceKey(
             fingerprint: FileContentFingerprint.make(for: url),
             family: family
         )
+        if family == .video { retireStaleOpaqueVideoSource(for: url, keeping: key) }
         if let cached = cache[key] {
-            await resourceBudget.touch(cached.artifactID)
+            if case let .measured(artifactID) = cached.retention {
+                await resourceBudget.touch(artifactID)
+            }
             return cached.loaded
         }
         if let flight = flights[key] {
@@ -241,13 +311,18 @@ extension PresentationSourceRepository {
                 flight.task.cancel()
                 flights[key] = nil
                 await flight.pendingLoad.resolve(.failure(CancellationError()))
-                return try await load(url, plan: plan, priority: priority)
+                return try await load(
+                    url,
+                    plan: plan,
+                    priority: priority,
+                    workToken: workToken
+                )
             }
             return try await flight.pendingLoad.value()
         }
 
         let flightID = UUID()
-        let pendingLoad = PresentationSourcePendingLoad { [weak self] in
+        let pendingLoad = PendingSourceLoad<LoadedSource> { [weak self] in
             await self?.cancelFlightIfUnobserved(key, flightID: flightID)
         }
         let dependencies = PreparationDependencies(
@@ -272,15 +347,41 @@ extension PresentationSourceRepository {
         }
         flights[key] = SourceFlight(
             id: flightID,
+            url: url,
             pendingLoad: pendingLoad,
             task: task,
-            priority: priority
+            priority: priority,
+            workToken: workToken
         )
         return try await pendingLoad.value()
     }
 }
 
 private extension PresentationSourceRepository {
+    func prefetchWithinManagedWork(
+        _ asset: ImageAsset,
+        plan: PresentationPlan,
+        workToken: PresentationMemoryBudget.WorkToken
+    ) async -> PresentationPrefetchOutcome {
+        do {
+            let loaded = try await load(
+                asset.url,
+                plan: plan,
+                priority: .utility,
+                workToken: workToken
+            )
+            try Task.checkCancellation()
+            guard cache[loaded.key]?.loaded.admissionID == loaded.admissionID else {
+                return .failed
+            }
+            return .admitted
+        } catch is CancellationError {
+            return .cancelled
+        } catch {
+            return Task.isCancelled ? .cancelled : .failed
+        }
+    }
+
     private func completeLoad(
         _ result: Result<SourceArtifact, Error>,
         key: SourceKey,
@@ -300,26 +401,18 @@ private extension PresentationSourceRepository {
                 admissionID: admissionID,
                 artifact: artifact
             )
-            let artifactID = PresentationMemoryBudget.ArtifactID(
-                owner: resourceOwnerID,
-                key: "\(canonicalKey.fingerprint)|\(canonicalKey.family.rawValue)|\(admissionID.uuidString)"
-            )
-            let replaced = cache.updateValue(CachedSource(
-                loaded: loaded,
-                artifactID: artifactID
-            ), forKey: canonicalKey)
-            if let replaced {
-                await resourceBudget.removeArtifact(replaced.artifactID)
-            }
-            let admitted = await resourceBudget.admitArtifact(
-                artifactID,
-                cost: artifact.byteCost,
-                retention: .neighbor
-            ) { [weak self, admissionID] in
-                await self?.evictFromBudget(canonicalKey, admissionID: admissionID)
-            }
-            if !admitted {
-                evictFromBudget(canonicalKey, admissionID: admissionID)
+            if case let .video(source) = artifact {
+                await retainOpaqueVideoIfLeased(
+                    loaded,
+                    source: source,
+                    workToken: flight.workToken
+                )
+            } else if let measuredByteCost = artifact.measuredByteCost {
+                await retainMeasuredSource(
+                    loaded,
+                    byteCost: measuredByteCost,
+                    workToken: flight.workToken
+                )
             }
             resolved = .success(loaded)
         case let .failure(error):
@@ -340,6 +433,112 @@ private extension PresentationSourceRepository {
         current.task.cancel()
         flights[key] = nil
         await current.pendingLoad.resolve(.failure(CancellationError()))
+    }
+
+    private func retainMeasuredSource(
+        _ loaded: LoadedSource,
+        byteCost: Int,
+        workToken: PresentationMemoryBudget.WorkToken?
+    ) async {
+        let artifactID = PresentationMemoryBudget.ArtifactID(
+            owner: resourceOwnerID,
+            key: "\(loaded.key.fingerprint)|\(loaded.key.family.rawValue)|\(loaded.admissionID.uuidString)"
+        )
+        if let replaced = cache.updateValue(CachedSource(
+            loaded: loaded,
+            retention: .measured(artifactID)
+        ), forKey: loaded.key) {
+            await releaseCacheRetention(replaced.retention)
+        }
+        let admitted = await resourceBudget.admitArtifact(
+            artifactID,
+            cost: byteCost,
+            retention: .neighbor,
+            workToken: workToken
+        ) { [weak self, admissionID = loaded.admissionID] in
+            await self?.evictFromBudget(loaded.key, admissionID: admissionID)
+        }
+        if !admitted {
+            evictFromBudget(loaded.key, admissionID: loaded.admissionID)
+        }
+    }
+
+    private func retainOpaqueVideoIfLeased(
+        _ loaded: LoadedSource,
+        source: VideoWarmSource,
+        workToken: PresentationMemoryBudget.WorkToken?
+    ) async {
+        guard let workToken,
+              await resourceBudget.permitsRetainedPublication(for: workToken),
+              videoNeighborLease?.targets.contains(source.url) == true
+        else { return }
+
+        retireStaleOpaqueVideoSource(for: source.url, keeping: loaded.key)
+        guard videoNeighborLease?.targets.contains(source.url) == true else { return }
+        if let replaced = cache.updateValue(CachedSource(
+            loaded: loaded,
+            retention: .opaqueVideo
+        ), forKey: loaded.key) {
+            await releaseCacheRetention(replaced.retention)
+        }
+    }
+
+    private func ensurePressureReleaseRegistered() async {
+        guard !pressureReleaseRegistered else { return }
+        pressureReleaseRegistered = true
+        await resourceBudget.registerPressureRelease(owner: resourceOwnerID) { [weak self] in
+            await self?.releaseOpaqueVideoSourcesForPressure()
+        }
+    }
+
+    private func releaseOpaqueVideoSourcesForPressure() async {
+        await retireOpaqueVideoSources(outside: [])
+        await cancelOpaqueVideoPrefetchFlights(outside: [])
+    }
+
+    private func retireOpaqueVideoSources(outside targets: Set<URL>) async {
+        let obsolete = cache.compactMap { key, cached -> SourceKey? in
+            guard case let .video(source) = cached.loaded.artifact,
+                  !targets.contains(source.url)
+            else { return nil }
+            return key
+        }
+        for key in obsolete {
+            guard let cached = cache.removeValue(forKey: key) else { continue }
+            await releaseCacheRetention(cached.retention)
+        }
+    }
+
+    private func retireStaleOpaqueVideoSource(for url: URL, keeping key: SourceKey) {
+        let staleKeys = cache.compactMap { candidateKey, cached -> SourceKey? in
+            guard candidateKey != key,
+                  case let .video(source) = cached.loaded.artifact,
+                  source.url == url
+            else { return nil }
+            return candidateKey
+        }
+        for staleKey in staleKeys {
+            cache[staleKey] = nil
+        }
+    }
+
+    private func cancelOpaqueVideoPrefetchFlights(outside targets: Set<URL>) async {
+        let obsolete = flights.filter { key, flight in
+            key.family == .video
+                && flight.workToken != nil
+                && !targets.contains(flight.url)
+        }
+        for (key, flight) in obsolete {
+            guard flights[key]?.id == flight.id else { continue }
+            flight.task.cancel()
+            flights[key] = nil
+            await flight.pendingLoad.resolve(.failure(CancellationError()))
+        }
+    }
+
+    private func releaseCacheRetention(_ retention: CacheRetention) async {
+        guard case let .measured(artifactID) = retention else { return }
+        await resourceBudget.removeArtifact(artifactID)
     }
 
     private func evictFromBudget(_ key: SourceKey, admissionID: UUID) {
@@ -392,59 +591,6 @@ private extension PresentationSourceRepository {
                     sourceFingerprint: sourceFingerprint
                 ))
             }
-        }
-    }
-}
-
-private actor PresentationSourcePendingLoad {
-    typealias NoWaiters = @Sendable () async -> Void
-
-    private struct Waiter {
-        let id: UUID
-        let continuation: CheckedContinuation<PresentationSourceRepository.LoadedSource, Error>
-    }
-
-    private var result: Result<PresentationSourceRepository.LoadedSource, Error>?
-    private var waiters: [Waiter] = []
-    private let onNoWaiters: NoWaiters
-
-    init(onNoWaiters: @escaping NoWaiters) {
-        self.onNoWaiters = onNoWaiters
-    }
-
-    var hasWaiters: Bool {
-        !waiters.isEmpty
-    }
-
-    func value() async throws -> PresentationSourceRepository.LoadedSource {
-        try Task.checkCancellation()
-        if let result { return try result.get() }
-
-        let id = UUID()
-        let source = try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                waiters.append(Waiter(id: id, continuation: continuation))
-            }
-        } onCancel: {
-            Task { await self.cancel(waiterID: id) }
-        }
-        try Task.checkCancellation()
-        return source
-    }
-
-    func resolve(_ result: Result<PresentationSourceRepository.LoadedSource, Error>) {
-        guard self.result == nil else { return }
-        self.result = result
-        let continuations = waiters.map(\.continuation)
-        waiters.removeAll(keepingCapacity: false)
-        continuations.forEach { $0.resume(with: result) }
-    }
-
-    private func cancel(waiterID: UUID) {
-        guard let index = waiters.firstIndex(where: { $0.id == waiterID }) else { return }
-        waiters.remove(at: index).continuation.resume(throwing: CancellationError())
-        if waiters.isEmpty, result == nil {
-            Task { await onNoWaiters() }
         }
     }
 }

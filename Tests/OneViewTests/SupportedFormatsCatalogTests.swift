@@ -7,7 +7,14 @@ struct SupportedFormatsCatalogTests {
         let manifest = SupportedFormatsCatalog.shared
         let extensions = Set(manifest.formats.map(\.extension))
 
-        #expect(manifest.schemaVersion == 1)
+        #expect(manifest.schemaVersion == 2)
+        #expect(manifest.categories.map(\.category) == [.images, .pdf, .video, .text])
+        for category in manifest.categories {
+            #expect(
+                category.displayNameKey
+                    == SupportedFormatsCatalog.displayNameKey(for: category.category)
+            )
+        }
         #expect(extensions.count == manifest.formats.count)
         #expect(extensions == SupportedFormatsCatalog.allExtensions)
         #expect(extensions == DefaultFileAssociationPolicy.allExtensions)
@@ -105,6 +112,7 @@ struct SupportedFormatsCatalogTests {
         })
 
         #expect(Set(exported.extensions) == ["mmd", "mermaid"])
+        #expect(exported.descriptionKey == "format.exported.mermaid")
         for extensionName in exported.extensions {
             let format = try #require(SupportedFormatsCatalog.definition(for: extensionName))
             #expect(format.contentType == exported.identifier)
@@ -119,16 +127,28 @@ struct SupportedFormatsCatalogTests {
         let encoder = JSONEncoder()
 
         let future = SupportedFormatsManifest(
-            schemaVersion: 2,
+            schemaVersion: 3,
+            categories: valid.categories,
             exportedTypes: valid.exportedTypes,
             formats: valid.formats
         )
-        #expect(throws: SupportedFormatsCatalogError.unsupportedSchema(2)) {
+        #expect(throws: SupportedFormatsCatalogError.unsupportedSchema(3)) {
             try SupportedFormatsCatalog.decode(encoder.encode(future))
         }
 
+        let missingCategory = SupportedFormatsManifest(
+            schemaVersion: SupportedFormatsCatalog.currentSchemaVersion,
+            categories: Array(valid.categories.dropLast()),
+            exportedTypes: valid.exportedTypes,
+            formats: valid.formats
+        )
+        #expect(throws: SupportedFormatsCatalogError.invalidCategories) {
+            try SupportedFormatsCatalog.decode(encoder.encode(missingCategory))
+        }
+
         let duplicate = SupportedFormatsManifest(
-            schemaVersion: 1,
+            schemaVersion: SupportedFormatsCatalog.currentSchemaVersion,
+            categories: valid.categories,
             exportedTypes: valid.exportedTypes,
             formats: valid.formats + [first]
         )
@@ -152,7 +172,8 @@ struct SupportedFormatsCatalogTests {
             systemDependent: false
         )
         let damagedRuntime = SupportedFormatsManifest(
-            schemaVersion: 1,
+            schemaVersion: SupportedFormatsCatalog.currentSchemaVersion,
+            categories: valid.categories,
             exportedTypes: valid.exportedTypes,
             formats: valid.formats.map {
                 $0.extension == falseRuntimeContract.extension ? falseRuntimeContract : $0

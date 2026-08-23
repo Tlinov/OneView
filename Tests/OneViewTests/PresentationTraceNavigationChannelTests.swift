@@ -80,7 +80,7 @@ struct PresentationTraceNavigationChannelTests {
                 && viewer.pendingCandidate == nil
         }
         let ready = transport.send(command: .ready)
-        #expect(ready.responses.map(\.acknowledgement) == [.mounted])
+        expectMountedRaster(ready)
 
         let requestID = UUID()
         let firstResponse = transport.send(command: .next, requestID: requestID)
@@ -100,11 +100,17 @@ struct PresentationTraceNavigationChannelTests {
                 && firstResponse.responses.count == 1
                 && retriedResponse.responses.count == 1
         }
-        #expect(firstResponse.responses.map(\.acknowledgement) == [.mounted])
-        #expect(retriedResponse.responses.map(\.acknowledgement) == [.mounted])
+        expectMountedRaster(firstResponse)
+        expectMountedRaster(retriedResponse)
         #expect(firstResponse.responses.first?.requestID == requestID)
         #expect(retriedResponse.responses.first?.requestID == requestID)
     }
+}
+
+@MainActor
+private func expectMountedRaster(_ collector: TraceResponseCollector) {
+    #expect(collector.responses.map(\.acknowledgement) == [.mounted])
+    #expect(collector.responses.map(\.family) == [.raster])
 }
 
 private struct TraceRasterFiles {

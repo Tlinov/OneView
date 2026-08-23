@@ -106,10 +106,42 @@ struct ScriptedSVGFixture {
             <svg xmlns="http://www.w3.org/2000/svg" width="240" height="120">
               <script>
                 document.documentElement.setAttribute('data-script', 'executed');
+                document.documentElement.addEventListener('click', () => {
+                  document.documentElement.setAttribute('data-pointer', 'received');
+                });
+                document.currentScript.remove();
               </script>
               <circle cx="30" cy="60" r="20">
                 <animate attributeName="cx" from="30" to="210" dur="1s" repeatCount="indefinite"/>
               </circle>
+            </svg>
+            """.utf8
+        ).write(to: url)
+    }
+
+    func cleanUp() {
+        try? FileManager.default.removeItem(at: directory)
+    }
+}
+
+struct LegacyLinkSVGFixture {
+    let directory: URL
+    let url: URL
+
+    init() throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-xlink-svg-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        url = directory.appendingPathComponent("legacy-link.svg")
+        try Data(
+            """
+            <svg xmlns="http://www.w3.org/2000/svg"
+                 xmlns:xlink="http://www.w3.org/1999/xlink"
+                 width="240" height="120">
+              <a id="legacy-link" xlink:href="#target">
+                <rect x="10" y="10" width="80" height="40" fill="#0a84ff"/>
+              </a>
+              <circle id="target" cx="180" cy="60" r="20" fill="#ff375f"/>
             </svg>
             """.utf8
         ).write(to: url)

@@ -51,6 +51,7 @@ final class TextPresentationController: ObservableObject {
         viewportMemory: TextDocumentViewportMemory = TextDocumentViewportMemory(),
         frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
         readinessPolicy: TextPresentationReadinessPolicy = .production,
+        readinessClock: PresentationReadinessClock = .continuous,
         firstFrameProof: TextDocumentPresentationSurface.FirstFrameProof? = nil,
         referenceNavigator: DocumentReferenceNavigator = DocumentReferenceNavigator(),
         shellProvider: @escaping () throws -> String = TextDocumentHTML.shell
@@ -60,6 +61,7 @@ final class TextPresentationController: ObservableObject {
             viewportMemory: viewportMemory,
             frameProbe: frameProbe,
             readinessPolicy: readinessPolicy,
+            readinessClock: readinessClock,
             firstFrameProof: firstFrameProof,
             referenceNavigator: referenceNavigator,
             shellProvider: shellProvider

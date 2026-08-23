@@ -242,6 +242,35 @@ struct PresentationMemoryBudgetTests {
         #expect(await budget.snapshot().reservedBytes == 0)
     }
 
+    @Test func pressureEpochRejectsLateArtifactAdmissionFromCancelledWork() async throws {
+        let budget = makeBudget(retained: 100)
+        let gate = ReservationGate()
+        let recorder = ResourceEventRecorder()
+        let id = artifact(owner: UUID(), key: "late-prefetch")
+        let work = Task {
+            try await budget.withManagedWork(priority: .prefetch) { token in
+                await gate.markStarted()
+                await gate.waitForRelease()
+                return await budget.admitArtifact(
+                    id,
+                    cost: 10,
+                    retention: .neighbor,
+                    workToken: token
+                ) {
+                    await recorder.record("evicted")
+                }
+            }
+        }
+        await gate.waitUntilStarted()
+
+        await budget.handleMemoryPressure()
+        await gate.release()
+
+        await #expect(throws: CancellationError.self) { try await work.value }
+        #expect(await budget.snapshot().artifacts == 0)
+        #expect(await recorder.values.isEmpty)
+    }
+
     @Test func reservationLargerThanTransientLimitFailsBeforeRunning() async {
         let budget = makeBudget(retained: 100, transient: 8)
         let recorder = ResourceEventRecorder()

@@ -40,6 +40,7 @@ struct MermaidCompatibilityDiagramState {
     let labels: [String]
     let svgString: String
     let cacheHit: String
+    let diagnosticCodes: [String]
 
     init(_ payload: [String: Any]) {
         engine = payload["engine"] as? String ?? ""
@@ -54,6 +55,7 @@ struct MermaidCompatibilityDiagramState {
         labels = payload["labels"] as? [String] ?? []
         svgString = payload["svgString"] as? String ?? ""
         cacheHit = payload["cacheHit"] as? String ?? ""
+        diagnosticCodes = payload["diagnosticCodes"] as? [String] ?? []
     }
 }
 

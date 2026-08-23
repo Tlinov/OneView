@@ -42,6 +42,7 @@ struct LocalizationCatalogTests {
             "error.memory_reservation",
             "error.editor_start",
             "format.category.text",
+            "format.exported.mermaid",
         ]
         #expect(required.allSatisfy(keys.contains))
     }

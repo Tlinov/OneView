@@ -1,6 +1,23 @@
 import Darwin
 import Foundation
 
+private struct MountedPresentationExpectation: Equatable {
+    let targetOrdinal: Int
+    let family: PresentationTraceWireProtocol.Family
+
+    init?(targetOrdinal: Int) {
+        guard PresentationTraceWireProtocol.Family.allCases.indices.contains(targetOrdinal) else {
+            return nil
+        }
+        self.targetOrdinal = targetOrdinal
+        family = PresentationTraceWireProtocol.Family.allCases[targetOrdinal]
+    }
+
+    func receipt(actualFamily: PresentationTraceWireProtocol.Family) -> String {
+        "\(targetOrdinal)|\(family.rawValue)|\(actualFamily.rawValue)"
+    }
+}
+
 @main
 struct OneViewPresentationTraceClient {
     static func main() {
@@ -13,17 +30,27 @@ struct OneViewPresentationTraceClient {
             runSelfTestServer(namespace: arguments[1])
             return
         }
-        guard (2 ... 3).contains(arguments.count),
+        guard arguments.count >= 2,
               let namespace = PresentationTraceWireProtocol.canonicalNamespace(arguments[0]),
               let command = PresentationTraceWireProtocol.Command(rawValue: arguments[1])
         else {
-            fail(
-                "usage: oneview-presentation-trace-client "
-                    + "NAMESPACE {ready|next|previous|pause} [TIMEOUT_SECONDS]",
-                code: 64
-            )
+            usage()
         }
-        let timeout = arguments.count == 3 ? Double(arguments[2]) : 15
+        let expectation: MountedPresentationExpectation?
+        switch command {
+        case .ready, .pause:
+            guard (2 ... 3).contains(arguments.count) else { usage() }
+            expectation = nil
+        case .next, .previous:
+            guard arguments.count == 4,
+                  let targetOrdinal = Int(arguments[3]),
+                  let exactExpectation = MountedPresentationExpectation(
+                      targetOrdinal: targetOrdinal
+                  )
+            else { usage() }
+            expectation = exactExpectation
+        }
+        let timeout = arguments.count >= 3 ? Double(arguments[2]) : 15
         guard let timeout, timeout >= 0.1, timeout <= 120 else {
             fail("timeout must be between 0.1 and 120 seconds", code: 64)
         }
@@ -34,7 +61,24 @@ struct OneViewPresentationTraceClient {
             fail("OneView trace command timed out: \(command.rawValue)", code: 70)
         }
         switch response.acknowledgement {
-        case .mounted, .applied:
+        case .mounted:
+            guard let family = response.family else {
+                fail("A mounted trace response is missing its presentation family", code: 65)
+            }
+            if let expectation {
+                writeOutput(expectation.receipt(actualFamily: family))
+                guard family == expectation.family else {
+                    fail(
+                        "OneView mounted \(family.rawValue) at target "
+                            + "\(expectation.targetOrdinal); expected "
+                            + expectation.family.rawValue,
+                        code: 65
+                    )
+                }
+            } else {
+                writeOutput("mounted|\(family.rawValue)")
+            }
+        case .applied:
             print(response.acknowledgement.rawValue)
         case .busy, .unavailable:
             fail(
@@ -104,13 +148,28 @@ struct OneViewPresentationTraceClient {
 
         let response = PresentationTraceWireProtocol.Response(
             requestID: request.id,
-            acknowledgement: .mounted
+            acknowledgement: .mounted,
+            family: .svg
         )
         precondition(
             PresentationTraceWireProtocol.decodeResponse(
                 PresentationTraceWireProtocol.encode(response)
             ) == response
         )
+        precondition(PresentationTraceWireProtocol.decodeResponse(
+            "v2|\(request.id.uuidString.lowercased())|mounted|-"
+        ) == nil)
+        for (targetOrdinal, family) in PresentationTraceWireProtocol.Family.allCases.enumerated() {
+            let expectation = MountedPresentationExpectation(
+                targetOrdinal: targetOrdinal
+            )
+            precondition(
+                expectation?.receipt(actualFamily: family)
+                    == "\(targetOrdinal)|\(family.rawValue)|\(family.rawValue)"
+            )
+        }
+        precondition(MountedPresentationExpectation(targetOrdinal: -1) == nil)
+        precondition(MountedPresentationExpectation(targetOrdinal: 6) == nil)
         let configuration: PresentationTraceLaunchConfiguration?
         do {
             configuration = try PresentationTraceLaunchConfiguration.parse(arguments: [
@@ -191,5 +250,19 @@ struct OneViewPresentationTraceClient {
     private static func fail(_ message: String, code: Int32) -> Never {
         FileHandle.standardError.write(Data("\(message)\n".utf8))
         Foundation.exit(code)
+    }
+
+    private static func usage() -> Never {
+        fail(
+            "usage: oneview-presentation-trace-client "
+                + "NAMESPACE {ready|pause} [TIMEOUT_SECONDS] | "
+                + "NAMESPACE {next|previous} TIMEOUT_SECONDS "
+                + "TARGET_ORDINAL",
+            code: 64
+        )
+    }
+
+    private static func writeOutput(_ line: String) {
+        FileHandle.standardOutput.write(Data("\(line)\n".utf8))
     }
 }

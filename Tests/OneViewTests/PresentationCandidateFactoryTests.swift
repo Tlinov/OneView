@@ -5,7 +5,7 @@ import Testing
 
 struct PresentationCandidateFactoryTests {
     @MainActor
-    @Test func oneFactoryBuildsRasterPDFSVGTextAndSystemFamilies() async throws {
+    @Test func oneFactoryBuildsAndTraceMapsAllSixPresentationFamilies() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-candidate-families-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -19,6 +19,9 @@ struct PresentationCandidateFactoryTests {
             .write(to: svgURL)
         let textURL = directory.appendingPathComponent("fixture.txt")
         try Data("source".utf8).write(to: textURL)
+        let videoURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/video-playback.mov")
         let systemURL = directory.appendingPathComponent("fixture.unknown")
         try Data("opaque".utf8).write(to: systemURL)
 
@@ -36,6 +39,7 @@ struct PresentationCandidateFactoryTests {
                 url: textURL,
                 family: .text
             ),
+            CandidateRequest(plan: .video, url: videoURL, family: .video),
             CandidateRequest(
                 plan: .systemPreview,
                 url: systemURL,
@@ -54,6 +58,7 @@ struct PresentationCandidateFactoryTests {
                 options: PresentationCandidateOptions()
             )
             #expect(family(of: candidate.presentation) == request.family)
+            #expect(candidate.presentation?.traceFamily.rawValue == request.family.rawValue)
             await candidate.discard()
         }
     }
@@ -107,7 +112,7 @@ struct PresentationCandidateFactoryTests {
     }
 }
 
-private enum CandidateFamily: Equatable {
+private enum CandidateFamily: String, Equatable {
     case raster
     case pdf
     case svg

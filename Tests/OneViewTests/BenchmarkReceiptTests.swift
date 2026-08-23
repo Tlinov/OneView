@@ -72,6 +72,37 @@ struct BenchmarkReceiptTests {
         }
     }
 
+    @Test func rasterReceiptBindsRequestedEffectiveAndActualTiers() throws {
+        let reducedDetail = try receipt(detailEffective: 50)
+        #expect(throws: BenchmarkValidationError.effectiveDimension(
+            tier: .detail,
+            expected: 100,
+            actual: 50
+        )) {
+            try reducedDetail.validate()
+        }
+
+        let workingSetCappedDetail = try receipt(
+            detailSource: 10000,
+            detailRaster: 3461,
+            detailEffective: 3461
+        )
+        try workingSetCappedDetail.validate()
+
+        let oversizedRaster = try receipt(
+            detailSource: 100,
+            detailRaster: 101,
+            detailEffective: 101
+        )
+        #expect(throws: BenchmarkValidationError.rasterDimension(
+            tier: .detail,
+            maximum: 100,
+            actual: 101
+        )) {
+            try oversizedRaster.validate()
+        }
+    }
+
     @Test func rasterReceiptRejectsEmptyOrTamperedEvidence() throws {
         let passing = try receipt()
         let missingDetail = BenchmarkReceipt(
@@ -94,6 +125,7 @@ struct BenchmarkReceiptTests {
             frameIndex: 0,
             frameCount: 1,
             requestedMaxPixelSize: passing.rasterBudget.viewportPixelDimension,
+            effectiveMaxPixelSize: 100,
             sourceWidth: 100,
             sourceHeight: 100,
             rasterWidth: 100,
@@ -128,12 +160,36 @@ struct BenchmarkReceiptTests {
         }
     }
 
+    @Test func rasterReceiptRecalculatesResidentIncrease() throws {
+        let passing = try receipt()
+        let encoded = try JSONEncoder().encode(passing)
+        var payload = try #require(
+            JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        )
+        var decodes = try #require(payload["decodes"] as? [[String: Any]])
+        var memory = try #require(decodes[0]["coldResidentMemory"] as? [String: Any])
+        memory["peakIncreaseBytes"] = 1
+        decodes[0]["coldResidentMemory"] = memory
+        payload["decodes"] = decodes
+        let tampered = try JSONDecoder().decode(
+            BenchmarkReceipt.self,
+            from: JSONSerialization.data(withJSONObject: payload)
+        )
+
+        #expect(throws: BenchmarkValidationError.invalidResidentMemory) {
+            try tampered.validate()
+        }
+    }
+
     private func receipt(
         viewportCold: Double = 399,
         detailPeak: UInt64 = 700 * 1024 * 1024,
         cache: Double = 0.9,
         folder: Double = 149,
-        coldSamples: Int = 20
+        coldSamples: Int = 20,
+        detailSource: Int = 100,
+        detailRaster: Int = 100,
+        detailEffective: Int = 100
     ) throws -> BenchmarkReceipt {
         let approved = ReleasePerformanceBudgets.shared.manifest
         return try BenchmarkReceipt(
@@ -169,6 +225,9 @@ struct BenchmarkReceiptTests {
                 measurement(
                     tier: .detail,
                     dimension: approved.raster.detailPixelDimension,
+                    sourceDimension: detailSource,
+                    rasterDimension: detailRaster,
+                    effectiveDimension: detailEffective,
                     values: MeasurementValues(
                         cold: 499,
                         cache: cache,
@@ -188,6 +247,9 @@ struct BenchmarkReceiptTests {
     private func measurement(
         tier: RasterBenchmarkTier,
         dimension: Int,
+        sourceDimension: Int = 100,
+        rasterDimension: Int = 100,
+        effectiveDimension: Int = 100,
         values: MeasurementValues
     ) -> DecodeBenchmarkMeasurement {
         DecodeBenchmarkMeasurement(
@@ -196,10 +258,11 @@ struct BenchmarkReceiptTests {
             frameIndex: 0,
             frameCount: 1,
             requestedMaxPixelSize: dimension,
-            sourceWidth: 100,
-            sourceHeight: 100,
-            rasterWidth: 100,
-            rasterHeight: 100,
+            effectiveMaxPixelSize: effectiveDimension,
+            sourceWidth: sourceDimension,
+            sourceHeight: sourceDimension,
+            rasterWidth: rasterDimension,
+            rasterHeight: rasterDimension,
             rasterBytes: 40000,
             pipelineCold: .init(Array(
                 repeating: values.cold,

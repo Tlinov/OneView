@@ -42,6 +42,10 @@ fi
     "if: github.event_name == 'push' && github.ref == 'refs/heads/main'" \
     .github/workflows/ci.yml
 /usr/bin/grep -Fq "tags: ['v*.*.*']" .github/workflows/release.yml
+/usr/bin/grep -Fq 'assert_release_tag "$GITHUB_REF_NAME"' .github/workflows/release.yml
+/usr/bin/grep -Fq 'role=$(release_role)' .github/workflows/release.yml
+[[ "$(/usr/bin/grep -c 'validate_release_publication_contract' \
+    .github/workflows/release.yml)" == 2 ]]
 CONFIRMATION_KEY='ONEVIEW_CONFIRM'_PUBLISH
 if /usr/bin/grep -Rq "$CONFIRMATION_KEY" .github scripts; then
     print -u2 "the release tag is the publication approval; a second confirmation is not allowed"
@@ -59,11 +63,11 @@ zsh -n scripts/release-common.sh scripts/package-app.sh scripts/app-bundle-build
 DRAFT_LINE="$(/usr/bin/grep -n '^ensure_exact_github_release$' scripts/publish-release.sh | \
     /usr/bin/cut -d: -f1)"
 PAGES_LINE="$(/usr/bin/grep -n 'push --atomic origin HEAD:main' scripts/publish-release.sh | \
-    /usr/bin/cut -d: -f1)"
+    /usr/bin/cut -d: -f1 | /usr/bin/tail -1)"
 UPDATE_LINE="$(/usr/bin/grep -n '^"\$ROOT/scripts/verify-sparkle-update-integration.sh"' \
     scripts/publish-release.sh | /usr/bin/cut -d: -f1 | /usr/bin/tail -1)"
 PUBLISH_LINE="$(/usr/bin/grep -n 'draft=false' scripts/publish-release.sh | \
-    /usr/bin/cut -d: -f1)"
+    /usr/bin/cut -d: -f1 | /usr/bin/tail -1)"
 (( DRAFT_LINE < PAGES_LINE && PAGES_LINE < UPDATE_LINE && UPDATE_LINE < PUBLISH_LINE )) || {
     print -u2 "release transaction must draft, push Pages, prove a real update, then publish"
     exit 1

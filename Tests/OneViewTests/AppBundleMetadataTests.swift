@@ -23,6 +23,18 @@ struct AppBundleMetadataTests {
         #expect(plist["UTExportedTypeDeclarations"] == nil)
         #expect(release["marketingVersion"] as? String == "1.0.0")
         #expect(release["buildNumber"] as? Int == 2)
+        #expect(release["schemaVersion"] as? Int == 2)
+        #expect(release["releaseTag"] as? String == "v1.0.0")
+        #expect(release["releaseRole"] as? String == "stable")
+        let predecessor = try #require(release["requiredPredecessor"] as? [String: Any])
+        #expect(predecessor["tag"] as? String == "v0.9.0-bootstrap.1")
+        #expect(predecessor["releaseRole"] as? String == "bootstrapPredecessor")
+        #expect(predecessor["marketingVersion"] as? String == "0.9.0")
+        #expect(predecessor["buildNumber"] as? Int == 1)
+        if let archiveSHA256 = predecessor["archiveSHA256"] as? String {
+            #expect(archiveSHA256.count == 64)
+            #expect(archiveSHA256.allSatisfy { $0.isHexDigit && !$0.isUppercase })
+        }
         #expect(release["minimumSystemVersion"] as? String == "26.0")
     }
 

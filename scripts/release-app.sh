@@ -26,16 +26,14 @@ case "$MODE" in
         echo "Release dry-run passed: $ARCHIVE"
         ;;
     --notarize)
+        validate_release_publication_contract
         [[ -z "$(git -C "$ROOT" status --porcelain)" ]] || {
             print -u2 "release source tree must be clean"
             exit 2
         }
-        EXPECTED_TAG="v$(manifest_value marketingVersion string)"
+        EXPECTED_TAG="$(release_tag)"
         ACTUAL_TAG="$(git -C "$ROOT" describe --tags --exact-match HEAD 2>/dev/null || true)"
-        [[ "$ACTUAL_TAG" == "$EXPECTED_TAG" ]] || {
-            print -u2 "release commit must carry exact tag $EXPECTED_TAG"
-            exit 2
-        }
+        assert_release_tag "$ACTUAL_TAG"
         "$ROOT/scripts/package-app.sh" release distribution
         "$ROOT/scripts/notarize-app.sh" "$ROOT/Build/OneView.app"
         ;;

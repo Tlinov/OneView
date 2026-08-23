@@ -5,7 +5,7 @@ ROOT="${0:A:h:h}"
 source "$ROOT/scripts/release-common.sh"
 APP="${1:-$ROOT/Build/OneView.app}"
 OUTPUT="$ROOT/Build/Releases"
-validate_release_manifest
+validate_release_publication_contract
 "$ROOT/scripts/verify-app.sh" --policy=distribution "$APP"
 
 AUTH=()
@@ -64,9 +64,24 @@ CERTIFICATE_SHA256="$(/usr/bin/openssl x509 -inform DER -in "${CERTIFICATE_PREFI
 RECEIPT="$OUTPUT/ReleaseReceipt.json"
 RECEIPT_PLIST="$OUTPUT/.ReleaseReceipt.plist"
 /usr/bin/plutil -create xml1 "$RECEIPT_PLIST"
-/usr/bin/plutil -insert schemaVersion -integer 1 "$RECEIPT_PLIST"
+/usr/bin/plutil -insert schemaVersion -integer 2 "$RECEIPT_PLIST"
 /usr/bin/plutil -insert version -string "$(manifest_value marketingVersion string)" "$RECEIPT_PLIST"
 /usr/bin/plutil -insert buildNumber -integer "$(manifest_value buildNumber integer)" "$RECEIPT_PLIST"
+/usr/bin/plutil -insert releaseTag -string "$(release_tag)" "$RECEIPT_PLIST"
+/usr/bin/plutil -insert releaseRole -string "$(release_role)" "$RECEIPT_PLIST"
+if [[ "$(release_role)" == stable ]]; then
+    /usr/bin/plutil -insert requiredPredecessor -dictionary "$RECEIPT_PLIST"
+    /usr/bin/plutil -insert requiredPredecessor.tag -string \
+        "$(required_predecessor_value tag string)" "$RECEIPT_PLIST"
+    /usr/bin/plutil -insert requiredPredecessor.releaseRole -string \
+        "$(required_predecessor_value releaseRole string)" "$RECEIPT_PLIST"
+    /usr/bin/plutil -insert requiredPredecessor.marketingVersion -string \
+        "$(required_predecessor_value marketingVersion string)" "$RECEIPT_PLIST"
+    /usr/bin/plutil -insert requiredPredecessor.buildNumber -integer \
+        "$(required_predecessor_value buildNumber integer)" "$RECEIPT_PLIST"
+    /usr/bin/plutil -insert requiredPredecessor.archiveSHA256 -string \
+        "$(required_predecessor_value archiveSHA256 string)" "$RECEIPT_PLIST"
+fi
 /usr/bin/plutil -insert sourceCommit -string "$(git -C "$ROOT" rev-parse --verify HEAD)" "$RECEIPT_PLIST"
 /usr/bin/plutil -insert archiveName -string "${ARCHIVE:t}" "$RECEIPT_PLIST"
 /usr/bin/plutil -insert archiveBytes -integer "$(/usr/bin/stat -f %z "$ARCHIVE")" "$RECEIPT_PLIST"

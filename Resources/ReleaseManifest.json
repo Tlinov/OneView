@@ -1,9 +1,17 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "productName": "OneView",
   "bundleIdentifier": "com.oneview.viewer",
   "marketingVersion": "1.0.0",
   "buildNumber": 2,
+  "releaseTag": "v1.0.0",
+  "releaseRole": "stable",
+  "requiredPredecessor": {
+    "tag": "v0.9.0-bootstrap.1",
+    "releaseRole": "bootstrapPredecessor",
+    "marketingVersion": "0.9.0",
+    "buildNumber": 1
+  },
   "minimumSystemVersion": "26.0",
   "architecture": "arm64",
   "signingTeamIdentifier": "M94V58FCVP",

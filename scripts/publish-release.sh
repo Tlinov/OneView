@@ -9,11 +9,16 @@ ARCHIVE="$OUTPUT/OneView-arm64.zip"
 CHECKSUM="$ARCHIVE.sha256"
 RECEIPT="$OUTPUT/ReleaseReceipt.json"
 VERSION="$(manifest_value marketingVersion string)"
-TAG="v$VERSION"
+TAG="$(release_tag)"
+RELEASE_ROLE="$(release_role)"
 REPOSITORY="$(manifest_value releaseRepository string)"
 SITE_URL="$(manifest_value sparkleFeedURL string)"
 SITE_URL="${SITE_URL%/appcast.xml}"
 PUBLIC_RELEASE_TARGET=main
+
+expected_prerelease() {
+    [[ "$RELEASE_ROLE" == bootstrapPredecessor ]] && print true || print false
+}
 
 sha256_file() {
     /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{print $1}'
@@ -74,6 +79,63 @@ classify_site_tag() {
     fi
 }
 
+validate_bootstrap_inventory() {
+    local current_tag="$1" release_tags="$2" site_tags="$3" version_tags="$4"
+    local value
+    for value in ${(f)release_tags} ${(f)site_tags} ${(f)version_tags}; do
+        [[ -z "$value" || "$value" == "$current_tag" ]] || {
+            print -u2 "bootstrap predecessor requires an empty public release history; found $value"
+            return 1
+        }
+    done
+}
+
+assert_bootstrap_release_history() {
+    local site="$1"
+    local release_tags site_tags version_tags
+    release_tags="$(gh api --paginate \
+        "repos/$REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+    site_tags="$(git -C "$site" ls-remote --tags --refs origin | \
+        /usr/bin/awk '{ sub("refs/tags/", "", $2); print $2 }')"
+    version_tags="$(/usr/bin/find "$site/releases" -mindepth 1 -maxdepth 1 \
+        -type d -name 'v*' -exec /usr/bin/basename {} \; 2>/dev/null || true)"
+    validate_bootstrap_inventory "$TAG" "$release_tags" "$site_tags" "$version_tags"
+}
+
+verify_predecessor_receipt() {
+    local receipt="$1" archive="$2"
+    local expected_tag expected_role expected_version expected_build expected_sha
+    expected_tag="$(required_predecessor_value tag string)"
+    expected_role="$(required_predecessor_value releaseRole string)"
+    expected_version="$(required_predecessor_value marketingVersion string)"
+    expected_build="$(required_predecessor_value buildNumber integer)"
+    expected_sha="$(required_predecessor_value archiveSHA256 string)"
+    [[ -f "$receipt" && -f "$archive" ]] || {
+        print -u2 "required predecessor artifacts are missing"
+        return 1
+    }
+    [[ "$(sha256_file "$archive")" == "$expected_sha" && \
+       "$(/usr/bin/plutil -extract schemaVersion raw "$receipt")" == 2 && \
+       "$(/usr/bin/plutil -extract releaseTag raw "$receipt")" == "$expected_tag" && \
+       "$(/usr/bin/plutil -extract releaseRole raw "$receipt")" == "$expected_role" && \
+       "$(/usr/bin/plutil -extract version raw "$receipt")" == "$expected_version" && \
+       "$(/usr/bin/plutil -extract buildNumber raw "$receipt")" == "$expected_build" && \
+       "$(/usr/bin/plutil -extract archiveSHA256 raw "$receipt")" == "$expected_sha" && \
+       "$(/usr/bin/plutil -extract archiveName raw "$receipt")" == "${archive:t}" && \
+       "$(/usr/bin/plutil -extract archiveBytes raw "$receipt")" == \
+           "$(/usr/bin/stat -f %z "$archive")" && \
+       "$(/usr/bin/plutil -extract minimumSystemVersion raw "$receipt")" == \
+           "$(manifest_value minimumSystemVersion string)" && \
+       "$(/usr/bin/plutil -extract architectures.0 raw "$receipt")" == \
+           "$(manifest_value architecture string)" && \
+       "$(/usr/bin/plutil -extract notaryStatus raw "$receipt")" == Accepted && \
+       "$(/usr/bin/plutil -extract signingTeamIdentifier raw "$receipt")" == \
+           "$(manifest_value signingTeamIdentifier string)" ]] || {
+        print -u2 "public predecessor does not match the exact manifest pin"
+        return 1
+    }
+}
+
 release_api_json() {
     local destination="$1" diagnostic="$2"
     if gh api -H 'X-GitHub-Api-Version: 2026-03-10' \
@@ -95,7 +157,7 @@ verify_release_metadata() {
     [[ "$(/usr/bin/plutil -extract tag_name raw "$json")" == "$TAG" && \
        "$(/usr/bin/plutil -extract name raw "$json")" == "OneView $VERSION" && \
        "$(/usr/bin/plutil -extract target_commitish raw "$json")" == "$PUBLIC_RELEASE_TARGET" && \
-       "$(/usr/bin/plutil -extract prerelease raw "$json")" == false && \
+       "$(/usr/bin/plutil -extract prerelease raw "$json")" == "$(expected_prerelease)" && \
        "$actual_notes" == "$expected_notes" ]] || {
         print -u2 "existing GitHub release metadata does not match the exact candidate"
         return 1
@@ -148,8 +210,13 @@ ensure_exact_github_release() {
     else
         local result=$?
         [[ "$result" == 4 ]] || return "$result"
-        gh release create "$TAG" --repo "$REPOSITORY" --draft \
-            --target "$PUBLIC_RELEASE_TARGET" --title "OneView $VERSION" --notes-file "$NOTES"
+        local -a create_arguments
+        create_arguments=(
+            "$TAG" --repo "$REPOSITORY" --draft --target "$PUBLIC_RELEASE_TARGET"
+            --title "OneView $VERSION" --notes-file "$NOTES"
+        )
+        [[ "$(expected_prerelease)" == false ]] || create_arguments+=(--prerelease)
+        gh release create "${create_arguments[@]}"
         release_api_json "$json" "$diagnostic"
         state=created
     fi
@@ -173,7 +240,170 @@ ensure_exact_github_release() {
     fi
 }
 
+assert_bootstrap_channel_empty() {
+    local site="$1"
+    [[ ! -e "$site/appcast.xml" && ! -e "$site/releases/latest" ]] || {
+        print -u2 "bootstrap predecessor cannot replace an existing stable channel"
+        return 1
+    }
+}
+
+stage_bootstrap_version() {
+    local site="$1" version_directory="$2"
+    assert_bootstrap_channel_empty "$site" || return
+    [[ ! -e "$version_directory" ]] || {
+        print -u2 "unowned bootstrap content already exists at releases/$TAG"
+        return 1
+    }
+    /bin/mkdir -p "$version_directory"
+    /bin/cp "$ARCHIVE" "$CHECKSUM" "$RECEIPT" "$NOTES" "$version_directory/"
+}
+
+publish_bootstrap_release() {
+    local site="$1" version_directory="$2" site_phase_exists="$3"
+    assert_bootstrap_channel_empty "$site" || return
+    if [[ "$site_phase_exists" == 0 ]]; then
+        stage_bootstrap_version "$site" "$version_directory" || return
+        git -C "$site" add "releases/$TAG"
+        git -C "$site" commit -m "release: publish bootstrap predecessor $TAG"
+        git -C "$site" tag "$TAG"
+        git -C "$site" push --atomic origin HEAD:main "refs/tags/$TAG"
+    fi
+    assert_same_file "$ARCHIVE" "$version_directory/${ARCHIVE:t}" \
+        "bootstrap versioned archive"
+    assert_same_file "$CHECKSUM" "$version_directory/${CHECKSUM:t}" \
+        "bootstrap versioned checksum"
+    assert_same_file "$RECEIPT" "$version_directory/${RECEIPT:t}" \
+        "bootstrap versioned receipt"
+    assert_same_file "$NOTES" "$version_directory/${NOTES:t}" \
+        "bootstrap versioned release notes"
+
+    local site_commit remote_tag remote_main
+    site_commit="$(git -C "$site" rev-parse --verify "refs/tags/$TAG")"
+    remote_tag="$(git -C "$site" ls-remote --refs origin "refs/tags/$TAG" | \
+        /usr/bin/awk 'NR == 1 { print $1 }')"
+    remote_main="$(git -C "$site" ls-remote --refs origin refs/heads/main | \
+        /usr/bin/awk 'NR == 1 { print $1 }')"
+    verify_site_identity "$site_commit" "$remote_tag" "$remote_main"
+    [[ -z "$(git -C "$site" status --porcelain)" ]] || {
+        print -u2 "bootstrap release site has uncommitted content"
+        return 1
+    }
+
+    if [[ "$ONEVIEW_RELEASE_WAS_PUBLISHED" == 0 ]]; then
+        assert_bootstrap_release_history "$site"
+        gh release edit "$TAG" --repo "$REPOSITORY" --draft=false --verify-tag
+    fi
+    [[ "$(gh release view "$TAG" --repo "$REPOSITORY" \
+        --json isImmutable,isPrerelease --jq '.isImmutable and .isPrerelease')" == true ]] || {
+        print -u2 "bootstrap release $TAG is not an immutable prerelease"
+        return 1
+    }
+
+    local github_archive github_checksum github_receipt github_notes
+    local site_archive site_checksum site_receipt site_notes extracted
+    github_archive="$TEMPORARY_ROOT/bootstrap-github.zip"
+    github_checksum="$TEMPORARY_ROOT/bootstrap-github.sha256"
+    github_receipt="$TEMPORARY_ROOT/bootstrap-github-receipt.json"
+    github_notes="$TEMPORARY_ROOT/bootstrap-github-notes.md"
+    site_archive="$TEMPORARY_ROOT/bootstrap-site.zip"
+    site_checksum="$TEMPORARY_ROOT/bootstrap-site.sha256"
+    site_receipt="$TEMPORARY_ROOT/bootstrap-site-receipt.json"
+    site_notes="$TEMPORARY_ROOT/bootstrap-site-notes.md"
+    download_with_retry \
+        "https://github.com/$REPOSITORY/releases/download/$TAG/${ARCHIVE:t}" \
+        "$github_archive"
+    download_with_retry \
+        "https://github.com/$REPOSITORY/releases/download/$TAG/${CHECKSUM:t}" \
+        "$github_checksum"
+    download_with_retry \
+        "https://github.com/$REPOSITORY/releases/download/$TAG/${RECEIPT:t}" \
+        "$github_receipt"
+    download_with_retry \
+        "https://github.com/$REPOSITORY/releases/download/$TAG/${NOTES:t}" \
+        "$github_notes"
+    download_with_retry "$SITE_URL/releases/$TAG/${ARCHIVE:t}" "$site_archive"
+    download_with_retry "$SITE_URL/releases/$TAG/${CHECKSUM:t}" "$site_checksum"
+    download_with_retry "$SITE_URL/releases/$TAG/${RECEIPT:t}" "$site_receipt"
+    download_with_retry "$SITE_URL/releases/$TAG/${NOTES:t}" "$site_notes"
+    for public_archive in "$github_archive" "$site_archive"; do
+        assert_same_file "$ARCHIVE" "$public_archive" "public bootstrap archive"
+    done
+    for public_checksum in "$github_checksum" "$site_checksum"; do
+        assert_same_file "$CHECKSUM" "$public_checksum" "public bootstrap checksum"
+    done
+    for public_receipt in "$github_receipt" "$site_receipt"; do
+        assert_same_file "$RECEIPT" "$public_receipt" "public bootstrap receipt"
+    done
+    for public_notes in "$github_notes" "$site_notes"; do
+        assert_same_file "$NOTES" "$public_notes" "public bootstrap release notes"
+    done
+    extracted="$TEMPORARY_ROOT/bootstrap-extracted"
+    /bin/mkdir -p "$extracted"
+    /usr/bin/ditto -x -k "$site_archive" "$extracted"
+    "$ROOT/scripts/verify-app.sh" --policy=notarized "$extracted/OneView.app"
+    print "Published immutable bootstrap predecessor $TAG without stable latest or appcast"
+}
+
+self_test_manifest_contract() {
+    local fixture original_manifest stable_manifest bootstrap_manifest
+    local predecessor_archive predecessor_receipt predecessor_sha
+    fixture="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/oneview-release-manifest.XXXXXX")"
+    original_manifest="$ONEVIEW_RELEASE_MANIFEST"
+    stable_manifest="$fixture/stable.json"
+    bootstrap_manifest="$fixture/bootstrap.json"
+    /bin/cp "$original_manifest" "$stable_manifest"
+    ONEVIEW_RELEASE_MANIFEST="$stable_manifest"
+    validate_release_manifest
+    if validate_release_publication_contract >/dev/null 2>&1; then
+        print -u2 "manifest self-test accepted an unpinned stable publication"
+        return 1
+    fi
+    predecessor_archive="$fixture/OneView-arm64.zip"
+    predecessor_receipt="$fixture/ReleaseReceipt.json"
+    print -rn predecessor > "$predecessor_archive"
+    predecessor_sha="$(sha256_file "$predecessor_archive")"
+    /usr/bin/plutil -insert requiredPredecessor.archiveSHA256 -string \
+        "$predecessor_sha" "$stable_manifest"
+    validate_release_publication_contract
+    cat > "$predecessor_receipt" <<JSON
+{"schemaVersion":2,"releaseTag":"v0.9.0-bootstrap.1","releaseRole":"bootstrapPredecessor","version":"0.9.0","buildNumber":1,"archiveName":"OneView-arm64.zip","archiveBytes":11,"archiveSHA256":"$predecessor_sha","minimumSystemVersion":"26.0","architectures":["arm64"],"notaryStatus":"Accepted","signingTeamIdentifier":"M94V58FCVP"}
+JSON
+    verify_predecessor_receipt "$predecessor_receipt" "$predecessor_archive"
+    print -rn changed >> "$predecessor_archive"
+    if verify_predecessor_receipt \
+        "$predecessor_receipt" "$predecessor_archive" >/dev/null 2>&1; then
+        print -u2 "manifest self-test accepted a predecessor outside its archive pin"
+        return 1
+    fi
+    print -rn predecessor > "$predecessor_archive"
+
+    /usr/bin/python3 - "$stable_manifest" "$bootstrap_manifest" <<'PY'
+import json
+import sys
+
+source, destination = sys.argv[1:]
+manifest = json.load(open(source, encoding="utf-8"))
+manifest["marketingVersion"] = "0.9.0"
+manifest["buildNumber"] = 1
+manifest["releaseTag"] = "v0.9.0-bootstrap.1"
+manifest["releaseRole"] = "bootstrapPredecessor"
+manifest.pop("requiredPredecessor", None)
+json.dump(manifest, open(destination, "w", encoding="utf-8"))
+PY
+    ONEVIEW_RELEASE_MANIFEST="$bootstrap_manifest"
+    validate_release_publication_contract
+    /usr/bin/plutil -replace buildNumber -integer 2 "$bootstrap_manifest"
+    if validate_release_manifest >/dev/null 2>&1; then
+        print -u2 "manifest self-test accepted a reusable bootstrap identity"
+        return 1
+    fi
+    ONEVIEW_RELEASE_MANIFEST="$original_manifest"
+    /bin/rm -rf "$fixture"
+}
+
 self_test_publication_state() {
+    self_test_manifest_contract
     local fixture
     fixture="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/oneview-publication.XXXXXX")"
     trap '/bin/rm -rf "$fixture"' EXIT
@@ -182,6 +412,7 @@ self_test_publication_state() {
     REPOSITORY=fixture/OneView-Releases
     TAG=v1.0.0
     VERSION=1.0.0
+    RELEASE_ROLE=stable
     CURRENT_COMMIT=0123456789012345678901234567890123456789
     PUBLIC_RELEASE_TARGET=main
     TEMPORARY_ROOT="$fixture"
@@ -223,6 +454,16 @@ GH
 JSON
     verify_release_metadata "$fixture/release.json"
     verify_or_complete_draft_assets "$fixture/release.json" 0
+
+    RELEASE_ROLE=bootstrapPredecessor
+    /usr/bin/sed 's/"prerelease":false/"prerelease":true/' \
+        "$fixture/release.json" > "$fixture/bootstrap-release.json"
+    verify_release_metadata "$fixture/bootstrap-release.json"
+    if verify_release_metadata "$fixture/release.json" >/dev/null 2>&1; then
+        print -u2 "publication self-test accepted a bootstrap release as stable metadata"
+        return 1
+    fi
+    RELEASE_ROLE=stable
 
     print -rn wrong > "$fixture/remote-assets/1"
     if verify_or_complete_draft_assets "$fixture/release.json" 0 >/dev/null 2>&1; then
@@ -276,6 +517,29 @@ PY
         print -u2 "publication self-test accepted a mismatched release tag state"
         return 1
     fi
+    validate_bootstrap_inventory v0.9.0-bootstrap.1 '' '' ''
+    validate_bootstrap_inventory v0.9.0-bootstrap.1 \
+        v0.9.0-bootstrap.1 v0.9.0-bootstrap.1 v0.9.0-bootstrap.1
+    if validate_bootstrap_inventory v0.9.0-bootstrap.1 \
+        v0.9.0-bootstrap.1 v1.0.0 '' >/dev/null 2>&1; then
+        print -u2 "publication self-test accepted bootstrap over existing history"
+        return 1
+    fi
+    /bin/mkdir -p "$fixture/site"
+    TAG=v0.9.0-bootstrap.1
+    stage_bootstrap_version \
+        "$fixture/site" "$fixture/site/releases/$TAG"
+    [[ -d "$fixture/site/releases/$TAG" && \
+       ! -e "$fixture/site/releases/latest" && ! -e "$fixture/site/appcast.xml" ]] || {
+        print -u2 "publication self-test staged bootstrap into the stable channel"
+        return 1
+    }
+    /usr/bin/touch "$fixture/site/appcast.xml"
+    if stage_bootstrap_version \
+        "$fixture/site" "$fixture/site/releases/another" >/dev/null 2>&1; then
+        print -u2 "publication self-test allowed bootstrap to replace an appcast"
+        return 1
+    fi
 
     PATH="$previous_path"
     unset ONEVIEW_FAKE_ASSETS ONEVIEW_FAKE_UPLOADS
@@ -289,7 +553,7 @@ if [[ "$MODE" == --self-test ]]; then
     exit
 fi
 
-validate_release_manifest
+validate_release_publication_contract
 [[ -f "$ARCHIVE" && -f "$CHECKSUM" && -f "$RECEIPT" ]] || {
     print -u2 "notarized release artifacts are incomplete in $OUTPUT"
     exit 2
@@ -298,12 +562,14 @@ EXPECTED_SHA="$(/usr/bin/plutil -extract archiveSHA256 raw "$RECEIPT")"
 ACTUAL_SHA="$(/usr/bin/shasum -a 256 "$ARCHIVE" | /usr/bin/awk '{print $1}')"
 ARCHIVE_BYTES="$(/usr/bin/stat -f %z "$ARCHIVE")"
 CURRENT_COMMIT="$(git -C "$ROOT" rev-parse --verify HEAD)"
-[[ "$(/usr/bin/plutil -extract schemaVersion raw "$RECEIPT")" == 1 ]]
+[[ "$(/usr/bin/plutil -extract schemaVersion raw "$RECEIPT")" == 2 ]]
 [[ "$EXPECTED_SHA" == "$ACTUAL_SHA" ]]
 [[ "$(/usr/bin/awk 'NR == 1 { print $1 }' "$CHECKSUM")" == "$ACTUAL_SHA" ]]
 [[ "$(/usr/bin/awk 'NR == 1 { print $2 }' "$CHECKSUM")" == "${ARCHIVE:t}" ]]
 [[ "$(/usr/bin/plutil -extract version raw "$RECEIPT")" == "$VERSION" ]]
 [[ "$(/usr/bin/plutil -extract buildNumber raw "$RECEIPT")" == "$(manifest_value buildNumber integer)" ]]
+[[ "$(/usr/bin/plutil -extract releaseTag raw "$RECEIPT")" == "$TAG" ]]
+[[ "$(/usr/bin/plutil -extract releaseRole raw "$RECEIPT")" == "$RELEASE_ROLE" ]]
 [[ "$(/usr/bin/plutil -extract sourceCommit raw "$RECEIPT")" == "$CURRENT_COMMIT" ]]
 [[ "$(/usr/bin/plutil -extract archiveName raw "$RECEIPT")" == "${ARCHIVE:t}" ]]
 [[ "$(/usr/bin/plutil -extract archiveBytes raw "$RECEIPT")" == "$ARCHIVE_BYTES" ]]
@@ -312,6 +578,18 @@ CURRENT_COMMIT="$(git -C "$ROOT" rev-parse --verify HEAD)"
 [[ "$(/usr/bin/plutil -extract notaryStatus raw "$RECEIPT")" == Accepted ]]
 [[ "$(/usr/bin/plutil -extract signingTeamIdentifier raw "$RECEIPT")" == "$(manifest_value signingTeamIdentifier string)" ]]
 [[ "$(/usr/bin/plutil -extract architectures.0 raw "$RECEIPT")" == "$(manifest_value architecture string)" ]]
+if [[ "$RELEASE_ROLE" == stable ]]; then
+    [[ "$(/usr/bin/plutil -extract requiredPredecessor.tag raw "$RECEIPT")" == \
+        "$(required_predecessor_value tag string)" ]]
+    [[ "$(/usr/bin/plutil -extract requiredPredecessor.releaseRole raw "$RECEIPT")" == \
+        "$(required_predecessor_value releaseRole string)" ]]
+    [[ "$(/usr/bin/plutil -extract requiredPredecessor.marketingVersion raw "$RECEIPT")" == \
+        "$(required_predecessor_value marketingVersion string)" ]]
+    [[ "$(/usr/bin/plutil -extract requiredPredecessor.buildNumber raw "$RECEIPT")" == \
+        "$(required_predecessor_value buildNumber integer)" ]]
+    [[ "$(/usr/bin/plutil -extract requiredPredecessor.archiveSHA256 raw "$RECEIPT")" == \
+        "$(required_predecessor_value archiveSHA256 string)" ]]
+fi
 
 TEMPORARY_ROOT="$(/usr/bin/mktemp -d "$OUTPUT/.publish.XXXXXX")"
 cleanup() {
@@ -336,10 +614,7 @@ fi
     print -u2 "release source tree must be clean"
     exit 2
 }
-[[ "$(git -C "$ROOT" describe --tags --exact-match HEAD 2>/dev/null || true)" == "$TAG" ]] || {
-    print -u2 "publication commit must carry exact tag $TAG"
-    exit 2
-}
+assert_release_tag "$(git -C "$ROOT" describe --tags --exact-match HEAD 2>/dev/null || true)"
 : "${GH_TOKEN:?GH_TOKEN must be scoped only to the public release repository}"
 : "${SPARKLE_GENERATE_APPCAST:?path to Sparkle 2.9.6 generate_appcast is required}"
 : "${ONEVIEW_SPARKLE_PRIVATE_KEY:?Sparkle EdDSA private key is required}"
@@ -357,8 +632,17 @@ IMMUTABLE="$(gh api -H 'X-GitHub-Api-Version: 2026-03-10' \
 }
 
 NOTES="$OUTPUT/release-notes.md"
-[[ -f "$NOTES" ]] || print -- "OneView $VERSION" > "$NOTES"
-ensure_exact_github_release
+if [[ ! -f "$NOTES" ]]; then
+    if [[ "$RELEASE_ROLE" == bootstrapPredecessor ]]; then
+        cat > "$NOTES" <<EOF
+OneView $VERSION bootstrap predecessor
+
+This notarized prerelease exists only to prove the real Sparkle upgrade into OneView 1.0.0.
+EOF
+    else
+        print -- "OneView $VERSION" > "$NOTES"
+    fi
+fi
 
 SITE_REMOTE="$(git -C "$ONEVIEW_RELEASE_SITE_CHECKOUT" remote get-url origin)"
 SITE="$TEMPORARY_ROOT/public-release-site"
@@ -374,6 +658,11 @@ while IFS= read -r credential_entry; do
 done < <(git -C "$ONEVIEW_RELEASE_SITE_CHECKOUT" config --local --get-regexp \
     '^http\..*\.extraheader$' || true)
 git -C "$SITE" fetch --quiet origin main --tags
+
+if [[ "$RELEASE_ROLE" == bootstrapPredecessor ]]; then
+    assert_bootstrap_release_history "$SITE"
+fi
+ensure_exact_github_release
 
 REMOTE_TAG_SHA="$(git -C "$SITE" ls-remote --refs origin "refs/tags/$TAG" | \
     /usr/bin/awk 'NR == 1 { print $1 }')"
@@ -403,6 +692,10 @@ else
 fi
 
 VERSION_DIRECTORY="$SITE/releases/$TAG"
+if [[ "$RELEASE_ROLE" == bootstrapPredecessor ]]; then
+    publish_bootstrap_release "$SITE" "$VERSION_DIRECTORY" "$SITE_PHASE_EXISTS"
+    exit
+fi
 if [[ "$SITE_PHASE_EXISTS" == 0 ]]; then
     [[ ! -e "$VERSION_DIRECTORY" ]] || {
         print -u2 "unowned site content already exists at releases/$TAG"
@@ -479,24 +772,35 @@ assert_same_file "$CHECKSUM" "$SITE/releases/latest/${CHECKSUM:t}" "latest check
 assert_same_file "$RECEIPT" "$SITE/releases/latest/${RECEIPT:t}" "latest receipt"
 assert_same_file "$NOTES" "$SITE/releases/latest/${NOTES:t}" "latest release notes"
 
-PREDECESSOR_APP=""
-if (( ${#VERSION_DIRECTORIES} > 1 )); then
-    PREDECESSOR_ARCHIVE="${VERSION_DIRECTORIES[2]}/OneView-arm64.zip"
-    PREDECESSOR_EXTRACTED="$TEMPORARY_ROOT/predecessor"
-    /bin/mkdir -p "$PREDECESSOR_EXTRACTED"
-    /usr/bin/ditto -x -k "$PREDECESSOR_ARCHIVE" "$PREDECESSOR_EXTRACTED"
-    PREDECESSOR_APP="$PREDECESSOR_EXTRACTED/OneView.app"
-fi
+PREDECESSOR_TAG="$(required_predecessor_value tag string)"
+PINNED_PREDECESSOR_DIRECTORY="$SITE/releases/$PREDECESSOR_TAG"
+PINNED_PREDECESSOR_ARCHIVE="$PINNED_PREDECESSOR_DIRECTORY/OneView-arm64.zip"
+PINNED_PREDECESSOR_RECEIPT="$PINNED_PREDECESSOR_DIRECTORY/ReleaseReceipt.json"
+verify_predecessor_receipt \
+    "$PINNED_PREDECESSOR_RECEIPT" "$PINNED_PREDECESSOR_ARCHIVE"
+PUBLIC_PREDECESSOR_ARCHIVE="$TEMPORARY_ROOT/OneView-arm64.zip"
+PUBLIC_PREDECESSOR_RECEIPT="$TEMPORARY_ROOT/predecessor-ReleaseReceipt.json"
+download_with_retry \
+    "$SITE_URL/releases/$PREDECESSOR_TAG/OneView-arm64.zip" \
+    "$PUBLIC_PREDECESSOR_ARCHIVE"
+download_with_retry \
+    "$SITE_URL/releases/$PREDECESSOR_TAG/ReleaseReceipt.json" \
+    "$PUBLIC_PREDECESSOR_RECEIPT"
+verify_predecessor_receipt \
+    "$PUBLIC_PREDECESSOR_RECEIPT" "$PUBLIC_PREDECESSOR_ARCHIVE"
+assert_same_file "$PINNED_PREDECESSOR_ARCHIVE" "$PUBLIC_PREDECESSOR_ARCHIVE" \
+    "anonymous predecessor archive"
+assert_same_file "$PINNED_PREDECESSOR_RECEIPT" "$PUBLIC_PREDECESSOR_RECEIPT" \
+    "anonymous predecessor receipt"
+PREDECESSOR_EXTRACTED="$TEMPORARY_ROOT/predecessor"
+/bin/mkdir -p "$PREDECESSOR_EXTRACTED"
+/usr/bin/ditto -x -k "$PUBLIC_PREDECESSOR_ARCHIVE" "$PREDECESSOR_EXTRACTED"
+PREDECESSOR_APP="$PREDECESSOR_EXTRACTED/OneView.app"
 UPDATE_ARCHIVE="$SITE/updates/OneView-$VERSION-arm64.zip"
 UPDATE_RELEASE_NOTES="$SITE/updates/OneView-$VERSION-arm64.md"
-if [[ -n "$PREDECESSOR_APP" ]]; then
-    /usr/bin/swift "$ROOT/scripts/verify-update-feed.swift" \
-        "$SITE/appcast.xml" "$UPDATE_ARCHIVE" "$ARCHIVE_CANDIDATE" \
-        --predecessor "$PREDECESSOR_APP" --release-notes "$UPDATE_RELEASE_NOTES"
-else
-    print -u2 "a notarized OneView predecessor is required for the real Sparkle update gate"
-    exit 2
-fi
+/usr/bin/swift "$ROOT/scripts/verify-update-feed.swift" \
+    "$SITE/appcast.xml" "$UPDATE_ARCHIVE" "$ARCHIVE_CANDIDATE" \
+    --predecessor "$PREDECESSOR_APP" --release-notes "$UPDATE_RELEASE_NOTES"
 "$ROOT/scripts/verify-sparkle-update-integration.sh" --preflight \
     "$PREDECESSOR_APP" "$ARCHIVE_CANDIDATE" "$SITE_URL/appcast.xml"
 

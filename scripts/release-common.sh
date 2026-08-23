@@ -7,16 +7,38 @@ manifest_value() {
     /usr/bin/plutil -extract "$1" raw -expect "$2" "$ONEVIEW_RELEASE_MANIFEST"
 }
 
+manifest_optional_value() {
+    /usr/bin/plutil -extract "$1" raw -expect "$2" "$ONEVIEW_RELEASE_MANIFEST" \
+        2>/dev/null
+}
+
+release_tag() {
+    manifest_value releaseTag string
+}
+
+release_role() {
+    manifest_value releaseRole string
+}
+
+required_predecessor_value() {
+    manifest_value "requiredPredecessor.$1" "$2"
+}
+
+is_sha256() {
+    [[ ${#1} == 64 && "$1" != *[^0-9a-f]* ]]
+}
+
 validate_release_manifest() {
     [[ -f "$ONEVIEW_RELEASE_MANIFEST" ]] || {
         print -u2 "ReleaseManifest not found: $ONEVIEW_RELEASE_MANIFEST"
         return 1
     }
-    [[ "$(manifest_value schemaVersion integer)" == 1 ]] || {
+    [[ "$(manifest_value schemaVersion integer)" == 2 ]] || {
         print -u2 "unsupported ReleaseManifest schema"
         return 1
     }
     local product bundle version build minimum architecture team sparkle feed repository
+    local tag role predecessor_tag predecessor_role predecessor_version predecessor_build predecessor_sha
     product="$(manifest_value productName string)"
     bundle="$(manifest_value bundleIdentifier string)"
     version="$(manifest_value marketingVersion string)"
@@ -27,6 +49,8 @@ validate_release_manifest() {
     sparkle="$(manifest_value sparkleVersion string)"
     feed="$(manifest_value sparkleFeedURL string)"
     repository="$(manifest_value releaseRepository string)"
+    tag="$(release_tag)"
+    role="$(release_role)"
     [[ "$product" == OneView ]] || { print -u2 "unexpected productName: $product"; return 1; }
     [[ "$bundle" == com.oneview.viewer ]] || {
         print -u2 "unexpected bundleIdentifier: $bundle"
@@ -47,6 +71,89 @@ validate_release_manifest() {
     }
     [[ "$repository" == AmirTlinov/OneView-Releases ]] || {
         print -u2 "unexpected release repository: $repository"
+        return 1
+    }
+
+    case "$role" in
+        bootstrapPredecessor)
+            [[ "$version" == 0.9.0 && "$build" == 1 && \
+               "$tag" == v0.9.0-bootstrap.1 ]] || {
+                print -u2 "bootstrap predecessor must be v0.9.0 build 1 at tag v0.9.0-bootstrap.1"
+                return 1
+            }
+            if /usr/bin/plutil -extract requiredPredecessor json -o - \
+                "$ONEVIEW_RELEASE_MANIFEST" >/dev/null 2>&1; then
+                print -u2 "bootstrap predecessor cannot require an earlier release"
+                return 1
+            fi
+            ;;
+        stable)
+            [[ "$tag" == "v$version" ]] || {
+                print -u2 "stable release tag must be v$version"
+                return 1
+            }
+            predecessor_tag="$(required_predecessor_value tag string)" || {
+                print -u2 "stable release is missing requiredPredecessor.tag"
+                return 1
+            }
+            predecessor_role="$(required_predecessor_value releaseRole string)" || {
+                print -u2 "stable release is missing requiredPredecessor.releaseRole"
+                return 1
+            }
+            predecessor_version="$(required_predecessor_value marketingVersion string)" || {
+                print -u2 "stable release is missing requiredPredecessor.marketingVersion"
+                return 1
+            }
+            predecessor_build="$(required_predecessor_value buildNumber integer)" || {
+                print -u2 "stable release is missing requiredPredecessor.buildNumber"
+                return 1
+            }
+            [[ "$predecessor_tag" == v* && "$predecessor_tag" != "$tag" && \
+               ( "$predecessor_role" == bootstrapPredecessor || \
+                 "$predecessor_role" == stable ) && \
+               "$predecessor_version" == <->.<->.<-> && \
+               "$predecessor_build" == <-> && "$predecessor_build" -gt 0 && \
+               "$predecessor_build" -lt "$build" ]] || {
+                print -u2 "stable release has an invalid predecessor identity"
+                return 1
+            }
+            if [[ "$predecessor_role" == bootstrapPredecessor && \
+                  ( "$predecessor_tag" != v0.9.0-bootstrap.1 || \
+                    "$predecessor_version" != 0.9.0 || "$predecessor_build" != 1 ) ]]; then
+                print -u2 "stable release points to an invalid bootstrap predecessor"
+                return 1
+            fi
+            predecessor_sha="$(manifest_optional_value \
+                requiredPredecessor.archiveSHA256 string || true)"
+            [[ -z "$predecessor_sha" ]] || is_sha256 "$predecessor_sha" || {
+                print -u2 "requiredPredecessor.archiveSHA256 must be a lowercase SHA-256"
+                return 1
+            }
+            ;;
+        *)
+            print -u2 "unsupported releaseRole: $role"
+            return 1
+            ;;
+    esac
+}
+
+validate_release_publication_contract() {
+    validate_release_manifest
+    if [[ "$(release_role)" == stable ]]; then
+        local predecessor_sha
+        predecessor_sha="$(manifest_optional_value \
+            requiredPredecessor.archiveSHA256 string || true)"
+        is_sha256 "$predecessor_sha" || {
+            print -u2 "stable publication requires requiredPredecessor.archiveSHA256"
+            return 1
+        }
+    fi
+}
+
+assert_release_tag() {
+    local actual="$1"
+    [[ "$actual" == "$(release_tag)" ]] || {
+        print -u2 "release commit must carry exact tag $(release_tag), got ${actual:-none}"
         return 1
     }
 }

@@ -16,6 +16,12 @@ jobs:
           fetch-depth: 0
       - name: Verify macOS 26 arm64 host
         run: ./scripts/verify-build-host.sh
+      - name: Verify exact manifest release identity
+        shell: zsh {0}
+        run: |
+          source scripts/release-common.sh
+          validate_release_publication_contract
+          assert_release_tag "$GITHUB_REF_NAME"
       - run: brew install swiftformat swiftlint
       - run: make test-tsan
       - run: make release-verify
@@ -26,15 +32,24 @@ jobs:
     permissions:
       contents: write
     outputs:
-      version: ${{ steps.release-version.outputs.version }}
+      version: ${{ steps.release-metadata.outputs.version }}
+      tag: ${{ steps.release-metadata.outputs.tag }}
+      role: ${{ steps.release-metadata.outputs.role }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - name: Verify macOS 26 arm64 host
         run: ./scripts/verify-build-host.sh
-      - id: release-version
-        run: echo "version=$(plutil -extract marketingVersion raw Resources/ReleaseManifest.json)" >> "$GITHUB_OUTPUT"
+      - id: release-metadata
+        shell: zsh {0}
+        run: |
+          source scripts/release-common.sh
+          validate_release_publication_contract
+          assert_release_tag "$GITHUB_REF_NAME"
+          echo "version=$(manifest_value marketingVersion string)" >> "$GITHUB_OUTPUT"
+          echo "tag=$(release_tag)" >> "$GITHUB_OUTPUT"
+          echo "role=$(release_role)" >> "$GITHUB_OUTPUT"
       - name: Import exact Developer ID certificate
         env:
           CERTIFICATE_BASE64: ${{ secrets.ONEVIEW_DEVELOPER_ID_P12_BASE64 }}
@@ -80,11 +95,11 @@ jobs:
             Build/Releases/notary-result.json \
             Build/Releases/notary-log.json \
             Build/Releases/ReleaseReceipt.json \
-            --repo "$GITHUB_REPOSITORY" --title "OneView ${{ steps.release-version.outputs.version }} internal receipts" \
-            --notes "Private symbols and notarization evidence for the exact public candidate."
+            --repo "$GITHUB_REPOSITORY" --title "OneView ${{ steps.release-metadata.outputs.version }} internal receipts" \
+            --notes "Private symbols and notarization evidence for the exact ${{ steps.release-metadata.outputs.role }} candidate."
       - uses: actions/upload-artifact@v4
         with:
-          name: OneView-${{ steps.release-version.outputs.version }}-distribution
+          name: OneView-${{ steps.release-metadata.outputs.tag }}-distribution
           path: Build/Releases
           retention-days: 90
 
@@ -99,7 +114,7 @@ jobs:
         run: ./scripts/verify-build-host.sh
       - uses: actions/download-artifact@v4
         with:
-          name: OneView-${{ needs.sign-notarize.outputs.version }}-distribution
+          name: OneView-${{ needs.sign-notarize.outputs.tag }}-distribution
           path: Build/Releases
       - uses: actions/checkout@v4
         with:

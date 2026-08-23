@@ -26,13 +26,15 @@ MODULE_RESOURCES="$APP/Contents/Resources/OneView_OneView.bundle"
 
 /usr/bin/plutil -lint "$PLIST" >/dev/null
 /usr/bin/plutil -p "$RECEIPT" >/dev/null
-[[ "$(/usr/bin/plutil -extract schemaVersion raw "$RECEIPT")" == 1 ]]
+[[ "$(/usr/bin/plutil -extract schemaVersion raw "$RECEIPT")" == 2 ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")" == "$(manifest_value bundleIdentifier string)" ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")" == "$(manifest_value marketingVersion string)" ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")" == "$(manifest_value buildNumber integer)" ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$PLIST")" == "$(manifest_value minimumSystemVersion string)" ]]
 [[ "$(/usr/bin/plutil -extract marketingVersion raw "$RECEIPT")" == "$(manifest_value marketingVersion string)" ]]
 [[ "$(/usr/bin/plutil -extract buildNumber raw "$RECEIPT")" == "$(manifest_value buildNumber integer)" ]]
+[[ "$(/usr/bin/plutil -extract releaseTag raw "$RECEIPT")" == "$(release_tag)" ]]
+[[ "$(/usr/bin/plutil -extract releaseRole raw "$RECEIPT")" == "$(release_role)" ]]
 [[ "$(/usr/bin/plutil -extract productName raw "$RECEIPT")" == "$(manifest_value productName string)" ]]
 [[ "$(/usr/bin/plutil -extract bundleIdentifier raw "$RECEIPT")" == "$(manifest_value bundleIdentifier string)" ]]
 [[ "$(/usr/bin/plutil -extract minimumSystemVersion raw "$RECEIPT")" == "$(manifest_value minimumSystemVersion string)" ]]

@@ -79,12 +79,14 @@ struct FrozenTextNavigationTests {
         viewer.operationEpoch &+= 1
         viewer.publishPendingAsset(nil)
         viewer.publishPendingCandidate(nil)
-        viewer.publishState(.presented(ImageAsset(url: fixture.firstURL), .text(presentation)))
-        let window = makeWindow(viewer: viewer)
+        let window = makePreparationWindow(presentation: presentation)
         window.orderFrontRegardless()
-        let webView = try await waitForWebView(in: #require(window.contentView))
         try await presentation.prepareReplacement(document)
         try await presentation.commitPreparedReplacement(document)
+        viewer.publishState(.presented(ImageAsset(url: fixture.firstURL), .text(presentation)))
+        mountViewer(viewer, in: window)
+        await Task.yield()
+        let webView = try await waitForWebView(in: #require(window.contentView))
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
             description: "first editable text document"
@@ -106,13 +108,21 @@ struct FrozenTextNavigationTests {
         return value == "false"
     }
 
-    private func makeWindow(viewer: ViewerModel) -> NSWindow {
+    private func makePreparationWindow(
+        presentation: TextPresentationController
+    ) -> NSWindow {
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 720, height: 480),
             styleMask: [.titled, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        presentation.canvasView.frame = window.contentLayoutRect
+        window.contentView = presentation.canvasView
+        return window
+    }
+
+    private func mountViewer(_ viewer: ViewerModel, in window: NSWindow) {
         window.contentViewController = NSHostingController(
             rootView: ViewerScreen(
                 viewer: viewer,
@@ -120,7 +130,6 @@ struct FrozenTextNavigationTests {
             )
             .environmentObject(viewer)
         )
-        return window
     }
 
     private func waitForWebView(in root: NSView) async throws -> WKWebView {

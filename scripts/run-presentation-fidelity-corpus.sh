@@ -19,6 +19,8 @@ import tempfile
 import time
 from pathlib import Path
 
+TEST_TARGET = "OneViewNativePresentationTests"
+
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -27,9 +29,9 @@ def sha256(data: bytes) -> str:
 def canonical_test_count(selector: str, discovered: list[str]) -> int:
     if "." in selector:
         suite, test = selector.split(".", 1)
-        expected = f"OneViewTests.{suite}/{test}()"
+        expected = f"{TEST_TARGET}.{suite}/{test}()"
         return sum(line == expected for line in discovered)
-    prefix = f"OneViewTests.{selector}/"
+    prefix = f"{TEST_TARGET}.{selector}/"
     return sum(line.startswith(prefix) for line in discovered)
 
 
@@ -110,7 +112,11 @@ def run(
         cwd=root,
         environment=environment,
     )
-    discovered = [line.strip() for line in discovered_output.splitlines() if line.startswith("OneViewTests.")]
+    discovered = [
+        line.strip()
+        for line in discovered_output.splitlines()
+        if line.startswith(f"{TEST_TARGET}.")
+    ]
 
     executions = []
     for selector in selectors:
@@ -176,9 +182,9 @@ def run(
 
 def self_test() -> None:
     discovered = [
-        "OneViewTests.AlphaTests/first()",
-        "OneViewTests.AlphaTests/second()",
-        "OneViewTests.BetaTests/only()",
+        f"{TEST_TARGET}.AlphaTests/first()",
+        f"{TEST_TARGET}.AlphaTests/second()",
+        f"{TEST_TARGET}.BetaTests/only()",
     ]
     assert canonical_test_count("AlphaTests", discovered) == 2
     assert canonical_test_count("BetaTests.only", discovered) == 1

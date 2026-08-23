@@ -224,10 +224,7 @@ struct AppBundleMetadataTests {
     }
 
     private func infoPlist() throws -> [String: Any] {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
+        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let data = try Data(contentsOf: root.appendingPathComponent("Resources/Info.plist"))
         return try #require(
             PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
@@ -235,10 +232,7 @@ struct AppBundleMetadataTests {
     }
 
     private func releaseManifest() throws -> [String: Any] {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
+        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let data = try Data(contentsOf: root.appendingPathComponent("Resources/ReleaseManifest.json"))
         return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
@@ -248,10 +242,7 @@ struct AppBundleMetadataTests {
     }
 
     private func generatedMetadata() throws -> GeneratedAppMetadata {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
+        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let output = FileManager.default.temporaryDirectory
             .appendingPathComponent("OneView-Info-\(UUID().uuidString).plist")
         let resources = FileManager.default.temporaryDirectory
@@ -303,10 +294,7 @@ struct AppBundleMetadataTests {
     }
 
     private func localizationCatalog() throws -> [String: [String: Any]] {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
+        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let data = try Data(contentsOf: root.appendingPathComponent(
             "Sources/OneView/Resources/Localizable.xcstrings"
         ))

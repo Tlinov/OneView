@@ -20,9 +20,11 @@ struct PresentationCandidateFactoryTests {
             .write(to: svgURL)
         let textURL = directory.appendingPathComponent("fixture.txt")
         try Data("source".utf8).write(to: textURL)
-        let videoURL = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .appendingPathComponent("Fixtures/video-playback.mov")
+        let videoURL = try #require(Bundle.module.url(
+            forResource: "video-playback",
+            withExtension: "mov",
+            subdirectory: "Fixtures"
+        ))
         let systemURL = directory.appendingPathComponent("fixture.unknown")
         try Data("opaque".utf8).write(to: systemURL)
 

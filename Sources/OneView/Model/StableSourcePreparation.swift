@@ -36,7 +36,7 @@ enum StableSourcePreparation {
                 cost: admission.estimatedWorkingBytes,
                 priority: resolvedPriority
             ) {
-                try await Task.detached(priority: request.priority) {
+                let worker = Task.detached(priority: request.priority) { () throws -> AttemptResult<Value> in
                     try Task.checkCancellation()
                     switch try await readSource(
                         request.url,
@@ -48,7 +48,12 @@ enum StableSourcePreparation {
                     case .changed:
                         return .changed
                     }
-                }.value
+                }
+                return try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
             }
             switch result {
             case let .value(value):

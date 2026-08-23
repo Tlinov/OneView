@@ -79,10 +79,10 @@ struct LocalizationCatalogTests {
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let sourceURLs = [
             "Sources/OneViewApplication/App/OneViewMenuController.swift",
-            "Sources/OneView/App/OneViewSettingsWindowController.swift",
-            "Sources/OneView/App/OneViewHelpWindowController.swift",
-            "Sources/OneView/UI/OneViewSettingsView.swift",
-            "Sources/OneView/UI/OneViewHelpView.swift",
+            "Sources/OneViewApplication/App/OneViewSettingsWindowController.swift",
+            "Sources/OneViewApplication/App/OneViewHelpWindowController.swift",
+            "Sources/OneViewApplication/UI/OneViewSettingsView.swift",
+            "Sources/OneViewApplication/UI/OneViewHelpView.swift",
         ].map { root.appendingPathComponent($0) }
         let expression = try NSRegularExpression(
             pattern: #"OneViewL10n\.string\(\s*\"([^\"]+)\""#

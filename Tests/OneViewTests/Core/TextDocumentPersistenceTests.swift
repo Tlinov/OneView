@@ -111,7 +111,7 @@ struct TextDocumentPersistenceTests {
 
         #expect(try String(contentsOf: url, encoding: .utf8) == "# External")
         if case let .failed(message) = document.saveState {
-            #expect(message == "Файл изменён другой программой; сохранение отменено")
+            #expect(message == OneViewL10n.string("error.file_changed_save"))
         } else {
             Issue.record("Expected an external-change conflict")
         }

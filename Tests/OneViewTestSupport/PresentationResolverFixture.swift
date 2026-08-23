@@ -1,7 +1,7 @@
 import Foundation
-@testable import OneView
+import OneView
 
-func presentationResolverFixture(
+package func presentationResolverFixture(
     _ plan: PresentationPlan
 ) -> PresentationResolver {
     PresentationResolver { _ in plan }

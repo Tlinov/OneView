@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 @testable import OneView
 @testable import OneViewApplication
+import OneViewTestSupport
 import Testing
 
 struct ViewerBehaviorIntegrationTests {

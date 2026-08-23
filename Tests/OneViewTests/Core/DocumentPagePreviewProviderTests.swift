@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 @testable import OneView
+import OneViewTestSupport
 import Testing
 
 struct DocumentPagePreviewProviderTests {

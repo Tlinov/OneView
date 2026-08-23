@@ -37,10 +37,33 @@ let package = Package(
             name: "Sparkle",
             path: "Vendor/Sparkle.xcframework"
         ),
+        .target(
+            name: "OneViewTestSupport",
+            dependencies: ["OneView"],
+            path: "Tests/OneViewTestSupport"
+        ),
         .testTarget(
-            name: "OneViewTests",
-            dependencies: ["OneView", "OneViewApplication"],
+            name: "OneViewCoreTests",
+            dependencies: ["OneView", "OneViewTestSupport"],
             path: "Tests/OneViewTests",
+            exclude: ["Application", "Native"],
+            sources: ["Core"],
+            resources: [.copy("Fixtures")]
+        ),
+        .testTarget(
+            name: "OneViewApplicationTests",
+            dependencies: ["OneView", "OneViewApplication", "OneViewTestSupport"],
+            path: "Tests/OneViewTests",
+            exclude: ["Core", "Native"],
+            sources: ["Application"],
+            resources: [.copy("Fixtures")]
+        ),
+        .testTarget(
+            name: "OneViewNativePresentationTests",
+            dependencies: ["OneView", "OneViewApplication", "OneViewTestSupport"],
+            path: "Tests/OneViewTests",
+            exclude: ["Application", "Core"],
+            sources: ["Native"],
             resources: [.copy("Fixtures")]
         ),
     ]

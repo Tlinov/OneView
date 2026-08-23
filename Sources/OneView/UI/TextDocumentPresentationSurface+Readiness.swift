@@ -81,20 +81,20 @@ extension TextDocumentPresentationSurface {
         defer { signposter.endInterval("FirstExactFrame", interval) }
         if let injectedFirstFrameProof {
             try await injectedFirstFrameProof(webView)
+            try deadline.check()
+            return
         }
         try await proveExactFrame(
             documentID: receipt.visibleDocumentID,
             generation: receipt.visibleGeneration,
-            deadline: deadline,
-            skipsSnapshot: injectedFirstFrameProof != nil
+            deadline: deadline
         )
     }
 
     func proveExactFrame(
         documentID: String,
         generation: Int,
-        deadline: PresentationReadinessDeadline,
-        skipsSnapshot: Bool = false
+        deadline: PresentationReadinessDeadline
     ) async throws {
         guard webView.bounds.width > 0, webView.bounds.height > 0 else {
             throw PresentationPreparationError.renderingFailed
@@ -103,14 +103,6 @@ extension TextDocumentPresentationSurface {
             in: webView,
             timeout: deadline.remaining()
         )
-        if skipsSnapshot {
-            let receipt = try await bridgeReceipt
-            try deadline.check()
-            guard receipt.visibleDocumentID == documentID,
-                  receipt.visibleGeneration == generation
-            else { throw PresentationPreparationError.renderingFailed }
-            return
-        }
         let configuration = WKSnapshotConfiguration()
         configuration.rect = webView.bounds
         configuration.afterScreenUpdates = true

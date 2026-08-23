@@ -48,6 +48,74 @@ struct SVGResourceSchemeHandlerTests {
         #expect(consumer.response?.mimeType == "text/css")
     }
 
+    @Test func literalEncodedAndMixedTraversalAreRejectedDeterministically() async throws {
+        let fixture = try SVGResourceFixture()
+        defer { fixture.cleanUp() }
+        try fixture.svgSource(marker: "prepared").write(to: fixture.documentURL)
+        let handler = try SVGResourceSchemeHandler(
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.documentURL)
+        )
+        let spellings = [
+            "../secret.png",
+            "%2e%2e/secret.png",
+            ".%2e/secret.png",
+            "%2e./secret.png",
+            "%252e%252e/secret.png",
+        ]
+
+        for spelling in spellings {
+            let url = try #require(
+                URL(string: "\(SVGResourceSchemeHandler.scheme)://document/\(spelling)")
+            )
+            let consumer = SVGResourceConsumer()
+            handler.startLoad(request: URLRequest(url: url), consumer: consumer)
+            try await consumer.waitUntilCompleted()
+
+            #expect(!consumer.finished)
+            #expect(consumer.data.isEmpty)
+            #expect((consumer.error as? URLError)?.code == .noPermissionsToReadFile)
+        }
+    }
+
+    @Test func openedResourceIdentitySurvivesDeterministicSymlinkSwap() async throws {
+        let fixture = try SVGResourceFixture()
+        let outside = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-svg-swap-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer {
+            fixture.cleanUp()
+            try? FileManager.default.removeItem(at: outside)
+        }
+        try fixture.svgSource(marker: "prepared").write(to: fixture.documentURL)
+        let original = Data([0x89, 0x50, 0x4E, 0x47])
+        let resource = fixture.directory.appendingPathComponent("pixel.png")
+        try original.write(to: resource)
+        let outsideFile = outside.appendingPathComponent("outside.png")
+        try Data("outside-secret".utf8).write(to: outsideFile)
+        let handler = try SVGResourceSchemeHandler(
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.documentURL),
+            chunkSize: 1
+        )
+        let resourceURL = try #require(
+            URL(string: "pixel.png", relativeTo: handler.presentationURL)?.absoluteURL
+        )
+        let consumer = SVGResourceConsumer()
+        consumer.onResponse = { _ in
+            try? FileManager.default.removeItem(at: resource)
+            try? FileManager.default.createSymbolicLink(
+                at: resource,
+                withDestinationURL: outsideFile
+            )
+        }
+
+        handler.startLoad(request: URLRequest(url: resourceURL), consumer: consumer)
+        try await consumer.waitUntilCompleted()
+
+        #expect(consumer.finished)
+        #expect(consumer.error == nil)
+        #expect(consumer.data == original)
+    }
+
     @Test func symlinksCannotEscapeTheDocumentFolder() async throws {
         let fixture = try SVGResourceFixture()
         let outside = FileManager.default.temporaryDirectory
@@ -159,6 +227,8 @@ private struct SVGResourceFixture {
 }
 
 private final class SVGResourceConsumer: URLSchemeLoadConsumer, @unchecked Sendable {
+    var onResponse: ((URLResponse) -> Void)?
+
     private let lock = NSLock()
     private var storedResponse: URLResponse?
     private var storedData = Data()
@@ -183,6 +253,7 @@ private final class SVGResourceConsumer: URLSchemeLoadConsumer, @unchecked Senda
 
     func didReceive(_ response: URLResponse) {
         lock.withLock { storedResponse = response }
+        onResponse?(response)
     }
 
     func didReceive(_ data: Data) {

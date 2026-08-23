@@ -1,5 +1,4 @@
 import Foundation
-import UniformTypeIdentifiers
 @preconcurrency import WebKit
 
 /// Serves one SVG presentation. The root response always comes from the exact
@@ -15,7 +14,7 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     private let activeLoads = URLSchemeLoadRegistry()
     private let queue: DispatchQueue
     private let streamer: URLSchemeResourceStreamer
-    private let resourceRoot: URL
+    private let resourceRoot: EmbeddedDocumentResourceRoot?
 
     init(
         source: SVGPreparedSource,
@@ -27,7 +26,7 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         )
     ) {
         sourceData = source.sourceData
-        resourceRoot = source.resourceRoot
+        resourceRoot = try? EmbeddedDocumentResourceRoot(source.resourceRoot)
         presentationURL = Self.makePresentationURL(filename: source.sourceURL.lastPathComponent)
         documentPath = presentationURL.path
         streamer = URLSchemeResourceStreamer(chunkSize: chunkSize)
@@ -90,129 +89,9 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
             return URLSchemeResource(data: sourceData, mimeType: "image/svg+xml")
         }
 
-        let components = path.split(separator: "/", omittingEmptySubsequences: true)
-            .map(String.init)
-        guard !components.isEmpty,
-              components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." })
-        else { throw URLError(.noPermissionsToReadFile) }
-
-        let root = resourceRoot
-        let target = components.reduce(root) { partial, component in
-            partial.appendingPathComponent(component, isDirectory: false)
-        }
-        .standardizedFileURL
-        .resolvingSymlinksInPath()
-        guard target.isSameOrDescendant(of: root) else {
-            throw URLError(.noPermissionsToReadFile)
-        }
-        try Self.rejectPackageAncestors(from: root, through: target.deletingLastPathComponent())
-
-        let values = try target.resourceValues(forKeys: [
-            .fileSizeKey,
-            .isExecutableKey,
-            .isPackageKey,
-            .isRegularFileKey,
-        ])
-        guard values.isRegularFile == true,
-              values.isPackage != true,
-              values.isExecutable != true,
-              let size = values.fileSize,
-              size >= 0
-        else { throw URLError(.noPermissionsToReadFile) }
-        let contentType = try? target.resourceValues(forKeys: [.contentTypeKey]).contentType
-        let mimeType = try Self.authorizedMIMEType(
-            contentType: contentType,
-            pathExtension: target.pathExtension
-        )
-        return URLSchemeResource(fileURL: target, mimeType: mimeType, size: size)
+        guard let resourceRoot else { throw URLError(.noPermissionsToReadFile) }
+        return try resourceRoot.authorizeAndOpen(resourceURL: requestURL, policy: .svg)
     }
-
-    private nonisolated static func rejectPackageAncestors(
-        from root: URL,
-        through targetParent: URL
-    ) throws {
-        var current = targetParent
-        while current != root {
-            let values = try current.resourceValues(forKeys: [.isPackageKey])
-            if values.isPackage == true {
-                throw URLError(.noPermissionsToReadFile)
-            }
-            let parent = current.deletingLastPathComponent()
-            guard parent != current, parent.isSameOrDescendant(of: root) else {
-                throw URLError(.noPermissionsToReadFile)
-            }
-            current = parent
-        }
-    }
-
-    private nonisolated static func authorizedMIMEType(
-        contentType: UTType?,
-        pathExtension: String
-    ) throws -> String {
-        let pathExtension = pathExtension.lowercased()
-        if let mimeType = imageMIMETypes[pathExtension] {
-            let rejectsReportedType = contentType.map {
-                !$0.isDynamic && !$0.conforms(to: .image)
-            } ?? false
-            if rejectsReportedType {
-                throw URLError(.noPermissionsToReadFile)
-            }
-            return mimeType
-        }
-        if pathExtension == "css" {
-            let rejectsReportedType = contentType.map {
-                !$0.isDynamic
-                    && $0.identifier != "public.css"
-                    && $0.preferredMIMEType?.lowercased() != "text/css"
-            } ?? false
-            if rejectsReportedType {
-                throw URLError(.noPermissionsToReadFile)
-            }
-            return "text/css"
-        }
-        if let canonical = fontMIMETypes[pathExtension] {
-            let allowed = acceptedFontMIMETypes[pathExtension] ?? [canonical]
-            let reported = contentType?.preferredMIMEType?.lowercased()
-            let rejectsReportedType = contentType.map {
-                !$0.isDynamic && reported.map { !allowed.contains($0) } == true
-            } ?? false
-            if rejectsReportedType {
-                throw URLError(.noPermissionsToReadFile)
-            }
-            return canonical
-        }
-        throw URLError(.noPermissionsToReadFile)
-    }
-
-    private nonisolated static let imageMIMETypes: [String: String] = [
-        "avif": "image/avif",
-        "bmp": "image/bmp",
-        "gif": "image/gif",
-        "heic": "image/heic",
-        "heif": "image/heif",
-        "ico": "image/x-icon",
-        "jpeg": "image/jpeg",
-        "jpg": "image/jpeg",
-        "png": "image/png",
-        "svg": "image/svg+xml",
-        "tif": "image/tiff",
-        "tiff": "image/tiff",
-        "webp": "image/webp",
-    ]
-
-    private nonisolated static let fontMIMETypes: [String: String] = [
-        "otf": "font/otf",
-        "ttf": "font/ttf",
-        "woff": "font/woff",
-        "woff2": "font/woff2",
-    ]
-
-    private nonisolated static let acceptedFontMIMETypes: [String: Set<String>] = [
-        "otf": ["font/otf", "application/vnd.ms-opentype"],
-        "ttf": ["font/ttf", "application/x-font-ttf"],
-        "woff": ["font/woff", "application/font-woff"],
-        "woff2": ["font/woff2"],
-    ]
 
     private nonisolated func finish(taskID: ObjectIdentifier?, load: URLSchemeLoad) {
         guard taskID.map({ activeLoads.contains(load, for: $0) }) ?? true else { return }

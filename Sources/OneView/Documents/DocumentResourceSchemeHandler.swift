@@ -1,5 +1,4 @@
 import Foundation
-import UniformTypeIdentifiers
 @preconcurrency import WebKit
 
 final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
@@ -9,7 +8,7 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     private let activeLoads = URLSchemeLoadRegistry()
     private let queue: DispatchQueue
     private let streamer: URLSchemeResourceStreamer
-    private nonisolated(unsafe) var roots: [String: URL] = [:]
+    private nonisolated(unsafe) var roots: [String: EmbeddedDocumentResourceRoot] = [:]
 
     init(
         chunkSize: Int = 256 * 1024,
@@ -24,8 +23,9 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     func register(documentID: String, root: URL) -> URL {
+        let openedRoot = try? EmbeddedDocumentResourceRoot(root)
         lock.lock()
-        roots[documentID] = root.standardizedFileURL.resolvingSymlinksInPath()
+        roots[documentID] = openedRoot
         lock.unlock()
         return URL(string: "\(Self.scheme)://resource/\(documentID)/")!
     }
@@ -114,98 +114,14 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
               requestedURL.isFileURL,
               let root = registeredRoot(for: documentID)
         else { throw URLError(.badURL) }
-
-        let target = requestedURL.standardizedFileURL.resolvingSymlinksInPath()
-        guard target.isSameOrDescendant(of: root) else { throw URLError(.noPermissionsToReadFile) }
-        let values = try target.resourceValues(forKeys: [
-            .fileSizeKey,
-            .isExecutableKey,
-            .isPackageKey,
-            .isRegularFileKey,
-        ])
-        let contentType = try? target.resourceValues(forKeys: [.contentTypeKey]).contentType
-        guard values.isRegularFile == true,
-              values.isPackage != true,
-              values.isExecutable != true,
-              let fileSize = values.fileSize,
-              fileSize >= 0,
-              let mimeType = Self.allowedMIMEType(for: target, contentType: contentType)
-        else { throw URLError(.noPermissionsToReadFile) }
-        return URLSchemeResource(fileURL: target, mimeType: mimeType, size: fileSize)
+        return try root.authorizeAndOpen(fileURL: requestedURL, policy: .textDocument)
     }
 
-    private nonisolated func registeredRoot(for documentID: String) -> URL? {
+    private nonisolated func registeredRoot(
+        for documentID: String
+    ) -> EmbeddedDocumentResourceRoot? {
         lock.lock()
         defer { lock.unlock() }
         return roots[documentID]
     }
-
-    private nonisolated static func allowedContentType(_ type: UTType) -> Bool {
-        type.conforms(to: .image)
-            || type.conforms(to: .movie)
-            || type.conforms(to: .audio)
-            || type.conforms(to: .pdf)
-    }
-
-    private nonisolated static func allowedMIMEType(
-        for url: URL,
-        contentType: UTType?
-    ) -> String? {
-        if let contentType, !contentType.isDynamic {
-            guard allowedContentType(contentType) else { return nil }
-            return contentType.preferredMIMEType
-                ?? knownMIMETypes[url.pathExtension.lowercased()]
-                ?? "application/octet-stream"
-        }
-
-        let ext = url.pathExtension.lowercased()
-        let isKnownMedia: Bool = switch MediaFormatPolicy.kind(for: url) {
-        case .image, .video:
-            true
-        case .text, nil:
-            audioExtensions.contains(ext)
-        }
-        guard isKnownMedia else { return nil }
-
-        return knownMIMETypes[ext]
-            ?? UTType(filenameExtension: ext)?.preferredMIMEType
-            ?? "application/octet-stream"
-    }
-
-    private nonisolated static let audioExtensions: Set<String> = [
-        "aac", "aif", "aiff", "alac", "au", "flac", "m4a", "mp3",
-        "oga", "ogg", "opus", "wav", "wma",
-    ]
-
-    private nonisolated static let knownMIMETypes: [String: String] = [
-        "aac": "audio/aac",
-        "aif": "audio/aiff",
-        "aiff": "audio/aiff",
-        "avif": "image/avif",
-        "bmp": "image/bmp",
-        "flac": "audio/flac",
-        "gif": "image/gif",
-        "heic": "image/heic",
-        "heif": "image/heif",
-        "ico": "image/x-icon",
-        "jpeg": "image/jpeg",
-        "jpg": "image/jpeg",
-        "m4a": "audio/mp4",
-        "m4v": "video/mp4",
-        "mov": "video/quicktime",
-        "mp3": "audio/mpeg",
-        "mp4": "video/mp4",
-        "oga": "audio/ogg",
-        "ogg": "audio/ogg",
-        "ogv": "video/ogg",
-        "opus": "audio/ogg",
-        "pdf": "application/pdf",
-        "png": "image/png",
-        "svg": "image/svg+xml",
-        "tif": "image/tiff",
-        "tiff": "image/tiff",
-        "wav": "audio/wav",
-        "webm": "video/webm",
-        "webp": "image/webp",
-    ]
 }

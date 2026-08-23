@@ -51,6 +51,126 @@ struct DocumentResourceSchemeHandlerTests {
         #expect((consumer.error as? URLError)?.code == .noPermissionsToReadFile)
     }
 
+    @Test("Rejects literal, encoded, and mixed traversal before filesystem access")
+    func rejectsEveryTraversalSpelling() async throws {
+        let root = try TemporaryDirectory(prefix: "oneview-resource-traversal")
+        defer { root.cleanUp() }
+        let handler = DocumentResourceSchemeHandler()
+        let base = handler.register(documentID: "doc", root: root.url)
+        let rootPath = root.url.path
+        let targetSpellings = [
+            "\(rootPath)/../secret.png",
+            "\(rootPath)/%2e%2e/secret.png",
+            "\(rootPath)/.%2e/secret.png",
+            "\(rootPath)/%2e./secret.png",
+            "\(rootPath)/%252e%252e/secret.png",
+        ]
+
+        for spelling in targetSpellings {
+            let target = try #require(URL(string: "file://\(spelling)"))
+            let consumer = MockResourceConsumer()
+            try handler.startLoad(
+                request: URLRequest(url: resourceURL(base: base, file: target)),
+                consumer: consumer
+            )
+            try await consumer.waitUntilCompleted()
+
+            #expect(consumer.receivedData.isEmpty)
+            #expect(!consumer.finished)
+            #expect((consumer.error as? URLError)?.code == .noPermissionsToReadFile)
+        }
+    }
+
+    @Test("Streams the authorized descriptor when the path is swapped to a symlink")
+    func streamsAuthorizedDescriptorAcrossSymlinkSwap() async throws {
+        let fixture = try ResourceFixture(
+            fileName: "pixel.png",
+            bytes: [0x89, 0x50, 0x4E, 0x47]
+        )
+        let outside = try TemporaryDirectory(prefix: "oneview-resource-swap-outside")
+        defer {
+            fixture.cleanUp()
+            outside.cleanUp()
+        }
+        let outsideFile = outside.url.appendingPathComponent("outside.png")
+        try Data("outside-secret".utf8).write(to: outsideFile)
+        let handler = DocumentResourceSchemeHandler(chunkSize: 1)
+        let consumer = MockResourceConsumer()
+        consumer.onResponse = { _ in
+            try? FileManager.default.removeItem(at: fixture.fileURL)
+            try? FileManager.default.createSymbolicLink(
+                at: fixture.fileURL,
+                withDestinationURL: outsideFile
+            )
+        }
+
+        try handler.startLoad(request: fixture.request(handler: handler), consumer: consumer)
+        try await consumer.waitUntilFinished()
+
+        #expect(consumer.receivedData == Data([0x89, 0x50, 0x4E, 0x47]))
+        #expect(consumer.error == nil)
+    }
+
+    @Test("Registered root descriptor survives replacement of its directory path")
+    func registeredRootDescriptorSurvivesDirectoryReplacement() async throws {
+        let parent = try TemporaryDirectory(prefix: "oneview-resource-root-swap")
+        defer { parent.cleanUp() }
+        let root = parent.url.appendingPathComponent("document", isDirectory: true)
+        let movedRoot = parent.url.appendingPathComponent("original", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let requestedFile = root.appendingPathComponent("pixel.png")
+        let original = Data([0x89, 0x50, 0x4E, 0x47])
+        try original.write(to: requestedFile)
+        let handler = DocumentResourceSchemeHandler(chunkSize: 1)
+        let base = handler.register(documentID: "doc", root: root)
+
+        try FileManager.default.moveItem(at: root, to: movedRoot)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        try Data("replacement-secret".utf8).write(to: requestedFile)
+        let consumer = MockResourceConsumer()
+        try handler.startLoad(
+            request: URLRequest(url: resourceURL(base: base, file: requestedFile)),
+            consumer: consumer
+        )
+        try await consumer.waitUntilFinished()
+
+        #expect(consumer.receivedData == original)
+        #expect(consumer.error == nil)
+    }
+
+    @Test("Rejects symlinks and executable regular files inside the registered root")
+    func rejectsSymlinksAndExecutables() async throws {
+        let fixture = try ResourceFixture(fileName: "pixel.png", bytes: [1, 2, 3, 4])
+        let outside = try TemporaryDirectory(prefix: "oneview-resource-link-outside")
+        defer {
+            fixture.cleanUp()
+            outside.cleanUp()
+        }
+        let handler = DocumentResourceSchemeHandler()
+        let base = handler.register(documentID: "doc", root: fixture.directory.url)
+        let outsideFile = outside.url.appendingPathComponent("outside.png")
+        try Data("outside-secret".utf8).write(to: outsideFile)
+        let link = fixture.directory.url.appendingPathComponent("linked.png")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outsideFile)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755],
+            ofItemAtPath: fixture.fileURL.path
+        )
+
+        for target in [link, fixture.fileURL] {
+            let consumer = MockResourceConsumer()
+            try handler.startLoad(
+                request: URLRequest(url: resourceURL(base: base, file: target)),
+                consumer: consumer
+            )
+            try await consumer.waitUntilCompleted()
+
+            #expect(consumer.receivedData.isEmpty)
+            #expect(!consumer.finished)
+            #expect((consumer.error as? URLError)?.code == .noPermissionsToReadFile)
+        }
+    }
+
     @Test("Stop cancels active streaming without finishing the scheme task")
     func stopCancelsActiveStream() async throws {
         let fixture = try ResourceFixture(fileName: "movie.mp4", bytes: Array(repeating: 42, count: 1024))
@@ -202,6 +322,7 @@ private final class BlockingResourceConsumer: URLSchemeLoadConsumer, @unchecked 
 
 private final class MockResourceConsumer: URLSchemeLoadConsumer, @unchecked Sendable {
     var onData: ((Data, Int) -> Void)?
+    var onResponse: ((URLResponse) -> Void)?
 
     private let stateQueue = DispatchQueue(label: "oneview.mock-url-scheme-task")
     private var storedResponses: [URLResponse] = []
@@ -227,6 +348,7 @@ private final class MockResourceConsumer: URLSchemeLoadConsumer, @unchecked Send
 
     func didReceive(_ response: URLResponse) {
         stateQueue.sync { storedResponses.append(response) }
+        onResponse?(response)
     }
 
     func didReceive(_ data: Data) {

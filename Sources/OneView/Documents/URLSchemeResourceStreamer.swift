@@ -3,7 +3,7 @@ import Foundation
 struct URLSchemeResource {
     enum Storage {
         case data(Data)
-        case file(URL)
+        case file(FileHandle)
     }
 
     let storage: Storage
@@ -16,16 +16,16 @@ struct URLSchemeResource {
         size = data.count
     }
 
-    init(fileURL: URL, mimeType: String, size: Int) {
-        storage = .file(fileURL)
+    init(fileHandle: FileHandle, mimeType: String, size: Int) {
+        storage = .file(fileHandle)
         self.mimeType = mimeType
         self.size = size
     }
 }
 
 /// The one byte-range and streaming mechanism used by WebKit document schemes.
-/// Scheme handlers decide which resource is authorized; this type only delivers
-/// those already-authorized bytes without blocking the main actor.
+/// The resource owner supplies an already-open exact file handle; this type
+/// streams that descriptor directly on a background queue, preserving inode identity.
 struct URLSchemeResourceStreamer {
     private let chunkSize: Int
 
@@ -50,8 +50,8 @@ struct URLSchemeResourceStreamer {
         switch resource.storage {
         case let .data(data):
             try stream(data, range: range, into: load)
-        case let .file(fileURL):
-            try stream(fileURL, range: range, into: load)
+        case let .file(fileHandle):
+            try stream(fileHandle, range: range, into: load)
         }
     }
 
@@ -71,18 +71,17 @@ struct URLSchemeResourceStreamer {
     }
 
     private func stream(
-        _ fileURL: URL,
+        _ fileHandle: FileHandle,
         range: URLSchemeResourceRange,
         into load: URLSchemeLoad
     ) throws {
-        let handle = try FileHandle(forReadingFrom: fileURL)
-        defer { try? handle.close() }
-        try handle.seek(toOffset: UInt64(range.offset))
+        defer { try? fileHandle.close() }
+        try fileHandle.seek(toOffset: UInt64(range.offset))
         var remaining = range.length
         while remaining > 0 {
             guard !load.isCancelled else { return }
             let count = min(chunkSize, remaining)
-            guard let data = try handle.read(upToCount: count), !data.isEmpty else { break }
+            guard let data = try fileHandle.read(upToCount: count), !data.isEmpty else { break }
             guard load.receive(data) else { return }
             remaining -= data.count
         }

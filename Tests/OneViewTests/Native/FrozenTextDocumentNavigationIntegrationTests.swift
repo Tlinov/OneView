@@ -19,30 +19,22 @@ struct FrozenTextNavigationTests {
         let fixture = try FrozenTextNavigationFixture(fileExtension: fileExtension)
         defer { fixture.remove() }
         let loader = GatedTextDocumentLoader(blockedURL: fixture.secondURL)
-        let viewer = ViewerModel(
-            sourceRepository: PresentationSourceRepository(textDocumentLoader: loader.load)
-        )
-        let window = makeWindow(viewer: viewer)
-        window.orderFrontRegardless()
-        defer { window.orderOut(nil) }
-
-        viewer.open(fixture.firstURL)
-        try await waitUntil("first text document") {
-            viewer.currentFrozenTextDocument?.url == fixture.firstURL && viewer.catalog.count == 2
+        let context = try await makePreparedContext(fixture: fixture, loader: loader)
+        let viewer = context.viewer
+        let presentation = context.presentation
+        let firstDocument = context.document
+        let window = context.window
+        let webView = context.webView
+        defer {
+            presentation.invalidate()
+            window.orderOut(nil)
         }
-        let firstDocument = try #require(viewer.currentFrozenTextDocument)
-        let firstPresentation = try #require(viewer.currentFrozenTextPresentation)
-        let webView = try await waitForWebView(in: #require(window.contentView))
-        _ = try await MermaidDiagramIntegrationHarness.waitForState(
-            webView,
-            description: "first editable text document"
-        ) { $0.source == fixture.firstSource }
 
         viewer.showNext()
         try await waitUntil("outgoing editor freeze") {
             let isBlocked = await loader.isBlocked
             let editorIsFrozen = await editorIsFrozen(in: webView)
-            return !firstPresentation.acceptsUserEdits && isBlocked && editorIsFrozen
+            return !presentation.acceptsUserEdits && isBlocked && editorIsFrozen
         }
         let rejectedInput = try await MermaidDiagramIntegrationHarness.callAsync(
             webView,
@@ -71,6 +63,39 @@ struct FrozenTextNavigationTests {
             "String(document.querySelectorAll('.cm-editor').length)"
         )
         #expect(editorCount == "1")
+    }
+
+    private func makePreparedContext(
+        fixture: FrozenTextNavigationFixture,
+        loader: GatedTextDocumentLoader
+    ) async throws -> FrozenTextNavigationContext {
+        let viewer = ViewerModel(
+            sourceRepository: PresentationSourceRepository(textDocumentLoader: loader.load)
+        )
+        let presentation = TextPresentationController()
+        let document = fixture.makeFirstDocument()
+        viewer.open([fixture.firstURL, fixture.secondURL])
+        viewer.loadingTask?.cancel()
+        viewer.operationEpoch &+= 1
+        viewer.publishPendingAsset(nil)
+        viewer.publishPendingCandidate(nil)
+        viewer.publishState(.presented(ImageAsset(url: fixture.firstURL), .text(presentation)))
+        let window = makeWindow(viewer: viewer)
+        window.orderFrontRegardless()
+        try await presentation.prepareReplacement(document)
+        try await presentation.commitPreparedReplacement(document)
+        let webView = try await waitForWebView(in: #require(window.contentView))
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "first editable text document"
+        ) { $0.source == fixture.firstSource }
+        return FrozenTextNavigationContext(
+            viewer: viewer,
+            presentation: presentation,
+            document: document,
+            window: window,
+            webView: webView
+        )
     }
 
     private func editorIsFrozen(in webView: WKWebView) async -> Bool {
@@ -129,6 +154,14 @@ struct FrozenTextNavigationTests {
     }
 }
 
+private struct FrozenTextNavigationContext {
+    let viewer: ViewerModel
+    let presentation: TextPresentationController
+    let document: EditableTextDocument
+    let window: NSWindow
+    let webView: WKWebView
+}
+
 private actor GatedTextDocumentLoader {
     private let blockedURL: URL
     private var continuation: CheckedContinuation<Void, Never>?
@@ -176,6 +209,18 @@ private final class FrozenTextNavigationFixture {
 
     func remove() {
         try? FileManager.default.removeItem(at: directory)
+    }
+
+    @MainActor
+    func makeFirstDocument() -> EditableTextDocument {
+        let format: TextDocumentFormat = firstURL.pathExtension == "md"
+            ? .markdown
+            : .source(.plain)
+        return EditableTextDocument(
+            url: firstURL,
+            format: format,
+            source: firstSource
+        )
     }
 }
 

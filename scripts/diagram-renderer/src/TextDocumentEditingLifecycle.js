@@ -1,6 +1,6 @@
 import { redo, undo } from "@codemirror/commands";
 import { ensureSyntaxTree } from "@codemirror/language";
-import { EditorSelection } from "@codemirror/state";
+import { EditorSelection, EditorState } from "@codemirror/state";
 import { findNext, findPrevious, SearchQuery, setSearchQuery } from "@codemirror/search";
 import { EditorView } from "@codemirror/view";
 import { mermaidBlocks } from "./TextDocumentLivePreview.js";

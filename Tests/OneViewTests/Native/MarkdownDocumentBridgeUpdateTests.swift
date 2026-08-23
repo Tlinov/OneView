@@ -33,10 +33,10 @@ struct TextDocumentBridgeTests {
     @Test func operationScriptExposesOnlyTheAtomicTransaction() {
         let script = TextDocumentBridge.operationScript
         #expect(script.contains("prepareDocument"))
-        #expect(script.contains("const requestedOperation = arguments.operation"))
-        #expect(!script.contains("const operation = arguments.operation"))
-        #expect(script.contains("await method(arguments.payload)"))
-        #expect(script.contains("await method(arguments.revision)"))
+        #expect(script.contains("const requestedOperation = operation"))
+        #expect(!script.contains("const operation"))
+        #expect(script.contains("await method(payload)"))
+        #expect(script.contains("await method(revision)"))
         #expect(script.contains("errorCode"))
         #expect(!script.contains("bridge.update"))
     }

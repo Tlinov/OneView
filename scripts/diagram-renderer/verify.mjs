@@ -89,6 +89,7 @@ verifyRuntimeGraph()
 await verifyLicenses()
 await verifyRemovedPath()
 await verifyVocabularyBoundary()
+await verifyEditorModuleBindings()
 verifyReferenceLabels()
 
 const rendererText = await readFile(resolve(outDir, 'mermaid-diagram-renderer.min.js'), 'utf8')
@@ -287,6 +288,14 @@ async function verifyVocabularyBoundary() {
     'diagram failure does not expose stable diagnostic codes')
   requireValue(!/[А-Яа-яЁё]/u.test(`${runtime}\n${editor}\n${preview}\n${renderer}`),
     'renderer source contains a second, hard-coded Russian vocabulary')
+}
+
+async function verifyEditorModuleBindings() {
+  const editing = await readFile(resolve(here, 'src/TextDocumentEditingLifecycle.js'), 'utf8')
+  requireValue(
+    /import\s*\{[^}]*\bEditorState\b[^}]*\}\s*from\s*["']@codemirror\/state["']/u.test(editing),
+    'editing lifecycle uses EditorState without owning its module binding',
+  )
 }
 
 function verifyReferenceLabels() {

@@ -72,11 +72,7 @@ struct FrozenTextNavigationTests {
         let viewer = ViewerModel(
             sourceRepository: PresentationSourceRepository(textDocumentLoader: loader.load)
         )
-        let bridgeTrace = FrozenTextBridgeTrace()
-        let presentation = TextPresentationController(
-            frameProbe: WebKitFrameProbe(asyncJavaScriptStarter: bridgeTrace.start),
-            firstFrameProof: { _ in }
-        )
+        let presentation = TextPresentationController(firstFrameProof: { _ in })
         let document = fixture.makeFirstDocument()
         viewer.open([fixture.firstURL, fixture.secondURL])
         viewer.loadingTask?.cancel()
@@ -88,20 +84,12 @@ struct FrozenTextNavigationTests {
         do {
             try await presentation.prepareReplacement(document)
         } catch {
-            throw FrozenTextSetupFailure(
-                phase: "initial preparation",
-                underlying: error,
-                bridgeEvents: bridgeTrace.events
-            )
+            throw FrozenTextSetupFailure(phase: "initial preparation", underlying: error)
         }
         do {
             try await presentation.commitPreparedReplacement(document)
         } catch {
-            throw FrozenTextSetupFailure(
-                phase: "initial commit",
-                underlying: error,
-                bridgeEvents: bridgeTrace.events
-            )
+            throw FrozenTextSetupFailure(phase: "initial commit", underlying: error)
         }
         viewer.publishState(.presented(ImageAsset(url: fixture.firstURL), .text(presentation)))
         mountViewer(viewer, in: window)
@@ -188,53 +176,9 @@ struct FrozenTextNavigationTests {
 private struct FrozenTextSetupFailure: Error, CustomStringConvertible {
     let phase: String
     let underlying: Error
-    let bridgeEvents: [String]
 
     var description: String {
-        "Frozen text \(phase) failed after \(bridgeEvents): \(underlying)"
-    }
-}
-
-@MainActor
-private final class FrozenTextBridgeTrace {
-    private(set) var events: [String] = []
-
-    func start(
-        _ webView: WKWebView,
-        _ script: String,
-        _ arguments: [String: Any],
-        _ completion: @escaping WebKitFrameProbe.JavaScriptCompletion
-    ) {
-        let operation = arguments["operation"] as? String ?? "frameReceipt"
-        events.append("\(operation):started")
-        webView.callAsyncJavaScript(
-            script,
-            arguments: arguments,
-            in: nil,
-            in: .page
-        ) { [weak self] result in
-            self?.events.append("\(operation):\(Self.describe(result))")
-            completion(result.map(Optional.some))
-        }
-    }
-
-    private static func describe(_ result: Result<Any, Error>) -> String {
-        switch result {
-        case let .failure(error):
-            return "failed(\(error))"
-        case let .success(value):
-            guard let envelope = value as? [String: Any] else {
-                return "invalidResponse"
-            }
-            if envelope["ok"] as? Bool == true {
-                let payload = envelope["result"] as? [String: Any]
-                return payload?["status"] as? String ?? "invalidResponse"
-            }
-            if let code = envelope["errorCode"] as? String {
-                return "bridgeError(\(code))"
-            }
-            return "invalidResponse"
-        }
+        "Frozen text \(phase) failed: \(underlying)"
     }
 }
 

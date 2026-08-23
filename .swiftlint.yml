@@ -1,8 +1,8 @@
 trailing_comma:
   mandatory_comma: true
 file_length:
-  warning: 600
-  error: 800
+  warning: 450
+  error: 650
 type_body_length:
   warning: 300
 function_body_length:

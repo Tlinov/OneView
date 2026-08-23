@@ -90,9 +90,7 @@ build_trace_client() {
         "$ROOT/scripts/oneview-presentation-trace-client.swift" \
         -o "$TRACE_CLIENT"
     "$TRACE_CLIENT" --self-test > "$OUTPUT_ROOT/trace-client-self-test.txt"
-    swiftc \
-        "$ROOT/scripts/sample-oneview-idle-cpu.swift" \
-        -o "$PROCESS_SAMPLER"
+    "$ROOT/scripts/build-idle-cpu-sampler.sh" "$PROCESS_SAMPLER"
     "$PROCESS_SAMPLER" --self-test > "$OUTPUT_ROOT/process-sampler-self-test.txt"
 }
 
@@ -334,7 +332,7 @@ measure_paused_cpu "$IDLE_VIDEO" "$VIDEO_CPU_RECEIPT" paused-video
 
 commit="$(git -C "$ROOT" rev-parse --verify HEAD 2>/dev/null || print unknown)"
 instruments_version="$(xcrun xctrace version | head -1)"
-swift "$ROOT/scripts/analyze-presentation-trace.swift" \
+"$ROOT/scripts/run-presentation-trace-analyzer.sh" \
     "$POI_XML" \
     "$HITCHES_XML" \
     "$HANGS_XML" \

@@ -43,8 +43,12 @@ struct TextFinderIntegrationTests {
     @MainActor
     @Test func editMenuRoutesFindThroughTheResponderChain() throws {
         let menu = OneViewMenuController(viewer: ViewerModel(), controls: ViewerControls()).makeMainMenu()
-        let editMenu = try #require(menu.item(withTitle: "Правка")?.submenu)
-        let find = try #require(editMenu.items.first { $0.title == "Найти…" })
+        let editMenu = try #require(
+            menu.item(withTitle: OneViewL10n.string("menu.edit"))?.submenu
+        )
+        let find = try #require(
+            editMenu.items.first { $0.title == OneViewL10n.string("menu.edit.find") }
+        )
 
         #expect(find.keyEquivalent == "f")
         #expect(find.keyEquivalentModifierMask == .command)

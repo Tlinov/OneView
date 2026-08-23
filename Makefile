@@ -1,11 +1,20 @@
-.PHONY: format lint test test-tsan build app distribution-app install default benchmark diagram-benchmark text-benchmark native-presentation-benchmark presentation-parity presentation-fidelity presentation-trace trace-tools-verify diagram-renderer-build diagram-renderer-verify release-tools-verify verify release-dry-run notarize release release-verify
+.PHONY: format lint architecture-verify concurrency-verify test test-tsan build app distribution-app install default benchmark diagram-benchmark text-benchmark native-presentation-benchmark presentation-parity presentation-fidelity presentation-trace trace-tools-verify diagram-renderer-build diagram-renderer-verify release-tools-verify verify release-dry-run notarize release release-verify
 
 format:
-	swiftformat --swift-version 6.0 Sources Tests scripts/*.swift Package.swift
+	swiftformat --swift-version 6.0 Sources Tests scripts/*.swift scripts/idle-cpu-sampler/*.swift scripts/presentation-trace-analyzer/*.swift Package.swift
 
 lint:
-	swiftformat --lint --swift-version 6.0 Sources Tests scripts/*.swift Package.swift
+	swiftformat --lint --swift-version 6.0 Sources Tests scripts/*.swift scripts/idle-cpu-sampler/*.swift scripts/presentation-trace-analyzer/*.swift Package.swift
 	swiftlint lint --strict --quiet --cache-path .build/swiftlint-cache Sources Tests
+
+architecture-verify:
+	/usr/bin/python3 scripts/verify-architecture-boundaries.py --self-test
+	/usr/bin/python3 scripts/verify-architecture-boundaries.py
+	zsh -n scripts/publish-release.sh scripts/release-publisher/*.sh
+
+concurrency-verify:
+	mkdir -p .build/ModuleCache .build/ConcurrencyHome
+	HOME="$(CURDIR)/.build/ConcurrencyHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFTPM_MODULECACHE_OVERRIDE="$(CURDIR)/.build/ModuleCache" swift build --disable-sandbox --build-tests -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
 
 test:
 	./scripts/run-test-gates.py --lane all
@@ -85,12 +94,12 @@ trace-tools-verify:
 	mkdir -p .build/ModuleCache .build/TraceToolsHome
 	zsh -o NO_BG_NICE -n scripts/profile-presentations.sh
 	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" swiftc -typecheck scripts/generate-presentation-trace-corpus.swift
-	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" swiftc -typecheck scripts/analyze-presentation-trace.swift
-	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" swiftc scripts/sample-oneview-idle-cpu.swift -o .build/oneview-process-sampler
+	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" swiftc -typecheck scripts/presentation-trace-analyzer/*.swift
+	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" ./scripts/build-idle-cpu-sampler.sh .build/oneview-process-sampler
 	.build/oneview-process-sampler --self-test
 	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" swiftc Sources/OneViewApplication/App/PresentationTraceWireProtocol.swift Sources/OneViewApplication/App/PresentationTraceNamedPipe.swift scripts/oneview-presentation-trace-client.swift -o .build/oneview-presentation-trace-client
 	.build/oneview-presentation-trace-client --self-test
-	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" swift scripts/analyze-presentation-trace.swift --self-test
+	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" ./scripts/run-presentation-trace-analyzer.sh --self-test
 
 release-tools-verify:
 	./scripts/verify-release-tools.sh
@@ -101,7 +110,7 @@ diagram-renderer-build:
 diagram-renderer-verify:
 	cd scripts/diagram-renderer && npm run verify
 
-verify: lint trace-tools-verify release-tools-verify test app diagram-renderer-verify
+verify: lint architecture-verify concurrency-verify trace-tools-verify release-tools-verify test app diagram-renderer-verify
 	plutil -lint Build/OneView.app/Contents/Info.plist
 	./scripts/verify-app.sh --policy=development Build/OneView.app
 	./scripts/verify-app-runtime.sh Build/OneView.app

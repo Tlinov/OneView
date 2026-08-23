@@ -1,0 +1,222 @@
+{
+  "schemaVersion": 1,
+  "boundaries": [
+    {
+      "path": "Sources/OneView/Documents/DocumentResourceRootRegistry.swift",
+      "declaration": "DocumentResourceRootRegistry",
+      "category": "lockProtectedRegistry",
+      "contract": "Every mutable field is read and written under the type-owned lock.",
+      "evidence": "Tests/OneViewTests/Core/DocumentResourceSchemeHandlerTests.swift"
+    },
+    {
+      "path": "Sources/OneView/Documents/URLSchemeLoad.swift",
+      "declaration": "URLSchemeLoad",
+      "category": "lockProtectedRegistry",
+      "contract": "Every mutable field is read and written under the type-owned lock.",
+      "evidence": "Tests/OneViewTests/Core/DocumentResourceSchemeHandlerTests.swift"
+    },
+    {
+      "path": "Sources/OneView/Documents/URLSchemeLoad.swift",
+      "declaration": "WebKitURLSchemeLoadConsumer",
+      "category": "lockProtectedRegistry",
+      "contract": "Every mutable field is read and written under the type-owned lock.",
+      "evidence": "Tests/OneViewTests/Core/DocumentRendererAssetSchemeHandlerTests.swift"
+    },
+    {
+      "path": "Sources/OneView/Documents/URLSchemeLoadRegistry.swift",
+      "declaration": "URLSchemeLoadRegistry",
+      "category": "lockProtectedRegistry",
+      "contract": "Every mutable field is read and written under the type-owned lock.",
+      "evidence": "Tests/OneViewTests/Core/DocumentRendererAssetSchemeHandlerTests.swift"
+    },
+    {
+      "path": "Sources/OneView/Embedding/OneViewPreviewFrame.swift",
+      "declaration": "OneViewPreviewFrame",
+      "category": "immutableCoreGraphicsValue",
+      "contract": "The wrapper contains immutable value fields and a retained immutable CGImage.",
+      "evidence": "Tests/OneViewTests/Native/OneViewPreviewResourceBudgetTests.swift"
+    },
+    {
+      "path": "Sources/OneView/Embedding/PassiveVideoPosterRenderer.swift",
+      "declaration": "PassiveVideoPoster",
+      "category": "immutableCoreGraphicsValue",
+      "contract": "The wrapper contains immutable value fields and a retained immutable CGImage.",
+      "evidence": "Tests/OneViewTests/Native/OneViewPreviewRetentionAndPlaybackTests.swift"
+    },
+    {
+      "path": "Sources/OneView/Imaging/PDFDocumentStore.swift",
+      "declaration": "PDFDocumentStore",
+      "category": "lockProtectedRegistry",
+      "contract": "Every mutable field is read and written under the type-owned lock.",
+      "evidence": "Tests/OneViewTests/Native/PDFPreviewRendererTests.swift"
+    },
+    {
+      "path": "Sources/OneView/Imaging/PDFKitRenderingExecutor.swift",
+      "declaration": "PDFKitQueuedOperationCancellation",
+      "category": "lockProtectedRegistry",
+      "contract": "Every mutable field is read and written under the type-owned lock.",
+      "evidence": "Tests/OneViewTests/Native/PDFPreviewRendererTests.swift"
+    },
+    {
+      "path": "Sources/OneView/Imaging/PDFKitRenderingExecutor.swift",
+      "declaration": "PDFKitSerialDocument",
+      "category": "serialExecutorNativeEngine",
+      "contract": "The native PDFKit handle is created, used, and retired on one serial executor.",
+      "evidence": "Tests/OneViewTests/Native/PDFPreviewRendererTests.swift"
+    },
+    {
+      "path": "Sources/OneView/Imaging/PassivePreviewRenderer.swift",
+      "declaration": "PassivePreviewArtifact",
+      "category": "immutableCoreGraphicsValue",
+      "contract": "The wrapper contains immutable value fields and a retained immutable CGImage.",
+      "evidence": "Tests/OneViewTests/Native/OneViewPreviewResourceBudgetTests.swift"
+    },
+    {
+      "path": "Sources/OneView/Imaging/RasterFrame.swift",
+      "declaration": "RasterFrame",
+      "category": "immutableCoreGraphicsValue",
+      "contract": "The wrapper contains immutable value fields and a retained immutable CGImage.",
+      "evidence": "Tests/OneViewTests/Core/RasterPipelineTests.swift"
+    },
+    {
+      "path": "Sources/OneView/Model/VideoSourcePreparation.swift",
+      "declaration": "VideoPreparedSource",
+      "category": "immutableAVFoundationValue",
+      "contract": "The wrapper is immutable and only transfers a prepared AVURLAsset; playback stays actor-owned.",
+      "evidence": "Tests/OneViewTests/Native/PresentationSourceRepositoryVideoTests.swift"
+    },
+    {
+      "path": "Sources/OneView/Model/VideoSourcePreparation.swift",
+      "declaration": "VideoWarmSource",
+      "category": "immutableAVFoundationValue",
+      "contract": "The wrapper is immutable and only transfers a prepared AVURLAsset; playback stays actor-owned.",
+      "evidence": "Tests/OneViewTests/Native/PresentationSourceRepositoryVideoTests.swift"
+    },
+    {
+      "path": "Sources/OneViewApplication/App/PresentationTraceTransport.swift",
+      "declaration": "PresentationTraceResponseWriter",
+      "category": "lockProtectedRegistry",
+      "contract": "Every mutable field is read and written under the type-owned lock.",
+      "evidence": "Tests/OneViewTests/Native/PresentationTraceNavigationChannelTests.swift"
+    },
+    {
+      "path": "Tests/OneViewTests/Core/DocumentPagePreviewProviderTests.swift",
+      "declaration": "BlockingThumbnailer",
+      "category": "testSynchronizationProbe",
+      "contract": "The test double shares only lock- or semaphore-protected observation state.",
+      "evidence": "Tests/OneViewTests/Core/DocumentPagePreviewProviderTests.swift"
+    },
+    {
+      "path": "Tests/OneViewTests/Core/DocumentRendererAssetSchemeHandlerTests.swift",
+      "declaration": "BlockingRendererAssetLoader",
+      "category": "testSynchronizationProbe",
+      "contract": "The test double shares only lock- or semaphore-protected observation state.",
+      "evidence": "Tests/OneViewTests/Core/DocumentRendererAssetSchemeHandlerTests.swift"
+    },
+    {
+      "path": "Tests/OneViewTests/Core/DocumentRendererAssetSchemeHandlerTests.swift",
+      "declaration": "RendererAssetConsumer",
+      "category": "testSynchronizationProbe",
+      "contract": "The test double shares only lock- or semaphore-protected observation state.",
+      "evidence": "Tests/OneViewTests/Core/DocumentRendererAssetSchemeHandlerTests.swift"
+    },
+    {
+      "path": "Tests/OneViewTests/Core/DocumentRendererAssetSchemeHandlerTests.swift",
+      "declaration": "RendererAssetLoaderProbe",
+      "category": "testSynchronizationProbe",
+      "contract": "The test double shares only lock- or semaphore-protected observation state.",
+      "evidence": "Tests/OneViewTests/Core/DocumentRendererAssetSchemeHandlerTests.swift"
+    },
+    {
+      "path": "Tests/OneViewTests/Core/DocumentResourceSchemeHandlerTests.swift",
+      "declaration": "BlockingResourceConsumer",
+      "category": "testSynchronizationProbe",
+      "contract": "The test double shares only lock- or semaphore-protected observation state.",
+      "evidence": "Tests/OneViewTests/Core/DocumentResourceSchemeHandlerTests.swift"
+    },
+    {
+      "path": "Tests/OneViewTests/Core/DocumentResourceSchemeHandlerTests.swift",
+      "declaration": "MockResourceConsumer",
+      "category": "testSynchronizationProbe",
+      "contract": "The test double shares only lock- or semaphore-protected observation state.",
+      "evidence": "Tests/OneViewTests/Core/DocumentResourceSchemeHandlerTests.swift"
+    },
+    {
+      "path": "Tests/OneViewTests/Core/NeighborPrefetchControllerTests.swift",
+      "declaration": "PrefetchRecorder",
+      "category": "testSynchronizationProbe",
+      "contract": "The test double shares only lock- or semaphore-protected observation state.",
+      "evidence": "Tests/OneViewTests/Core/NeighborPrefetchControllerTests.swift"
+    },
+    {
+      "path": "Tests/OneViewTests/Core/NeighborPrefetchControllerTests.swift",
+      "declaration": "SequencedPrefetchRecorder",
+      "category": "testSynchronizationProbe",
+      "contract": "The test double shares only lock- or semaphore-protected observation state.",
+      "evidence": "Tests/OneViewTests/Core/NeighborPrefetchControllerTests.swift"
+    },
+    {
+      "path": "Tests/OneViewTests/Core/SVGResourceSchemeHandlerTests.swift",
+      "declaration": "SVGResourceConsumer",
+      "category": "testSynchronizationProbe",
+      "contract": "The test double shares only lock- or semaphore-protected observation state.",
+      "evidence": "Tests/OneViewTests/Core/SVGResourceSchemeHandlerTests.swift"
+    },
+    {
+      "path": "Tests/OneViewTests/Core/TextDocumentLoadingTests.swift",
+      "declaration": "DecodeSourceProbe",
+      "category": "testSynchronizationProbe",
+      "contract": "The test double shares only lock- or semaphore-protected observation state.",
+      "evidence": "Tests/OneViewTests/Core/TextDocumentLoadingTests.swift"
+    },
+    {
+      "path": "Tests/OneViewTests/Native/BenchmarkReceipt.swift",
+      "declaration": "BenchmarkResidentMemorySampler",
+      "category": "testSynchronizationProbe",
+      "contract": "The test double shares only lock- or semaphore-protected observation state.",
+      "evidence": "Tests/OneViewTests/Native/BenchmarkReceipt.swift"
+    },
+    {
+      "path": "Tests/OneViewTests/Native/PDFPreviewRendererTestDoubles.swift",
+      "declaration": "BlockingPDFDocumentLoader",
+      "category": "testSynchronizationProbe",
+      "contract": "The test double shares only lock- or semaphore-protected observation state.",
+      "evidence": "Tests/OneViewTests/Native/PDFPreviewRendererTestDoubles.swift"
+    },
+    {
+      "path": "Tests/OneViewTests/Native/PDFPreviewRendererTestDoubles.swift",
+      "declaration": "BlockingPDFRender",
+      "category": "testSynchronizationProbe",
+      "contract": "The test double shares only lock- or semaphore-protected observation state.",
+      "evidence": "Tests/OneViewTests/Native/PDFPreviewRendererTestDoubles.swift"
+    },
+    {
+      "path": "Tests/OneViewTests/Native/PDFPreviewRendererTestDoubles.swift",
+      "declaration": "PDFDocumentLoaderProbe",
+      "category": "testSynchronizationProbe",
+      "contract": "The test double shares only lock- or semaphore-protected observation state.",
+      "evidence": "Tests/OneViewTests/Native/PDFPreviewRendererTestDoubles.swift"
+    },
+    {
+      "path": "Tests/OneViewTests/Native/PDFPreviewRendererTestDoubles.swift",
+      "declaration": "PDFKitExecutorLifetimeProbe",
+      "category": "testSynchronizationProbe",
+      "contract": "The test double shares only lock- or semaphore-protected observation state.",
+      "evidence": "Tests/OneViewTests/Native/PDFPreviewRendererTestDoubles.swift"
+    },
+    {
+      "path": "Tests/OneViewTests/Native/PDFPreviewRendererTestDoubles.swift",
+      "declaration": "PDFRenderStartProbe",
+      "category": "testSynchronizationProbe",
+      "contract": "The test double shares only lock- or semaphore-protected observation state.",
+      "evidence": "Tests/OneViewTests/Native/PDFPreviewRendererTestDoubles.swift"
+    },
+    {
+      "path": "Tests/OneViewTests/Native/PDFPreviewRendererTestDoubles.swift",
+      "declaration": "PDFTaskCompletionProbe",
+      "category": "testSynchronizationProbe",
+      "contract": "The test double shares only lock- or semaphore-protected observation state.",
+      "evidence": "Tests/OneViewTests/Native/PDFPreviewRendererTestDoubles.swift"
+    }
+  ]
+}

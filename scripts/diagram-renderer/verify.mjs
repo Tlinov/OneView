@@ -23,10 +23,22 @@ const expectedSources = [
   'scripts/diagram-renderer/src/MarkdownReferencePresentation.js',
   'scripts/diagram-renderer/src/MarkdownReferenceResolver.js',
   'scripts/diagram-renderer/src/MermaidDiagramRenderer.js',
+  'scripts/diagram-renderer/src/BeautifulMermaidWorkerHost.js',
+  'scripts/diagram-renderer/src/MermaidCompatibility.js',
+  'scripts/diagram-renderer/src/MermaidCompatibilityDialects.js',
+  'scripts/diagram-renderer/src/MermaidRenderSupport.js',
+  'scripts/diagram-renderer/src/MermaidSVGCache.js',
+  'scripts/diagram-renderer/src/MermaidSVGPolicy.js',
   'scripts/diagram-renderer/src/TextDocumentEditor.js',
+  'scripts/diagram-renderer/src/TextDocumentEditorConfiguration.js',
+  'scripts/diagram-renderer/src/TextDocumentEditorSupport.js',
+  'scripts/diagram-renderer/src/TextDocumentEditingLifecycle.js',
   'scripts/diagram-renderer/src/TextDocumentLivePreview.js',
+  'scripts/diagram-renderer/src/TextDocumentPreviewWidgets.js',
   'scripts/diagram-renderer/src/TextDocumentRuntime.js',
   'scripts/diagram-renderer/src/TextDocumentShell.html',
+  'scripts/diagram-renderer/src/TextDocumentTransactionLifecycle.js',
+  'scripts/diagram-renderer/src/TextDocumentViewportLifecycle.js',
   'scripts/diagram-renderer/src/TextLanguageRegistry.js',
 ]
 
@@ -246,9 +258,22 @@ async function verifyRemovedPath() {
 
 async function verifyVocabularyBoundary() {
   const runtime = await readFile(resolve(here, 'src/TextDocumentRuntime.js'), 'utf8')
-  const editor = await readFile(resolve(here, 'src/TextDocumentEditor.js'), 'utf8')
-  const preview = await readFile(resolve(here, 'src/TextDocumentLivePreview.js'), 'utf8')
-  const renderer = await readFile(resolve(here, 'src/MermaidDiagramRenderer.js'), 'utf8')
+  const editor = (await Promise.all([
+    'TextDocumentEditor.js',
+    'TextDocumentEditorConfiguration.js',
+    'TextDocumentEditorSupport.js',
+    'TextDocumentEditingLifecycle.js',
+    'TextDocumentTransactionLifecycle.js',
+    'TextDocumentViewportLifecycle.js',
+  ].map(name => readFile(resolve(here, 'src', name), 'utf8')))).join('\n')
+  const preview = (await Promise.all([
+    'TextDocumentLivePreview.js',
+    'TextDocumentPreviewWidgets.js',
+  ].map(name => readFile(resolve(here, 'src', name), 'utf8')))).join('\n')
+  const renderer = (await Promise.all([
+    'MermaidDiagramRenderer.js',
+    'MermaidSVGPolicy.js',
+  ].map(name => readFile(resolve(here, 'src', name), 'utf8')))).join('\n')
   requireValue(runtime.includes('validateVocabulary(payload.vocabulary)'),
     'prepareDocument does not require the native vocabulary')
   requireValue(editor.includes('EditorState.phrases.of(vocabulary.codeMirrorPhrases)'),

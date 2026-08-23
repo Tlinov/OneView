@@ -82,9 +82,9 @@ struct FrozenTextNavigationTests {
         viewer.publishState(.presented(ImageAsset(url: fixture.firstURL), .text(presentation)))
         let window = makeWindow(viewer: viewer)
         window.orderFrontRegardless()
+        let webView = try await waitForWebView(in: #require(window.contentView))
         try await presentation.prepareReplacement(document)
         try await presentation.commitPreparedReplacement(document)
-        let webView = try await waitForWebView(in: #require(window.contentView))
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
             description: "first editable text document"

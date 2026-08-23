@@ -81,8 +81,16 @@ struct FrozenTextNavigationTests {
         viewer.publishPendingCandidate(nil)
         let window = makePreparationWindow(presentation: presentation)
         window.orderFrontRegardless()
-        try await presentation.prepareReplacement(document)
-        try await presentation.commitPreparedReplacement(document)
+        do {
+            try await presentation.prepareReplacement(document)
+        } catch {
+            throw FrozenTextSetupFailure(phase: "initial preparation", underlying: error)
+        }
+        do {
+            try await presentation.commitPreparedReplacement(document)
+        } catch {
+            throw FrozenTextSetupFailure(phase: "initial commit", underlying: error)
+        }
         viewer.publishState(.presented(ImageAsset(url: fixture.firstURL), .text(presentation)))
         mountViewer(viewer, in: window)
         await Task.yield()
@@ -160,6 +168,15 @@ struct FrozenTextNavigationTests {
             try await Task.sleep(for: .milliseconds(20))
         }
         Issue.record("Timed out waiting for \(description)")
+    }
+}
+
+private struct FrozenTextSetupFailure: Error, CustomStringConvertible {
+    let phase: String
+    let underlying: Error
+
+    var description: String {
+        "Frozen text \(phase) failed: \(underlying)"
     }
 }
 

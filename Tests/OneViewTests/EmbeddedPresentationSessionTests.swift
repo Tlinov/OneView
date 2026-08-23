@@ -133,14 +133,14 @@ struct EmbeddedPresentationSessionTests {
     }
 
     @MainActor
-    @Test func mainAndEmbeddingBothRouteEveryInteractiveRequestThroughTheFactory() async throws {
-        let families = ["raster", "pdf", "svg", "video", "text", "system"]
+    @Test func mainAndEmbeddingRouteEveryRequestThroughTheirInjectedFactory() async throws {
+        let requestNames = ["one", "two", "three", "four", "five", "six"]
         let recorder = CandidateSessionRecorder()
         let factory = fixtureFactory(recorder: recorder)
         let viewer = ViewerModel(candidateFactory: factory)
 
-        for family in families {
-            let asset = fixtureAsset("main-\(family)")
+        for requestName in requestNames {
+            let asset = fixtureAsset("main-\(requestName)")
             viewer.open(asset.url)
             try await waitUntil { viewerShows(asset.url, in: viewer) }
         }
@@ -150,14 +150,14 @@ struct EmbeddedPresentationSessionTests {
             candidateFactory: factory
         )
         _ = controller.view
-        for family in families {
-            let asset = fixtureAsset("embedded-\(family)")
+        for requestName in requestNames {
+            let asset = fixtureAsset("embedded-\(requestName)")
             controller.setFileURL(asset.url)
             try await waitUntil { controller.state == .ready(asset.url) }
         }
 
-        #expect(recorder.requested == families.map { "main-\($0)" }
-            + families.map { "embedded-\($0)" })
+        #expect(recorder.requested == requestNames.map { "main-\($0)" }
+            + requestNames.map { "embedded-\($0)" })
         #expect(recorder.progressivePolicies == Array(repeating: true, count: 6)
             + Array(repeating: false, count: 6))
     }

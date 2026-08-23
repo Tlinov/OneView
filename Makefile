@@ -1,4 +1,4 @@
-.PHONY: format lint test test-tsan build app distribution-app install default benchmark diagram-benchmark text-benchmark native-presentation-benchmark presentation-trace trace-tools-verify diagram-renderer-build diagram-renderer-verify release-tools-verify verify release-dry-run notarize release release-verify
+.PHONY: format lint test test-tsan build app distribution-app install default benchmark diagram-benchmark text-benchmark native-presentation-benchmark presentation-parity presentation-trace trace-tools-verify diagram-renderer-build diagram-renderer-verify release-tools-verify verify release-dry-run notarize release release-verify
 
 format:
 	swiftformat --swift-version 6.0 Sources Tests scripts/*.swift Package.swift
@@ -65,6 +65,12 @@ native-presentation-benchmark:
 	ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
 	swift test -c release --filter NativePresentationBenchmarkTests
 
+presentation-parity:
+	ONEVIEW_PRESENTATION_PARITY=1 \
+	ONEVIEW_PRESENTATION_PARITY_OUTPUT="$(CURDIR)/Build/Benchmarks/presentation-parity-latest.json" \
+	ONEVIEW_PRESENTATION_PARITY_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
+	swift test -c release --filter PresentationParityReleaseTests
+
 presentation-trace: install
 	./scripts/profile-presentations.sh
 
@@ -101,7 +107,7 @@ notarize:
 release: notarize
 	./scripts/publish-release.sh --dry-run
 
-release-verify: verify benchmark diagram-benchmark text-benchmark native-presentation-benchmark
+release-verify: verify benchmark diagram-benchmark text-benchmark native-presentation-benchmark presentation-parity
 	rm -rf "$(CURDIR)/Build/Benchmarks/presentation-trace"
 	ONEVIEW_PRESENTATION_PROFILE_OUTPUT_DIR="$(CURDIR)/Build/Benchmarks/presentation-trace" \
 	$(MAKE) presentation-trace

@@ -1,0 +1,170 @@
+import Foundation
+@preconcurrency import WebKit
+
+struct SVGRuntimeState: Equatable {
+    let ready: Bool
+    let hasAnimation: Bool
+    let hasInteraction: Bool
+}
+
+/// Owns every JavaScript exchange with the live SVG document. The presentation
+/// controller owns lifecycle; this value translates native state into one
+/// runtime vocabulary and returns typed receipts.
+@MainActor
+final class SVGRuntimeBridge {
+    private let webView: WKWebView
+    private let frameProbe: WebKitFrameProbe
+    private let allowsJavaScript: Bool
+    private let hasAuthoredScript: Bool
+
+    init(
+        webView: WKWebView,
+        frameProbe: WebKitFrameProbe,
+        scriptPolicy: SVGScriptPolicy,
+        source: SVGPreparedSource
+    ) {
+        self.webView = webView
+        self.frameProbe = frameProbe
+        allowsJavaScript = scriptPolicy.allowsJavaScript
+        hasAuthoredScript = source.hasAuthoredScript
+    }
+
+    func state(deadline: PresentationReadinessDeadline) async throws -> SVGRuntimeState {
+        let authoredScript = allowsJavaScript && hasAuthoredScript
+        let value = try await frameProbe.evaluateJavaScript(
+            """
+            (() => {
+              const root = document.documentElement;
+              if (document.readyState !== 'complete'
+                  || !root
+                  || root.localName?.toLowerCase() !== 'svg') {
+                return { ready: false, hasAnimation: false, hasInteraction: false };
+              }
+              const smil = document.querySelector('animate, animateMotion, animateTransform, set');
+              const animations = document.getAnimations ? document.getAnimations() : [];
+              const authoredLink = document.querySelector('[tabindex], foreignObject')
+                || Array.from(document.querySelectorAll('a')).some(link =>
+                  link.hasAttribute('href')
+                  || link.hasAttributeNS('http://www.w3.org/1999/xlink', 'href')
+                );
+              const authoredScript = \(authoredScript ? "true" : "false");
+              const authoredHandler = \(allowsJavaScript ? "true" : "false")
+                && Array.from(document.querySelectorAll('*')).some(element =>
+                  Array.from(element.attributes || []).some(attribute =>
+                    attribute.name.toLowerCase().startsWith('on')
+                  )
+                );
+              const interactiveStyle = Array.from(document.styleSheets || []).some(sheet => {
+                try {
+                  const visitsPointerState = rules => Array.from(rules || []).some(rule =>
+                    String(rule.selectorText || '').includes(':hover')
+                    || String(rule.selectorText || '').includes(':active')
+                    || visitsPointerState(rule.cssRules)
+                  );
+                  return visitsPointerState(sheet.cssRules);
+                } catch (_) {
+                  return false;
+                }
+              });
+              return {
+                ready: true,
+                hasAnimation: Boolean(smil || animations.length),
+                hasInteraction: Boolean(
+                  authoredLink || authoredScript || authoredHandler || interactiveStyle
+                )
+              };
+            })()
+            """,
+            in: webView,
+            timeout: deadline.remaining()
+        )
+        try deadline.check()
+        guard let payload = value as? [String: Any] else {
+            return SVGRuntimeState(ready: false, hasAnimation: false, hasInteraction: false)
+        }
+        return SVGRuntimeState(
+            ready: payload["ready"] as? Bool ?? false,
+            hasAnimation: payload["hasAnimation"] as? Bool ?? false,
+            hasInteraction: payload["hasInteraction"] as? Bool ?? false
+        )
+    }
+
+    func evaluateInDocument(_ expression: String, timeout: Duration) async throws -> Any? {
+        let expressionData = try JSONSerialization.data(withJSONObject: [expression])
+        guard let expressionArray = String(bytes: expressionData, encoding: .utf8) else {
+            throw PresentationPreparationError.renderingFailed
+        }
+        let expressionJSON = String(expressionArray.dropFirst().dropLast())
+        return try await frameProbe.evaluateJavaScript(
+            "window.eval(\(expressionJSON))",
+            in: webView,
+            timeout: timeout
+        )
+    }
+
+    func synchronizePlayback(
+        isPlaying: Bool,
+        deadline: PresentationReadinessDeadline
+    ) async throws {
+        _ = try await frameProbe.evaluateJavaScript(
+            playbackScript(isPlaying: isPlaying),
+            in: webView,
+            timeout: deadline.remaining()
+        )
+        try deadline.check()
+    }
+
+    func synchronizeMorph(
+        isWindowMorphing: Bool,
+        deadline: PresentationReadinessDeadline
+    ) async throws {
+        _ = try await frameProbe.evaluateJavaScript(
+            morphScript(isWindowMorphing: isWindowMorphing),
+            in: webView,
+            timeout: deadline.remaining()
+        )
+        try deadline.check()
+    }
+
+    func applyPlayback(isPlaying: Bool) {
+        webView.evaluateJavaScript(playbackScript(isPlaying: isPlaying)) { _, _ in }
+    }
+
+    func applyMorph(isWindowMorphing: Bool) {
+        webView.evaluateJavaScript(morphScript(isWindowMorphing: isWindowMorphing)) { _, _ in }
+    }
+
+    private func playbackScript(isPlaying: Bool) -> String {
+        """
+        (() => {
+          const root = document.documentElement;
+          const playing = \(isPlaying ? "true" : "false");
+          if (playing) root?.unpauseAnimations?.();
+          else root?.pauseAnimations?.();
+          for (const animation of (document.getAnimations?.() || [])) {
+            if (playing) animation.play(); else animation.pause();
+          }
+        })()
+        """
+    }
+
+    private func morphScript(isWindowMorphing: Bool) -> String {
+        """
+        (() => {
+          const root = document.documentElement;
+          if (!root) return;
+          if (\(isWindowMorphing ? "true" : "false")) {
+            if (!Object.prototype.hasOwnProperty.call(window, '__oneviewAspectRatio')) {
+              window.__oneviewAspectRatio = root.hasAttribute('preserveAspectRatio')
+                ? root.getAttribute('preserveAspectRatio') : null;
+            }
+            root.setAttribute('preserveAspectRatio', 'none');
+          } else if (Object.prototype.hasOwnProperty.call(window, '__oneviewAspectRatio')) {
+            if (window.__oneviewAspectRatio === null) root.removeAttribute('preserveAspectRatio');
+            else root.setAttribute('preserveAspectRatio', window.__oneviewAspectRatio);
+            delete window.__oneviewAspectRatio;
+          }
+        })()
+        """
+    }
+}

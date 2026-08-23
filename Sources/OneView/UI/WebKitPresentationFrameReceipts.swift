@@ -1,0 +1,95 @@
+import AppKit
+@preconcurrency import WebKit
+
+struct WebKitViewportFrameReceipt {
+    let width: CGFloat
+    let height: CGFloat
+    let scale: CGFloat
+}
+
+struct WebKitTextDocumentFrameReceipt: Equatable {
+    let visibleDocumentID: String
+    let visibleGeneration: Int
+}
+
+@MainActor
+extension WebKitFrameProbe {
+    func animationFrameTextDocumentReceipt(
+        in webView: WKWebView,
+        timeout: Duration
+    ) async throws -> WebKitTextDocumentFrameReceipt {
+        let value = try await callAsyncJavaScript(
+            """
+            return await new Promise((resolve, reject) => {
+              requestAnimationFrame(() => {
+                const bridge = window.OneViewDocumentBridge;
+                if (!bridge || typeof bridge.inspect !== 'function') {
+                  reject(Object.assign(new Error('Text bridge unavailable'), {
+                    code: 'bridge_unavailable'
+                  }));
+                  return;
+                }
+                const state = bridge.inspect();
+                resolve({
+                  visibleDocumentID: state.visibleDocumentID || '',
+                  visibleGeneration: state.visibleGeneration || 0
+                });
+              });
+            });
+            """,
+            in: webView,
+            timeout: timeout
+        )
+        guard let payload = value as? [String: Any],
+              let visibleDocumentID = payload["visibleDocumentID"] as? String,
+              let generation = payload["visibleGeneration"] as? NSNumber
+        else { throw PresentationPreparationError.renderingFailed }
+        return WebKitTextDocumentFrameReceipt(
+            visibleDocumentID: visibleDocumentID,
+            visibleGeneration: generation.intValue
+        )
+    }
+
+    func animationFrameViewportReceipt(
+        in webView: WKWebView,
+        timeout: Duration
+    ) async throws -> WebKitViewportFrameReceipt {
+        // WebKit may suspend rAF for an occluded pending surface. The one timer
+        // boundary keeps that receipt live; the paired snapshot remains the
+        // proof that the compositor actually produced the requested frame.
+        let value = try await callAsyncJavaScript(
+            """
+            return await new Promise(resolve => {
+              let finished = false;
+              const capture = () => {
+                if (finished) return;
+                finished = true;
+                const viewport = window.visualViewport;
+                resolve({
+                  width: viewport?.width ?? window.innerWidth,
+                  height: viewport?.height ?? window.innerHeight,
+                  scale: viewport?.scale ?? 1
+                });
+              };
+              const frameRequest = requestAnimationFrame(capture);
+              setTimeout(() => {
+                cancelAnimationFrame(frameRequest);
+                capture();
+              }, 50);
+            });
+            """,
+            in: webView,
+            timeout: timeout
+        )
+        guard let payload = value as? [String: Any],
+              let width = payload["width"] as? NSNumber,
+              let height = payload["height"] as? NSNumber,
+              let scale = payload["scale"] as? NSNumber
+        else { throw PresentationPreparationError.renderingFailed }
+        return WebKitViewportFrameReceipt(
+            width: CGFloat(width.doubleValue),
+            height: CGFloat(height.doubleValue),
+            scale: CGFloat(scale.doubleValue)
+        )
+    }
+}

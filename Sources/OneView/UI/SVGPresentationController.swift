@@ -21,6 +21,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
     private let frameProbe: WebKitFrameProbe
     private let readinessPolicy: SVGReadinessPolicy
     private let readinessClock: PresentationReadinessClock
+    private let runtimeBridge: SVGRuntimeBridge
     private var preparationTask: Task<Void, Error>?
     private var recoveryTask: Task<Void, Never>?
     private var viewportRecoveryTask: Task<Void, Never>?
@@ -68,7 +69,14 @@ package final class SVGPresentationController: NSObject, ObservableObject {
             resourceHandler,
             forURLScheme: SVGResourceSchemeHandler.scheme
         )
-        webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        self.webView = webView
+        runtimeBridge = SVGRuntimeBridge(
+            webView: webView,
+            frameProbe: frameProbe,
+            scriptPolicy: scriptPolicy,
+            source: source
+        )
         canvasView = SVGCanvasView(webView: webView)
         super.init()
 
@@ -164,92 +172,17 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         webView.navigationDelegate = nil
     }
 
-    func runtimeState() async throws -> RuntimeState {
-        try await runtimeState(
+    func runtimeState() async throws -> SVGRuntimeState {
+        try await runtimeBridge.state(
             deadline: readinessPolicy.firstFrameDeadline(using: readinessClock)
         )
     }
 
-    private func runtimeState(
-        deadline: PresentationReadinessDeadline
-    ) async throws -> RuntimeState {
-        let authoredScript = scriptPolicy.allowsJavaScript && source.hasAuthoredScript
-        let authoredHandlersAllowed = scriptPolicy.allowsJavaScript
-        let value = try await frameProbe.evaluateJavaScript(
-            """
-            (() => {
-              const root = document.documentElement;
-              if (document.readyState !== 'complete'
-                  || !root
-                  || root.localName?.toLowerCase() !== 'svg') {
-                return { ready: false, hasAnimation: false, hasInteraction: false };
-              }
-              const smil = document.querySelector('animate, animateMotion, animateTransform, set');
-              const animations = document.getAnimations ? document.getAnimations() : [];
-              const authoredLink = document.querySelector('[tabindex], foreignObject')
-                || Array.from(document.querySelectorAll('a')).some(link =>
-                  link.hasAttribute('href')
-                  || link.hasAttributeNS('http://www.w3.org/1999/xlink', 'href')
-                );
-              const authoredScript = \(authoredScript ? "true" : "false");
-              const authoredHandler = \(authoredHandlersAllowed ? "true" : "false")
-                && Array.from(document.querySelectorAll('*')).some(element =>
-                  Array.from(element.attributes || []).some(attribute =>
-                    attribute.name.toLowerCase().startsWith('on')
-                  )
-                );
-              const interactiveStyle = Array.from(document.styleSheets || []).some(sheet => {
-                try {
-                  const visitsPointerState = rules => Array.from(rules || []).some(rule =>
-                    String(rule.selectorText || '').includes(':hover')
-                    || String(rule.selectorText || '').includes(':active')
-                    || visitsPointerState(rule.cssRules)
-                  );
-                  return visitsPointerState(sheet.cssRules);
-                } catch (_) {
-                  return false;
-                }
-              });
-              return {
-                ready: true,
-                hasAnimation: Boolean(smil || animations.length),
-                hasInteraction: Boolean(
-                  authoredLink || authoredScript || authoredHandler || interactiveStyle
-                )
-              };
-            })()
-            """,
-            in: webView,
-            timeout: deadline.remaining()
-        )
-        try deadline.check()
-        guard let payload = value as? [String: Any] else {
-            return RuntimeState(ready: false, hasAnimation: false, hasInteraction: false)
-        }
-        return RuntimeState(
-            ready: payload["ready"] as? Bool ?? false,
-            hasAnimation: payload["hasAnimation"] as? Bool ?? false,
-            hasInteraction: payload["hasInteraction"] as? Bool ?? false
-        )
-    }
-
     func evaluateInSVGDocument(_ expression: String) async throws -> Any? {
-        let expressionData = try JSONSerialization.data(withJSONObject: [expression])
-        guard let expressionArray = String(bytes: expressionData, encoding: .utf8) else {
-            throw PresentationPreparationError.renderingFailed
-        }
-        let expressionJSON = String(expressionArray.dropFirst().dropLast())
-        return try await frameProbe.evaluateJavaScript(
-            "window.eval(\(expressionJSON))",
-            in: webView,
+        try await runtimeBridge.evaluateInDocument(
+            expression,
             timeout: readinessPolicy.firstFrameTimeout
         )
-    }
-
-    struct RuntimeState: Equatable {
-        let ready: Bool
-        let hasAnimation: Bool
-        let hasInteraction: Bool
     }
 }
 
@@ -279,24 +212,20 @@ private extension SVGPresentationController {
         try navigationDeadline.check()
         try Task.checkCancellation()
         let firstFrameDeadline = readinessPolicy.firstFrameDeadline(using: readinessClock)
-        let state = try await runtimeState(deadline: firstFrameDeadline)
+        let state = try await runtimeBridge.state(deadline: firstFrameDeadline)
         guard state.ready else { throw PresentationPreparationError.renderingFailed }
         hasAnimation = state.hasAnimation
         hasInteractiveDocument = state.hasInteraction
         canvasView.setDocumentInteraction(state.hasInteraction)
         if !hasAnimation { isPlaying = false }
-        _ = try await frameProbe.evaluateJavaScript(
-            playbackStateScript,
-            in: webView,
-            timeout: firstFrameDeadline.remaining()
+        try await runtimeBridge.synchronizePlayback(
+            isPlaying: isPlaying,
+            deadline: firstFrameDeadline
         )
-        try firstFrameDeadline.check()
-        _ = try await frameProbe.evaluateJavaScript(
-            morphStateScript,
-            in: webView,
-            timeout: firstFrameDeadline.remaining()
+        try await runtimeBridge.synchronizeMorph(
+            isWindowMorphing: isWindowMorphing,
+            deadline: firstFrameDeadline
         )
-        try firstFrameDeadline.check()
         try await prepareFirstCompositorFrame(deadline: firstFrameDeadline)
         isPrepared = true
     }
@@ -406,50 +335,13 @@ private extension SVGPresentationController {
     }
 
     private func applyPlaybackState() {
-        evaluate(playbackStateScript)
-    }
-
-    private var playbackStateScript: String {
-        """
-        (() => {
-          const root = document.documentElement;
-          const playing = \(isPlaying ? "true" : "false");
-          if (playing) root?.unpauseAnimations?.();
-          else root?.pauseAnimations?.();
-          for (const animation of (document.getAnimations?.() || [])) {
-            if (playing) animation.play(); else animation.pause();
-          }
-        })()
-        """
+        guard isPrepared, !isInvalidated else { return }
+        runtimeBridge.applyPlayback(isPlaying: isPlaying)
     }
 
     private func applyMorphState() {
-        evaluate(morphStateScript)
-    }
-
-    private var morphStateScript: String {
-        """
-        (() => {
-          const root = document.documentElement;
-          if (!root) return;
-          if (\(isWindowMorphing ? "true" : "false")) {
-            if (!Object.prototype.hasOwnProperty.call(window, '__oneviewAspectRatio')) {
-              window.__oneviewAspectRatio = root.hasAttribute('preserveAspectRatio')
-                ? root.getAttribute('preserveAspectRatio') : null;
-            }
-            root.setAttribute('preserveAspectRatio', 'none');
-          } else if (Object.prototype.hasOwnProperty.call(window, '__oneviewAspectRatio')) {
-            if (window.__oneviewAspectRatio === null) root.removeAttribute('preserveAspectRatio');
-            else root.setAttribute('preserveAspectRatio', window.__oneviewAspectRatio);
-            delete window.__oneviewAspectRatio;
-          }
-        })()
-        """
-    }
-
-    private func evaluate(_ script: String) {
         guard isPrepared, !isInvalidated else { return }
-        webView.evaluateJavaScript(script) { _, _ in }
+        runtimeBridge.applyMorph(isWindowMorphing: isWindowMorphing)
     }
 
     private func copyDocument(to pasteboard: NSPasteboard) -> Bool {
@@ -548,45 +440,5 @@ extension SVGPresentationController: WKNavigationDelegate {
                 reportTerminalSessionFailure(error)
             }
         }
-    }
-}
-
-@MainActor
-private enum SVGWebIsolation {
-    private static var cachedRule: WKContentRuleList?
-
-    static func networkBlockRule(
-        frameProbe: WebKitFrameProbe,
-        deadline: PresentationReadinessDeadline
-    ) async throws -> WKContentRuleList {
-        if let cachedRule {
-            try deadline.check()
-            return cachedRule
-        }
-        let rule = try await compileNetworkBlockRule(
-            frameProbe: frameProbe,
-            deadline: deadline
-        )
-        try deadline.check()
-        cachedRule = rule
-        return rule
-    }
-
-    private static func compileNetworkBlockRule(
-        frameProbe: WebKitFrameProbe,
-        deadline: PresentationReadinessDeadline
-    ) async throws -> WKContentRuleList {
-        let source = """
-        [
-          { "trigger": { "url-filter": "^http" }, "action": { "type": "block" } },
-          { "trigger": { "url-filter": "^ws" }, "action": { "type": "block" } },
-          { "trigger": { "url-filter": "^ftp" }, "action": { "type": "block" } }
-        ]
-        """
-        return try await frameProbe.compileContentRuleList(
-            identifier: "com.oneview.viewer.svg-network-isolation-v1",
-            source: source,
-            timeout: deadline.remaining()
-        )
     }
 }

@@ -19,20 +19,20 @@ final class TextDocumentBridgeCoordinator: NSObject {
     private let shellProvider: () throws -> String
     private let frameProbe: WebKitFrameProbe
     private let viewportTransition: TextDocumentViewportTransition
-    private let editingGate = TextDocumentEditingGate()
-    private let diagramActions = DiagramSVGActionController()
-    private let referenceNavigator: DocumentReferenceNavigator
+    let editingGate = TextDocumentEditingGate()
+    let diagramActions = DiagramSVGActionController()
+    let referenceNavigator: DocumentReferenceNavigator
     private var loadedDocumentURL: URL?
-    private var loadedBaseURL: URL?
-    private var activeDocumentID = ""
+    var loadedBaseURL: URL?
+    var activeDocumentID = ""
     private var lastSeenSourceRevision = -1
     private var expectsSourceEcho = false
     private var revisionHighWatermark = 0
     private var retainedCandidateIDs: Set<String> = []
     private var runtimeFlight: Task<Void, Error>?
     private var runtimeGate: TextDocumentRuntimeGate?
-    private var shellNavigation: WKNavigation?
-    private var isLoadingShell = false
+    var shellNavigation: WKNavigation?
+    var isLoadingShell = false
     private var hasLoadedShell = false
     private var terminalRuntimeFailure: Error?
     private var runtimeFailureHandler: (@MainActor (Error) -> Void)?
@@ -243,85 +243,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
     }
 }
 
-extension TextDocumentBridgeCoordinator: WKNavigationDelegate {
-    func webView(
-        _: WKWebView,
-        decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
-    ) {
-        switch TextDocumentWebNavigationPolicy.decision(
-            for: navigationAction,
-            isLoadingShell: isLoadingShell
-        ) {
-        case .allow:
-            decisionHandler(.allow)
-        case .activateReference:
-            referenceNavigator.activate(navigationAction, documentRoot: loadedBaseURL)
-            decisionHandler(.cancel)
-        case .cancel:
-            decisionHandler(.cancel)
-        }
-    }
-
-    func webView(_: WKWebView, didFinish navigation: WKNavigation!) {
-        if let shellNavigation, navigation === shellNavigation {
-            self.shellNavigation = nil
-        }
-    }
-
-    func webView(_: WKWebView, didFail navigation: WKNavigation!, withError _: Error) {
-        failNavigation(navigation)
-    }
-
-    func webView(
-        _: WKWebView,
-        didFailProvisionalNavigation navigation: WKNavigation!,
-        withError _: Error
-    ) {
-        failNavigation(navigation)
-    }
-
-    func webViewWebContentProcessDidTerminate(_: WKWebView) {
-        finishRuntimeFailure(TextDocumentBridgeError.failed(code: "web_process_terminated"))
-    }
-}
-
-extension TextDocumentBridgeCoordinator: WKScriptMessageHandler {
-    func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.name == Self.messageHandlerName,
-              let body = message.body as? [String: Any],
-              let kind = body["kind"] as? String
-        else { return }
-        switch kind {
-        case "runtimeReady":
-            receiveRuntimeReady(body, in: message.webView)
-        case "runtimeFailed":
-            finishRuntimeFailure(TextDocumentBridgeError.failed(
-                code: body["code"] as? String ?? "runtime_failed"
-            ))
-        case "sourceChanged":
-            receiveSourceChange(body, in: message.webView)
-        case "visibleDocumentChanged":
-            editingGate.reconcile(in: message.webView)
-        case "diagramMenu":
-            diagramActions.presentMenu(
-                from: body,
-                expectedDocumentID: activeDocumentID,
-                in: message.webView
-            )
-        case "referenceActivated":
-            referenceNavigator.activate(
-                body,
-                expectedDocumentID: activeDocumentID,
-                documentRoot: loadedBaseURL
-            )
-        default:
-            break
-        }
-    }
-}
-
-private extension TextDocumentBridgeCoordinator {
+extension TextDocumentBridgeCoordinator {
     func ensureRuntime(
         in webView: TextDocumentWebView,
         deadline: PresentationReadinessDeadline
@@ -509,55 +431,5 @@ private extension TextDocumentBridgeCoordinator {
         var documentIDs = retainedCandidateIDs
         if !activeDocumentID.isEmpty { documentIDs.insert(activeDocumentID) }
         resourceSchemeHandler.retain(documentIDs: documentIDs)
-    }
-}
-
-@MainActor
-private final class TextDocumentRuntimeGate {
-    private var continuation: CheckedContinuation<Void, Error>?
-    private var timeoutTask: Task<Void, Never>?
-    private var result: Result<Void, Error>?
-
-    func value(timeout: Duration) async throws {
-        try Task.checkCancellation()
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                if let result {
-                    continuation.resume(with: result)
-                    return
-                }
-                self.continuation = continuation
-                timeoutTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: max(timeout, .zero))
-                    guard !Task.isCancelled else { return }
-                    self?.fail(TextDocumentBridgeError.timedOut)
-                }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                self?.cancel()
-            }
-        }
-    }
-
-    func succeed() {
-        resolve(.success(()))
-    }
-
-    func fail(_ error: Error) {
-        resolve(.failure(error))
-    }
-
-    func cancel() {
-        resolve(.failure(CancellationError()))
-    }
-
-    private func resolve(_ result: Result<Void, Error>) {
-        guard self.result == nil else { return }
-        self.result = result
-        timeoutTask?.cancel()
-        timeoutTask = nil
-        continuation?.resume(with: result)
-        continuation = nil
     }
 }

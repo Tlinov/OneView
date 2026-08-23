@@ -20,6 +20,7 @@ KINDS = {
     "text": Path("Build/Benchmarks/text-document-latest.json"),
     "native": Path("Build/Benchmarks/native-presentations-latest.json"),
     "parity": Path("Build/Benchmarks/presentation-parity-latest.json"),
+    "fidelity": Path("Build/Benchmarks/presentation-fidelity-latest.json"),
     "presentationTrace": Path("Build/Benchmarks/presentation-trace/receipt.json"),
 }
 MANIFEST_NAME = "ReleasePerformanceEvidence.json"

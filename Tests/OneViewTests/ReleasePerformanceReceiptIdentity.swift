@@ -57,6 +57,7 @@ enum ReleasePerformanceReceiptIdentityError: Error, Equatable {
 
 enum BenchmarkSourceRevision {
     private static let environmentKeys = [
+        "ONEVIEW_FIDELITY_COMMIT",
         "ONEVIEW_BENCHMARK_COMMIT",
         "ONEVIEW_DIAGRAM_BENCHMARK_COMMIT",
         "ONEVIEW_TEXT_BENCHMARK_COMMIT",

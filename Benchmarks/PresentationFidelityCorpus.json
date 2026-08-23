@@ -1,0 +1,372 @@
+{
+  "binaryFixtures": [
+    {
+      "file": "raster-fidelity-animated.webp",
+      "generator": "scripts/generate-presentation-fidelity-fixtures.sh",
+      "generatorVersion": 1,
+      "license": "CC0-1.0",
+      "licenseReceipt": "Benchmarks/PresentationFidelityFixtures.LICENSE",
+      "licenseReceiptSHA256": "5f2165ba3f168575be437b12501733d7cae674fa632d77d38294e91919f7cd97",
+      "sha256": "e64cd8236f127989fcb77dc78d446ebb4596e0b61ad9d562cb2999b4db3c2524",
+      "sourceIdentity": "synthetic red-blue two-frame lossless WebP at authored 90 ms"
+    },
+    {
+      "file": "raster-fidelity-gain-map.avif",
+      "generator": "scripts/generate-presentation-fidelity-fixtures.sh",
+      "generatorVersion": 1,
+      "license": "CC0-1.0",
+      "licenseReceipt": "Benchmarks/PresentationFidelityFixtures.LICENSE",
+      "licenseReceiptSHA256": "5f2165ba3f168575be437b12501733d7cae674fa632d77d38294e91919f7cd97",
+      "sha256": "e6a773e8b36a8af747b04f2dc8d99f94e71354c9b8f95d413a937495a55d8537",
+      "sourceIdentity": "synthetic SDR base and PQ alternate encoded as ISO adaptive HDR gain map"
+    },
+    {
+      "file": "raster-fidelity-hlg.avif",
+      "generator": "scripts/generate-presentation-fidelity-fixtures.sh",
+      "generatorVersion": 1,
+      "license": "CC0-1.0",
+      "licenseReceipt": "Benchmarks/PresentationFidelityFixtures.LICENSE",
+      "licenseReceiptSHA256": "5f2165ba3f168575be437b12501733d7cae674fa632d77d38294e91919f7cd97",
+      "sha256": "acf0a3cfb1051b47d6a8841fb95992109360bd48acdbbbcec31d97c4f7bb8d9b",
+      "sourceIdentity": "synthetic 10-bit Rec.2020 HLG still raster"
+    },
+    {
+      "file": "video-fidelity-hlg.mov",
+      "generator": "scripts/generate-presentation-fidelity-fixtures.sh",
+      "generatorVersion": 1,
+      "license": "CC0-1.0",
+      "licenseReceipt": "Benchmarks/PresentationFidelityFixtures.LICENSE",
+      "licenseReceiptSHA256": "5f2165ba3f168575be437b12501733d7cae674fa632d77d38294e91919f7cd97",
+      "sha256": "88eb51e661c99f13518fad69869731eef1e94fce3662c90a4756e56946e6cb5f",
+      "sourceIdentity": "synthetic 10-bit HEVC Rec.2020 HLG video"
+    },
+    {
+      "file": "video-fidelity-sdr-vfr-rotated-captioned.mov",
+      "generator": "scripts/generate-presentation-fidelity-fixtures.sh",
+      "generatorVersion": 1,
+      "license": "CC0-1.0",
+      "licenseReceipt": "Benchmarks/PresentationFidelityFixtures.LICENSE",
+      "licenseReceiptSHA256": "5f2165ba3f168575be437b12501733d7cae674fa632d77d38294e91919f7cd97",
+      "sha256": "1beefd9373e40a72132d1c66519d1fdf05c026336a3980a13983d9ce8e785e75",
+      "sourceIdentity": "synthetic Rec.709 VFR video with 90 degree transform, AAC audio, and timed text"
+    }
+  ],
+  "corpusVersion": "1.0.0",
+  "families": [
+    {
+      "axes": [
+        {
+          "evidenceSelector": "ImageIORasterDecoderTests.preservesHDRHeadroomAndKeepsSDRUntouched",
+          "expectedContract": "ImageIO decodes SDR with reference-white headroom.",
+          "fixture": "generated:raster-sdr-png-v1",
+          "id": "sdr"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityRasterEvidenceTests",
+          "expectedContract": "The decoded raster retains Display P3 color space metadata.",
+          "fixture": "generated:raster-display-p3-alpha-png-v1",
+          "id": "display-p3"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityRasterEvidenceTests",
+          "expectedContract": "The OneView display-tier decode applies the gain map and retains authored HDR headroom.",
+          "fixture": "bundle:raster-fidelity-gain-map.avif#e6a773e8b36a8af747b04f2dc8d99f94e71354c9b8f95d413a937495a55d8537",
+          "id": "hdr-gain-map"
+        },
+        {
+          "evidenceSelector": "ImageIORasterDecoderTests.preservesHDRHeadroomAndKeepsSDRUntouched",
+          "expectedContract": "The decoded PQ image retains headroom above SDR white.",
+          "fixture": "generated:raster-rec2100-pq-heic-v1",
+          "id": "pq"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityRasterEvidenceTests",
+          "expectedContract": "The decoded HLG image retains headroom above SDR white.",
+          "fixture": "bundle:raster-fidelity-hlg.avif#acf0a3cfb1051b47d6a8841fb95992109360bd48acdbbbcec31d97c4f7bb8d9b",
+          "id": "hlg"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityRasterEvidenceTests",
+          "expectedContract": "The decoded alpha channel keeps transparent and opaque samples distinct.",
+          "fixture": "generated:raster-display-p3-alpha-png-v1",
+          "id": "transparency"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityRasterEvidenceTests",
+          "expectedContract": "ImageIO applies authored EXIF orientation to geometry and pixels.",
+          "fixture": "generated:raster-exif-orientation-6-jpeg-v1",
+          "id": "exif-orientation"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityRasterEvidenceTests",
+          "expectedContract": "The same logical raster produces exact 1x and 2x backing dimensions without changing content geometry.",
+          "fixture": "generated:raster-backing-scale-1x-2x-v1",
+          "id": "display-scale-1x-2x"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityRasterEvidenceTests",
+          "expectedContract": "A 100 MP source publishes exact source geometry and a bounded viewport-tier decode.",
+          "fixture": "generated:raster-sparse-10000x10000-tiff-v1",
+          "id": "large-100mp"
+        },
+        {
+          "evidenceSelector": "ImageIORasterDecoderTests.decodesEveryAnimatedFrameAndItsTiming",
+          "expectedContract": "GIF authored frame duration survives decode.",
+          "fixture": "generated:raster-two-frame-gif-120ms-v1",
+          "id": "gif-timing"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityRasterEvidenceTests",
+          "expectedContract": "APNG authored frame duration survives decode.",
+          "fixture": "generated:raster-two-frame-apng-80ms-v1",
+          "id": "apng-timing"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityRasterEvidenceTests",
+          "expectedContract": "WebP authored frame duration survives decode.",
+          "fixture": "bundle:raster-fidelity-animated.webp#e64cd8236f127989fcb77dc78d446ebb4596e0b61ad9d562cb2999b4db3c2524",
+          "id": "webp-timing"
+        },
+        {
+          "evidenceSelector": "ImageIORasterDecoderTests.animatedAVIFPlaysWithItsAuthoredTiming",
+          "expectedContract": "Animated AVIF authored frame duration survives decode.",
+          "fixture": "embedded:imageio-animated-avif-base64-v1",
+          "id": "avif-timing"
+        }
+      ],
+      "id": "raster"
+    },
+    {
+      "axes": [
+        {
+          "evidenceSelector": "PDFPresentationIntegrationTests.livePDFKeepsTextLinksAndVectorZoomInOneController",
+          "expectedContract": "PDFKit exposes authored text as a native selection.",
+          "fixture": "generated:pdf-live-document-v1",
+          "id": "selectable-text"
+        },
+        {
+          "evidenceSelector": "PDFPresentationIntegrationTests.livePDFKeepsTextLinksAndVectorZoomInOneController",
+          "expectedContract": "The same PDFView reaches 1600 percent native vector zoom.",
+          "fixture": "generated:pdf-live-document-v1",
+          "id": "vector-1600-percent"
+        },
+        {
+          "evidenceSelector": "PDFPresentationIntegrationTests.livePDFKeepsTextLinksAndVectorZoomInOneController",
+          "expectedContract": "PDFKit preserves an authored URL action.",
+          "fixture": "generated:pdf-live-document-v1",
+          "id": "links"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityPDFEvidenceTests",
+          "expectedContract": "PDFKit reports and presents the authored page rotation.",
+          "fixture": "generated:pdf-rotated-page-v1",
+          "id": "rotation"
+        },
+        {
+          "evidenceSelector": "PDFPresentationIntegrationTests.livePDFKeepsTextLinksAndVectorZoomInOneController",
+          "expectedContract": "PDFKit preserves the authored link annotation.",
+          "fixture": "generated:pdf-live-document-v1",
+          "id": "annotations"
+        },
+        {
+          "evidenceSelector": "PDFPresentationIntegrationTests.lockedPDFFailsBeforePublishingANativeSurface",
+          "expectedContract": "A locked PDF is rejected before a native surface can commit.",
+          "fixture": "generated:pdf-password-protected-v1",
+          "id": "password-protection"
+        },
+        {
+          "evidenceSelector": "PDFPresentationIntegrationTests.mixedPageGeometryChangesInsideTheSameNativePresentation",
+          "expectedContract": "Page navigation updates geometry inside the same PDF presentation owner.",
+          "fixture": "generated:pdf-mixed-page-sizes-v1",
+          "id": "mixed-page-sizes"
+        }
+      ],
+      "id": "pdf"
+    },
+    {
+      "axes": [
+        {
+          "evidenceSelector": "PresentationFidelityCorpusTests.staticSVGMatchesAnIndependentWebKitReferenceAtOneTwoAndFourX",
+          "expectedContract": "WebKit renders the authored gradient identically in OneView and the independent reference.",
+          "fixture": "generated:svg-static-vector-reference-v1",
+          "id": "gradients"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityCorpusTests.staticSVGMatchesAnIndependentWebKitReferenceAtOneTwoAndFourX",
+          "expectedContract": "WebKit renders the authored filter identically in OneView and the independent reference.",
+          "fixture": "generated:svg-static-vector-reference-v1",
+          "id": "filters"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityCorpusTests.staticSVGMatchesAnIndependentWebKitReferenceAtOneTwoAndFourX",
+          "expectedContract": "WebKit renders the authored mask identically in OneView and the independent reference.",
+          "fixture": "generated:svg-static-vector-reference-v1",
+          "id": "masks"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityCorpusTests.staticSVGMatchesAnIndependentWebKitReferenceAtOneTwoAndFourX",
+          "expectedContract": "WebKit renders authored SVG text identically in OneView and the independent reference.",
+          "fixture": "generated:svg-static-vector-reference-v1",
+          "id": "text"
+        },
+        {
+          "evidenceSelector": "PresentationFidelitySVGEmbeddedFontTests",
+          "expectedContract": "The isolated SVG engine loads and applies an embedded font before its exact frame receipt.",
+          "fixture": "generated:svg-relative-system-font-copy-v1",
+          "id": "embedded-fonts"
+        },
+        {
+          "evidenceSelector": "SVGPresentationIntegrationTests.relativeStylesheetFinishesBeforePlaybackCapabilitiesCommit",
+          "expectedContract": "A relative CSS animation is loaded before authored playback capability commits.",
+          "fixture": "generated:svg-relative-css-animation-v1",
+          "id": "css-animation"
+        },
+        {
+          "evidenceSelector": "SVGPresentationIntegrationTests.webKitPreservesSMILTimeAndWindowMorphOnOneMountedVectorSurface",
+          "expectedContract": "SMIL authored time advances, pauses, and resumes on one live vector surface.",
+          "fixture": "generated:svg-live-smil-v1",
+          "id": "smil"
+        },
+        {
+          "evidenceSelector": "SVGResourceSchemeHandlerTests.relativeResourcesStayInsideTheCurrentDocumentFolder",
+          "expectedContract": "The SVG resource handler streams an allowed relative stylesheet from the canonical root.",
+          "fixture": "generated:svg-relative-css-v1",
+          "id": "relative-resources"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityCorpusTests.staticSVGMatchesAnIndependentWebKitReferenceAtOneTwoAndFourX",
+          "expectedContract": "Transparent SVG pixels match the independent WebKit reference at every scale.",
+          "fixture": "generated:svg-static-vector-reference-v1",
+          "id": "transparent-background"
+        },
+        {
+          "evidenceSelector": "SVGPresentationIntegrationTests.scriptPolicyControlsAuthoredScriptsWithoutRemovingSVGAnimation",
+          "expectedContract": "Isolated scripts execute and disabled scripts stay inert while SVG animation remains authored.",
+          "fixture": "generated:svg-script-policy-v1",
+          "id": "scripted-svg"
+        },
+        {
+          "evidenceSelector": "SVGPreparedSourceTests.resolvesIntrinsicGeometryFromCSSUnitsAndViewBox",
+          "expectedContract": "A viewBox-only SVG receives stable intrinsic geometry.",
+          "fixture": "generated:svg-viewbox-only-v1",
+          "id": "viewbox-without-size"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityCorpusTests.staticSVGMatchesAnIndependentWebKitReferenceAtOneTwoAndFourX",
+          "expectedContract": "Nested SVG viewport content matches the independent WebKit reference.",
+          "fixture": "generated:svg-static-vector-reference-v1",
+          "id": "nested-svg"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityCorpusTests.staticSVGMatchesAnIndependentWebKitReferenceAtOneTwoAndFourX",
+          "expectedContract": "OneView matches a second WebKit render at 1x, 2x, and 4x.",
+          "fixture": "generated:svg-static-vector-reference-v1",
+          "id": "reference-1x-2x-4x"
+        }
+      ],
+      "id": "svg"
+    },
+    {
+      "axes": [
+        {
+          "evidenceSelector": "PresentationFidelityVideoEvidenceTests",
+          "expectedContract": "AVFoundation reports a Rec.709 SDR video track.",
+          "fixture": "bundle:video-fidelity-sdr-vfr-rotated-captioned.mov#1beefd9373e40a72132d1c66519d1fdf05c026336a3980a13983d9ce8e785e75",
+          "id": "sdr"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityVideoEvidenceTests",
+          "expectedContract": "AVFoundation reports a 10-bit Rec.2020 HLG video track.",
+          "fixture": "bundle:video-fidelity-hlg.mov#88eb51e661c99f13518fad69869731eef1e94fce3662c90a4756e56946e6cb5f",
+          "id": "hdr"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityVideoEvidenceTests",
+          "expectedContract": "Decoded video sample timestamps preserve unequal authored frame intervals.",
+          "fixture": "bundle:video-fidelity-sdr-vfr-rotated-captioned.mov#1beefd9373e40a72132d1c66519d1fdf05c026336a3980a13983d9ce8e785e75",
+          "id": "variable-frame-rate"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityVideoEvidenceTests",
+          "expectedContract": "The video track preserves its 90 degree display transform.",
+          "fixture": "bundle:video-fidelity-sdr-vfr-rotated-captioned.mov#1beefd9373e40a72132d1c66519d1fdf05c026336a3980a13983d9ce8e785e75",
+          "id": "rotation"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityVideoEvidenceTests",
+          "expectedContract": "AVFoundation exposes the authored timed subtitle track.",
+          "fixture": "bundle:video-fidelity-sdr-vfr-rotated-captioned.mov#1beefd9373e40a72132d1c66519d1fdf05c026336a3980a13983d9ce8e785e75",
+          "id": "subtitles"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityVideoEvidenceTests",
+          "expectedContract": "Audio and video begin together and their authored ranges remain within one frame.",
+          "fixture": "bundle:video-fidelity-sdr-vfr-rotated-captioned.mov#1beefd9373e40a72132d1c66519d1fdf05c026336a3980a13983d9ce8e785e75",
+          "id": "audio-sync"
+        },
+        {
+          "evidenceSelector": "VideoPresentationIntegrationTests.pendingVideoWaitsForOneExactPlayerLayerFrame",
+          "expectedContract": "The pending AVPlayerLayer commits only after it owns a drawable exact frame.",
+          "fixture": "embedded:video-playback.mov-v1",
+          "id": "first-frame-readiness"
+        }
+      ],
+      "id": "video"
+    },
+    {
+      "axes": [
+        {
+          "evidenceSelector": "TextDocumentLoadingTests.validUTF8LogsKeepControlSequencesInsteadOfBeingMisclassifiedAsBinary",
+          "expectedContract": "UTF-8 source decodes exactly and retains its encoding identity.",
+          "fixture": "generated:text-utf8-control-sequences-v1",
+          "id": "utf8"
+        },
+        {
+          "evidenceSelector": "TextDocumentPersistenceTests",
+          "expectedContract": "UTF-16 little- and big-endian source round-trips byte for byte.",
+          "fixture": "generated:text-utf16-le-be-bom-v1",
+          "id": "utf16"
+        },
+        {
+          "evidenceSelector": "TextDocumentLoadingTests.cp1251TextRoundTripsThroughItsNativeEncoding",
+          "expectedContract": "CP1251 source decodes and re-encodes byte for byte.",
+          "fixture": "generated:text-cp1251-v1",
+          "id": "cp1251"
+        },
+        {
+          "evidenceSelector": "TextDocumentEditorIntegrationTests",
+          "expectedContract": "CodeMirror widgets edit the canonical Markdown source.",
+          "fixture": "generated:text-markdown-task-widget-v1",
+          "id": "markdown-widgets"
+        },
+        {
+          "evidenceSelector": "MermaidDiagramPresentationTests",
+          "expectedContract": "A live Mermaid widget renders vector edges and keeps native magnification.",
+          "fixture": "generated:text-mermaid-diagram-v1",
+          "id": "mermaid"
+        },
+        {
+          "evidenceSelector": "TextDocumentEditorIntegrationTests",
+          "expectedContract": "Native marked-text composition commits Cyrillic and CJK into the one editor state.",
+          "fixture": "generated:text-native-marked-composition-v1",
+          "id": "ime"
+        },
+        {
+          "evidenceSelector": "PresentationFidelityTextEvidenceTests",
+          "expectedContract": "A multi-megabyte text source loads exactly under the visible source admission limit.",
+          "fixture": "generated:text-4mib-utf8-v1",
+          "id": "large-files"
+        },
+        {
+          "evidenceSelector": "TextDocumentPersistenceTests",
+          "expectedContract": "An external file mutation is detected before save and remains untouched.",
+          "fixture": "generated:text-external-mutation-v1",
+          "id": "external-mutation"
+        }
+      ],
+      "id": "text"
+    }
+  ],
+  "runnerVersion": 1,
+  "schemaVersion": 1
+}

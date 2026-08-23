@@ -4,7 +4,10 @@ import Foundation
 import Testing
 @preconcurrency import WebKit
 
-@Suite(.serialized)
+@Suite(
+    .serialized,
+    .enabled(if: ProcessInfo.processInfo.environment["ONEVIEW_FIDELITY_EVIDENCE"] == "1")
+)
 struct PresentationFidelityCorpusTests {
     @MainActor
     @Test func staticSVGMatchesAnIndependentWebKitReferenceAtOneTwoAndFourX() async throws {
@@ -17,18 +20,27 @@ struct PresentationFidelityCorpusTests {
         let presentationWindow = makePresentationWindow(presentation)
         let reference = makeReferenceWebView()
         let referenceWindow = makeWindow(contentView: reference)
+        let frameProbe = WebKitFrameProbe()
+        let navigationDelegate = FidelityReferenceNavigationDelegate()
+        reference.navigationDelegate = navigationDelegate
         defer {
             presentation.invalidate()
             reference.stopLoading()
             presentationWindow.orderOut(nil)
             referenceWindow.orderOut(nil)
         }
-        reference.loadFileURL(
+        let navigation = try #require(reference.loadFileURL(
             fixture.url,
             allowingReadAccessTo: fixture.url.deletingLastPathComponent()
-        )
+        ))
+        let navigationReceipt = frameProbe.navigationReceipt(for: navigation)
+        navigationDelegate.install(navigationReceipt)
         try await presentation.prepare()
-        try await waitUntilReady(reference)
+        try await frameProbe.waitForNavigation(navigationReceipt, timeout: .seconds(8))
+        _ = try await frameProbe.animationFrameViewportReceipt(
+            in: reference,
+            timeout: .seconds(2)
+        )
 
         for scale in [CGFloat(1), 2, 4] {
             let size = CGSize(width: 320 * scale, height: 180 * scale)
@@ -41,10 +53,16 @@ struct PresentationFidelityCorpusTests {
             reference.frame.size = size
             reference.layoutSubtreeIfNeeded()
             reference.setMagnification(scale, centeredAt: .zero)
-            try await Task.sleep(for: .milliseconds(30))
+            _ = try await frameProbe.animationFrameViewportReceipt(
+                in: reference,
+                timeout: .seconds(2)
+            )
 
-            let actual = try await snapshot(findWebView(in: presentation.canvasView))
-            let expected = try await snapshot(reference)
+            let actual = try await snapshot(
+                findWebView(in: presentation.canvasView),
+                probe: frameProbe
+            )
+            let expected = try await snapshot(reference, probe: frameProbe)
             #expect(actual.width == expected.width)
             #expect(actual.height == expected.height)
             #expect(rgba(actual) == rgba(expected))
@@ -98,24 +116,17 @@ struct PresentationFidelityCorpusTests {
     }
 
     @MainActor
-    private func waitUntilReady(_ webView: WKWebView) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(4))
-        while clock.now < deadline {
-            let ready = try? await webView.evaluateJavaScript(
-                "document.readyState === 'complete'"
-            ) as? Bool
-            if ready == true { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        throw PresentationPreparationError.timedOut
-    }
-
-    @MainActor
-    private func snapshot(_ webView: WKWebView) async throws -> CGImage {
+    private func snapshot(
+        _ webView: WKWebView,
+        probe: WebKitFrameProbe
+    ) async throws -> CGImage {
         let configuration = WKSnapshotConfiguration()
         configuration.rect = webView.bounds
-        let image = try await webView.takeSnapshot(configuration: configuration)
+        let image = try await probe.snapshot(
+            of: webView,
+            configuration: configuration,
+            timeout: .seconds(2)
+        )
         return try #require(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
     }
 
@@ -138,6 +149,38 @@ struct PresentationFidelityCorpusTests {
             )
         }
         return data
+    }
+}
+
+@MainActor
+private final class FidelityReferenceNavigationDelegate: NSObject, WKNavigationDelegate {
+    private var receipt: WebKitFrameProbe.NavigationReceipt?
+
+    func install(_ receipt: WebKitFrameProbe.NavigationReceipt) {
+        self.receipt = receipt
+    }
+
+    func webView(_: WKWebView, didFinish navigation: WKNavigation!) {
+        guard let navigation else { return }
+        receipt?.resolveSuccess(for: navigation)
+    }
+
+    func webView(_: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        guard let navigation else { return }
+        receipt?.resolveFailure(error, for: navigation)
+    }
+
+    func webView(
+        _: WKWebView,
+        didFailProvisionalNavigation navigation: WKNavigation!,
+        withError error: any Error
+    ) {
+        guard let navigation else { return }
+        receipt?.resolveFailure(error, for: navigation)
+    }
+
+    func webViewWebContentProcessDidTerminate(_: WKWebView) {
+        receipt?.failForWebContentTermination()
     }
 }
 

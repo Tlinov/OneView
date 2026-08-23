@@ -62,4 +62,11 @@ final class TextDocumentViewportTransition {
             webView?.magnification = 1
         }
     }
+
+    func discard(documentID: String) {
+        guard pendingDocumentID == documentID else { return }
+        pendingDocumentID = nil
+        pendingRestoreOffset = 0
+        webView = nil
+    }
 }

@@ -178,7 +178,7 @@ private final class FrozenTextNavigationFixture {
 
 private extension ViewerModel {
     var currentFrozenTextDocument: EditableTextDocument? {
-        guard case let .presented(_, .text(document)) = state else { return nil }
-        return document
+        guard case let .presented(_, .text(presentation)) = state else { return nil }
+        return presentation.document
     }
 }

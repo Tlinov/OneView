@@ -9,9 +9,9 @@ actor PresentationSourceRepository {
 
     static let shared = PresentationSourceRepository()
 
-    struct SystemPreviewSource: @unchecked Sendable {
+    struct SystemPreviewSource {
         let sourceGeometry: ImageSourceGeometry
-        fileprivate let previewImage: CGImage
+        let sourceFingerprint: String
     }
 
     struct PreparationSnapshot: Equatable {
@@ -50,36 +50,45 @@ actor PresentationSourceRepository {
     }
 
     fileprivate enum SourceArtifact: @unchecked Sendable {
-        case pdf(PDFPreparedSource)
-        case svg(SVGDocument)
-        case video(VideoPreparedSource)
+        case pdf(PDFWarmMetadata)
+        case svg(SVGPreparedSource)
+        case video(VideoWarmMetadata)
         case text(TextDocumentLoader.LoadedDocument)
         case systemPreview(SystemPreviewSource)
 
         var byteCost: Int {
             switch self {
-            case let .pdf(source):
-                Self.fileByteCost(source.url)
+            case let .pdf(metadata):
+                metadata.byteCost
             case let .svg(document):
                 max(document.sourceData.count, 1)
-            case let .video(source):
-                // AVFoundation does not expose AVURLAsset heap usage. A loaded
-                // metadata source is charged a bounded share of its file size;
-                // only two neighboring sources are requested by the caller.
-                min(max(Self.fileByteCost(source.url), 256 * 1024), 8 * 1024 * 1024)
+            case let .video(metadata):
+                metadata.byteCost
             case let .text(document):
-                max(document.source.utf8.count, 1)
+                max(
+                    document.source.utf8.count,
+                    document.source.utf16.count * MemoryLayout<UInt16>.stride,
+                    1
+                )
             case let .systemPreview(source):
-                source.previewImage.bytesPerRow * source.previewImage.height
+                MemoryLayout<SystemPreviewSource>.stride
+                    + source.sourceFingerprint.utf8.count
             }
         }
 
-        private static func fileByteCost(_ url: URL) -> Int {
-            let values = try? url.resourceValues(forKeys: [
-                .fileAllocatedSizeKey,
-                .fileSizeKey,
-            ])
-            return max(values?.fileAllocatedSize ?? values?.fileSize ?? 0, 1)
+        var sourceFingerprint: String {
+            switch self {
+            case let .pdf(metadata):
+                metadata.sourceFingerprint
+            case let .svg(source):
+                source.sourceFingerprint
+            case let .text(document):
+                document.fileSnapshot.fingerprint
+            case let .video(metadata):
+                metadata.sourceFingerprint
+            case let .systemPreview(source):
+                source.sourceFingerprint
+            }
         }
     }
 
@@ -91,8 +100,7 @@ actor PresentationSourceRepository {
 
     private struct CachedSource {
         let loaded: LoadedSource
-        let artifactID: PresentationResourceBudget.ArtifactID
-        var accessSequence: UInt64
+        let artifactID: PresentationMemoryBudget.ArtifactID
     }
 
     private enum FlightState {
@@ -110,28 +118,32 @@ actor PresentationSourceRepository {
         var state: FlightState
     }
 
-    private static let maximumCachedSources = 8
+    private struct PreparationDependencies {
+        let textDocumentLoader: TextDocumentLoading
+        let systemPreviewRenderer: QuickLookPreviewRenderer
+        let resourceBudget: PresentationMemoryBudget
+    }
+
     private static let systemPreviewPixelSize = 512
 
     private let textDocumentLoader: TextDocumentLoading
     private let systemPreviewRenderer: QuickLookPreviewRenderer
-    private let resourceBudget: PresentationResourceBudget
+    private let resourceBudget: PresentationMemoryBudget
     private let maximumConcurrentPreparations: Int
     private let resourceOwnerID = UUID()
     private var cache: [SourceKey: CachedSource] = [:]
     private var flights: [SourceKey: SourceFlight] = [:]
-    private var cacheAccessSequence: UInt64 = 0
     private var flightSequence: UInt64 = 0
 
     init(
-        textDocumentLoader: @escaping TextDocumentLoading = {
-            try await TextDocumentLoader.loadDocument($0)
-        },
+        textDocumentLoader: TextDocumentLoading? = nil,
         systemPreviewRenderer: QuickLookPreviewRenderer = QuickLookPreviewRenderer(),
-        resourceBudget: PresentationResourceBudget = .shared,
+        resourceBudget: PresentationMemoryBudget = .shared,
         maximumConcurrentPreparations: Int = 2
     ) {
-        self.textDocumentLoader = textDocumentLoader
+        self.textDocumentLoader = textDocumentLoader ?? { url in
+            try await TextDocumentLoader.loadDocument(url, memoryBudget: resourceBudget)
+        }
         self.systemPreviewRenderer = systemPreviewRenderer
         self.resourceBudget = resourceBudget
         self.maximumConcurrentPreparations = max(maximumConcurrentPreparations, 1)
@@ -145,11 +157,7 @@ actor PresentationSourceRepository {
 }
 
 extension PresentationSourceRepository {
-    func prefetch(
-        _ asset: ImageAsset,
-        plan: PresentationPlan,
-        maxPixelSize _: Int
-    ) async {
+    func prefetch(_ asset: ImageAsset, plan: PresentationPlan) async {
         guard Family(plan) != nil else { return }
         _ = try? await load(asset.url, plan: plan, priority: .utility)
     }
@@ -162,13 +170,17 @@ extension PresentationSourceRepository {
     }
 
     func takePDF(_ url: URL) async throws -> PDFPreparedSource {
-        guard case let .pdf(source) = try await take(url, plan: .pdf) else {
+        guard case let .pdf(metadata) = try await take(url, plan: .pdf) else {
             throw PresentationPreparationError.unsupported
         }
-        return source
+        return try PDFPreparedSource(
+            url: url,
+            metadata: metadata,
+            memoryBudget: resourceBudget
+        )
     }
 
-    func takeSVG(_ url: URL) async throws -> SVGDocument {
+    func takeSVG(_ url: URL) async throws -> SVGPreparedSource {
         guard case let .svg(document) = try await take(url, plan: .svg) else {
             throw PresentationPreparationError.unsupported
         }
@@ -176,10 +188,12 @@ extension PresentationSourceRepository {
     }
 
     func takeVideo(_ url: URL) async throws -> VideoPreparedSource {
-        guard case let .video(source) = try await take(url, plan: .video) else {
-            throw PresentationPreparationError.unsupported
-        }
-        return source
+        await discardWarmMetadata(for: url, family: .video)
+        return try await VideoPreparedSource.load(
+            url,
+            priority: .userInitiated,
+            memoryBudget: resourceBudget
+        )
     }
 
     func takeText(
@@ -203,9 +217,26 @@ extension PresentationSourceRepository {
         let loaded = try await load(url, plan: plan, priority: .userInitiated)
         if let cached = cache[loaded.key], cached.loaded.admissionID == loaded.admissionID {
             cache[loaded.key] = nil
-            await resourceBudget.remove(cached.artifactID)
+            await resourceBudget.removeArtifact(cached.artifactID)
         }
         return loaded.artifact
+    }
+
+    private func discardWarmMetadata(for url: URL, family: Family) async {
+        let normalizedURL = url.standardizedFileURL
+        let key = SourceKey(
+            fingerprint: FileContentFingerprint.make(for: normalizedURL),
+            family: family
+        )
+        if let cached = cache.removeValue(forKey: key) {
+            await resourceBudget.removeArtifact(cached.artifactID)
+        }
+        guard let flight = flights.removeValue(forKey: key) else { return }
+        if case let .running(task) = flight.state {
+            task.cancel()
+        }
+        await flight.pendingLoad.resolve(.failure(CancellationError()))
+        startQueuedLoads()
     }
 
     private func load(
@@ -221,10 +252,7 @@ extension PresentationSourceRepository {
             fingerprint: FileContentFingerprint.make(for: url),
             family: family
         )
-        if var cached = cache[key] {
-            cacheAccessSequence &+= 1
-            cached.accessSequence = cacheAccessSequence
-            cache[key] = cached
+        if let cached = cache[key] {
             await resourceBudget.touch(cached.artifactID)
             return cached.loaded
         }
@@ -286,8 +314,11 @@ private extension PresentationSourceRepository {
 
     private func startLoad(for key: SourceKey) {
         guard var flight = flights[key], case .queued = flight.state else { return }
-        let textDocumentLoader = textDocumentLoader
-        let systemPreviewRenderer = systemPreviewRenderer
+        let dependencies = PreparationDependencies(
+            textDocumentLoader: textDocumentLoader,
+            systemPreviewRenderer: systemPreviewRenderer,
+            resourceBudget: resourceBudget
+        )
         let flightID = flight.id
         let url = flight.url
         let plan = flight.plan
@@ -299,8 +330,7 @@ private extension PresentationSourceRepository {
                     url,
                     plan: plan,
                     priority: priority,
-                    textDocumentLoader: textDocumentLoader,
-                    systemPreviewRenderer: systemPreviewRenderer
+                    dependencies: dependencies
                 ))
             } catch {
                 result = .failure(error)
@@ -320,33 +350,36 @@ private extension PresentationSourceRepository {
         let resolved: Result<LoadedSource, Error>
         switch result {
         case let .success(artifact):
+            let canonicalKey = SourceKey(
+                fingerprint: artifact.sourceFingerprint,
+                family: key.family
+            )
             let admissionID = UUID()
             let loaded = LoadedSource(
-                key: key,
+                key: canonicalKey,
                 admissionID: admissionID,
                 artifact: artifact
             )
-            let artifactID = PresentationResourceBudget.ArtifactID(
+            let artifactID = PresentationMemoryBudget.ArtifactID(
                 owner: resourceOwnerID,
-                key: "\(key.fingerprint)|\(key.family.rawValue)|\(admissionID.uuidString)"
+                key: "\(canonicalKey.fingerprint)|\(canonicalKey.family.rawValue)|\(admissionID.uuidString)"
             )
-            cacheAccessSequence &+= 1
-            cache[key] = CachedSource(
+            let replaced = cache.updateValue(CachedSource(
                 loaded: loaded,
-                artifactID: artifactID,
-                accessSequence: cacheAccessSequence
-            )
-            let admitted = await resourceBudget.admit(
+                artifactID: artifactID
+            ), forKey: canonicalKey)
+            if let replaced {
+                await resourceBudget.removeArtifact(replaced.artifactID)
+            }
+            let admitted = await resourceBudget.admitArtifact(
                 artifactID,
                 cost: artifact.byteCost,
                 retention: .neighbor
             ) { [weak self, admissionID] in
-                await self?.evictFromBudget(key, admissionID: admissionID)
+                await self?.evictFromBudget(canonicalKey, admissionID: admissionID)
             }
-            if admitted {
-                await pruneCacheIfNeeded()
-            } else {
-                evictFromBudget(key, admissionID: admissionID)
+            if !admitted {
+                evictFromBudget(canonicalKey, admissionID: admissionID)
             }
             resolved = .success(loaded)
         case let .failure(error):
@@ -373,20 +406,6 @@ private extension PresentationSourceRepository {
         startQueuedLoads()
     }
 
-    private func pruneCacheIfNeeded() async {
-        guard cache.count > Self.maximumCachedSources else { return }
-        let removalCount = cache.count - Self.maximumCachedSources
-        let oldestKeys = cache
-            .sorted { $0.value.accessSequence < $1.value.accessSequence }
-            .prefix(removalCount)
-            .map(\.key)
-        for key in oldestKeys {
-            if let cached = cache.removeValue(forKey: key) {
-                await resourceBudget.remove(cached.artifactID)
-            }
-        }
-    }
-
     private func evictFromBudget(_ key: SourceKey, admissionID: UUID) {
         guard cache[key]?.loaded.admissionID == admissionID else { return }
         cache[key] = nil
@@ -396,30 +415,45 @@ private extension PresentationSourceRepository {
         _ url: URL,
         plan: PresentationPlan,
         priority: TaskPriority,
-        textDocumentLoader: @escaping TextDocumentLoading,
-        systemPreviewRenderer: QuickLookPreviewRenderer
+        dependencies: PreparationDependencies
     ) async throws -> SourceArtifact {
         switch plan {
         case .raster:
             throw PresentationPreparationError.unsupported
         case .pdf:
-            return try await .pdf(PDFPreparedSource.load(url, priority: priority))
+            return try await .pdf(PDFWarmMetadata.load(
+                url,
+                priority: priority,
+                memoryBudget: dependencies.resourceBudget
+            ))
         case .svg:
-            return try await .svg(SVGDocumentLoader.load(url, priority: priority))
+            return try await .svg(SVGPreparedSourceLoader.load(
+                url,
+                priority: priority,
+                memoryBudget: dependencies.resourceBudget
+            ))
         case .video:
-            return try await .video(VideoPreparedSource.load(url))
+            return try await .video(VideoWarmMetadata.load(
+                url,
+                priority: priority,
+                memoryBudget: dependencies.resourceBudget
+            ))
         case .text:
-            return try await .text(textDocumentLoader(url))
+            return try await .text(dependencies.textDocumentLoader(url))
         case .systemPreview:
-            let preview = try await systemPreviewRenderer.render(
+            let sourceFingerprint = FileContentFingerprint.make(for: url)
+            let preview = try await dependencies.systemPreviewRenderer.render(
                 url,
                 itemIndex: 0,
                 maxPixelSize: systemPreviewPixelSize,
                 priority: priority
             )
+            guard sourceFingerprint == FileContentFingerprint.make(for: url) else {
+                throw PresentationPreparationError.sourceChangedDuringPreparation
+            }
             return .systemPreview(SystemPreviewSource(
                 sourceGeometry: preview.sourceGeometry,
-                previewImage: preview.image
+                sourceFingerprint: sourceFingerprint
             ))
         }
     }

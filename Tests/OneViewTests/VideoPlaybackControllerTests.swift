@@ -14,7 +14,8 @@ struct VideoPlaybackControllerTests {
             )
         )
 
-        let playback = try await VideoPlaybackController.load(url)
+        let source = try await VideoPreparedSource.load(url)
+        let playback = VideoPlaybackController.load(source)
 
         #expect(playback.pixelSize == CGSize(width: 64, height: 48))
         #expect(playback.duration >= 0.19)

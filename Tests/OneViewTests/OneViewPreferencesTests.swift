@@ -20,6 +20,7 @@ struct OneViewPreferencesTests {
             preferences.zoomBehavior = .canvasOnly
             preferences.autoplayAnimations = false
             preferences.autoplayVideos = true
+            preferences.svgScriptPolicy = .disabled
             preferences.singleClickTogglesChrome = false
             preferences.horizontalSwipeNavigation = false
             preferences.verticalPageSwipeNavigation = false
@@ -31,6 +32,7 @@ struct OneViewPreferencesTests {
                 zoomBehavior: .canvasOnly,
                 autoplayAnimations: false,
                 autoplayVideos: true,
+                svgScriptPolicy: .disabled,
                 singleClickTogglesChrome: false,
                 horizontalSwipeNavigation: false,
                 verticalPageSwipeNavigation: false
@@ -48,11 +50,16 @@ struct OneViewPreferencesTests {
                 ["not": "a boolean"],
                 forKey: "com.oneview.preferences.autoplayVideos"
             )
+            defaults.set(
+                "future-policy",
+                forKey: "com.oneview.preferences.svgScriptPolicy"
+            )
 
             let preferences = OneViewPreferences(defaults: defaults)
 
             #expect(preferences.folderNavigationMode == .systemAssignments)
             #expect(!preferences.autoplayVideos)
+            #expect(preferences.svgScriptPolicy == .isolated)
         }
     }
 
@@ -65,6 +72,7 @@ struct OneViewPreferencesTests {
             preferences.zoomBehavior = .canvasOnly
             preferences.autoplayAnimations = false
             preferences.autoplayVideos = true
+            preferences.svgScriptPolicy = .disabled
             preferences.singleClickTogglesChrome = false
             preferences.horizontalSwipeNavigation = false
             preferences.verticalPageSwipeNavigation = false

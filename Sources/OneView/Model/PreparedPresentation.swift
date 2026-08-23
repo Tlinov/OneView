@@ -27,7 +27,7 @@ enum PreparedPresentation {
     case pdf(PDFPresentationController)
     case svg(SVGPresentationController)
     case video(VideoPlaybackController)
-    case text(EditableTextDocument)
+    case text(TextPresentationController)
     case systemPreview(SystemPreviewController)
 
     var capabilities: PresentationCapabilities {
@@ -65,7 +65,7 @@ enum PreparedPresentation {
             )
         case let .svg(presentation):
             return PresentationCapabilities(
-                geometry: presentation.document.sourceGeometry,
+                geometry: presentation.source.sourceGeometry,
                 zoom: .vector,
                 pagination: nil,
                 playback: presentation.hasAnimation
@@ -118,8 +118,8 @@ enum PreparedPresentation {
             presentation.invalidate()
         case let .video(playback):
             playback.invalidate()
-        case let .text(document):
-            document.presentationSurface.invalidate()
+        case let .text(presentation):
+            presentation.invalidate()
         case let .systemPreview(presentation):
             presentation.invalidate()
         }
@@ -136,7 +136,7 @@ enum PreparedPresentation {
         case let (.video(lhs), .video(rhs)):
             lhs === rhs
         case let (.text(lhs), .text(rhs)):
-            lhs.presentationSurface === rhs.presentationSurface
+            lhs === rhs
         case let (.systemPreview(lhs), .systemPreview(rhs)):
             lhs === rhs
         default:

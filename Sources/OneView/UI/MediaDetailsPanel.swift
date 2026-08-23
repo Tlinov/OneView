@@ -7,7 +7,7 @@ struct MediaDetailsPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Свойства")
+            Text(OneViewL10n.string("details.title"))
                 .font(.headline)
 
             Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 9) {
@@ -34,7 +34,7 @@ struct MediaDetailsPanel: View {
             let decoded = raster.decode
             details = [
                 Detail(
-                    label: "Формат",
+                    label: OneViewL10n.string("details.format"),
                     value: decoded.image.contentHeadroom > 1
                         ? "\(decoded.formatName) · HDR"
                         : decoded.formatName
@@ -46,50 +46,78 @@ struct MediaDetailsPanel: View {
             ]
             if let pagination = presentation.capabilities.pagination {
                 details.append(Detail(
-                    label: "Страницы",
+                    label: OneViewL10n.string("details.pages"),
                     value: "\(pagination.count)"
                 ))
             } else if case let .discreteFrames(count)? = presentation.capabilities.playback {
                 details.append(Detail(
-                    label: "Кадры",
+                    label: OneViewL10n.string("details.frames"),
                     value: "\(count)"
                 ))
             }
         case let .pdf(pdf):
             details = [
-                Detail(label: "Формат", value: "PDF"),
+                Detail(label: OneViewL10n.string("details.format"), value: "PDF"),
                 Detail(
                     label: geometryLabel(pdf.sourceGeometry),
                     value: sizeLabel(pdf.sourceGeometry.size)
                 ),
-                Detail(label: "Страницы", value: "\(pdf.pageCount)"),
+                Detail(label: OneViewL10n.string("details.pages"), value: "\(pdf.pageCount)"),
             ]
         case let .svg(svg):
             details = [
-                Detail(label: "Формат", value: "SVG"),
+                Detail(label: OneViewL10n.string("details.format"), value: "SVG"),
                 Detail(
-                    label: geometryLabel(svg.document.sourceGeometry),
-                    value: sizeLabel(svg.document.sourceGeometry.size)
+                    label: geometryLabel(svg.source.sourceGeometry),
+                    value: sizeLabel(svg.source.sourceGeometry.size)
                 ),
             ]
             if presentation.capabilities.playback == .authored {
-                details.append(Detail(label: "Анимация", value: "Авторская"))
+                details.append(Detail(
+                    label: OneViewL10n.string("details.animation"),
+                    value: OneViewL10n.string("details.authored")
+                ))
             }
         case let .video(playback):
             details = [
-                Detail(label: "Формат", value: asset.url.pathExtension.uppercased()),
-                Detail(label: "Разрешение", value: sizeLabel(playback.pixelSize)),
-                Detail(label: "Длительность", value: durationLabel(playback.duration)),
+                Detail(
+                    label: OneViewL10n.string("details.format"),
+                    value: asset.url.pathExtension.uppercased()
+                ),
+                Detail(
+                    label: OneViewL10n.string("details.resolution"),
+                    value: sizeLabel(playback.pixelSize)
+                ),
+                Detail(
+                    label: OneViewL10n.string("details.duration"),
+                    value: durationLabel(playback.duration)
+                ),
             ]
-        case let .text(document):
+        case let .text(presentation):
+            guard let document = presentation.document else {
+                details = []
+                break
+            }
             details = [
-                Detail(label: "Формат", value: document.format.displayName),
-                Detail(label: "Строки", value: "\(document.source.lineCount)"),
-                Detail(label: "Символы", value: "\(document.source.count)"),
+                Detail(
+                    label: OneViewL10n.string("details.format"),
+                    value: document.format.displayName
+                ),
+                Detail(
+                    label: OneViewL10n.string("details.lines"),
+                    value: "\(document.source.lineCount)"
+                ),
+                Detail(
+                    label: OneViewL10n.string("details.characters"),
+                    value: "\(document.source.count)"
+                ),
             ]
         case let .systemPreview(systemPreview):
             details = [
-                Detail(label: "Формат", value: asset.url.pathExtension.uppercased()),
+                Detail(
+                    label: OneViewL10n.string("details.format"),
+                    value: asset.url.pathExtension.uppercased()
+                ),
                 Detail(
                     label: geometryLabel(systemPreview.sourceGeometry),
                     value: sizeLabel(systemPreview.sourceGeometry.size)
@@ -98,7 +126,7 @@ struct MediaDetailsPanel: View {
         }
         if let size = currentFileSize {
             details.append(Detail(
-                label: "Размер",
+                label: OneViewL10n.string("details.size"),
                 value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
             ))
         }
@@ -112,11 +140,11 @@ struct MediaDetailsPanel: View {
     private func geometryLabel(_ geometry: ImageSourceGeometry) -> String {
         switch geometry {
         case .pixels:
-            "Разрешение"
+            OneViewL10n.string("details.resolution")
         case .points:
-            "Размер страницы"
+            OneViewL10n.string("details.page_size")
         case .inferredPoints:
-            "Размер превью"
+            OneViewL10n.string("details.preview_size")
         }
     }
 

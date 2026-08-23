@@ -43,13 +43,17 @@ struct OneViewSettingsWindowTests {
         let settingsWindow = try #require(findElement(
             in: window,
             role: .window,
-            title: "Настройки OneView"
+            title: OneViewL10n.string("settings.window.title")
         ))
-        #expect(findElement(in: settingsWindow, role: .radioButton, label: "Просмотр") != nil)
         #expect(findElement(
             in: settingsWindow,
             role: .radioButton,
-            label: "Файлы"
+            label: OneViewL10n.string("settings.tab.viewing")
+        ) != nil)
+        #expect(findElement(
+            in: settingsWindow,
+            role: .radioButton,
+            label: OneViewL10n.string("settings.tab.files")
         ) != nil)
     }
 

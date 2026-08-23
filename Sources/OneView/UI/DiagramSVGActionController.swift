@@ -30,11 +30,19 @@ final class DiagramSVGActionController: NSObject {
         selectedBlockIndex = blockIndex
 
         let menu = NSMenu()
-        let copy = NSMenuItem(title: "Копировать SVG", action: #selector(copySelectedSVG), keyEquivalent: "")
+        let copy = NSMenuItem(
+            title: OneViewL10n.string("svg.copy"),
+            action: #selector(copySelectedSVG),
+            keyEquivalent: ""
+        )
         copy.target = self
         menu.addItem(copy)
 
-        let export = NSMenuItem(title: "Экспортировать SVG…", action: #selector(exportSelectedSVG), keyEquivalent: "")
+        let export = NSMenuItem(
+            title: OneViewL10n.string("svg.export"),
+            action: #selector(exportSelectedSVG),
+            keyEquivalent: ""
+        )
         export.target = self
         menu.addItem(export)
         menu.popUp(positioning: nil, at: location, in: webView)
@@ -68,7 +76,7 @@ final class DiagramSVGActionController: NSObject {
                 try await copySVG(from: selectedWebView, blockIndex: blockIndex)
             } catch {
                 presentError(
-                    title: "Не удалось скопировать SVG",
+                    title: OneViewL10n.string("svg.copy.failed"),
                     error: error,
                     window: selectedWebView.window
                 )
@@ -90,7 +98,7 @@ final class DiagramSVGActionController: NSObject {
                     try await exportSVG(from: selectedWebView, blockIndex: blockIndex, to: url)
                 } catch {
                     presentError(
-                        title: "Не удалось экспортировать SVG",
+                        title: OneViewL10n.string("svg.export.failed"),
                         error: error,
                         window: selectedWebView.window
                     )
@@ -132,6 +140,6 @@ private enum DiagramSVGActionError: LocalizedError {
     case unavailable
 
     var errorDescription: String? {
-        "SVG этой диаграммы недоступен."
+        OneViewL10n.string("svg.unavailable")
     }
 }

@@ -35,7 +35,7 @@ struct TextDocumentViewportUpdate: Equatable {
 
     var bridgePayload: [String: Any] {
         var payload: [String: Any] = [
-            "version": TextDocumentBridgeUpdate.protocolVersion,
+            "version": TextDocumentBridge.protocolVersion,
             "revision": revision,
             "pageWidth": Double(pageWidth),
             "viewportWidth": Double(viewportSize.width),

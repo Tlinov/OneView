@@ -38,15 +38,12 @@ public struct OneViewPreviewFrame: @unchecked Sendable {
 }
 
 public enum OneViewPreviewError: LocalizedError, Sendable {
-    case unsupported
     case renderingFailed
 
     public var errorDescription: String? {
         switch self {
-        case .unsupported:
-            "Формат не поддерживается OneView."
         case .renderingFailed:
-            "Не удалось подготовить встроенное представление файла."
+            OneViewL10n.string("error.preview")
         }
     }
 }

@@ -40,4 +40,183 @@ struct BenchmarkReceiptTests {
                 == measured.memory.peakResidentBytes - measured.memory.baselineResidentBytes
         )
     }
+
+    @Test func rasterReceiptEnforcesEveryApprovedTierAndFolderGate() throws {
+        let passing = try receipt()
+        try passing.validate()
+
+        let slowViewport = try receipt(viewportCold: 401)
+        #expect(throws: BenchmarkValidationError.cold(
+            tier: .viewport,
+            milliseconds: 401
+        )) {
+            try slowViewport.validate()
+        }
+
+        let oversizedDetail = try receipt(detailPeak: 769 * 1024 * 1024)
+        #expect(throws: BenchmarkValidationError.residentIncrease(
+            tier: .detail,
+            bytes: 769 * 1024 * 1024 - 100
+        )) {
+            try oversizedDetail.validate()
+        }
+
+        let slowCache = try receipt(cache: 1.01)
+        #expect(throws: BenchmarkValidationError.cache(milliseconds: 1.01)) {
+            try slowCache.validate()
+        }
+
+        let slowFolder = try receipt(folder: 151)
+        #expect(throws: BenchmarkValidationError.folder(milliseconds: 151)) {
+            try slowFolder.validate()
+        }
+    }
+
+    @Test func rasterReceiptRejectsEmptyOrTamperedEvidence() throws {
+        let passing = try receipt()
+        let missingDetail = BenchmarkReceipt(
+            identity: passing.identity,
+            environment: passing.environment,
+            rasterBudget: passing.rasterBudget,
+            folderBudget: passing.folderBudget,
+            corpus: passing.corpus,
+            decodes: passing.decodes.filter { $0.tier == .viewport },
+            folder: passing.folder
+        )
+
+        #expect(throws: BenchmarkValidationError.missingTier(.detail)) {
+            try missingDetail.validate()
+        }
+
+        let emptySamples = DecodeBenchmarkMeasurement(
+            file: "fixture.png",
+            tier: .viewport,
+            frameIndex: 0,
+            frameCount: 1,
+            requestedMaxPixelSize: passing.rasterBudget.viewportPixelDimension,
+            sourceWidth: 100,
+            sourceHeight: 100,
+            rasterWidth: 100,
+            rasterHeight: 100,
+            rasterBytes: 40000,
+            pipelineCold: BenchmarkMillisecondsMetric([]),
+            cacheHit: BenchmarkMillisecondsMetric([0.5]),
+            coldResidentMemory: .init(
+                baselineResidentBytes: 100,
+                observedPeakResidentBytes: 200
+            )
+        )
+        let invalidMetric = BenchmarkReceipt(
+            identity: passing.identity,
+            environment: passing.environment,
+            rasterBudget: passing.rasterBudget,
+            folderBudget: passing.folderBudget,
+            corpus: passing.corpus,
+            decodes: [emptySamples] + passing.decodes.filter { $0.tier == .detail },
+            folder: passing.folder
+        )
+        #expect(throws: BenchmarkValidationError.invalidMetric) {
+            try invalidMetric.validate()
+        }
+
+        let sparse = try receipt(coldSamples: 19)
+        #expect(throws: BenchmarkValidationError.insufficientColdSamples(
+            tier: .viewport,
+            actual: 19
+        )) {
+            try sparse.validate()
+        }
+    }
+
+    private func receipt(
+        viewportCold: Double = 399,
+        detailPeak: UInt64 = 700 * 1024 * 1024,
+        cache: Double = 0.9,
+        folder: Double = 149,
+        coldSamples: Int = 20
+    ) throws -> BenchmarkReceipt {
+        let approved = ReleasePerformanceBudgets.shared.manifest
+        return try BenchmarkReceipt(
+            identity: .current(corpusHash: BenchmarkCorpusIdentity.hash(["raster"])),
+            environment: .init(
+                generatedAt: "fixture",
+                hardwareModel: "fixture",
+                operatingSystem: "macOS",
+                processorCount: 1,
+                physicalMemoryBytes: 1024
+            ),
+            rasterBudget: approved.raster,
+            folderBudget: approved.folder,
+            corpus: [
+                .init(
+                    name: "fixture.png",
+                    origin: "fixture",
+                    bytes: 1,
+                    sha256: String(repeating: "a", count: 64)
+                ),
+            ],
+            decodes: [
+                measurement(
+                    tier: .viewport,
+                    dimension: approved.raster.viewportPixelDimension,
+                    values: MeasurementValues(
+                        cold: viewportCold,
+                        cache: cache,
+                        peak: 500 * 1024 * 1024,
+                        coldSamples: coldSamples
+                    )
+                ),
+                measurement(
+                    tier: .detail,
+                    dimension: approved.raster.detailPixelDimension,
+                    values: MeasurementValues(
+                        cold: 499,
+                        cache: cache,
+                        peak: detailPeak,
+                        coldSamples: coldSamples
+                    )
+                ),
+            ],
+            folder: .init(
+                expectedFiles: approved.folder.fileCount,
+                discoveredFiles: approved.folder.fileCount,
+                discovery: .init([folder])
+            )
+        )
+    }
+
+    private func measurement(
+        tier: RasterBenchmarkTier,
+        dimension: Int,
+        values: MeasurementValues
+    ) -> DecodeBenchmarkMeasurement {
+        DecodeBenchmarkMeasurement(
+            file: "fixture.png",
+            tier: tier,
+            frameIndex: 0,
+            frameCount: 1,
+            requestedMaxPixelSize: dimension,
+            sourceWidth: 100,
+            sourceHeight: 100,
+            rasterWidth: 100,
+            rasterHeight: 100,
+            rasterBytes: 40000,
+            pipelineCold: .init(Array(
+                repeating: values.cold,
+                count: values.coldSamples
+            )),
+            cacheHit: .init([values.cache]),
+            coldResidentMemory: .init(
+                baselineResidentBytes: 100,
+                observedPeakResidentBytes: values.peak
+            )
+        )
+    }
+}
+
+private struct MeasurementValues {
+    let cold: Double
+    let cache: Double
+    let peak: UInt64
+    let coldSamples: Int
 }

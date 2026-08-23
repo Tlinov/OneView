@@ -1,322 +1,272 @@
-import AppKit
-@preconcurrency import AVFoundation
-import CoreGraphics
 import Foundation
 
-/// The process-wide embedding pipeline. Identical requests coalesce and every
-/// returned object is a still frame: animated media never starts implicitly.
+private struct PreviewRequestKey: Hashable {
+    let source: String
+    let maximumPixelDimension: Int
+
+    var artifactKey: String {
+        "\(source)|\(maximumPixelDimension)"
+    }
+}
+
+private struct CachedPreviewFrame: @unchecked Sendable {
+    let admissionID: UUID
+    let artifactID: PresentationMemoryBudget.ArtifactID
+    let frame: OneViewPreviewFrame
+}
+
+private struct SharedPreviewFlight {
+    let id: UUID
+    let task: Task<Void, Never>
+    let pendingResult: SharedPreviewPendingResult
+    var consumers: Set<UUID>
+}
+
+private struct PreviewLease {
+    let key: PreviewRequestKey
+    let flightID: UUID
+    let consumerID: UUID
+    let pendingResult: SharedPreviewPendingResult
+}
+
+/// The process-wide passive embedding boundary. It owns only bounded still
+/// frames and shared preparation flights; interactive native engines belong to
+/// their presentation sessions.
 public actor OneViewPreviewService {
     public static let shared = OneViewPreviewService()
 
-    private struct RequestKey: Hashable {
-        let source: String
-        let maximumPixelDimension: Int
-
-        var artifactKey: String {
-            "\(source)|\(maximumPixelDimension)"
-        }
-    }
-
-    private struct CachedFrame {
-        let admissionID: UUID
-        let artifactID: PresentationResourceBudget.ArtifactID
-        let frame: OneViewPreviewFrame
-        var accessSequence: UInt64
-    }
-
-    private struct RenderedPreview {
-        let frame: OneViewPreviewFrame
-        let needsFrameCache: Bool
-    }
-
-    private struct RenderDependencies {
-        let rasterPipeline: RasterPipeline
-        let presentationResolver: PresentationResolver
-        let pdfRenderer: PDFPreviewRenderer
-        let svgRenderer: SVGPreviewRenderer
-        let systemPreviewRenderer: QuickLookPreviewRenderer
-    }
-
-    private static let maximumCachedFrames = 96
-
-    private let renderDependencies: RenderDependencies
-    private let resourceBudget: PresentationResourceBudget
+    private let renderer: OneViewPassivePreviewPipeline
+    private let memoryBudget: PresentationMemoryBudget
     private let resourceOwnerID = UUID()
-    private var cache: [RequestKey: CachedFrame] = [:]
-    private var cacheAccessSequence: UInt64 = 0
-    private var inFlight: [RequestKey: Task<RenderedPreview, Error>] = [:]
+    private var cache: [PreviewRequestKey: CachedPreviewFrame] = [:]
+    private var flights: [PreviewRequestKey: SharedPreviewFlight] = [:]
 
     public init() {
-        let resourceBudget = PresentationResourceBudget.shared
-        renderDependencies = RenderDependencies(
+        let memoryBudget = PresentationMemoryBudget.shared
+        renderer = OneViewPassivePreviewPipeline(
             rasterPipeline: RasterPipeline(
-                resourceBudget: resourceBudget,
+                resourceBudget: memoryBudget,
                 cacheRetention: .passive
             ),
-            presentationResolver: PresentationResolver(),
-            pdfRenderer: PDFPreviewRenderer(),
-            svgRenderer: SVGPreviewRenderer(),
-            systemPreviewRenderer: QuickLookPreviewRenderer()
+            memoryBudget: memoryBudget
         )
-        self.resourceBudget = resourceBudget
+        self.memoryBudget = memoryBudget
     }
 
     init(
         pipeline: RasterPipeline,
-        resourceBudget: PresentationResourceBudget = .shared
+        resourceBudget: PresentationMemoryBudget = .shared
     ) {
-        renderDependencies = RenderDependencies(
+        renderer = OneViewPassivePreviewPipeline(
             rasterPipeline: pipeline,
-            presentationResolver: PresentationResolver(),
-            pdfRenderer: PDFPreviewRenderer(),
-            svgRenderer: SVGPreviewRenderer(),
-            systemPreviewRenderer: QuickLookPreviewRenderer()
+            memoryBudget: resourceBudget
         )
-        self.resourceBudget = resourceBudget
+        memoryBudget = resourceBudget
+    }
+
+    init(
+        renderer: OneViewPassivePreviewPipeline,
+        memoryBudget: PresentationMemoryBudget
+    ) {
+        self.renderer = renderer
+        self.memoryBudget = memoryBudget
     }
 
     deinit {
-        let resourceBudget = resourceBudget
+        let memoryBudget = memoryBudget
         let resourceOwnerID = resourceOwnerID
-        Task { await resourceBudget.retireOwner(resourceOwnerID) }
+        Task { await memoryBudget.retireOwner(resourceOwnerID) }
     }
 
     public func preview(
         for fileURL: URL,
         maximumPixelDimension: Int = 1024
     ) async throws -> OneViewPreviewFrame {
-        let fileURL = fileURL.standardizedFileURL
-        let maximumPixelDimension = min(max(maximumPixelDimension, 64), 4096)
-        let key = RequestKey(
-            source: "\(fileURL.path)|\(FileContentFingerprint.make(for: fileURL))",
-            maximumPixelDimension: maximumPixelDimension
-        )
-        if var cached = cache[key] {
-            cacheAccessSequence &+= 1
-            cached.accessSequence = cacheAccessSequence
-            cache[key] = cached
-            await resourceBudget.touch(cached.artifactID)
-            return cached.frame
-        }
-        if let task = inFlight[key] {
-            return try await task.value.frame
-        }
-
-        let renderDependencies = renderDependencies
-        let task = Task {
-            try await Self.render(
-                fileURL,
-                maximumPixelDimension: maximumPixelDimension,
-                dependencies: renderDependencies
-            )
-        }
-        inFlight[key] = task
-        do {
-            let rendered = try await task.value
-            inFlight[key] = nil
-            if rendered.needsFrameCache {
-                await cacheFrame(rendered.frame, for: key)
-            }
-            return rendered.frame
-        } catch {
-            inFlight[key] = nil
-            throw error
-        }
-    }
-
-    private static func render(
-        _ fileURL: URL,
-        maximumPixelDimension: Int,
-        dependencies: RenderDependencies
-    ) async throws -> RenderedPreview {
-        switch try await dependencies.presentationResolver.resolve(fileURL) {
-        case .raster:
-            return try await rasterPreview(
-                fileURL,
-                maximumPixelDimension: maximumPixelDimension,
-                pipeline: dependencies.rasterPipeline
-            )
-        case .pdf:
-            let artifact = try await dependencies.pdfRenderer.render(
-                fileURL,
-                itemIndex: 0,
-                maxPixelSize: maximumPixelDimension,
-                priority: .userInitiated
-            )
-            return RenderedPreview(frame: previewFrame(from: artifact), needsFrameCache: true)
-        case .svg:
-            let artifact = try await dependencies.svgRenderer.render(
-                fileURL,
-                itemIndex: 0,
-                maxPixelSize: maximumPixelDimension,
-                priority: .userInitiated
-            )
-            return RenderedPreview(frame: previewFrame(from: artifact), needsFrameCache: true)
-        case .video:
-            return try await RenderedPreview(
-                frame: videoPoster(
-                    fileURL,
-                    maximumPixelDimension: maximumPixelDimension
-                ),
-                needsFrameCache: true
-            )
-        case let .text(format):
-            return try await textPreview(
-                fileURL,
-                format: format,
-                maximumPixelDimension: maximumPixelDimension
-            )
-        case .systemPreview:
-            let artifact = try await dependencies.systemPreviewRenderer.render(
-                fileURL,
-                itemIndex: 0,
-                maxPixelSize: maximumPixelDimension,
-                priority: .userInitiated
-            )
-            return RenderedPreview(frame: previewFrame(from: artifact), needsFrameCache: true)
-        }
-    }
-
-    private static func rasterPreview(
-        _ fileURL: URL,
-        maximumPixelDimension: Int,
-        pipeline: RasterPipeline
-    ) async throws -> RenderedPreview {
-        let decoded = try await pipeline.decode(
-            ImageAsset(url: fileURL),
-            frameIndex: 0,
-            maxPixelSize: maximumPixelDimension,
-            priority: .userInitiated
-        )
-        return RenderedPreview(
-            frame: OneViewPreviewFrame(
-                image: decoded.image,
-                sourceSize: decoded.sourceGeometry.size,
-                formatName: decoded.formatName,
-                kind: .image,
-                pageOrFrameCount: decoded.frameCount
-            ),
-            needsFrameCache: false
-        )
-    }
-
-    private static func textPreview(
-        _ fileURL: URL,
-        format: TextDocumentFormat,
-        maximumPixelDimension: Int
-    ) async throws -> RenderedPreview {
-        let loaded = try await TextDocumentLoader.loadDocument(fileURL)
-        let rendered = try await EmbeddingTextPreviewRenderer.render(
-            source: loaded.source,
-            format: format,
+        let request = normalizedRequest(
             fileURL: fileURL,
             maximumPixelDimension: maximumPixelDimension
         )
-        return RenderedPreview(
-            frame: OneViewPreviewFrame(
-                image: rendered,
-                sourceSize: CGSize(width: rendered.width, height: rendered.height),
-                formatName: format.displayName,
-                kind: previewKind(for: format)
-            ),
-            needsFrameCache: true
+        let key = requestKey(for: request)
+        if let cached = cache[key] {
+            await memoryBudget.touch(cached.artifactID)
+            return cached.frame
+        }
+        return try await value(for: acquireFlight(key: key, request: request))
+    }
+}
+
+private extension OneViewPreviewService {
+    func normalizedRequest(
+        fileURL: URL,
+        maximumPixelDimension: Int
+    ) -> OneViewPassivePreviewRequest {
+        OneViewPassivePreviewRequest(
+            fileURL: fileURL.standardizedFileURL,
+            maximumPixelDimension: min(max(maximumPixelDimension, 64), 4096),
+            priority: Task.currentPriority
         )
     }
 
-    private func cacheFrame(_ frame: OneViewPreviewFrame, for key: RequestKey) async {
-        cacheAccessSequence &+= 1
+    func requestKey(for request: OneViewPassivePreviewRequest) -> PreviewRequestKey {
+        PreviewRequestKey(
+            source: "\(request.fileURL.path)|\(FileContentFingerprint.make(for: request.fileURL))",
+            maximumPixelDimension: request.maximumPixelDimension
+        )
+    }
+
+    func acquireFlight(
+        key: PreviewRequestKey,
+        request: OneViewPassivePreviewRequest
+    ) -> PreviewLease {
+        let consumerID = UUID()
+        if var flight = flights[key] {
+            flight.consumers.insert(consumerID)
+            flights[key] = flight
+            return lease(key: key, flight: flight, consumerID: consumerID)
+        }
+
+        let renderer = renderer
+        let flightID = UUID()
+        let pendingResult = SharedPreviewPendingResult()
+        let flight = SharedPreviewFlight(
+            id: flightID,
+            task: Task(priority: request.priority) {
+                let result: Result<OneViewPassivePreviewResult, Error>
+                do {
+                    let rendered = try await renderer.render(request)
+                    result = .success(rendered)
+                } catch {
+                    result = .failure(error)
+                }
+                await self.completeFlight(
+                    result,
+                    key: key,
+                    flightID: flightID,
+                    pendingResult: pendingResult
+                )
+            },
+            pendingResult: pendingResult,
+            consumers: [consumerID]
+        )
+        flights[key] = flight
+        return lease(key: key, flight: flight, consumerID: consumerID)
+    }
+
+    func lease(
+        key: PreviewRequestKey,
+        flight: SharedPreviewFlight,
+        consumerID: UUID
+    ) -> PreviewLease {
+        PreviewLease(
+            key: key,
+            flightID: flight.id,
+            consumerID: consumerID,
+            pendingResult: flight.pendingResult
+        )
+    }
+
+    func value(for lease: PreviewLease) async throws -> OneViewPreviewFrame {
+        try await withTaskCancellationHandler {
+            let result = try await lease.pendingResult.value(
+                waiterID: lease.consumerID
+            )
+            try Task.checkCancellation()
+            return result.frame
+        } onCancel: {
+            Task { await self.releaseConsumer(lease) }
+        }
+    }
+
+    func completeFlight(
+        _ result: Result<OneViewPassivePreviewResult, Error>,
+        key: PreviewRequestKey,
+        flightID: UUID,
+        pendingResult: SharedPreviewPendingResult
+    ) async {
+        guard let flight = flights[key],
+              flight.id == flightID,
+              flight.pendingResult === pendingResult
+        else {
+            await pendingResult.resolve(.failure(CancellationError()))
+            return
+        }
+        flights[key] = nil
+        if case let .success(rendered) = result, rendered.needsFrameCache {
+            await cache(rendered.frame, for: key)
+        }
+        await pendingResult.resolve(result)
+    }
+
+    func releaseConsumer(_ lease: PreviewLease) {
+        guard var flight = flights[lease.key],
+              flight.id == lease.flightID,
+              flight.consumers.remove(lease.consumerID) != nil
+        else { return }
+        if flight.consumers.isEmpty {
+            flights[lease.key] = nil
+            flight.task.cancel()
+        } else {
+            flights[lease.key] = flight
+        }
+    }
+
+    func cache(_ frame: OneViewPreviewFrame, for key: PreviewRequestKey) async {
         let admissionID = UUID()
-        let artifactID = artifactID(for: key, admissionID: admissionID)
-        cache[key] = CachedFrame(
+        let artifactID = PresentationMemoryBudget.ArtifactID(
+            owner: resourceOwnerID,
+            key: "\(key.artifactKey)|\(admissionID.uuidString)"
+        )
+        cache[key] = CachedPreviewFrame(
             admissionID: admissionID,
             artifactID: artifactID,
-            frame: frame,
-            accessSequence: cacheAccessSequence
+            frame: frame
         )
-        let admitted = await resourceBudget.admit(
+        let admitted = await memoryBudget.admitArtifact(
             artifactID,
             cost: frame.image.bytesPerRow * frame.image.height,
             retention: .passive
         ) { [weak self, admissionID] in
-            await self?.evictFromBudget(key, admissionID: admissionID)
+            await self?.evict(key, admissionID: admissionID)
         }
-        guard admitted, cache[key]?.admissionID == admissionID else {
-            if cache[key]?.admissionID == admissionID {
-                cache[key] = nil
-            }
-            return
-        }
-        await pruneCacheIfNeeded()
-    }
-
-    private func pruneCacheIfNeeded() async {
-        guard cache.count > Self.maximumCachedFrames else { return }
-        let removalCount = cache.count - Self.maximumCachedFrames
-        let oldestKeys = cache
-            .sorted { $0.value.accessSequence < $1.value.accessSequence }
-            .prefix(removalCount)
-            .map(\.key)
-        for key in oldestKeys {
-            if let cached = cache.removeValue(forKey: key) {
-                await resourceBudget.remove(cached.artifactID)
-            }
-        }
-    }
-
-    private func artifactID(
-        for key: RequestKey,
-        admissionID: UUID
-    ) -> PresentationResourceBudget.ArtifactID {
-        PresentationResourceBudget.ArtifactID(
-            owner: resourceOwnerID,
-            key: "\(key.artifactKey)|\(admissionID.uuidString)"
-        )
-    }
-
-    private func evictFromBudget(_ key: RequestKey, admissionID: UUID) {
-        guard cache[key]?.admissionID == admissionID else { return }
+        guard !admitted, cache[key]?.admissionID == admissionID else { return }
         cache[key] = nil
     }
 
-    private static func previewFrame(from artifact: PassivePreviewArtifact) -> OneViewPreviewFrame {
-        OneViewPreviewFrame(
-            image: artifact.image,
-            sourceSize: artifact.sourceGeometry.size,
-            formatName: artifact.formatName,
-            kind: .image,
-            pageOrFrameCount: artifact.itemCount
-        )
+    func evict(_ key: PreviewRequestKey, admissionID: UUID) {
+        guard cache[key]?.admissionID == admissionID else { return }
+        cache[key] = nil
+    }
+}
+
+private actor SharedPreviewPendingResult {
+    private var result: Result<OneViewPassivePreviewResult, Error>?
+    private var waiters: [UUID: CheckedContinuation<OneViewPassivePreviewResult, Error>] = [:]
+
+    func value(waiterID: UUID) async throws -> OneViewPassivePreviewResult {
+        try Task.checkCancellation()
+        if let result { return try result.get() }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if let result {
+                    continuation.resume(with: result)
+                } else {
+                    waiters[waiterID] = continuation
+                }
+            }
+        } onCancel: {
+            Task { await self.cancel(waiterID: waiterID) }
+        }
     }
 
-    private static func videoPoster(
-        _ fileURL: URL,
-        maximumPixelDimension: Int
-    ) async throws -> OneViewPreviewFrame {
-        let asset = AVURLAsset(url: fileURL)
-        guard try await asset.load(.isPlayable) else {
-            throw OneViewPreviewError.renderingFailed
-        }
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(
-            width: maximumPixelDimension,
-            height: maximumPixelDimension
-        )
-        let result = try await generator.image(at: .zero)
-        let image = result.image
-        return OneViewPreviewFrame(
-            image: image,
-            sourceSize: CGSize(width: image.width, height: image.height),
-            formatName: fileURL.pathExtension.uppercased(),
-            kind: .video
-        )
+    func resolve(_ result: Result<OneViewPassivePreviewResult, Error>) {
+        guard self.result == nil else { return }
+        self.result = result
+        let continuations = waiters.values
+        waiters.removeAll(keepingCapacity: false)
+        continuations.forEach { $0.resume(with: result) }
     }
 
-    private static func previewKind(for format: TextDocumentFormat) -> OneViewPreviewFrame.Kind {
-        switch format {
-        case .markdown: .markdown
-        case .mermaid: .mermaid
-        case .source: .text
-        }
+    private func cancel(waiterID: UUID) {
+        waiters.removeValue(forKey: waiterID)?.resume(throwing: CancellationError())
     }
 }

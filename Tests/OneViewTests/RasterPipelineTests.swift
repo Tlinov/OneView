@@ -1,7 +1,9 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 @testable import OneView
 import Testing
+import UniformTypeIdentifiers
 
 struct RasterPipelineTests {
     @Test func exposesPrefetchedNeighborAsImmediatePreview() async {
@@ -41,7 +43,7 @@ struct RasterPipelineTests {
 
     @Test func processBudgetEvictionRemovesTheMatchingCachedDecode() async throws {
         let counter = DecodeCounter()
-        let budget = PresentationResourceBudget(maximumBytes: 1024)
+        let budget = PresentationMemoryBudget(maximumRetainedBytes: 1024, maximumTransientBytes: 1024 * 1024)
         let pipeline = RasterPipeline(
             decoder: CountingDecoder(counter: counter),
             resourceBudget: budget
@@ -62,7 +64,7 @@ struct RasterPipelineTests {
         let counter = DecodeCounter()
         let pipeline = RasterPipeline(
             decoder: CountingDecoder(counter: counter),
-            resourceBudget: PresentationResourceBudget(maximumBytes: 1)
+            resourceBudget: PresentationMemoryBudget(maximumRetainedBytes: 1, maximumTransientBytes: 1024 * 1024)
         )
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/oversized-cache.tiff"))
 
@@ -124,24 +126,26 @@ struct RasterPipelineTests {
         #expect(second.frameIndex == 1)
     }
 
-    @Test func boundsTheDominanceIndexAcrossLargeFolders() async throws {
+    @Test func processBudgetAloneRetiresOldRasterEntriesAcrossLargeFolders() async throws {
         let probe = DecodeSequenceProbe()
-        let pipeline = RasterPipeline(decoder: SequencedDecoder(name: "decode", outcome: .success, probe: probe))
-        var newestAsset: ImageAsset?
+        let budget = PresentationMemoryBudget(
+            maximumRetainedBytes: 32,
+            maximumTransientBytes: 1024
+        )
+        let pipeline = RasterPipeline(
+            decoder: SequencedDecoder(name: "decode", outcome: .success, probe: probe),
+            resourceBudget: budget
+        )
+        let firstAsset = ImageAsset(url: URL(fileURLWithPath: "/tmp/indexed-0.tiff"))
 
-        for index in 0 ... 256 {
+        for index in 0 ... 16 {
             let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/indexed-\(index).tiff"))
-            newestAsset = asset
             _ = try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 4096)
         }
-        _ = try await pipeline.decode(
-            #require(newestAsset),
-            frameIndex: 0,
-            maxPixelSize: 160
-        )
+        _ = try await pipeline.decode(firstAsset, frameIndex: 0, maxPixelSize: 4096)
 
-        #expect(await pipeline.indexedSourceFrameCount <= RasterPipeline.maximumIndexedSourceFrames)
-        #expect(await probe.calls.count == 257)
+        #expect(await budget.snapshot().retainedBytes <= 32)
+        #expect(await probe.calls.count == 18)
     }
 
     @Test func externalFileChangeInvalidatesAnAssetCreatedBeforeTheChange() async throws {
@@ -238,15 +242,74 @@ struct RasterPipelineTests {
         }
         try await Task.sleep(for: .milliseconds(20))
         first.cancel()
-        await probe.release()
-
-        await #expect(throws: CancellationError.self) {
-            try await first.value
+        let cancellationReceipt = AsyncCompletionProbe()
+        let cancelledWaiter = Task {
+            do {
+                _ = try await first.value
+                await cancellationReceipt.finish(wasCancelled: false)
+            } catch {
+                await cancellationReceipt.finish(wasCancelled: error is CancellationError)
+            }
         }
+        try await waitUntil { await cancellationReceipt.isFinished }
+        #expect(await cancellationReceipt.wasCancelled)
+
+        await probe.release()
+        await cancelledWaiter.value
         let decoded = try await second.value
         #expect(decoded.formatName == "TEST")
         #expect(await probe.startCount == 1)
         #expect(await !probe.wasCancelled)
+    }
+
+    @Test func sourceReplacementReplansBeforeDecodingTheNewRaster() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-raster-replan-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("source.png")
+        let replacement = directory.appendingPathComponent("replacement.png")
+        try writePNG(width: 16, height: 16, to: url)
+        try writePNG(width: 1024, height: 768, to: replacement)
+
+        let maximumTransientBytes = 64 * 1024 * 1024
+        let budget = PresentationMemoryBudget(
+            maximumRetainedBytes: 16 * 1024 * 1024,
+            maximumTransientBytes: maximumTransientBytes
+        )
+        let blocker = ReservationBlocker()
+        let heldReservation = Task {
+            try await budget.withReservation(
+                cost: maximumTransientBytes,
+                priority: .visible
+            ) {
+                await blocker.hold()
+            }
+        }
+        await blocker.waitUntilHeld()
+
+        let pipeline = RasterPipeline(
+            decoder: ImageIORasterDecoder(memoryBudget: budget),
+            resourceBudget: budget
+        )
+        let decode = Task {
+            try await pipeline.decode(
+                ImageAsset(url: url),
+                frameIndex: 0,
+                maxPixelSize: 2048
+            )
+        }
+        try await waitUntil { await budget.snapshot().waitingReservations == 1 }
+        _ = try FileManager.default.replaceItemAt(url, withItemAt: replacement)
+
+        await blocker.release()
+        try await heldReservation.value
+        let result = try await decode.value
+
+        #expect(result.sourceGeometry == .pixels(CGSize(width: 1024, height: 768)))
+        #expect(result.image.width == 1024)
+        #expect(result.image.height == 768)
+        #expect(await budget.snapshot().reservedBytes == 0)
     }
 
     private func waitUntil(
@@ -259,6 +322,69 @@ struct RasterPipelineTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(await condition())
+    }
+
+    private func writePNG(width: Int, height: Int, to url: URL) throws {
+        let context = try #require(CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(CGColor(red: 0.15, green: 0.35, blue: 0.75, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let destination = try #require(CGImageDestinationCreateWithURL(
+            url as CFURL,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ))
+        try CGImageDestinationAddImage(destination, #require(context.makeImage()), nil)
+        #expect(CGImageDestinationFinalize(destination))
+    }
+}
+
+private actor ReservationBlocker {
+    private var held = false
+    private var released = false
+    private var heldContinuations: [CheckedContinuation<Void, Never>] = []
+    private var releaseContinuations: [CheckedContinuation<Void, Never>] = []
+
+    func hold() async {
+        held = true
+        heldContinuations.forEach { $0.resume() }
+        heldContinuations.removeAll()
+        guard !released else { return }
+        await withCheckedContinuation { continuation in
+            releaseContinuations.append(continuation)
+        }
+    }
+
+    func waitUntilHeld() async {
+        guard !held else { return }
+        await withCheckedContinuation { continuation in
+            heldContinuations.append(continuation)
+        }
+    }
+
+    func release() {
+        released = true
+        releaseContinuations.forEach { $0.resume() }
+        releaseContinuations.removeAll()
+    }
+}
+
+private actor AsyncCompletionProbe {
+    private(set) var isFinished = false
+    private(set) var wasCancelled = false
+
+    func finish(wasCancelled: Bool) {
+        guard !isFinished else { return }
+        isFinished = true
+        self.wasCancelled = wasCancelled
     }
 }
 

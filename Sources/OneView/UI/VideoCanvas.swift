@@ -5,14 +5,27 @@ import SwiftUI
 struct VideoCanvas: NSViewRepresentable {
     let surface: VideoSurfaceView
     let singleClick: () -> Void
+    var presentationDidMount: () -> Void = {}
 
-    func makeNSView(context _: Context) -> VideoSurfaceView {
-        surface.singleClick = singleClick
-        return surface
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
     }
 
-    func updateNSView(_ view: VideoSurfaceView, context _: Context) {
-        view.singleClick = singleClick
+    func makeNSView(context _: Context) -> VideoSurfaceView {
+        PresentationMountMeasurement.make {
+            surface.singleClick = singleClick
+            return surface
+        }
+    }
+
+    func updateNSView(_ view: VideoSurfaceView, context: Context) {
+        context.coordinator.mountReceipt.update(onFirstMount: presentationDidMount) {
+            view.singleClick = singleClick
+        }
+    }
+
+    final class Coordinator {
+        let mountReceipt = PresentationMountReceipt()
     }
 }
 
@@ -21,6 +34,7 @@ final class VideoSurfaceView: NSView {
     private var didClaimInitialFocus = false
 
     var singleClick: () -> Void = {}
+    var representedURL: URL?
 
     var player: AVPlayer? {
         get { videoLayer.player }
@@ -31,8 +45,25 @@ final class VideoSurfaceView: NSView {
         bounds.width > 0 && bounds.height > 0 && videoLayer.isReadyForDisplay
     }
 
+    /// AVPlayerLayer owns first-frame readiness. Exposing its KVO signal as a
+    /// bounded stream lets the presentation lifecycle wait without polling the
+    /// main run loop or guessing from the view hierarchy.
+    func readyForDisplayEvents() -> AsyncStream<Bool> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            let observation = videoLayer.observe(
+                \.isReadyForDisplay,
+                options: [.initial, .new]
+            ) { layer, _ in
+                continuation.yield(layer.isReadyForDisplay)
+            }
+            let owner = VideoLayerObservationOwner(observation)
+            continuation.onTermination = { _ in owner.invalidate() }
+        }
+    }
+
     func invalidate() {
         videoLayer.player = nil
+        representedURL = nil
         removeFromSuperview()
     }
 
@@ -68,17 +99,33 @@ final class VideoSurfaceView: NSView {
     }
 
     @objc func copy(_: Any?) {
-        copyContent(to: .general)
+        copyContent(to: NSPasteboard.general)
     }
 
-    func copyContent(to pasteboard: NSPasteboard) {
-        guard let url = (player?.currentItem?.asset as? AVURLAsset)?.url else { return }
+    func copyContent(to pasteboard: any OneViewPasteboardWriting) {
+        guard let representedURL else { return }
         pasteboard.clearContents()
-        pasteboard.writeObjects([url as NSURL])
+        pasteboard.writeObjects([representedURL as NSURL])
     }
 
     override func mouseUp(with event: NSEvent) {
         guard event.clickCount == 1 else { return }
         singleClick()
+    }
+}
+
+private final class VideoLayerObservationOwner: @unchecked Sendable {
+    private let observation: NSKeyValueObservation
+
+    init(_ observation: NSKeyValueObservation) {
+        self.observation = observation
+    }
+
+    func invalidate() {
+        observation.invalidate()
+    }
+
+    deinit {
+        observation.invalidate()
     }
 }

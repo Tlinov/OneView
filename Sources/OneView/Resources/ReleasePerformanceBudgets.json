@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "raster": {
+    "viewportPixelDimension": 3072,
+    "detailPixelDimension": 12000,
+    "coldP95Milliseconds": 400,
+    "detailP95Milliseconds": 500,
+    "cacheP95Milliseconds": 1,
+    "viewportPeakResidentIncreaseBytes": 536870912,
+    "detailPeakResidentIncreaseBytes": 805306368
+  },
+  "folder": {
+    "fileCount": 5000,
+    "discoveryP95Milliseconds": 150
+  },
+  "text": {
+    "coldP95Milliseconds": 250,
+    "warmSwitchP95Milliseconds": 16,
+    "warmInputP95Milliseconds": 16,
+    "warmViewportP95Milliseconds": 16,
+    "oneMiBInputP95Milliseconds": 33
+  },
+  "diagram": {
+    "coldP95Milliseconds": 250,
+    "warmP95Milliseconds": 16,
+    "cacheP95Milliseconds": 4
+  },
+  "nativePresentation": {
+    "samplesPerFamily": 20,
+    "warmExactFrameP95Milliseconds": 100
+  },
+  "mainThread": {
+    "presentationCommitMaximumMilliseconds": 8
+  },
+  "profile": {
+    "maximumAnimationHitches": 0,
+    "maximumPotentialHangs": 0,
+    "peakResidentIncreaseBytes": 134217728,
+    "finalResidentIncreaseBytes": 67108864,
+    "allowsMonotonicResidentGrowth": false
+  },
+  "idle": {
+    "pausedSVGMaximumCorePercent": 1,
+    "pausedVideoMaximumCorePercent": 1
+  }
+}

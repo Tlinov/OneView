@@ -7,7 +7,7 @@ final class ViewerModel: ObservableObject {
 
     @Published private(set) var state: State = .empty
     @Published private(set) var pendingAsset: ImageAsset?
-    @Published private(set) var pendingPresentation: PreparedPresentation?
+    @Published private(set) var pendingCandidate: PresentationCandidate?
     @Published private(set) var catalog: [ImageAsset] = []
     @Published var selectedIndex: Int?
     @Published var pageTargetIndex = 0
@@ -27,6 +27,7 @@ final class ViewerModel: ObservableObject {
     let pipeline: RasterPipeline
     let presentationResolver: PresentationResolver
     let sourceRepository: PresentationSourceRepository
+    let candidateFactory: PresentationCandidateFactory
     private let catalogDiscovery: any FolderCatalogDiscovering
     private let documentOpened: DocumentOpened
     let neighborPrefetch: NeighborPrefetchController
@@ -39,6 +40,9 @@ final class ViewerModel: ObservableObject {
     private var catalogScope = CatalogScope.folder
     var loadingTask: Task<Void, Never>?
     var operationEpoch: UInt64 = 0
+    var presentationHandoff: PresentationHandoff?
+    let presentationRetirement = PresentationRetirementBarrier()
+    var presentationMountReceiptsRequired = false
     private var catalogTask: Task<Void, Never>?
     let textDocumentTransitions = TextDocumentTransitionGate()
     var viewportMaxPixelSize = ImageRenderPolicy.prefetchMaxPixelSize
@@ -46,6 +50,7 @@ final class ViewerModel: ObservableObject {
     var loadedMaxPixelSize = 0
     var inFlightImageRequest: ImageRequest?
     var failedImageRequest: ImageRequest?
+    var completedImageDemand: CompletedImageDemand?
     var prefetchedAssetID: URL?
     let pageMemory = SessionPageMemory()
     let textDocumentViewportMemory = TextDocumentViewportMemory()
@@ -58,11 +63,17 @@ final class ViewerModel: ObservableObject {
         catalogDiscovery: any FolderCatalogDiscovering = FolderCatalogDiscovery(),
         preferences: OneViewPreferences = OneViewPreferences(),
         sourceRepository: PresentationSourceRepository = .shared,
+        candidateFactory: PresentationCandidateFactory? = nil,
         documentOpened: @escaping DocumentOpened = { _ in }
     ) {
         self.pipeline = pipeline
         self.presentationResolver = presentationResolver
         self.sourceRepository = sourceRepository
+        self.candidateFactory = candidateFactory ?? PresentationCandidateFactory(
+            resolver: presentationResolver,
+            sourceRepository: sourceRepository,
+            rasterPipeline: pipeline
+        )
         self.preferences = preferences
         observedBehavior = preferences.snapshot
         documentPagePreviews = DocumentPagePreviewProvider(pipeline: pipeline)
@@ -85,8 +96,8 @@ final class ViewerModel: ObservableObject {
         pendingAsset = asset
     }
 
-    func publishPendingPresentation(_ presentation: PreparedPresentation?) {
-        pendingPresentation = presentation
+    func publishPendingCandidate(_ candidate: PresentationCandidate?) {
+        pendingCandidate = candidate
     }
 
     func open(_ url: URL) {
@@ -138,11 +149,13 @@ final class ViewerModel: ObservableObject {
                 svg.move(to: movedAsset.url)
             case let .pdf(pdf):
                 pdf.move(to: movedAsset.url)
-            case let .text(document):
-                document.acceptRenamedURL(movedAsset.url)
+            case let .text(textPresentation):
+                textPresentation.document?.acceptRenamedURL(movedAsset.url)
             case let .systemPreview(systemPreview):
                 systemPreview.move(to: movedAsset.url)
-            case .raster, .video:
+            case let .video(video):
+                video.move(to: movedAsset.url)
+            case .raster:
                 break
             }
             state = .presented(movedAsset, presentation)
@@ -174,8 +187,9 @@ final class ViewerModel: ObservableObject {
     }
 
     private func reloadSelected() {
-        guard let selectedIndex, selectedAsset != nil else { return }
+        guard let selectedIndex, let selectedAsset else { return }
         rememberCurrentPage()
+        catalog[selectedIndex] = ImageAsset(url: selectedAsset.url)
         activateSelection(at: selectedIndex, presentation: .reload)
     }
 
@@ -251,6 +265,7 @@ extension ViewerModel {
             ) else { return }
             guard !Task.isCancelled,
                   self.selectedAsset?.url == selectedURL,
+                  self.selectedAsset?.presentationSessionID == selectedAsset.presentationSessionID,
                   preferences.folderNavigationMode == behavior.folderNavigationMode
             else { return }
 

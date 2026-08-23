@@ -308,14 +308,17 @@ private enum DefaultApplicationAssociationError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case let .invalidApplication(url):
-            "В \(url.path) нет приложения OneView с bundle identifier "
-                + OneViewApplicationIdentity.bundleIdentifier + "."
+            OneViewL10n.string(
+                "error.association.invalid_app",
+                url.path,
+                OneViewApplicationIdentity.bundleIdentifier
+            )
         case let .cannotCreateProbe(url):
-            "Не удалось создать временный файл \(url.lastPathComponent)."
+            OneViewL10n.string("error.association.temp_file", url.lastPathComponent)
         case let .missingDefaultHandler(association):
-            "Launch Services не вернул обработчик для \(association)."
+            OneViewL10n.string("error.association.no_handler", association)
         case let .unexpectedDefaultHandler(association, url):
-            "Для \(association) остался другой обработчик: \(url.path)."
+            OneViewL10n.string("error.association.other_handler", association, url.path)
         }
     }
 }

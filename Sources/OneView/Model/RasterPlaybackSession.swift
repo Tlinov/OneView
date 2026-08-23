@@ -7,7 +7,7 @@ final class RasterPlaybackSession {
     let playback: AnimationPlayback
 
     private let framePlayback: FramePlaybackController
-    private var isInvalidated = false
+    private(set) var isInvalidated = false
 
     init(
         autoplay: Bool,
@@ -159,6 +159,7 @@ extension ViewerModel {
         loadedMaxPixelSize = 0
         inFlightImageRequest = nil
         failedImageRequest = nil
+        completedImageDemand = nil
         renderMaxPixelSize = viewportMaxPixelSize
         prefetchedAssetID = nil
     }

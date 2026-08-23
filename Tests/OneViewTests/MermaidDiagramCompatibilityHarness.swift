@@ -60,18 +60,24 @@ final class MermaidCompatibilityHarness {
 extension MermaidCompatibilityHarness {
     func update(source: String, revision: Int) async throws {
         let payload = try json([
-            "version": TextDocumentBridgeUpdate.protocolVersion,
+            "version": TextDocumentBridge.protocolVersion,
             "revision": revision,
             "source": source,
             "presentationProfile": TextDocumentPresentationProfile.markdown.bridgePayload,
-            "documentID": "mermaid-compatibility",
+            "documentID": "mermaid-compatibility-\(revision)",
             "documentBaseURL": FileManager.default.temporaryDirectory.absoluteString,
             "resourceBaseURL": "oneview-document://mermaid-compatibility/",
+            "isEditable": true,
         ])
         let script = """
         (() => {
-          window.__oneviewCompatibilityUpdate = window.OneViewDocumentBridge
-            .update(\(payload))
+          const bridge = window.OneViewDocumentBridge;
+          const request = \(payload);
+          window.__oneviewCompatibilityUpdate = (async () => {
+            await bridge.prepareDocument(request);
+            await bridge.installPreparedDocument(request.revision);
+            return bridge.acknowledgeCommit(request.revision);
+          })()
             .then((value) => { window.__oneviewCompatibilityUpdateResult = value; return value; })
             .catch((error) => { window.__oneviewCompatibilityUpdateError = String(error); throw error; });
           return 'started';
@@ -225,7 +231,7 @@ private extension MermaidCompatibilityHarness {
             let version = try? await evaluateString(
                 "String(window.OneViewDocumentBridge?.version || 0)"
             )
-            if version == String(TextDocumentBridgeUpdate.protocolVersion) {
+            if version == String(TextDocumentBridge.protocolVersion) {
                 return
             }
             try await Task.sleep(for: .milliseconds(20))

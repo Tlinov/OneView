@@ -52,7 +52,7 @@
     "w3c-keyname": "2.2.8"
   },
   "runtime": {
-    "protocolVersion": 5,
+    "protocolVersion": 6,
     "entry": "text-document-runtime.min.js",
     "format": "esm",
     "splitting": true,
@@ -184,8 +184,8 @@
       },
       {
         "artifact": "text-document-runtime.min.js",
-        "bytes": 121407,
-        "sha256": "d203ab9f7dabc84f8ccdf599a99b82e62de6ddf431d483c090b3cf66028b064d",
+        "bytes": 125000,
+        "sha256": "0da86d399f850794bcfc7ac0049467060681e184eb69286b108116200925bf01",
         "entryPoint": "scripts/diagram-renderer/src/TextDocumentRuntime.js",
         "imports": [
           "text-document-chunk-EBR3W63C.js",
@@ -351,8 +351,8 @@
   "rendererArtifacts": [
     {
       "artifact": "text-document-shell.html",
-      "bytes": 4798,
-      "sha256": "48876d8eea7f74af10ff0221872b3f8f6a2b2fc71052b6b97cec334c3a371f0f"
+      "bytes": 4107,
+      "sha256": "b259439c8aa70ecb09afff4bb45f8b8d31dfe9b2a8f0eae2eac2f174598b4878"
     },
     {
       "artifact": "mermaid-diagram-renderer.min.js",
@@ -375,13 +375,13 @@
   "sourceArtifacts": [
     {
       "artifact": "scripts/diagram-renderer/build.mjs",
-      "bytes": 9724,
-      "sha256": "99cb0938e4e9bd2023f7b372ef83a8edc36b067f0e14ddf27d15e5301a55db80"
+      "bytes": 10318,
+      "sha256": "d9ddb5afbfa2b1bf9ca61e59e000a6a2cf2c5264255d22cdbac4ec0f3e73b081"
     },
     {
       "artifact": "scripts/diagram-renderer/verify.mjs",
-      "bytes": 14951,
-      "sha256": "0b6e89afc16aacb5211aa5f6f32848cec818441349d7890212a44dfceb561082"
+      "bytes": 15296,
+      "sha256": "de2bf1efb641d618a9d7cc04cf5398648529fe851873a9bb5c3910acfcd33d24"
     },
     {
       "artifact": "scripts/diagram-renderer/package.json",
@@ -415,8 +415,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentEditor.js",
-      "bytes": 26198,
-      "sha256": "ae2e329bd930e0b6a902b218ba5f5ebb076bc23ff1928e2a10fbfac3464e24e0"
+      "bytes": 30556,
+      "sha256": "fb1d357848c210410f564cd7e0abc750b23a1949dfbdfb55b840debaa946d758"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentLivePreview.js",
@@ -425,13 +425,13 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentRuntime.js",
-      "bytes": 5134,
-      "sha256": "d06d37354d49336cb6785b4647bcf68ebeacfd0c304e41a15968d11901e4ed70"
+      "bytes": 5741,
+      "sha256": "3cb6991eae62270d6dfdbb15eb31cb4562e16e64f52db3e358b4865c96b0a812"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentShell.html",
-      "bytes": 4798,
-      "sha256": "48876d8eea7f74af10ff0221872b3f8f6a2b2fc71052b6b97cec334c3a371f0f"
+      "bytes": 4107,
+      "sha256": "b259439c8aa70ecb09afff4bb45f8b8d31dfe9b2a8f0eae2eac2f174598b4878"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextLanguageRegistry.js",

@@ -11,16 +11,21 @@ enum SyntheticBenchmarkCorpus {
         let folderFileCount: Int
     }
 
-    private static let folderFileCount = 5000
-
-    static func create(in root: URL) throws -> Result {
+    static func create(
+        in root: URL,
+        folderFileCount: Int,
+        detailPixelDimension: Int
+    ) throws -> Result {
         let mediaDirectory = root.appendingPathComponent("Media", isDirectory: true)
         try FileManager.default.createDirectory(at: mediaDirectory, withIntermediateDirectories: true)
 
-        let tiff = mediaDirectory.appendingPathComponent("huge-12000x8000.tiff")
+        let detailHeight = max(detailPixelDimension * 2 / 3, 1)
+        let tiff = mediaDirectory.appendingPathComponent(
+            "huge-\(detailPixelDimension)x\(detailHeight).tiff"
+        )
         let gif = mediaDirectory.appendingPathComponent("animated-1600x900.gif")
         let psd = mediaDirectory.appendingPathComponent("huge-10000x7000.psd")
-        try writeTIFF(to: tiff)
+        try writeTIFF(to: tiff, width: detailPixelDimension, height: detailHeight)
         try writeGIF(to: gif)
         try writePSD(to: psd)
 
@@ -35,12 +40,14 @@ enum SyntheticBenchmarkCorpus {
 
         return Result(
             rasterMedia: [tiff, gif, psd],
-            folderSelection: navigation.appendingPathComponent("image-02500.png"),
+            folderSelection: navigation.appendingPathComponent(
+                String(format: "image-%05d.png", folderFileCount / 2)
+            ),
             folderFileCount: folderFileCount
         )
     }
 
-    static func writeTIFF(to url: URL, width: Int = 12000, height: Int = 8000) throws {
+    static func writeTIFF(to url: URL, width: Int, height: Int) throws {
         let image = try grayscaleImage(width: width, height: height, seed: 0x1A6E_5EED_0001)
         guard let destination = CGImageDestinationCreateWithURL(
             url as CFURL,

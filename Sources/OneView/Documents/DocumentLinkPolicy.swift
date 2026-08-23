@@ -1,5 +1,4 @@
 import Foundation
-import UniformTypeIdentifiers
 
 enum DocumentLinkAction: Equatable {
     case openExternal(URL)
@@ -50,7 +49,6 @@ enum DocumentLinkPolicy {
 private extension URL {
     var isExistingRegularOpenableFile: Bool {
         guard let values = try? resourceValues(forKeys: [
-            .contentTypeKey,
             .isExecutableKey,
             .isPackageKey,
             .isRegularFileKey,
@@ -59,8 +57,5 @@ private extension URL {
         return values.isRegularFile == true
             && values.isPackage != true
             && values.isExecutable != true
-            && values.contentType?.conforms(to: .script) != true
-            && values.contentType?.conforms(to: .executable) != true
-            && values.contentType?.conforms(to: .application) != true
     }
 }

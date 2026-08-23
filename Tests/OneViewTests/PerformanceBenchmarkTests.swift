@@ -7,9 +7,6 @@ import Testing
     .enabled(if: ProcessInfo.processInfo.environment["ONEVIEW_BENCHMARK"] == "1")
 )
 struct PerformanceBenchmarkTests {
-    private let screenDecodeBudget = 3072
-    private let detailDecodeBudget = 12000
-
     @Test func recordsDecodeCacheAndFolderPerformance() async throws {
         let environment = ProcessInfo.processInfo.environment
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
@@ -18,34 +15,48 @@ struct PerformanceBenchmarkTests {
         let external = environment["ONEVIEW_BENCHMARK_CORPUS"].map {
             URL(fileURLWithPath: $0, isDirectory: true)
         }
+        let approved = ReleasePerformanceBudgets.shared.manifest
         let corpus = try await BenchmarkCorpus(
             workDirectory: output.deletingLastPathComponent().appendingPathComponent("SyntheticCorpus"),
-            externalDirectory: external
+            externalDirectory: external,
+            rasterBudget: approved.raster,
+            folderBudget: approved.folder
         )
 
         var decodes: [DecodeBenchmarkMeasurement] = []
         for media in corpus.media {
-            let firstFrame = try await measureFrame(media, frameIndex: 0, maxPixelSize: screenDecodeBudget)
+            let firstFrame = try await measureFrame(
+                media,
+                tier: .viewport,
+                frameIndex: 0,
+                maxPixelSize: approved.raster.viewportPixelDimension
+            )
             decodes.append(firstFrame)
             if firstFrame.frameCount > 1 {
                 try await decodes.append(measureFrame(
                     media,
+                    tier: .viewport,
                     frameIndex: 1,
-                    maxPixelSize: screenDecodeBudget
+                    maxPixelSize: approved.raster.viewportPixelDimension
                 ))
             }
             try await decodes.append(measureFrame(
                 media,
+                tier: .detail,
                 frameIndex: 0,
-                maxPixelSize: detailDecodeBudget
+                maxPixelSize: approved.raster.detailPixelDimension
             ))
         }
         let folder = try await measureFolder(corpus)
-        let receipt = BenchmarkReceipt(
-            environment: .current(
-                screenDecodeBudget: screenDecodeBudget,
-                detailDecodeBudget: detailDecodeBudget
-            ),
+        let corpusComponents = corpus.media.map { media in
+            let manifest = media.manifest
+            return "\(manifest.name)|\(manifest.origin)|\(manifest.bytes)|\(manifest.sha256)"
+        } + ["folder|\(corpus.folderFileCount)|\(corpus.folderSelection.lastPathComponent)"]
+        let receipt = try BenchmarkReceipt(
+            identity: .current(corpusHash: BenchmarkCorpusIdentity.hash(corpusComponents)),
+            environment: .current(),
+            rasterBudget: approved.raster,
+            folderBudget: approved.folder,
             corpus: corpus.media.map(\.manifest),
             decodes: decodes,
             folder: folder
@@ -59,6 +70,7 @@ struct PerformanceBenchmarkTests {
 
     private func measureFrame(
         _ media: BenchmarkMedia,
+        tier: RasterBenchmarkTier,
         frameIndex: Int,
         maxPixelSize: Int
     ) async throws -> DecodeBenchmarkMeasurement {
@@ -76,6 +88,7 @@ struct PerformanceBenchmarkTests {
 
         return DecodeBenchmarkMeasurement(
             file: media.url.lastPathComponent,
+            tier: tier,
             frameIndex: frameIndex,
             frameCount: decoded.frameCount,
             requestedMaxPixelSize: maxPixelSize,
@@ -84,8 +97,8 @@ struct PerformanceBenchmarkTests {
             rasterWidth: decoded.image.width,
             rasterHeight: decoded.image.height,
             rasterBytes: decoded.image.bytesPerRow * decoded.image.height,
-            pipelineColdMilliseconds: cold.milliseconds,
-            cacheHitMilliseconds: cacheHitMilliseconds,
+            pipelineCold: cold.metric,
+            cacheHit: cacheHitMilliseconds,
             coldResidentMemory: cold.memory
         )
     }
@@ -98,7 +111,7 @@ struct PerformanceBenchmarkTests {
         var coldSamples: [Double] = []
         var memorySamples: [BenchmarkResidentMemory] = []
         var representative: RasterDecode?
-        for _ in 0 ..< 3 {
+        for _ in 0 ..< 7 {
             representative = nil
             let pipeline = RasterPipeline()
             let measured: (
@@ -134,7 +147,7 @@ struct PerformanceBenchmarkTests {
         else { throw BenchmarkError.missingDecode }
         return ColdDecodeMeasurement(
             decoded: decoded,
-            milliseconds: median(coldSamples),
+            metric: BenchmarkMillisecondsMetric(coldSamples),
             memory: memory
         )
     }
@@ -143,7 +156,7 @@ struct PerformanceBenchmarkTests {
         _ media: BenchmarkMedia,
         frameIndex: Int,
         maxPixelSize: Int
-    ) async throws -> Double {
+    ) async throws -> BenchmarkMillisecondsMetric {
         let cachedPipeline = RasterPipeline()
         let asset = ImageAsset(url: media.url)
         _ = try await cachedPipeline.decode(
@@ -161,7 +174,7 @@ struct PerformanceBenchmarkTests {
                 )
             }.milliseconds)
         }
-        return median(cacheSamples)
+        return BenchmarkMillisecondsMetric(cacheSamples)
     }
 
     private func measureFolder(_ corpus: BenchmarkCorpus) async throws -> FolderBenchmarkMeasurement {
@@ -174,6 +187,7 @@ struct PerformanceBenchmarkTests {
             zoomBehavior: defaults.zoomBehavior,
             autoplayAnimations: defaults.autoplayAnimations,
             autoplayVideos: defaults.autoplayVideos,
+            svgScriptPolicy: defaults.svgScriptPolicy,
             singleClickTogglesChrome: defaults.singleClickTogglesChrome,
             horizontalSwipeNavigation: defaults.horizontalSwipeNavigation,
             verticalPageSwipeNavigation: defaults.verticalPageSwipeNavigation
@@ -191,7 +205,7 @@ struct PerformanceBenchmarkTests {
         return FolderBenchmarkMeasurement(
             expectedFiles: corpus.folderFileCount,
             discoveredFiles: discoveredFiles,
-            discoveryMilliseconds: median(samples)
+            discovery: BenchmarkMillisecondsMetric(samples)
         )
     }
 
@@ -203,16 +217,11 @@ struct PerformanceBenchmarkTests {
         let elapsed = DispatchTime.now().uptimeNanoseconds - started
         return (value, Double(elapsed) / 1_000_000)
     }
-
-    private func median(_ samples: [Double]) -> Double {
-        let sorted = samples.sorted()
-        return sorted[sorted.count / 2]
-    }
 }
 
 private struct ColdDecodeMeasurement {
     let decoded: RasterDecode
-    let milliseconds: Double
+    let metric: BenchmarkMillisecondsMetric
     let memory: BenchmarkResidentMemory
 }
 

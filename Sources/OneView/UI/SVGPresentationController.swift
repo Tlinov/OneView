@@ -5,36 +5,68 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class SVGPresentationController: NSObject, ObservableObject {
-    @Published private(set) var document: SVGDocument
+    typealias SessionFailureHandler = @MainActor (Error) -> Void
+
+    let source: SVGPreparedSource
+    @Published private(set) var fileURL: URL
     @Published private(set) var isPlaying: Bool
     @Published private(set) var hasAnimation: Bool
 
     let canvasView: SVGCanvasView
 
     private let webView: OneViewSVGWebView
+    private let resourceHandler: SVGResourceSchemeHandler
+    private let scriptPolicy: SVGScriptPolicy
+    private let frameProbe: WebKitFrameProbe
+    private let readinessPolicy: SVGReadinessPolicy
     private var preparationTask: Task<Void, Error>?
     private var recoveryTask: Task<Void, Never>?
-    private var lastNavigationError: Error?
+    private var viewportRecoveryTask: Task<Void, Never>?
+    private var viewportRecoveryRevision: UInt64 = 0
+    private var sessionFailureHandler: SessionFailureHandler?
+    private var terminalSessionFailure: Error?
+    private var navigationGate: SVGNavigationGate?
     private var isPrepared = false
     private var isInvalidated = false
     private var isWindowMorphing = false
     private lazy var viewportTransaction = SVGViewportTransaction(
         webView: webView,
-        canvasView: canvasView
+        canvasView: canvasView,
+        frameProbe: frameProbe,
+        readinessPolicy: readinessPolicy,
+        recoveryRequest: { [weak self] magnification in
+            self?.beginViewportRecovery(at: magnification)
+        }
     )
 
-    init(document: SVGDocument, autoplay: Bool) {
-        self.document = document
+    init(
+        source: SVGPreparedSource,
+        autoplay: Bool,
+        scriptPolicy: SVGScriptPolicy = .isolated,
+        frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
+        readinessPolicy: SVGReadinessPolicy = .production
+    ) {
+        self.source = source
+        fileURL = source.sourceURL
+        self.scriptPolicy = scriptPolicy
+        self.frameProbe = frameProbe
+        self.readinessPolicy = readinessPolicy
         isPlaying = autoplay
         hasAnimation = false
+        let resourceHandler = SVGResourceSchemeHandler(source: source)
+        self.resourceHandler = resourceHandler
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = scriptPolicy.allowsJavaScript
+        configuration.setURLSchemeHandler(
+            resourceHandler,
+            forURLScheme: SVGResourceSchemeHandler.scheme
+        )
         webView = OneViewSVGWebView(frame: .zero, configuration: configuration)
         canvasView = SVGCanvasView(webView: webView)
         super.init()
 
-        canvasView.frame.size = document.sourceGeometry.size
+        canvasView.frame.size = source.sourceGeometry.size
         canvasView.layoutSubtreeIfNeeded()
 
         webView.navigationDelegate = self
@@ -44,7 +76,7 @@ final class SVGPresentationController: NSObject, ObservableObject {
             self?.setWindowMorphing(isActive)
         }
         canvasView.viewportTransaction = viewportTransaction
-        canvasView.inputSurface.assetURL = document.url
+        canvasView.inputSurface.assetURL = fileURL
         canvasView.inputSurface.copyToPasteboard = { [weak self] pasteboard in
             self?.copyDocument(to: pasteboard) == true
         }
@@ -52,6 +84,7 @@ final class SVGPresentationController: NSObject, ObservableObject {
 
     func prepare() async throws {
         if isPrepared { return }
+        if let terminalSessionFailure { throw terminalSessionFailure }
         if let preparationTask {
             try await preparationTask.value
             return
@@ -83,9 +116,16 @@ final class SVGPresentationController: NSObject, ObservableObject {
         applyPlaybackState()
     }
 
+    func onSessionFailure(_ handler: @escaping SessionFailureHandler) {
+        sessionFailureHandler = handler
+        if let terminalSessionFailure {
+            handler(terminalSessionFailure)
+        }
+    }
+
     func move(to url: URL) {
-        document = document.moved(to: url)
-        canvasView.inputSurface.assetURL = document.url
+        fileURL = url.standardizedFileURL
+        canvasView.inputSurface.assetURL = fileURL
     }
 
     func invalidate() {
@@ -95,13 +135,18 @@ final class SVGPresentationController: NSObject, ObservableObject {
         preparationTask = nil
         recoveryTask?.cancel()
         recoveryTask = nil
+        viewportRecoveryRevision &+= 1
+        viewportRecoveryTask?.cancel()
+        viewportRecoveryTask = nil
+        navigationGate?.cancel()
+        navigationGate = nil
         viewportTransaction.invalidate()
         webView.stopLoading()
         webView.navigationDelegate = nil
     }
 
     func runtimeState() async throws -> RuntimeState {
-        let value = try await webView.evaluateJavaScript(
+        let value = try await frameProbe.evaluateJavaScript(
             """
             (() => {
               const root = document.documentElement;
@@ -117,7 +162,9 @@ final class SVGPresentationController: NSObject, ObservableObject {
                 hasAnimation: Boolean(smil || animations.length)
               };
             })()
-            """
+            """,
+            in: webView,
+            timeout: readinessPolicy.firstFrameTimeout
         )
         guard let payload = value as? [String: Any] else {
             return RuntimeState(ready: false, hasAnimation: false)
@@ -134,11 +181,20 @@ final class SVGPresentationController: NSObject, ObservableObject {
             throw PresentationPreparationError.renderingFailed
         }
         let expressionJSON = String(expressionArray.dropFirst().dropLast())
-        return try await webView.evaluateJavaScript(
-            "window.eval(\(expressionJSON))"
+        return try await frameProbe.evaluateJavaScript(
+            "window.eval(\(expressionJSON))",
+            in: webView,
+            timeout: readinessPolicy.firstFrameTimeout
         )
     }
 
+    struct RuntimeState: Equatable {
+        let ready: Bool
+        let hasAnimation: Bool
+    }
+}
+
+private extension SVGPresentationController {
     private func loadUntilFirstFrame() async throws {
         let signposter = PresentationInstrumentation.signposter
         let interval = signposter.beginInterval(
@@ -149,36 +205,33 @@ final class SVGPresentationController: NSObject, ObservableObject {
 
         try Task.checkCancellation()
         guard !isInvalidated else { throw CancellationError() }
-        let networkIsolationRule = try await SVGWebIsolation.networkBlockRule()
+        let networkIsolationRule = try await SVGWebIsolation.networkBlockRule(
+            frameProbe: frameProbe,
+            timeout: readinessPolicy.navigationTimeout
+        )
         webView.configuration.userContentController.removeAllContentRuleLists()
         webView.configuration.userContentController.add(networkIsolationRule)
-        lastNavigationError = nil
-        webView.loadFileURL(
-            document.url,
-            allowingReadAccessTo: document.url.deletingLastPathComponent()
-        )
-
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(8))
-        while clock.now < deadline {
-            try Task.checkCancellation()
-            if let lastNavigationError { throw lastNavigationError }
-            if webView.url?.standardizedFileURL == document.url {
-                if let state = try? await runtimeState() {
-                    if state.ready {
-                        hasAnimation = state.hasAnimation
-                        if !hasAnimation { isPlaying = false }
-                        _ = try await webView.evaluateJavaScript(playbackStateScript)
-                        _ = try await webView.evaluateJavaScript(morphStateScript)
-                        try await prepareFirstCompositorFrame()
-                        isPrepared = true
-                        return
-                    }
-                }
-            }
-            try await Task.sleep(for: .milliseconds(10))
+        guard let navigation = webView.load(URLRequest(url: resourceHandler.presentationURL)) else {
+            throw PresentationPreparationError.renderingFailed
         }
-        throw PresentationPreparationError.timedOut
+        try await waitForNavigation(navigation)
+        try Task.checkCancellation()
+        let state = try await runtimeState()
+        guard state.ready else { throw PresentationPreparationError.renderingFailed }
+        hasAnimation = state.hasAnimation
+        if !hasAnimation { isPlaying = false }
+        _ = try await frameProbe.evaluateJavaScript(
+            playbackStateScript,
+            in: webView,
+            timeout: readinessPolicy.firstFrameTimeout
+        )
+        _ = try await frameProbe.evaluateJavaScript(
+            morphStateScript,
+            in: webView,
+            timeout: readinessPolicy.firstFrameTimeout
+        )
+        try await prepareFirstCompositorFrame()
+        isPrepared = true
     }
 
     private func setWindowMorphing(_ isActive: Bool) {
@@ -201,9 +254,79 @@ final class SVGPresentationController: NSObject, ObservableObject {
         }
         let configuration = WKSnapshotConfiguration()
         configuration.rect = bounds
-        let snapshot = try await webView.takeSnapshot(configuration: configuration)
-        guard snapshot.size.width > 0, snapshot.size.height > 0 else {
-            throw PresentationPreparationError.renderingFailed
+        _ = try await frameProbe.snapshot(
+            of: webView,
+            configuration: configuration,
+            timeout: readinessPolicy.firstFrameTimeout
+        )
+    }
+
+    private func beginViewportRecovery(at magnification: CGFloat) {
+        guard !isInvalidated, terminalSessionFailure == nil else { return }
+        viewportRecoveryRevision &+= 1
+        let revision = viewportRecoveryRevision
+        viewportRecoveryTask?.cancel()
+        viewportRecoveryTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                isPrepared = false
+                try await loadUntilFirstFrame()
+                try Task.checkCancellation()
+                guard viewportRecoveryRevision == revision, !isInvalidated else { return }
+                canvasView.layoutSubtreeIfNeeded()
+                let center = CGPoint(
+                    x: canvasView.bounds.midX,
+                    y: canvasView.bounds.midY
+                )
+                try await viewportTransaction.completeRecovery(
+                    at: magnification,
+                    centeredAt: center
+                )
+            } catch {
+                guard viewportRecoveryRevision == revision,
+                      !Task.isCancelled,
+                      !isInvalidated
+                else { return }
+                reportTerminalSessionFailure(error)
+            }
+            if viewportRecoveryRevision == revision {
+                viewportRecoveryTask = nil
+            }
+        }
+    }
+
+    private func reportTerminalSessionFailure(_ error: Error) {
+        guard terminalSessionFailure == nil else { return }
+        terminalSessionFailure = error
+        isPrepared = false
+        viewportRecoveryRevision &+= 1
+        preparationTask?.cancel()
+        preparationTask = nil
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        viewportRecoveryTask?.cancel()
+        viewportRecoveryTask = nil
+        // A terminal session outcome retires the compositor transaction it
+        // owns. Leaving its bitmap cover mounted would create a third,
+        // ownerless presentation after ViewerModel publishes the failure.
+        viewportTransaction.invalidate()
+        webView.stopLoading()
+        sessionFailureHandler?(error)
+    }
+
+    private func waitForNavigation(_ navigation: WKNavigation) async throws {
+        let gate = SVGNavigationGate(navigation: navigation)
+        navigationGate = gate
+        defer {
+            if navigationGate === gate { navigationGate = nil }
+        }
+        try await withTaskCancellationHandler {
+            try await gate.value(timeout: readinessPolicy.navigationTimeout)
+        } onCancel: {
+            Task { @MainActor [weak self, weak gate] in
+                gate?.cancel()
+                self?.webView.stopLoading()
+            }
         }
     }
 
@@ -256,18 +379,13 @@ final class SVGPresentationController: NSObject, ObservableObject {
 
     private func copyDocument(to pasteboard: NSPasteboard) -> Bool {
         pasteboard.clearContents()
-        let wroteURL = pasteboard.writeObjects([document.url as NSURL])
+        let wroteURL = pasteboard.writeObjects([fileURL as NSURL])
         let svgType = NSPasteboard.PasteboardType(UTType.svg.identifier)
-        let wroteSVG = pasteboard.setData(document.sourceData, forType: svgType)
-        if let source = String(data: document.sourceData, encoding: .utf8) {
-            pasteboard.setString(source, forType: .string)
+        let wroteSVG = pasteboard.setData(source.sourceData, forType: svgType)
+        if let sourceText = String(data: source.sourceData, encoding: .utf8) {
+            pasteboard.setString(sourceText, forType: .string)
         }
         return wroteURL || wroteSVG
-    }
-
-    struct RuntimeState: Equatable {
-        let ready: Bool
-        let hasAnimation: Bool
     }
 }
 
@@ -281,70 +399,162 @@ extension SVGPresentationController: WKNavigationDelegate {
             WKWebpagePreferences
         ) -> Void
     ) {
-        preferences.allowsContentJavaScript = true
+        preferences.allowsContentJavaScript = scriptPolicy.allowsJavaScript
         guard let url = navigationAction.request.url else {
             decisionHandler(.cancel, preferences)
             return
         }
 
         let allowed = navigationAction.targetFrame?.isMainFrame != false
-            && url.standardizedFileURL == document.url
+            && resourceHandler.isPresentationURL(url)
         decisionHandler(allowed ? .allow : .cancel, preferences)
     }
 
-    func webView(_: WKWebView, didFail _: WKNavigation!, withError error: Error) {
-        recordNavigationError(error)
+    func webView(_: WKWebView, didFinish navigation: WKNavigation!) {
+        guard let navigation else { return }
+        navigationGate?.resolveSuccess(for: navigation)
+    }
+
+    func webView(_: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard let navigation else { return }
+        navigationGate?.resolveFailure(error, for: navigation)
     }
 
     func webView(
         _: WKWebView,
-        didFailProvisionalNavigation _: WKNavigation!,
+        didFailProvisionalNavigation navigation: WKNavigation!,
         withError error: Error
     ) {
-        recordNavigationError(error)
+        guard let navigation else { return }
+        navigationGate?.resolveFailure(error, for: navigation)
     }
 
     func webViewWebContentProcessDidTerminate(_: WKWebView) {
+        navigationGate?.fail(PresentationPreparationError.renderingFailed)
         guard isPrepared, !isInvalidated else { return }
         isPrepared = false
         preparationTask = nil
+        viewportRecoveryRevision &+= 1
+        let revision = viewportRecoveryRevision
+        let recoveryMagnification = viewportTransaction.hasRecoveryCover
+            ? viewportTransaction.layoutMagnification
+            : nil
+        viewportRecoveryTask?.cancel()
+        viewportRecoveryTask = nil
         recoveryTask?.cancel()
-        recoveryTask = Task { [weak self] in
+        recoveryTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            try? await prepare()
+            defer {
+                if viewportRecoveryRevision == revision {
+                    recoveryTask = nil
+                }
+            }
+            do {
+                try await prepare()
+                try Task.checkCancellation()
+                guard viewportRecoveryRevision == revision, !isInvalidated else {
+                    return
+                }
+                if let recoveryMagnification {
+                    canvasView.layoutSubtreeIfNeeded()
+                    try await viewportTransaction.completeRecovery(
+                        at: recoveryMagnification,
+                        centeredAt: CGPoint(
+                            x: canvasView.bounds.midX,
+                            y: canvasView.bounds.midY
+                        )
+                    )
+                }
+            } catch {
+                guard viewportRecoveryRevision == revision,
+                      !Task.isCancelled,
+                      !isInvalidated
+                else { return }
+                reportTerminalSessionFailure(error)
+            }
+        }
+    }
+}
+
+@MainActor
+private final class SVGNavigationGate {
+    private weak var navigation: WKNavigation?
+    private var continuation: CheckedContinuation<Void, Error>?
+    private var timeoutTask: Task<Void, Never>?
+    private var terminalResult: Result<Void, Error>?
+
+    init(navigation: WKNavigation) {
+        self.navigation = navigation
+    }
+
+    func value(timeout: Duration) async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            if let terminalResult {
+                continuation.resume(with: terminalResult)
+                return
+            }
+            self.continuation = continuation
+            timeoutTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: max(timeout, .zero))
+                guard !Task.isCancelled else { return }
+                self?.fail(PresentationPreparationError.timedOut)
+            }
         }
     }
 
-    private func recordNavigationError(_ error: Error) {
-        if (error as? URLError)?.code == .cancelled { return }
-        lastNavigationError = error
+    func resolveSuccess(for navigation: WKNavigation) {
+        guard self.navigation === navigation else { return }
+        resolve(.success(()))
+    }
+
+    func resolveFailure(_ error: Error, for navigation: WKNavigation) {
+        guard self.navigation === navigation else { return }
+        if (error as? URLError)?.code == .cancelled {
+            cancel()
+        } else {
+            fail(error)
+        }
+    }
+
+    func fail(_ error: Error) {
+        resolve(.failure(error))
+    }
+
+    func cancel() {
+        resolve(.failure(CancellationError()))
+    }
+
+    private func resolve(_ result: Result<Void, Error>) {
+        guard terminalResult == nil else { return }
+        terminalResult = result
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        continuation?.resume(with: result)
+        continuation = nil
     }
 }
 
 @MainActor
 private enum SVGWebIsolation {
     private static var cachedRule: WKContentRuleList?
-    private static var inFlightRule: Task<WKContentRuleList, Error>?
 
-    static func networkBlockRule() async throws -> WKContentRuleList {
+    static func networkBlockRule(
+        frameProbe: WebKitFrameProbe,
+        timeout: Duration
+    ) async throws -> WKContentRuleList {
         if let cachedRule { return cachedRule }
-        if let inFlightRule { return try await inFlightRule.value }
-        let task = Task { @MainActor in
-            try await compileNetworkBlockRule()
-        }
-        inFlightRule = task
-        do {
-            let rule = try await task.value
-            cachedRule = rule
-            inFlightRule = nil
-            return rule
-        } catch {
-            inFlightRule = nil
-            throw error
-        }
+        let rule = try await compileNetworkBlockRule(
+            frameProbe: frameProbe,
+            timeout: timeout
+        )
+        cachedRule = rule
+        return rule
     }
 
-    private static func compileNetworkBlockRule() async throws -> WKContentRuleList {
+    private static func compileNetworkBlockRule(
+        frameProbe: WebKitFrameProbe,
+        timeout: Duration
+    ) async throws -> WKContentRuleList {
         let source = """
         [
           {
@@ -361,132 +571,10 @@ private enum SVGWebIsolation {
           }
         ]
         """
-        return try await withCheckedThrowingContinuation { continuation in
-            WKContentRuleListStore.default().compileContentRuleList(
-                forIdentifier: "com.oneview.viewer.svg-network-isolation-v1",
-                encodedContentRuleList: source
-            ) { rule, error in
-                if let rule {
-                    continuation.resume(returning: rule)
-                } else {
-                    continuation.resume(throwing: error ?? PresentationPreparationError.renderingFailed)
-                }
-            }
-        }
-    }
-}
-
-final class SVGCanvasView: NSView {
-    let inputSurface = CanvasImageView()
-    var windowTargetChanged: (Bool) -> Void = { _ in }
-    fileprivate weak var viewportTransaction: SVGViewportTransaction?
-
-    private let webView: WKWebView
-
-    init(webView: WKWebView) {
-        self.webView = webView
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.clear.cgColor
-        layer?.masksToBounds = true
-        webView.frame = bounds
-        webView.autoresizingMask = [.width, .height]
-        addSubview(webView)
-        inputSurface.setAccessibilityRole(.image)
-        inputSurface.frame = bounds
-        inputSurface.autoresizingMask = [.width, .height]
-        addSubview(inputSurface)
-    }
-
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var isFlipped: Bool {
-        true
-    }
-
-    override func layout() {
-        super.layout()
-        webView.frame = bounds
-        inputSurface.frame = bounds
-        viewportTransaction?.synchronizeTransitionViewFrame()
-    }
-
-    var hasMagnificationTransitionBuffer: Bool {
-        viewportTransaction?.hasTransitionBuffer == true
-    }
-
-    var lastZoomRefinementUsedBuffer: Bool {
-        viewportTransaction?.lastRefinementUsedBuffer == true
-    }
-}
-
-final class OneViewSVGWebView: WKWebView {
-    override func scrollWheel(with event: NSEvent) {
-        guard let outerScrollView = enclosingImageCanvasScrollView else {
-            super.scrollWheel(with: event)
-            return
-        }
-        outerScrollView.scrollWheel(with: event)
-    }
-
-    override func magnify(with event: NSEvent) {
-        guard let outerScrollView = enclosingImageCanvasScrollView else {
-            super.magnify(with: event)
-            return
-        }
-        outerScrollView.magnify(with: event)
-    }
-}
-
-extension SVGCanvasView: ImageCanvasWindowTargetResponding {
-    func imageCanvasWindowTargetDidChange(isActive: Bool) {
-        windowTargetChanged(isActive)
-    }
-}
-
-extension SVGCanvasView: ImageCanvasDocumentScaling {
-    func imageCanvasSetMagnification(_ magnification: CGFloat, centeredAt point: CGPoint) {
-        guard magnification.isFinite, magnification > 0 else { return }
-        if let viewportTransaction {
-            viewportTransaction.setImmediately(magnification, centeredAt: point)
-        } else {
-            webView.setMagnification(magnification, centeredAt: point)
-        }
-    }
-
-    var renderingMagnification: CGFloat {
-        webView.magnification
-    }
-}
-
-extension SVGCanvasView: ImageCanvasDeferredDocumentScaling {
-    var imageCanvasLayoutMagnification: CGFloat {
-        viewportTransaction?.layoutMagnification ?? webView.magnification
-    }
-
-    var imageCanvasNeedsMagnificationRefinement: Bool {
-        viewportTransaction?.needsRefinement == true
-    }
-
-    func imageCanvasRefineMagnification(
-        _ magnification: CGFloat,
-        applyGeometry: @escaping @MainActor () -> CGPoint?,
-        completion: @escaping @MainActor () -> Void
-    ) {
-        guard let viewportTransaction else {
-            if let point = applyGeometry() {
-                webView.setMagnification(magnification, centeredAt: point)
-            }
-            completion()
-            return
-        }
-        viewportTransaction.refine(
-            to: magnification,
-            applyGeometry: applyGeometry,
-            completion: completion
+        return try await frameProbe.compileContentRuleList(
+            identifier: "com.oneview.viewer.svg-network-isolation-v1",
+            source: source,
+            timeout: timeout
         )
     }
 }

@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 @testable import OneView
 import SwiftUI
+import Testing
 import WebKit
 
 struct TextDocumentChange {
@@ -33,7 +34,7 @@ struct TextRuntimeHarness: View {
     @ObservedObject var input: TextRuntimeInput
 
     var body: some View {
-        TextDocumentPreview(
+        TextDocumentFixtureView(
             source: input.source,
             presentationProfile: input.profile,
             documentURL: input.url,
@@ -59,8 +60,9 @@ final class LinkActionRecorder {
 final class TextCoordinatorFixture {
     let source: String
     let webView: TextDocumentWebView
-    private let coordinator: TextDocumentPreviewCoordinator
+    private let presentation: TextPresentationController
     private let window: NSWindow
+    private var preparationTask: Task<Void, Never>?
 
     init(
         source: String,
@@ -69,52 +71,48 @@ final class TextCoordinatorFixture {
         referenceNavigator: DocumentReferenceNavigator
     ) throws {
         self.source = source
-        coordinator = TextDocumentPreviewCoordinator(
-            replaceSource: { _ in true },
+        presentation = TextPresentationController(
             referenceNavigator: referenceNavigator
         )
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        configuration.setURLSchemeHandler(
-            DocumentRendererAssetSchemeHandler(),
-            forURLScheme: DocumentRendererAssetSchemeHandler.scheme
-        )
-        configuration.setURLSchemeHandler(
-            coordinator.resourceSchemeHandler,
-            forURLScheme: DocumentResourceSchemeHandler.scheme
-        )
-        configuration.userContentController.add(
-            coordinator,
-            name: TextDocumentPreviewCoordinator.messageHandlerName
-        )
-        webView = TextDocumentWebView(
-            frame: CGRect(x: 0, y: 0, width: 720, height: 520),
-            configuration: configuration
-        )
-        webView.navigationDelegate = coordinator
+        webView = presentation.surface.renderingView
+        presentation.canvasView.frame = CGRect(x: 0, y: 0, width: 720, height: 520)
         window = NSWindow(
-            contentRect: webView.frame,
+            contentRect: presentation.canvasView.frame,
             styleMask: [.titled, .resizable],
             backing: .buffered,
             defer: false
         )
-        window.contentView = webView
+        window.contentView = presentation.canvasView
         window.orderFrontRegardless()
-        coordinator.update(
-            webView,
-            source: source,
-            presentationProfile: profile,
-            documentURL: FileManager.default.temporaryDirectory
+        let document = EditableTextDocument(
+            url: FileManager.default.temporaryDirectory
                 .appendingPathComponent("oneview-link-\(UUID().uuidString).\(fileExtension)"),
-            isEditable: true
+            format: profile.fixtureFormat,
+            source: source,
+            writer: { _, _ in }
         )
+        preparationTask = Task { @MainActor [weak presentation] in
+            guard let presentation else { return }
+            do {
+                try await presentation.prepareReplacement(
+                    document,
+                    replaceSourceOverride: { _ in true }
+                )
+                try Task.checkCancellation()
+                try presentation.commitPreparedReplacement(document)
+                presentation.update(behavior: .staging)
+            } catch is CancellationError {
+                // Fixture teardown owns cancellation.
+            } catch {
+                Issue.record("Text coordinator fixture failed: \(error.localizedDescription)")
+            }
+        }
     }
 
     func close() {
-        coordinator.releaseDocumentResources()
-        webView.configuration.userContentController.removeScriptMessageHandler(
-            forName: TextDocumentPreviewCoordinator.messageHandlerName
-        )
+        preparationTask?.cancel()
+        preparationTask = nil
+        presentation.invalidate()
         window.orderOut(nil)
     }
 }

@@ -34,8 +34,8 @@ extension ViewerModel {
 
     func presentOpenPanel() {
         let panel = NSOpenPanel()
-        panel.title = "Открыть файл"
-        panel.prompt = "Открыть"
+        panel.title = OneViewL10n.string("viewer.open.title")
+        panel.prompt = OneViewL10n.string("viewer.open.prompt")
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = true
@@ -69,8 +69,8 @@ extension ViewerModel {
     }
 
     func saveTextDocument() {
-        guard case let .presented(_, .text(document)) = state else { return }
-        document.save()
+        guard case let .presented(_, .text(presentation)) = state else { return }
+        presentation.document?.save()
     }
 
     var canShowPrevious: Bool {
@@ -100,8 +100,8 @@ extension ViewerModel {
     }
 
     var canSaveTextDocument: Bool {
-        guard case let .presented(_, .text(document)) = state else { return false }
-        return document.isModified
+        guard case let .presented(_, .text(presentation)) = state else { return false }
+        return presentation.document?.isModified == true
     }
 
     var committedPresentation: PreparedPresentation? {

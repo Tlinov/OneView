@@ -51,6 +51,9 @@ export class TextDocumentEditor {
     this.suppressedNativeSource = null;
     this.pendingRevision = 0;
     this.committedRevision = 0;
+    this.preparationRevision = 0;
+    this.preparedDocument = null;
+    this.installedDocument = null;
     this.commitCount = 0;
     this.visibleGeneration = 0;
     this.localRenderToken = 0;
@@ -66,51 +69,175 @@ export class TextDocumentEditor {
     this.initializeViewport();
   }
 
-  async update(payload) {
-    if (payload.revision <= this.committedRevision || payload.revision < this.pendingRevision) {
+  async prepareDocument(payload) {
+    if (payload.revision < this.preparationRevision) {
       return this.result("stale");
     }
-    this.pendingRevision = payload.revision;
+    this.preparationRevision = payload.revision;
+    this.pendingRevision = Math.max(this.pendingRevision, payload.revision);
     const profile = validateProfile(payload.presentationProfile);
     const requestRevision = payload.revision;
     const languageExtension = await this.languageExtension(profile);
-    if (requestRevision !== this.pendingRevision) return this.result("stale");
+    if (requestRevision !== this.preparationRevision) return this.result("stale");
 
-    const nextState = this.createState(payload.source, profile, languageExtension, this.isEditable);
+    const nextState = this.createState(payload.source, profile, languageExtension, false);
     if (profile.kind === "markdown") {
       ensureSyntaxTree(nextState, nextState.doc.length, 250);
     }
     const blocks = mermaidBlocks(nextState, profile);
     const diagramResults = await this.renderDiagrams(blocks, requestRevision);
-    if (requestRevision !== this.pendingRevision) return this.result("stale");
+    if (requestRevision !== this.preparationRevision) return this.result("stale");
 
-    const sameDocument = this.context?.documentID === payload.documentID;
-    const sameSource = sameDocument
-      && this.source === payload.source
-      && profilesEqual(this.profile, profile);
-    this.context = payload;
-    this.profile = profile;
-    this.standaloneMermaidSourceRevealed = false;
-    this.diagramBlocks = blocks;
-    this.diagramResults = diagramResults;
-    this.lastError = firstDiagramError(diagramResults);
-    if (!sameSource) {
-      this.applyingNativeState = true;
-      this.suppressedNativeSource = payload.source;
-      this.view.setState(nextState);
-      this.applyingNativeState = false;
-      // The detached state is created before its asynchronous diagram results
-      // become current. Rebuild both decoration fields synchronously after the
-      // one visible EditorView adopts that state, before the browser can paint.
-      this.refreshPreview();
-      this.commitCount += 1;
-      this.visibleGeneration += 1;
-    } else {
-      this.refreshPreview();
+    this.preparedDocument = {
+      payload,
+      profile,
+      state: nextState,
+      blocks,
+      diagramResults,
+      lastError: firstDiagramError(diagramResults),
+    };
+    return this.result("prepared");
+  }
+
+  async installPreparedDocument(revision) {
+    const candidate = this.preparedDocument;
+    if (!candidate || candidate.payload.revision !== revision) {
+      throw bridgeError("candidate_missing", "Prepared document is unavailable");
     }
-    this.committedRevision = requestRevision;
+    if (this.installedDocument?.candidate === candidate) return this.result("installed");
+    if (this.installedDocument) {
+      throw bridgeError("install_in_progress", "Another document is already installed");
+    }
+    this.installedDocument = {
+      candidate,
+      previous: this.capturePresentation(),
+    };
+    this.preparedDocument = null;
+    this.applyCandidate(candidate);
+    await this.waitForInstalledFrame(revision);
+    return this.result("installed");
+  }
+
+  acknowledgeCommit(revision) {
+    const installed = this.requireInstalled(revision);
+    this.committedRevision = Math.max(this.committedRevision, revision);
+    this.pendingRevision = this.committedRevision;
+    this.commitCount += 1;
+    this.installedDocument = null;
+    this.setEditingEnabled(installed.candidate.payload.isEditable === true);
     this.postVisibleDocument();
     return this.result("committed");
+  }
+
+  async rollbackCommit(revision) {
+    const installed = this.requireInstalled(revision);
+    this.restorePresentation(installed.previous);
+    this.installedDocument = null;
+    this.preparationRevision = Math.max(this.preparationRevision, revision + 1);
+    this.pendingRevision = this.committedRevision;
+    await this.waitForVisibleFrame();
+    this.postVisibleDocument();
+    return this.result("rolledBack");
+  }
+
+  async discardPreparedDocument(revision) {
+    if (this.installedDocument?.candidate.payload.revision === revision) {
+      const installed = this.installedDocument;
+      this.restorePresentation(installed.previous);
+      this.installedDocument = null;
+      this.preparationRevision = Math.max(this.preparationRevision, revision + 1);
+      this.pendingRevision = this.committedRevision;
+      await this.waitForVisibleFrame();
+      this.postVisibleDocument();
+      return this.result("rolledBack");
+    }
+    if (this.preparedDocument?.payload.revision === revision) {
+      this.preparedDocument = null;
+    }
+    // Invalidating the preparation high-water mark also catches a document
+    // that is still awaiting syntax or diagram work. Its late continuation
+    // observes a different revision and can no longer populate the prepared
+    // slot after native cancellation has completed.
+    this.preparationRevision = Math.max(this.preparationRevision, revision + 1);
+    this.pendingRevision = this.committedRevision;
+    return this.result("discarded");
+  }
+
+  requireInstalled(revision) {
+    const installed = this.installedDocument;
+    if (!installed || installed.candidate.payload.revision !== revision) {
+      throw bridgeError("install_missing", "Installed document is unavailable");
+    }
+    return installed;
+  }
+
+  async waitForInstalledFrame(revision) {
+    await this.waitForVisibleFrame();
+    if (this.installedDocument?.candidate.payload.revision !== revision) {
+      throw bridgeError("installed_revision_changed", "Installed document changed before its frame");
+    }
+  }
+
+  async waitForVisibleFrame() {
+    await new Promise((resolve) => {
+      let completed = false;
+      const finish = () => {
+        if (completed) return;
+        completed = true;
+        resolve();
+      };
+      const frame = requestAnimationFrame(finish);
+      setTimeout(() => {
+        cancelAnimationFrame(frame);
+        finish();
+      }, 50);
+    });
+  }
+
+  capturePresentation() {
+    return {
+      context: this.context,
+      profile: this.profile,
+      state: this.view.state,
+      diagramBlocks: this.diagramBlocks,
+      diagramResults: this.diagramResults,
+      lastError: this.lastError,
+      isEditable: this.isEditable,
+      standaloneMermaidSourceRevealed: this.standaloneMermaidSourceRevealed,
+      visibleGeneration: this.visibleGeneration,
+    };
+  }
+
+  applyCandidate(candidate) {
+    this.context = candidate.payload;
+    this.profile = candidate.profile;
+    this.standaloneMermaidSourceRevealed = false;
+    this.diagramBlocks = candidate.blocks;
+    this.diagramResults = candidate.diagramResults;
+    this.lastError = candidate.lastError;
+    this.isEditable = false;
+    this.applyingNativeState = true;
+    this.suppressedNativeSource = candidate.payload.source;
+    this.view.setState(candidate.state);
+    this.applyingNativeState = false;
+    this.refreshPreview();
+    this.visibleGeneration += 1;
+  }
+
+  restorePresentation(previous) {
+    this.context = previous.context;
+    this.profile = previous.profile;
+    this.diagramBlocks = previous.diagramBlocks;
+    this.diagramResults = previous.diagramResults;
+    this.lastError = previous.lastError;
+    this.isEditable = previous.isEditable;
+    this.standaloneMermaidSourceRevealed = previous.standaloneMermaidSourceRevealed;
+    this.visibleGeneration = previous.visibleGeneration;
+    this.applyingNativeState = true;
+    this.suppressedNativeSource = previous.context?.source || "";
+    this.view.setState(previous.state);
+    this.applyingNativeState = false;
+    this.refreshPreview();
   }
 
   createState(source, profile, languageExtension, editable) {
@@ -671,7 +798,7 @@ function validateProfile(profile) {
 }
 
 function validateViewportPayload(payload) {
-  if (!payload || payload.version !== 5) {
+  if (!payload || payload.version !== 6) {
     throw new TypeError("Unsupported viewport protocol version");
   }
   const numbers = [
@@ -711,10 +838,10 @@ function profileWrapsLines(profile) {
   return profile.kind !== "source" || profile.wrapsLines;
 }
 
-function profilesEqual(first, second) {
-  return first.kind === second.kind
-    && first.language === second.language
-    && first.wrapsLines === second.wrapsLines;
+function bridgeError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
 }
 
 function preferredLineSeparator(source) {

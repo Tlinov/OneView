@@ -7,8 +7,11 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
     let viewer: ViewerModel
     let controls = ViewerControls()
     private let associations: DefaultApplicationAssociationService
+    private let updates: any OneViewUpdateChecking
+    private let presentationTraceChannel: PresentationTraceNavigationChannel?
     private var window: NSWindow?
     private weak var preparationHostView: PresentationPreparationHostView?
+    private weak var viewerHostingView: NSHostingView<ViewerWindowRoot>?
     private var menuController: OneViewMenuController?
     private var observations = Set<AnyCancellable>()
     private lazy var presentationGeometry = ViewerPresentationGeometryController(
@@ -29,10 +32,14 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
     init(
         viewer: ViewerModel? = nil,
         preferences: OneViewPreferences? = nil,
-        associations: DefaultApplicationAssociationService? = nil
+        associations: DefaultApplicationAssociationService? = nil,
+        updates: (any OneViewUpdateChecking)? = nil,
+        presentationTraceChannel: PresentationTraceNavigationChannel? = nil
     ) {
         let associationService = associations ?? DefaultApplicationAssociationService()
         self.associations = associationService
+        self.updates = updates ?? UnavailableUpdateChecker.shared
+        self.presentationTraceChannel = presentationTraceChannel
         if let viewer {
             self.viewer = viewer
         } else {
@@ -59,6 +66,7 @@ extension OneViewApplicationDelegate {
         let menuController = OneViewMenuController(
             viewer: viewer,
             controls: controls,
+            updates: updates,
             presentSettings: { [weak self] in
                 self?.settingsWindowController.present()
             }
@@ -138,6 +146,7 @@ extension OneViewApplicationDelegate {
             let normalizedAssetID = assetID.standardizedFileURL
             let isCommitted = committedAssetID(in: viewer.state) == normalizedAssetID
                 && viewer.pendingAsset?.id != normalizedAssetID
+                && viewer.pendingCandidate == nil
             if isCommitted {
                 pendingWindowPresentationAssetID = nil
                 presentCommitted(window)
@@ -149,7 +158,8 @@ extension OneViewApplicationDelegate {
             presentPendingWindowIfReady(
                 window,
                 state: viewer.state,
-                pendingAsset: viewer.pendingAsset
+                pendingAsset: viewer.pendingAsset,
+                pendingCandidate: viewer.pendingCandidate
             )
         } else if pendingWindowPresentationAssetID == nil {
             presentCommitted(window)
@@ -159,25 +169,41 @@ extension OneViewApplicationDelegate {
     private func presentPendingWindowIfReady(
         _ window: NSWindow,
         state: ViewerModel.State,
-        pendingAsset: ImageAsset?
+        pendingAsset: ImageAsset?,
+        pendingCandidate: PresentationCandidate?
     ) {
         guard let pendingWindowPresentationAssetID,
               committedAssetID(in: state) == pendingWindowPresentationAssetID,
               pendingAsset?.id != pendingWindowPresentationAssetID
         else { return }
+        if pendingCandidate?.state == .committed {
+            refreshHiddenViewerHost()
+            return
+        }
+        guard pendingCandidate == nil else { return }
         windowPresentationTask?.cancel()
         windowPresentationTask = Task { [weak self, weak window] in
             await Task.yield()
             guard let self, let window, !Task.isCancelled,
                   self.pendingWindowPresentationAssetID == pendingWindowPresentationAssetID,
                   committedAssetID(in: viewer.state) == pendingWindowPresentationAssetID,
-                  viewer.pendingAsset?.id != pendingWindowPresentationAssetID
+                  viewer.pendingAsset?.id != pendingWindowPresentationAssetID,
+                  viewer.pendingCandidate == nil
             else { return }
             window.contentView?.layoutSubtreeIfNeeded()
             self.pendingWindowPresentationAssetID = nil
             windowPresentationTask = nil
             presentCommitted(window)
         }
+    }
+
+    /// A hidden SwiftUI graph defers observed-state updates. Reassigning the
+    /// root refreshes the same host; the family's first `updateNSView` remains
+    /// the only mount receipt, and the window stays hidden until that receipt.
+    private func refreshHiddenViewerHost() {
+        guard let viewerHostingView else { return }
+        viewerHostingView.rootView = makeViewerRootView()
+        viewerHostingView.layoutSubtreeIfNeeded()
     }
 
     private func presentCommitted(_ window: NSWindow) {
@@ -189,15 +215,10 @@ extension OneViewApplicationDelegate {
 
 private extension OneViewApplicationDelegate {
     private func makeWindow() -> NSWindow {
-        let rootView = ViewerScreen(
-            viewer: viewer,
-            controls: controls,
-            presentationGeometry: presentationGeometry
+        let hostingView = makeViewerHostingView(
+            frame: CGRect(origin: .zero, size: ViewerPresentationGeometryController.emptyContentSize)
         )
-        .environmentObject(viewer)
-        .environmentObject(controls)
-        let hostingView = NSHostingView(rootView: rootView)
-        hostingView.sizingOptions = []
+        viewerHostingView = hostingView
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: ViewerPresentationGeometryController.emptyContentSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -209,6 +230,23 @@ private extension OneViewApplicationDelegate {
         observe(window)
         updateDisplay(for: window)
         return window
+    }
+
+    private func makeViewerHostingView(frame: CGRect) -> NSHostingView<ViewerWindowRoot> {
+        let hostingView = NSHostingView(rootView: makeViewerRootView())
+        hostingView.sizingOptions = []
+        hostingView.frame = frame
+        hostingView.autoresizingMask = [.width, .height]
+        return hostingView
+    }
+
+    private func makeViewerRootView() -> ViewerWindowRoot {
+        ViewerWindowRoot(
+            viewer: viewer,
+            controls: controls,
+            presentationGeometry: presentationGeometry,
+            presentationTraceChannel: presentationTraceChannel
+        )
     }
 
     private func openPendingFile() -> URL? {
@@ -259,8 +297,11 @@ private extension OneViewApplicationDelegate {
     private func observe(_ window: NSWindow) {
         observeViewerChrome(in: window)
 
-        viewer.$pendingPresentation
-            .sink { [weak self] presentation in
+        viewer.$pendingCandidate
+            .sink { [weak self] candidate in
+                let presentation = candidate?.mountsPendingSurface == true
+                    ? candidate?.presentation
+                    : nil
                 self?.preparationHostView?.mount(presentation)
             }
             .store(in: &observations)
@@ -271,14 +312,15 @@ private extension OneViewApplicationDelegate {
         }
         .store(in: &observations)
 
-        viewer.$state.combineLatest(viewer.$pendingAsset)
-            .sink { [weak self, weak window] state, pendingAsset in
+        viewer.$state.combineLatest(viewer.$pendingAsset, viewer.$pendingCandidate)
+            .sink { [weak self, weak window] state, pendingAsset, pendingCandidate in
                 guard let self, let window else { return }
                 window.title = windowTitle(state: state, pendingAsset: pendingAsset)
                 presentPendingWindowIfReady(
                     window,
                     state: state,
-                    pendingAsset: pendingAsset
+                    pendingAsset: pendingAsset,
+                    pendingCandidate: pendingCandidate
                 )
             }
             .store(in: &observations)
@@ -431,5 +473,28 @@ private extension OneViewApplicationDelegate {
         case let .presented(asset, _), let .failed(asset, _):
             asset.name
         }
+    }
+}
+
+private struct ViewerWindowRoot: View {
+    let viewer: ViewerModel
+    let controls: ViewerControls
+    let presentationGeometry: ViewerPresentationGeometryController
+    let presentationTraceChannel: PresentationTraceNavigationChannel?
+
+    var body: some View {
+        ViewerScreen(
+            viewer: viewer,
+            controls: controls,
+            presentationGeometry: presentationGeometry,
+            acceptedPresentationDidMount: { [weak presentationTraceChannel] asset, presentation in
+                presentationTraceChannel?.presentationDidMount(
+                    asset: asset,
+                    presentation: presentation
+                )
+            }
+        )
+        .environmentObject(viewer)
+        .environmentObject(controls)
     }
 }

@@ -69,7 +69,7 @@ struct TextDocumentFindBar: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
-                TextField("Найти", text: $finder.query)
+                TextField(OneViewL10n.string("text.find"), text: $finder.query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .frame(minWidth: 72, idealWidth: 160, maxWidth: 220)
@@ -82,17 +82,17 @@ struct TextDocumentFindBar: View {
                 Button(action: finder.findPrevious) {
                     Image(systemName: "chevron.left")
                 }
-                .accessibilityLabel("Предыдущее совпадение")
+                .accessibilityLabel(OneViewL10n.string("text.find.previous"))
 
                 Button(action: finder.findNext) {
                     Image(systemName: "chevron.right")
                 }
-                .accessibilityLabel("Следующее совпадение")
+                .accessibilityLabel(OneViewL10n.string("text.find.next"))
 
                 Button(action: finder.close) {
                     Image(systemName: "xmark")
                 }
-                .accessibilityLabel("Закрыть поиск")
+                .accessibilityLabel(OneViewL10n.string("text.find.close"))
             }
             .buttonStyle(FindBarButtonStyle())
             .padding(.horizontal, 12)
@@ -101,7 +101,7 @@ struct TextDocumentFindBar: View {
             .allowsWindowActivationEvents()
             .onAppear { isFieldFocused = true }
             .onChange(of: finder.focusRequest) { _, _ in isFieldFocused = true }
-            .accessibilityLabel("Поиск в документе")
+            .accessibilityLabel(OneViewL10n.string("text.find.accessibility"))
         }
     }
 }

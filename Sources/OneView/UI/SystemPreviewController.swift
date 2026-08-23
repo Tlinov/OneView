@@ -4,24 +4,37 @@ import Foundation
 
 @MainActor
 final class SystemPreviewController {
+    typealias FirstFrameReadiness = @MainActor (
+        SystemPreviewCanvasView,
+        SystemPreviewLoadingReceipt,
+        Duration
+    ) async throws -> Void
+
     private(set) var url: URL
     let sourceGeometry: ImageSourceGeometry
     let canvasView: SystemPreviewCanvasView
 
+    private let sourceFingerprint: String
     private var isPrepared = false
     private var isInvalidated = false
+    private let firstFrameReadiness: FirstFrameReadiness
 
     init(
         url: URL,
         autoplay: Bool,
-        sourceGeometry: ImageSourceGeometry = .inferredPoints(CGSize(width: 900, height: 600))
+        sourceGeometry: ImageSourceGeometry = .inferredPoints(CGSize(width: 900, height: 600)),
+        sourceFingerprint: String? = nil,
+        firstFrameReadiness: @escaping FirstFrameReadiness = QuickLookFirstFrameProbe.wait
     ) {
         self.url = url.standardizedFileURL
         self.sourceGeometry = sourceGeometry
+        self.sourceFingerprint = sourceFingerprint
+            ?? FileContentFingerprint.make(for: self.url)
         canvasView = SystemPreviewCanvasView(
             url: self.url,
             autostarts: autoplay
         )
+        self.firstFrameReadiness = firstFrameReadiness
         canvasView.frame.size = sourceGeometry.size
     }
 
@@ -35,25 +48,20 @@ final class SystemPreviewController {
         )
         defer { signposter.endInterval("PrepareSurface", interval) }
 
-        canvasView.beginLoading()
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(4))
-        while clock.now < deadline {
-            try Task.checkCancellation()
-            guard !isInvalidated else { throw CancellationError() }
-            canvasView.layoutSubtreeIfNeeded()
-            if canvasView.hasDrawableFrame {
-                let frameInterval = signposter.beginInterval(
-                    "FirstExactFrame",
-                    id: signposter.makeSignpostID()
-                )
-                signposter.endInterval("FirstExactFrame", frameInterval)
-                isPrepared = true
-                return
-            }
-            try await Task.sleep(for: .milliseconds(20))
+        let loadingReceipt = try canvasView.beginLoading()
+        let frameInterval = signposter.beginInterval(
+            "FirstExactFrame",
+            id: signposter.makeSignpostID()
+        )
+        defer { signposter.endInterval("FirstExactFrame", frameInterval) }
+        try await firstFrameReadiness(canvasView, loadingReceipt, .seconds(2))
+        try Task.checkCancellation()
+        guard !isInvalidated else { throw CancellationError() }
+        try canvasView.completeLoading(loadingReceipt)
+        guard sourceFingerprint == FileContentFingerprint.make(for: url) else {
+            throw PresentationPreparationError.sourceChangedDuringPreparation
         }
-        throw PresentationPreparationError.timedOut
+        isPrepared = true
     }
 
     func move(to url: URL) {
@@ -68,6 +76,40 @@ final class SystemPreviewController {
     }
 }
 
+/// Quick Look exposes no first-frame callback. This is the one deliberately
+/// bounded polling probe left in the interactive lifecycle: it waits for two
+/// stable rendered samples that differ from the pre-item baseline.
+@MainActor
+private enum QuickLookFirstFrameProbe {
+    static func wait(
+        for canvasView: SystemPreviewCanvasView,
+        receipt: SystemPreviewLoadingReceipt,
+        timeout: Duration
+    ) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        var stability = StableNativeFramePolicy(
+            baseline: receipt.baseline
+        )
+        while clock.now < deadline {
+            try Task.checkCancellation()
+            canvasView.layoutSubtreeIfNeeded()
+            guard canvasView.matches(receipt) else { throw CancellationError() }
+            if let sample = canvasView.frameSample(), stability.accepts(sample) {
+                return
+            }
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        throw PresentationPreparationError.timedOut
+    }
+}
+
+struct SystemPreviewLoadingReceipt {
+    let revision: UInt64
+    let url: URL
+    let baseline: NativeFrameSample
+}
+
 @MainActor
 final class SystemPreviewCanvasView: NSView {
     let previewView: OneViewQuickLookView
@@ -75,6 +117,7 @@ final class SystemPreviewCanvasView: NSView {
 
     private let autostarts: Bool
     private var hasStartedLoading = false
+    private var loadingRevision: UInt64 = 0
 
     init(url: URL, autostarts: Bool) {
         assetURL = url
@@ -104,24 +147,51 @@ final class SystemPreviewCanvasView: NSView {
         previewView.frame = bounds
     }
 
-    func beginLoading() {
-        guard !hasStartedLoading else { return }
+    func beginLoading() throws -> SystemPreviewLoadingReceipt {
+        guard !hasStartedLoading else {
+            throw PresentationPreparationError.renderingFailed
+        }
+        layoutSubtreeIfNeeded()
+        guard let baseline = sampledPreviewFrame() else {
+            throw PresentationPreparationError.renderingFailed
+        }
         hasStartedLoading = true
-        previewView.autostarts = autostarts
+        loadingRevision &+= 1
+        previewView.autostarts = false
         previewView.previewItem = assetURL as NSURL
+        previewView.refreshPreviewItem()
+        return SystemPreviewLoadingReceipt(
+            revision: loadingRevision,
+            url: assetURL,
+            baseline: baseline
+        )
     }
 
-    var hasDrawableFrame: Bool {
-        guard hasStartedLoading, bounds.width > 0, bounds.height > 0 else { return false }
-        previewView.displayIfNeeded()
-        guard !previewView.subviews.isEmpty,
-              let representation = bitmapImageRepForCachingDisplay(in: bounds)
-        else { return false }
-        cacheDisplay(in: bounds, to: representation)
-        return representation.pixelsWide > 0 && representation.pixelsHigh > 0
+    func matches(_ receipt: SystemPreviewLoadingReceipt) -> Bool {
+        hasStartedLoading
+            && loadingRevision == receipt.revision
+            && assetURL == receipt.url
+            && previewView.previewItem?.previewItemURL?.standardizedFileURL
+            == receipt.url.standardizedFileURL
+    }
+
+    func completeLoading(_ receipt: SystemPreviewLoadingReceipt) throws {
+        guard matches(receipt) else { throw CancellationError() }
+        previewView.autostarts = autostarts
+    }
+
+    func frameSample() -> NativeFrameSample? {
+        guard hasStartedLoading, bounds.width > 0, bounds.height > 0 else { return nil }
+        return sampledPreviewFrame()
+    }
+
+    private func sampledPreviewFrame() -> NativeFrameSample? {
+        NativeViewFrameSampler.sample(previewView)
     }
 
     func invalidate() {
+        loadingRevision &+= 1
+        hasStartedLoading = false
         previewView.close()
         removeFromSuperview()
     }

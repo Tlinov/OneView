@@ -8,16 +8,23 @@ import WebKit
 enum MermaidDiagramIntegrationHarness {
     @MainActor
     static func hostedWindow(for document: EditableTextDocument) async throws -> (NSWindow, WKWebView) {
-        let controller = NSHostingController(rootView: TextDocumentCanvas(document: document))
+        let presentation = TextPresentationController()
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 860, height: 620),
             styleMask: [.titled, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        window.contentViewController = controller
+        presentation.canvasView.frame = window.contentLayoutRect
+        window.contentView = presentation.canvasView
         window.orderFrontRegardless()
-        try await Task.sleep(for: .milliseconds(80))
+        try await presentation.prepareReplacement(document)
+        try presentation.commitPreparedReplacement(document)
+        let controller = NSHostingController(
+            rootView: TextDocumentCanvas(presentation: presentation)
+        )
+        window.contentViewController = controller
+        await Task.yield()
         window.contentView?.layoutSubtreeIfNeeded()
         return try (window, #require(findWebView(in: controller.view)))
     }
@@ -68,19 +75,24 @@ enum MermaidDiagramIntegrationHarness {
         source: String
     ) async throws -> MermaidSameTurnState {
         let payload = try json([
-            "version": TextDocumentBridgeUpdate.protocolVersion,
+            "version": TextDocumentBridge.protocolVersion,
             "revision": revision,
             "source": source,
             "presentationProfile": TextDocumentPresentationProfile.markdown.bridgePayload,
+            "isEditable": true,
         ])
         let script = """
         JSON.stringify((() => {
           const bridge = window.OneViewDocumentBridge;
           const before = bridge.inspect();
           const current = bridge.inspect();
-          const request = { ...\(payload), documentID: current.documentID,
+          const request = { ...\(payload), documentID: "candidate-\(revision)",
             documentBaseURL: current.documentBaseURL, resourceBaseURL: current.resourceBaseURL };
-          window.__oneviewPendingUpdate = bridge.update(request).catch(error => ({ error: String(error) }));
+          window.__oneviewPendingUpdate = (async () => {
+            await bridge.prepareDocument(request);
+            await bridge.installPreparedDocument(request.revision);
+            return bridge.acknowledgeCommit(request.revision);
+          })().catch(error => ({ error: String(error) }));
           const during = bridge.inspect();
           return { before, during };
         })())
@@ -103,18 +115,23 @@ enum MermaidDiagramIntegrationHarness {
         source: String
     ) async throws {
         let payload = try json([
-            "version": TextDocumentBridgeUpdate.protocolVersion,
+            "version": TextDocumentBridge.protocolVersion,
             "revision": revision,
             "source": source,
             "presentationProfile": TextDocumentPresentationProfile.markdown.bridgePayload,
+            "isEditable": true,
         ])
         let script = """
         (() => {
           const bridge = window.OneViewDocumentBridge;
           const current = bridge.inspect();
-          const request = { ...\(payload), documentID: current.documentID,
+          const request = { ...\(payload), documentID: "candidate-\(revision)",
             documentBaseURL: current.documentBaseURL, resourceBaseURL: current.resourceBaseURL };
-          window.__oneviewRejectedUpdate = bridge.update(request).catch(() => null);
+          window.__oneviewRejectedUpdate = (async () => {
+            await bridge.prepareDocument(request);
+            await bridge.installPreparedDocument(request.revision);
+            return bridge.acknowledgeCommit(request.revision);
+          })().catch(() => null);
           return 'started';
         })()
         """
@@ -130,25 +147,35 @@ enum MermaidDiagramIntegrationHarness {
         newSource: String
     ) async throws {
         let oldPayload = try json([
-            "version": TextDocumentBridgeUpdate.protocolVersion,
+            "version": TextDocumentBridge.protocolVersion,
             "revision": oldRevision,
             "source": oldSource,
             "presentationProfile": TextDocumentPresentationProfile.markdown.bridgePayload,
+            "isEditable": true,
         ])
         let newPayload = try json([
-            "version": TextDocumentBridgeUpdate.protocolVersion,
+            "version": TextDocumentBridge.protocolVersion,
             "revision": newRevision,
             "source": newSource,
             "presentationProfile": TextDocumentPresentationProfile.markdown.bridgePayload,
+            "isEditable": true,
         ])
         let script = """
         (() => {
           const bridge = window.OneViewDocumentBridge;
           const current = bridge.inspect();
-          const context = { documentID: current.documentID,
-            documentBaseURL: current.documentBaseURL, resourceBaseURL: current.resourceBaseURL };
-          window.__oneviewObsoleteUpdate = bridge.update({ ...\(oldPayload), ...context }).catch(() => null);
-          window.__oneviewNewestUpdate = bridge.update({ ...\(newPayload), ...context }).catch(() => null);
+          const context = { documentBaseURL: current.documentBaseURL,
+            resourceBaseURL: current.resourceBaseURL };
+          const obsolete = { ...\(oldPayload), ...context, documentID: "candidate-\(oldRevision)" };
+          const newest = { ...\(newPayload), ...context, documentID: "candidate-\(newRevision)" };
+          const transact = async (request) => {
+            const prepared = await bridge.prepareDocument(request);
+            if (prepared.status !== 'prepared') return prepared;
+            await bridge.installPreparedDocument(request.revision);
+            return bridge.acknowledgeCommit(request.revision);
+          };
+          window.__oneviewObsoleteUpdate = transact(obsolete).catch(() => null);
+          window.__oneviewNewestUpdate = transact(newest).catch(() => null);
           return 'started';
         })()
         """
@@ -204,6 +231,9 @@ struct MermaidIntegrationState: CustomStringConvertible {
     let commitCount: Int
     let source: String
     let pending: Bool
+    let preparedDocumentID: String
+    let installedDocumentID: String
+    let editorCount: Int
     let engines: [String]
     let officialLoaded: Bool
     let officialBundleLoads: Int
@@ -227,6 +257,9 @@ struct MermaidIntegrationState: CustomStringConvertible {
         commitCount = payload["commitCount"] as? Int ?? 0
         source = payload["source"] as? String ?? ""
         pending = payload["pending"] as? Bool ?? false
+        preparedDocumentID = payload["preparedDocumentID"] as? String ?? ""
+        installedDocumentID = payload["installedDocumentID"] as? String ?? ""
+        editorCount = payload["cmEditorCount"] as? Int ?? 0
         engines = payload["engines"] as? [String] ?? []
         officialLoaded = payload["officialLoaded"] as? Bool ?? false
         let renderer = payload["renderer"] as? [String: Any] ?? [:]

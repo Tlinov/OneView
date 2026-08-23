@@ -8,7 +8,7 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     private let lock = NSLock()
     private let activeLoads = URLSchemeLoadRegistry()
     private let queue: DispatchQueue
-    private let chunkSize: Int
+    private let streamer: URLSchemeResourceStreamer
     private nonisolated(unsafe) var roots: [String: URL] = [:]
 
     init(
@@ -19,7 +19,7 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
             attributes: .concurrent
         )
     ) {
-        self.chunkSize = max(1, chunkSize)
+        streamer = URLSchemeResourceStreamer(chunkSize: chunkSize)
         self.queue = queue
     }
 
@@ -63,38 +63,18 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
             guard let self else { return }
             do {
                 let resource = try resource(for: load.request)
-                let range = try ResourceRange(request: load.request, fileSize: resource.fileSize)
-                try stream(resource, range: range, load: load)
+                guard let responseURL = load.request.url else { throw URLError(.badURL) }
+                try streamer.stream(
+                    resource,
+                    request: load.request,
+                    responseURL: responseURL,
+                    into: load
+                )
                 finish(taskID: taskID, load: load)
             } catch {
                 fail(taskID: taskID, load: load, error: error)
             }
         }
-    }
-
-    private nonisolated func stream(
-        _ resource: Resource,
-        range: ResourceRange,
-        load: URLSchemeLoad
-    ) throws {
-        guard !load.isCancelled else { return }
-        guard load.receive(
-            response(for: load.request.url ?? resource.url, resource: resource, range: range)
-        ) else { return }
-
-        let handle = try FileHandle(forReadingFrom: resource.url)
-        defer { try? handle.close() }
-        try handle.seek(toOffset: UInt64(range.offset))
-        var remaining = range.length
-        while remaining > 0 {
-            if load.isCancelled { return }
-            let count = min(chunkSize, remaining)
-            guard let data = try handle.read(upToCount: count), !data.isEmpty else { break }
-            if load.isCancelled { return }
-            guard load.receive(data) else { return }
-            remaining -= data.count
-        }
-        guard remaining == 0 else { throw URLError(.cannotDecodeRawData) }
     }
 
     private nonisolated func finish(taskID: ObjectIdentifier?, load: URLSchemeLoad) {
@@ -123,47 +103,7 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         }
     }
 
-    private nonisolated func response(for url: URL, resource: Resource, range: ResourceRange) -> URLResponse {
-        let mimeType = resource.mimeType
-        guard range.isPartial else {
-            return HTTPURLResponse(
-                url: url,
-                statusCode: 200,
-                httpVersion: "HTTP/1.1",
-                headerFields: [
-                    "Accept-Ranges": "bytes",
-                    "Content-Length": String(resource.fileSize),
-                    "Content-Type": mimeType,
-                    "X-Content-Type-Options": "nosniff",
-                ]
-            ) ?? URLResponse(
-                url: url,
-                mimeType: mimeType,
-                expectedContentLength: resource.fileSize,
-                textEncodingName: nil
-            )
-        }
-        let end = range.offset + range.length - 1
-        return HTTPURLResponse(
-            url: url,
-            statusCode: 206,
-            httpVersion: "HTTP/1.1",
-            headerFields: [
-                "Accept-Ranges": "bytes",
-                "Content-Length": String(range.length),
-                "Content-Range": "bytes \(range.offset)-\(end)/\(resource.fileSize)",
-                "Content-Type": mimeType,
-                "X-Content-Type-Options": "nosniff",
-            ]
-        ) ?? URLResponse(
-            url: url,
-            mimeType: mimeType,
-            expectedContentLength: range.length,
-            textEncodingName: nil
-        )
-    }
-
-    private nonisolated func resource(for request: URLRequest) throws -> Resource {
+    private nonisolated func resource(for request: URLRequest) throws -> URLSchemeResource {
         guard let requestURL = request.url,
               requestURL.scheme == Self.scheme,
               requestURL.host == "resource",
@@ -191,7 +131,7 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
               fileSize >= 0,
               let mimeType = Self.allowedMIMEType(for: target, contentType: contentType)
         else { throw URLError(.noPermissionsToReadFile) }
-        return Resource(url: target, mimeType: mimeType, fileSize: fileSize)
+        return URLSchemeResource(fileURL: target, mimeType: mimeType, size: fileSize)
     }
 
     private nonisolated func registeredRoot(for documentID: String) -> URL? {
@@ -268,48 +208,4 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         "webm": "video/webm",
         "webp": "image/webp",
     ]
-
-    private struct Resource {
-        let url: URL
-        let mimeType: String
-        let fileSize: Int
-    }
-}
-
-private struct ResourceRange {
-    let offset: Int
-    let length: Int
-    let isPartial: Bool
-
-    init(request: URLRequest, fileSize: Int) throws {
-        guard let header = request.value(forHTTPHeaderField: "Range"), !header.isEmpty else {
-            offset = 0
-            length = fileSize
-            isPartial = false
-            return
-        }
-        guard fileSize > 0,
-              header.lowercased().hasPrefix("bytes="),
-              let range = Self.parse(header.dropFirst("bytes=".count), fileSize: fileSize)
-        else { throw URLError(.badServerResponse) }
-        offset = range.offset
-        length = range.length
-        isPartial = true
-    }
-
-    private static func parse(_ value: Substring, fileSize: Int) -> (offset: Int, length: Int)? {
-        guard !value.contains(",") else { return nil }
-        let parts = value.split(separator: "-", omittingEmptySubsequences: false)
-        guard parts.count == 2 else { return nil }
-        if parts[0].isEmpty {
-            guard let suffix = Int(parts[1]), suffix > 0 else { return nil }
-            let length = min(suffix, fileSize)
-            return (max(0, fileSize - length), length)
-        }
-        guard let start = Int(parts[0]), start >= 0, start < fileSize else { return nil }
-        let end = parts[1].isEmpty ? fileSize - 1 : Int(parts[1])
-        guard let end, end >= start else { return nil }
-        let clampedEnd = min(end, fileSize - 1)
-        return (start, clampedEnd - start + 1)
-    }
 }

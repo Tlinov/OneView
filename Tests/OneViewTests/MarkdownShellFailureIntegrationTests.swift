@@ -6,155 +6,123 @@ import WebKit
 
 @MainActor
 struct MarkdownShellFailureIntegrationTests {
-    @Test("Shell failure page is allowed without becoming the renderer shell")
-    func shellFailurePageDoesNotSatisfyRendererShellLoad() async throws {
-        let documentURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("oneview-markdown-shell-failure-\(UUID().uuidString).md")
-        defer { try? FileManager.default.removeItem(at: documentURL) }
+    @Test("A cold shell failure has one terminal owner and never becomes a renderer")
+    func coldShellFailureIsReportedOnce() async throws {
+        let fixture = try TextShellFixture(shellShouldFail: true)
+        defer { fixture.cleanUp() }
+        var failures: [String] = []
+        fixture.presentation.onSessionFailure { failures.append($0.localizedDescription) }
 
-        let shellProvider = FailableShellProvider()
-        let configuration = makeConfiguration()
-        let coordinator = makeCoordinator(shellProvider: shellProvider, configuration: configuration)
-        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 720, height: 520), configuration: configuration)
-        webView.navigationDelegate = coordinator
-        defer { tearDown(webView: webView, configuration: configuration) }
-
-        coordinator.update(
-            webView,
-            source: "# Broken shell",
-            presentationProfile: .markdown,
-            documentURL: documentURL,
-            isEditable: true
-        )
-        let failureText = try await waitForBodyText(in: webView) { text in
-            text.contains(FailableShellProvider.message)
+        do {
+            try await fixture.presentation.prepareReplacement(fixture.document)
+            Issue.record("A failed renderer shell unexpectedly prepared")
+        } catch {
+            #expect(error.localizedDescription == OneViewL10n.string("error.editor_start"))
         }
-        let bridgeAfterFailure = try await MermaidDiagramIntegrationHarness.evaluate(
-            webView,
+        try await waitUntil { failures.count == 1 }
+
+        do {
+            try await fixture.presentation.prepareReplacement(fixture.document)
+            Issue.record("A terminal renderer session unexpectedly restarted")
+        } catch {
+            #expect(error.localizedDescription == OneViewL10n.string("error.editor_start"))
+        }
+        let bridge = try await MermaidDiagramIntegrationHarness.evaluate(
+            fixture.webView,
             "String(typeof window.OneViewDocumentBridge)"
         )
 
-        shellProvider.shouldFail = false
-        coordinator.update(
-            webView,
-            source: "# Recovered shell",
-            presentationProfile: .markdown,
-            documentURL: documentURL,
-            isEditable: true
-        )
-        let recoveredState = try await MermaidDiagramIntegrationHarness.waitForState(
-            webView,
-            description: "recovered renderer shell"
-        ) { $0.source == "# Recovered shell" }
-
-        #expect(failureText.contains(FailableShellProvider.message))
-        #expect(bridgeAfterFailure == "undefined")
-        #expect(shellProvider.loadAttempts == 2)
-        #expect(recoveredState.shellLoadCount == 1)
-        #expect(recoveredState.source == "# Recovered shell")
+        #expect(bridge == "undefined")
+        #expect(fixture.shellProvider.loadAttempts == 1)
+        #expect(failures.count == 1)
+        #expect(!fixture.presentation.surface.hasTransitionCover)
     }
 
-    @Test("Web content process termination rebuilds the shell and restores the current document")
-    func webContentProcessTerminationRestoresTheDocument() async throws {
-        let documentURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("oneview-markdown-process-recovery-\(UUID().uuidString).md")
-        defer { try? FileManager.default.removeItem(at: documentURL) }
+    @Test("Web content termination produces one honest session failure")
+    func webContentProcessTerminationIsTerminalAndOneShot() async throws {
+        let fixture = try TextShellFixture(shellShouldFail: false)
+        defer { fixture.cleanUp() }
+        var failures: [String] = []
+        fixture.presentation.onSessionFailure { failures.append($0.localizedDescription) }
 
-        let shellProvider = FailableShellProvider()
-        shellProvider.shouldFail = false
-        let configuration = makeConfiguration()
-        let coordinator = makeCoordinator(shellProvider: shellProvider, configuration: configuration)
-        let webView = WKWebView(
-            frame: CGRect(x: 0, y: 0, width: 720, height: 520),
-            configuration: configuration
-        )
-        webView.navigationDelegate = coordinator
-        defer { tearDown(webView: webView, configuration: configuration) }
-
-        coordinator.update(
-            webView,
-            source: "# Durable shell",
-            presentationProfile: .markdown,
-            documentURL: documentURL,
-            isEditable: true
-        )
+        try await fixture.presentation.prepareReplacement(fixture.document)
+        try fixture.presentation.commitPreparedReplacement(fixture.document)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
-            webView,
+            fixture.webView,
             description: "initial renderer shell"
-        ) { $0.source == "# Durable shell" }
+        ) { $0.source == fixture.document.source && !$0.pending }
 
-        coordinator.webViewWebContentProcessDidTerminate(webView)
-        let restored = try await MermaidDiagramIntegrationHarness.waitForState(
-            webView,
-            description: "renderer shell restored after process termination"
-        ) { $0.source == "# Durable shell" }
+        fixture.webView.navigationDelegate?.webViewWebContentProcessDidTerminate?(
+            fixture.webView
+        )
+        try await waitUntil { failures.count == 1 }
+        fixture.webView.navigationDelegate?.webViewWebContentProcessDidTerminate?(
+            fixture.webView
+        )
+        try await Task.sleep(for: .milliseconds(50))
 
-        #expect(shellProvider.loadAttempts == 2)
-        #expect(restored.source == "# Durable shell")
-        #expect(restored.shellLoadCount == 1)
+        #expect(fixture.presentation.document === fixture.document)
+        #expect(fixture.shellProvider.loadAttempts == 1)
+        #expect(failures.count == 1)
+        #expect(!fixture.presentation.surface.hasTransitionCover)
     }
 
-    private func makeConfiguration() -> WKWebViewConfiguration {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = true
-        configuration.setURLSchemeHandler(
-            DocumentRendererAssetSchemeHandler(),
-            forURLScheme: DocumentRendererAssetSchemeHandler.scheme
-        )
-        return configuration
-    }
-
-    private func makeCoordinator(
-        shellProvider: FailableShellProvider,
-        configuration: WKWebViewConfiguration
-    ) -> TextDocumentPreviewCoordinator {
-        let coordinator = TextDocumentPreviewCoordinator(
-            replaceSource: { _ in true },
-            shellProvider: shellProvider.callAsFunction
-        )
-        configuration.setURLSchemeHandler(
-            coordinator.resourceSchemeHandler,
-            forURLScheme: DocumentResourceSchemeHandler.scheme
-        )
-        configuration.userContentController.add(
-            coordinator,
-            name: TextDocumentPreviewCoordinator.messageHandlerName
-        )
-        return coordinator
-    }
-
-    private func tearDown(webView: WKWebView, configuration: WKWebViewConfiguration) {
-        configuration.userContentController.removeScriptMessageHandler(
-            forName: TextDocumentPreviewCoordinator.messageHandlerName
-        )
-        webView.navigationDelegate = nil
-    }
-
-    private func waitForBodyText(
-        in webView: WKWebView,
+    private func waitUntil(
         timeout: Duration = .seconds(2),
-        matching predicate: @escaping (String) -> Bool
-    ) async throws -> String {
+        _ condition: @escaping @MainActor () -> Bool
+    ) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
-        var lastText = ""
-        while clock.now < deadline {
-            lastText = try await MermaidDiagramIntegrationHarness.evaluate(
-                webView,
-                "document.body?.textContent || ''"
-            )
-            if predicate(lastText) { return lastText }
-            try await Task.sleep(for: .milliseconds(20))
+        while !condition(), clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
         }
-        Issue.record("Timed out waiting for Markdown shell failure page")
-        return lastText
+        if !condition() { Issue.record("Timed out waiting for text session outcome") }
+    }
+}
+
+@MainActor
+private final class TextShellFixture {
+    let document: EditableTextDocument
+    let presentation: TextPresentationController
+    let shellProvider = FailableShellProvider()
+    let window: NSWindow
+
+    var webView: TextDocumentWebView {
+        presentation.surface.renderingView
+    }
+
+    init(shellShouldFail: Bool) throws {
+        shellProvider.shouldFail = shellShouldFail
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-text-shell-\(UUID().uuidString).md")
+        document = EditableTextDocument(
+            url: url,
+            format: .markdown,
+            source: "# Durable shell",
+            writer: { _, _ in }
+        )
+        presentation = TextPresentationController(
+            shellProvider: shellProvider.callAsFunction
+        )
+        let frame = CGRect(x: 0, y: 0, width: 720, height: 520)
+        presentation.canvasView.frame = frame
+        window = NSWindow(
+            contentRect: frame,
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = presentation.canvasView
+        window.orderFrontRegardless()
+    }
+
+    func cleanUp() {
+        presentation.invalidate()
+        window.orderOut(nil)
     }
 }
 
 private final class FailableShellProvider {
-    static let message = "Injected renderer shell failure"
-
     var shouldFail = true
     var loadAttempts = 0
 
@@ -166,7 +134,7 @@ private final class FailableShellProvider {
 
     private struct ShellFailure: LocalizedError {
         var errorDescription: String? {
-            FailableShellProvider.message
+            OneViewL10n.string("error.editor_start")
         }
     }
 }

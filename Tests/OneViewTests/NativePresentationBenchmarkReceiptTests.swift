@@ -1,4 +1,5 @@
 import Foundation
+@testable import OneView
 import Testing
 
 struct NativePresentationBenchmarkReceiptTests {
@@ -11,12 +12,15 @@ struct NativePresentationBenchmarkReceiptTests {
     }
 
     @Test func everyNativeFamilyMustMeetTheSameWarmFrameContract() throws {
-        let passing = receipt(samples: [10, 11, 12])
+        let passing = try receipt(samples: Array(repeating: 10, count: 20))
         try passing.validate()
 
         var metrics = passing.warmFirstFrame
-        metrics[NativePresentationFamily.svg.rawValue] = NativePresentationBenchmarkMetric([10, 11, 101])
+        metrics[NativePresentationFamily.svg.rawValue] = NativePresentationBenchmarkMetric(
+            Array(repeating: 10, count: 18) + [101, 101]
+        )
         let failing = NativePresentationBenchmarkReceipt(
+            identity: passing.identity,
             environment: passing.environment,
             warmFirstFrame: metrics,
             budgets: passing.budgets
@@ -25,13 +29,20 @@ struct NativePresentationBenchmarkReceiptTests {
         #expect(throws: NativePresentationBenchmarkError.self) {
             try failing.validate()
         }
+
+        let tooFew = try receipt(samples: Array(repeating: 10, count: 19))
+        #expect(throws: NativePresentationBenchmarkError.self) {
+            try tooFew.validate()
+        }
     }
 
-    private func receipt(samples: [Double]) -> NativePresentationBenchmarkReceipt {
-        NativePresentationBenchmarkReceipt(
+    private func receipt(samples: [Double]) throws -> NativePresentationBenchmarkReceipt {
+        try NativePresentationBenchmarkReceipt(
+            identity: ReleasePerformanceReceiptIdentity.current(
+                corpusHash: BenchmarkCorpusIdentity.hash(["native"])
+            ),
             environment: NativePresentationBenchmarkEnvironment(
                 generatedAt: "fixture",
-                commit: "fixture",
                 hardwareModel: "fixture",
                 operatingSystem: "fixture"
             ),
@@ -40,10 +51,7 @@ struct NativePresentationBenchmarkReceiptTests {
                     ($0.rawValue, NativePresentationBenchmarkMetric(samples))
                 }
             ),
-            budgets: NativePresentationBenchmarkBudgets(
-                expectedSamplesPerFamily: samples.count,
-                warmFirstFrameP95Milliseconds: 100
-            )
+            budgets: ReleasePerformanceBudgets.shared.manifest.nativePresentation
         )
     }
 }

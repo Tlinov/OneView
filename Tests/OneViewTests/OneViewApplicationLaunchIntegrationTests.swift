@@ -189,7 +189,15 @@ struct OneViewApplicationLaunchIntegrationTests {
 
         await gate.release()
         try await waitUntil {
-            viewer.readyAssetURLForLaunchTest == secondURL && window.isVisible
+            window.contentView?.layoutSubtreeIfNeeded()
+            guard let imageView = findLaunchImageView(in: window.contentView) else { return false }
+            return viewer.readyAssetURLForLaunchTest == secondURL
+                && viewer.pendingCandidate == nil
+                && imageView.assetURL == secondURL
+                && imageView.window === window
+                && imageView.displayedImage != nil
+                && imageView.layer?.contents != nil
+                && window.isVisible
         }
     }
 
@@ -282,7 +290,7 @@ struct OneViewApplicationLaunchIntegrationTests {
         }
         let presentation = try #require(viewer.svgPresentationForLaunchTest)
         #expect(try await presentation.runtimeState().ready)
-        #expect(presentation.document.sourceGeometry == .points(CGSize(width: 900, height: 600)))
+        #expect(presentation.source.sourceGeometry == .points(CGSize(width: 900, height: 600)))
     }
 
     @MainActor
@@ -317,7 +325,9 @@ struct OneViewApplicationLaunchIntegrationTests {
                 == ViewerPresentationGeometryController.emptyContentSize
         )
     }
+}
 
+extension OneViewApplicationLaunchIntegrationTests {
     @MainActor
     private func expectHostedImage(viewer: ViewerModel, window: NSWindow) async throws {
         try await waitUntil {

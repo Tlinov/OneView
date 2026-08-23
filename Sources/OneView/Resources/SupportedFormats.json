@@ -1,0 +1,1330 @@
+{
+  "exportedTypes": [
+    {
+      "conformsTo": [
+        "public.plain-text"
+      ],
+      "description": "Mermaid Diagram",
+      "extensions": [
+        "mmd",
+        "mermaid"
+      ],
+      "identifier": "com.oneview.mermaid",
+      "mimeType": "text/vnd.mermaid"
+    }
+  ],
+  "formats": [
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "3fr",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "3g2",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "3gp",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "ari",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "arw",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "avi",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "avif",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "bay",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "bmp",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "c",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "c"
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "cap",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "cc",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "cpp"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "conf",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "properties"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "cpp",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "cpp"
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "cr2",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "cr3",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "crw",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "css",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "css"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "csv",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "csv"
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "dcr",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "dcs",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "dds",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "dib",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "dng",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "drf",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "dv",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "eip",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "erf",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "exr",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "f4v",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "fff",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "flv",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "gif",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "go",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "go"
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "gpr",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "h",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "c"
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "hdr",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "heic",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "heif",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "hif",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "hpp",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "cpp"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": false,
+      "extension": "html",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "html"
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "icns",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "ico",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "iiq",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "ini",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "properties"
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "j2c",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "j2k",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "java",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "java"
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "jp2",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "jpe",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "jpeg",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "jpg",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "js",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "javascript"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "json",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "json"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "jsonc",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "json"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "jsx",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "jsx"
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "jxl",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "k25",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "kdc",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "kt",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "kotlin"
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "ktx",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "log",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "log"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "lua",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "lua"
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "m2ts",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "m2v",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "m4v",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "markdown",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "markdown"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "md",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "markdown"
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "mdc",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "mdown",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "markdown"
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "mef",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "com.oneview.mermaid",
+      "defaultAssociation": true,
+      "extension": "mermaid",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "mermaid"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "mkd",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "markdown"
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "mkv",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "com.oneview.mermaid",
+      "defaultAssociation": true,
+      "extension": "mmd",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "mermaid"
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "mos",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "mov",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "mp4",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "mpeg",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "mpg",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "mpo",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "mrw",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "mts",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "mxf",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "nef",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "nrw",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "ogv",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "orf",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "pbm",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "pct",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "pdf",
+      "contentType": "com.adobe.pdf",
+      "defaultAssociation": true,
+      "extension": "pdf",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "pdf",
+      "systemDependent": false
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "pef",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "pgm",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "php",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "php"
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "pict",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "plist",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "plist"
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "png",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "ppm",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "psb",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "psd",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "ptx",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "pxn",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "py",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "python"
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "qt",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "r3d",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "raf",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "raw",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "rb",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "ruby"
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "rm",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "rmvb",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "rs",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "rust"
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "rw2",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "rwl",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "rwz",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "sgi",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "sh",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "shell"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "sql",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "sql"
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "sr2",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "srf",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "srw",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.svg-image",
+      "defaultAssociation": true,
+      "extension": "svg",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "svg",
+      "systemDependent": false
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "swift",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "swift"
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "tga",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "tif",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "tiff",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "toml",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "toml"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "ts",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "typescript"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "tsv",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "tsv"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "tsx",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "tsx"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "txt",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "plain"
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "vob",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "webm",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "webp",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "video",
+      "contentType": "public.movie",
+      "defaultAssociation": true,
+      "extension": "wmv",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "video",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.camera-raw-image",
+      "defaultAssociation": true,
+      "extension": "x3f",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "images",
+      "contentType": "public.image",
+      "defaultAssociation": true,
+      "extension": "xbm",
+      "launchServicesRole": "Viewer",
+      "runtimeHint": "raster",
+      "systemDependent": true
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "xml",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "xml"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "yaml",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "yaml"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "yml",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "yaml"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "zsh",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "shell"
+    }
+  ],
+  "schemaVersion": 1
+}

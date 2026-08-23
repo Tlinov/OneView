@@ -1,0 +1,280 @@
+import AppKit
+import Foundation
+
+/// Owns the one native text engine used by a text browsing session.
+///
+/// `document` is the exact model currently visible through `surface`.
+/// `preparedReplacement` is the only candidate allowed to exist beside it.
+/// A candidate can become active only after the bridge and WebKit compositor
+/// prove the same revision; cancellation rolls the visible editor back before
+/// the candidate is forgotten.
+@MainActor
+final class TextPresentationController: ObservableObject {
+    typealias SessionFailureHandler = @MainActor (Error) -> Void
+
+    @Published private(set) var document: EditableTextDocument?
+    let surface: TextDocumentPresentationSurface
+
+    private struct PreparedReplacement {
+        let document: EditableTextDocument
+        let candidate: TextDocumentBridgeCandidate
+        let replaceSourceOverride: (@MainActor (String) -> Bool)?
+    }
+
+    private struct PreparationFlight {
+        let id: UUID
+        let task: Task<TextDocumentBridgeCandidate, Error>
+    }
+
+    private var preparedReplacement: PreparedReplacement?
+    private var preparationFlight: PreparationFlight?
+    private var sessionFailureHandler: SessionFailureHandler?
+    private var terminalSessionFailure: Error?
+    private var currentBehavior = TextDocumentSurfaceBehavior.staging
+    private var activeReplaceSourceOverride: (@MainActor (String) -> Bool)?
+    private var sourceSyncTask: Task<Void, Never>?
+    private var sourceSyncRevision: UInt64 = 0
+    private var isInvalidated = false
+
+    init(
+        viewportMemory: TextDocumentViewportMemory = TextDocumentViewportMemory(),
+        frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
+        readinessPolicy: TextPresentationReadinessPolicy = .production,
+        firstFrameProof: TextDocumentPresentationSurface.FirstFrameProof? = nil,
+        referenceNavigator: DocumentReferenceNavigator = DocumentReferenceNavigator(),
+        shellProvider: @escaping () throws -> String = TextDocumentHTML.shell
+    ) {
+        document = nil
+        surface = TextDocumentPresentationSurface(
+            viewportMemory: viewportMemory,
+            frameProbe: frameProbe,
+            readinessPolicy: readinessPolicy,
+            firstFrameProof: firstFrameProof,
+            referenceNavigator: referenceNavigator,
+            shellProvider: shellProvider
+        )
+        surface.onRuntimeFailure { [weak self] error in
+            self?.reportTerminalFailure(error)
+        }
+    }
+
+    var canvasView: NSView {
+        surface.canvasView
+    }
+
+    var finder: TextDocumentFinder {
+        surface.finder
+    }
+
+    func hasPrepared(_ document: EditableTextDocument) -> Bool {
+        preparedReplacement?.document === document
+    }
+
+    func onSessionFailure(_ handler: @escaping SessionFailureHandler) {
+        sessionFailureHandler = handler
+        if let terminalSessionFailure { handler(terminalSessionFailure) }
+    }
+
+    func prepareReplacement(
+        _ nextDocument: EditableTextDocument,
+        allowsEditing: Bool = true,
+        replaceSourceOverride: (@MainActor (String) -> Bool)? = nil
+    ) async throws {
+        guard !isInvalidated else { throw CancellationError() }
+        if let terminalSessionFailure { throw terminalSessionFailure }
+        if preparedReplacement?.document === nextDocument { return }
+
+        await discardPreparedReplacement()
+        if let terminalSessionFailure { throw terminalSessionFailure }
+        try Task.checkCancellation()
+
+        let update = TextDocumentSurfaceUpdate(
+            nextDocument,
+            allowsEditing: allowsEditing,
+            replaceSourceOverride: replaceSourceOverride
+        )
+        let flightID = UUID()
+        let protectsCommittedFrame = document != nil
+        let task = Task { @MainActor [surface] in
+            try await surface.prepareCandidate(
+                update,
+                protectsCommittedFrame: protectsCommittedFrame
+            )
+        }
+        preparationFlight = PreparationFlight(id: flightID, task: task)
+        do {
+            let candidate = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
+            guard !isInvalidated else {
+                surface.retireCover()
+                throw CancellationError()
+            }
+            do {
+                try Task.checkCancellation()
+                guard preparationFlight?.id == flightID else {
+                    throw CancellationError()
+                }
+            } catch {
+                try await TextCandidateOwnershipHandoff.reject(
+                    candidate,
+                    because: error,
+                    rollback: surface.rollbackCandidate
+                )
+            }
+            // Validation and ownership publication share one uninterrupted
+            // MainActor turn.
+            preparationFlight = nil
+            preparedReplacement = PreparedReplacement(
+                document: nextDocument,
+                candidate: candidate,
+                replaceSourceOverride: replaceSourceOverride
+            )
+        } catch {
+            if preparationFlight?.id == flightID { preparationFlight = nil }
+            if case TextDocumentBridgeError.failed(code: "rollback_failed") = error {
+                reportTerminalFailure(error)
+            }
+            throw error
+        }
+    }
+
+    /// Synchronously transfers the exact installed replacement into the model.
+    /// This is the commit hook used by `PresentationCandidate`.
+    func commitPreparedReplacement(_ nextDocument: EditableTextDocument) throws {
+        if let terminalSessionFailure { throw terminalSessionFailure }
+        guard let replacement = preparedReplacement,
+              replacement.document === nextDocument,
+              !isInvalidated
+        else {
+            throw TextDocumentBridgeError.failed(code: "commit_candidate_mismatch")
+        }
+        document = nextDocument
+        activeReplaceSourceOverride = replacement.replaceSourceOverride
+        preparedReplacement = nil
+        surface.commitCandidate(
+            replacement.candidate,
+            behavior: currentBehavior
+        ) { [weak self] error in
+            self?.reportTerminalFailure(error)
+        }
+    }
+
+    func discardPreparedReplacement() async {
+        if let preparationFlight {
+            preparationFlight.task.cancel()
+            _ = await preparationFlight.task.result
+            if self.preparationFlight?.id == preparationFlight.id {
+                self.preparationFlight = nil
+            }
+        }
+        guard let replacement = preparedReplacement else { return }
+        preparedReplacement = nil
+        do {
+            try await Task { @MainActor [surface] in
+                try await surface.rollbackCandidate(replacement.candidate)
+            }.value
+        } catch {
+            surface.retireCover()
+            reportTerminalFailure(TextDocumentBridgeError.failed(code: "rollback_failed"))
+        }
+    }
+
+    func update(behavior: TextDocumentSurfaceBehavior) {
+        update(allowsEditing: true, behavior: behavior)
+    }
+
+    func update(allowsEditing: Bool, behavior: TextDocumentSurfaceBehavior) {
+        guard let document, !isInvalidated else { return }
+        currentBehavior = behavior
+        let update = TextDocumentSurfaceUpdate(
+            document,
+            allowsEditing: allowsEditing,
+            replaceSourceOverride: activeReplaceSourceOverride
+        )
+        let requiresRendererUpdate = surface.updateActive(
+            update,
+            behavior: behavior
+        )
+        guard requiresRendererUpdate else { return }
+        sourceSyncRevision &+= 1
+        let revision = sourceSyncRevision
+        sourceSyncTask?.cancel()
+        sourceSyncTask = Task { @MainActor [weak self, weak document] in
+            guard let self, let document else { return }
+            do {
+                try await prepareReplacement(
+                    document,
+                    allowsEditing: allowsEditing,
+                    replaceSourceOverride: activeReplaceSourceOverride
+                )
+                try Task.checkCancellation()
+                guard sourceSyncRevision == revision else {
+                    await discardPreparedReplacement()
+                    return
+                }
+                try commitPreparedReplacement(document)
+                _ = surface.updateActive(
+                    TextDocumentSurfaceUpdate(
+                        document,
+                        allowsEditing: allowsEditing,
+                        replaceSourceOverride: activeReplaceSourceOverride
+                    ),
+                    behavior: behavior
+                )
+            } catch {
+                guard !Task.isCancelled, sourceSyncRevision == revision else { return }
+                reportTerminalFailure(error)
+            }
+        }
+    }
+
+    func invalidate() {
+        guard !isInvalidated else { return }
+        isInvalidated = true
+        preparationFlight?.task.cancel()
+        sourceSyncTask?.cancel()
+        sourceSyncTask = nil
+        preparationFlight = nil
+        preparedReplacement = nil
+        surface.invalidate()
+    }
+
+    func detachFromViewHierarchy() {
+        surface.detachFromViewHierarchy()
+    }
+}
+
+/// Transfers an exact installed bridge candidate from an asynchronous surface
+/// task to its controller. Until validation succeeds, the surface still owns
+/// the candidate and must restore the prior exact frame on every exit.
+@MainActor
+enum TextCandidateOwnershipHandoff {
+    static func reject<Candidate>(
+        _ candidate: Candidate,
+        because rejection: Error,
+        rollback: @MainActor (Candidate) async throws -> Void
+    ) async throws -> Never {
+        do {
+            try await rollback(candidate)
+        } catch {
+            throw TextDocumentBridgeError.failed(code: "rollback_failed")
+        }
+        throw rejection
+    }
+}
+
+private extension TextPresentationController {
+    func reportTerminalFailure(_ error: Error) {
+        guard terminalSessionFailure == nil, !isInvalidated else { return }
+        terminalSessionFailure = error
+        preparationFlight?.task.cancel()
+        sourceSyncTask?.cancel()
+        sourceSyncTask = nil
+        preparedReplacement = nil
+        surface.retireCover()
+        sessionFailureHandler?(error)
+    }
+}

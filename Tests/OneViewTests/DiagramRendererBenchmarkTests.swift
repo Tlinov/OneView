@@ -47,8 +47,14 @@ struct DiagramRendererBenchmarkTests {
             let official = try DiagramRendererLaneBenchmark.read(from: officialInput)
             let output = URL(fileURLWithPath: environment["ONEVIEW_DIAGRAM_BENCHMARK_OUTPUT"]
                 ?? root.appendingPathComponent("Build/Benchmarks/diagram-renderer-latest.json").path)
+            let corpusHash = BenchmarkCorpusIdentity.hash([
+                Self.officialFlowchart(0),
+                Self.hybridFlowchart(0),
+            ])
             let receipt = try DiagramBenchmarkReceipt(
+                identity: .current(corpusHash: corpusHash),
                 environment: .current(sampleCounts: sampleCounts),
+                budgets: ReleasePerformanceBudgets.shared.manifest.diagram,
                 bundleSizes: bundleSizes(root: root),
                 officialBaseline: official,
                 hybrid: hybrid

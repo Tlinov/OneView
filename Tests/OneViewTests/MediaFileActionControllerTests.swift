@@ -189,7 +189,7 @@ private final class RecordingMediaFileManager: MediaFileManaging {
     }
 }
 
-private final class RecordingMediaFilePasteboard: MediaFilePasteboardWriting {
+private final class RecordingMediaFilePasteboard: OneViewPasteboardWriting {
     private var objects: [NSPasteboardWriting] = []
     private(set) var strings: [NSPasteboard.PasteboardType: String] = [:]
     private(set) var dataByType: [NSPasteboard.PasteboardType: Data] = [:]

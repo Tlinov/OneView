@@ -14,6 +14,7 @@ final class ViewerPresentationGeometryController {
     private var activeBrowsingSessionID: UUID?
     private var fittedFrameSize: CGSize = .zero
     private var minimumContentSize: CGSize = .zero
+    private var fittedDisplayContext: ViewerDisplayContext?
     private var zoomState: ViewerWindowZoomState?
 
     init(
@@ -244,6 +245,10 @@ extension ViewerPresentationGeometryController {
         guard !window.styleMask.contains(.fullScreen) else {
             return window.contentRect(forFrameRect: window.frame).size
         }
+        fittedDisplayContext = ViewerDisplayContext(
+            visibleFrame: geometry.visibleFrame,
+            backingScale: request.backingScale
+        )
         if request == fittedRequest, !force {
             return window.contentRect(forFrameRect: window.frame).size
         }
@@ -371,7 +376,7 @@ extension ViewerPresentationGeometryController {
               fittedRequest != nil,
               !window.styleMask.contains(.fullScreen),
               factor.isFinite, factor > 0,
-              let display = display ?? ViewerDisplayContext(window: window)
+              let display = display ?? fittedDisplayContext ?? ViewerDisplayContext(window: window)
         else { return nil }
 
         let bounds = zoomBounds(window: window, display: display)
@@ -450,7 +455,7 @@ extension ViewerPresentationGeometryController {
               fittedRequest?.subject.isTextDocument == true,
               !window.styleMask.contains(.fullScreen),
               requestedMagnification.isFinite, requestedMagnification > 0,
-              let display = display ?? ViewerDisplayContext(window: window)
+              let display = display ?? fittedDisplayContext ?? ViewerDisplayContext(window: window)
         else { return nil }
 
         let bounds = zoomBounds(window: window, display: display)
@@ -487,7 +492,7 @@ extension ViewerPresentationGeometryController {
         guard preferences.zoomBehavior == .windowThenCanvas,
               fittedRequest?.subject.isTextDocument == true,
               !window.styleMask.contains(.fullScreen),
-              let display = display ?? ViewerDisplayContext(window: window)
+              let display = display ?? fittedDisplayContext ?? ViewerDisplayContext(window: window)
         else { return nil }
 
         let pixelTolerance = 0.5 / max(display.backingScale, 1)

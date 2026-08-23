@@ -280,7 +280,7 @@ private struct MarkdownPreviewHarness: View {
     @ObservedObject var input: MarkdownPreviewInput
 
     var body: some View {
-        TextDocumentPreview(
+        TextDocumentFixtureView(
             source: input.document.source,
             presentationProfile: .markdown,
             documentURL: input.document.url,
@@ -306,8 +306,8 @@ private struct MarkdownNavigationFixture {
 
 private extension ViewerModel {
     var currentTextDocumentURL: URL? {
-        guard case let .presented(_, .text(document)) = state else { return nil }
-        return document.url
+        guard case let .presented(_, .text(presentation)) = state else { return nil }
+        return presentation.document?.url
     }
 }
 

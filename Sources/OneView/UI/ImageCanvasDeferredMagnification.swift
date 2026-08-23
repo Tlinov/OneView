@@ -11,8 +11,8 @@ protocol ImageCanvasDeferredDocumentScaling: ImageCanvasDocumentScaling {
 
     func imageCanvasRefineMagnification(
         _ magnification: CGFloat,
-        applyGeometry: @escaping @MainActor () -> CGPoint?,
-        completion: @escaping @MainActor () -> Void
+        applyGeometry: @escaping @MainActor (CGFloat) -> CGPoint?,
+        completion: @escaping @MainActor (SVGViewportTransaction.Outcome) -> Void
     )
 }
 
@@ -112,12 +112,15 @@ extension ImageCanvasScrollView {
         )
         deferredDocumentScaling.imageCanvasRefineMagnification(
             target,
-            applyGeometry: { [weak self] in
-                self?.commitDeferredDocumentMagnification(target, anchor: anchor)
+            applyGeometry: { [weak self] resolvedMagnification in
+                self?.commitDeferredDocumentMagnification(
+                    resolvedMagnification,
+                    anchor: anchor
+                )
             },
-            completion: { [weak self] in
+            completion: { [weak self] outcome in
                 guard let self else { return }
-                deferredMagnificationState.layoutMagnification = target
+                deferredMagnificationState.layoutMagnification = outcome.magnification
                 deferredMagnificationState.anchor = nil
             }
         )
@@ -128,6 +131,7 @@ extension ImageCanvasScrollView {
         anchor: ImageCanvasDeferredMagnificationState.Anchor
     ) -> CGPoint? {
         guard let documentView else { return nil }
+        setDeferredPresentationMagnification(magnification)
         deferredMagnificationState.layoutMagnification = magnification
         let targetSize = CGSize(
             width: imagePointSize.width * magnification,

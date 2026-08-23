@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -45,35 +45,23 @@
     (() => {
       let didReportFailure = false;
       const messageHandler = () => globalThis.webkit?.messageHandlers?.oneviewDocument;
-      const reportFailure = (message, source = "", line = 0, column = 0) => {
+      const reportFailure = () => {
         if (didReportFailure || globalThis.OneViewDocumentBridge) return;
         didReportFailure = true;
         messageHandler()?.postMessage({
           kind: "runtimeFailed",
-          message: String(message || "Не удалось запустить редактор"),
-          source: String(source || ""),
-          line: Number(line) || 0,
-          column: Number(column) || 0,
+          code: "runtime_initialization_failed",
         });
       };
-      addEventListener("error", event => {
-        reportFailure(event.message, event.filename, event.lineno, event.colno);
-      });
-      addEventListener("unhandledrejection", event => {
-        reportFailure(event.reason?.message || event.reason);
-      });
+      addEventListener("error", reportFailure);
+      addEventListener("unhandledrejection", reportFailure);
       setTimeout(() => {
-        const resources = performance.getEntriesByType("resource")
-          .map(entry => entry.name)
-          .join(", ");
-        reportFailure(
-          `Редактор не сообщил о готовности. Диаграммы: ${typeof globalThis.MermaidDiagramRenderer}. Ресурсы: ${resources || "нет"}`
-        );
+        reportFailure();
       }, 4000);
     })();
   </script>
   <script src="mermaid-diagram-renderer.min.js"></script>
   <script type="module" src="text-document-runtime.min.js"></script>
 </head>
-<body><main id="document-editor" aria-label="Текстовый документ"></main></body>
+<body><main id="document-editor" aria-label="{{ONEVIEW_DOCUMENT_LABEL}}"></main></body>
 </html>

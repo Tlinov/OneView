@@ -12,7 +12,7 @@ struct SVGPresentationIntegrationTests {
         let fixture = try LiveSVGFixture(preserveAspectRatio: "xMidYMid meet")
         defer { fixture.cleanUp() }
         let presentation = try SVGPresentationController(
-            document: SVGDocumentLoader.loadSynchronously(fixture.url),
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
             autoplay: true
         )
         let window = mountedWindow(for: presentation)
@@ -78,7 +78,7 @@ struct SVGPresentationIntegrationTests {
         let fixture = try StaticStyledSVGFixture()
         defer { fixture.cleanUp() }
         let presentation = try SVGPresentationController(
-            document: SVGDocumentLoader.loadSynchronously(fixture.url),
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
             autoplay: true
         )
         let window = mountedWindow(for: presentation)
@@ -99,7 +99,7 @@ struct SVGPresentationIntegrationTests {
         let fixture = try RelativeStylesheetSVGFixture()
         defer { fixture.cleanUp() }
         let presentation = try SVGPresentationController(
-            document: SVGDocumentLoader.loadSynchronously(fixture.url),
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
             autoplay: false
         )
         let window = mountedWindow(for: presentation)
@@ -119,11 +119,143 @@ struct SVGPresentationIntegrationTests {
     }
 
     @MainActor
+    @Test func preparedSourceCannotBeReplacedBeforeTheWebKitCommit() async throws {
+        let fixture = try ExactSourceSVGFixture()
+        let relocatedDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-relocated-svg-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: relocatedDirectory,
+            withIntermediateDirectories: true
+        )
+        defer {
+            fixture.cleanUp()
+            try? FileManager.default.removeItem(at: relocatedDirectory)
+        }
+        let document = try SVGPreparedSourceLoader.loadSynchronously(fixture.url)
+        try fixture.replaceDocumentOnDisk()
+        let presentation = SVGPresentationController(source: document, autoplay: false)
+        let relocatedURL = relocatedDirectory.appendingPathComponent("renamed.svg")
+        presentation.move(to: relocatedURL)
+        let window = mountedWindow(for: presentation)
+        defer {
+            presentation.invalidate()
+            window.orderOut(nil)
+        }
+
+        try await presentation.prepare()
+        let value = try await presentation.evaluateInSVGDocument(
+            """
+            (() => {
+              const shape = document.getElementById('prepared');
+              return {
+                prepared: Boolean(shape),
+                replacement: Boolean(document.getElementById('replacement')),
+                fill: shape ? getComputedStyle(shape).fill : null
+              };
+            })()
+            """
+        )
+        let payload = try #require(value as? [String: Any])
+        let pasteboard = NSPasteboard(name: .init("oneview-svg-exact-\(UUID().uuidString)"))
+        presentation.canvasView.inputSurface.copyContent(to: pasteboard)
+
+        #expect(payload["prepared"] as? Bool == true)
+        #expect(payload["replacement"] as? Bool == false)
+        #expect(payload["fill"] as? String == "rgb(10, 20, 30)")
+        #expect(
+            pasteboard.data(forType: .init(UTType.svg.identifier)) == document.sourceData
+        )
+        #expect(pasteboard.string(forType: .fileURL) == relocatedURL.absoluteString)
+        #expect(document.resourceRoot == fixture.directory.resolvingSymlinksInPath())
+        #expect(try Data(contentsOf: fixture.url) != document.sourceData)
+    }
+}
+
+extension SVGPresentationIntegrationTests {
+    @MainActor
+    @Test func scriptPolicyControlsAuthoredScriptsWithoutRemovingSVGAnimation() async throws {
+        let fixture = try ScriptedSVGFixture()
+        defer { fixture.cleanUp() }
+        let document = try SVGPreparedSourceLoader.loadSynchronously(fixture.url)
+
+        let disabled = SVGPresentationController(
+            source: document,
+            autoplay: false,
+            scriptPolicy: .disabled
+        )
+        let disabledWindow = mountedWindow(for: disabled)
+        defer {
+            disabled.invalidate()
+            disabledWindow.orderOut(nil)
+        }
+        try await disabled.prepare()
+        let disabledScriptResult = try await disabled.evaluateInSVGDocument(
+            "document.documentElement.getAttribute('data-script')"
+        )
+
+        #expect(disabledScriptResult == nil || disabledScriptResult is NSNull)
+        #expect(disabled.hasAnimation)
+        #expect(disabled.capabilitySnapshot.playback == .authored)
+
+        disabled.invalidate()
+        disabledWindow.orderOut(nil)
+        let isolated = SVGPresentationController(
+            source: document,
+            autoplay: false,
+            scriptPolicy: .isolated
+        )
+        let isolatedWindow = mountedWindow(for: isolated)
+        defer {
+            isolated.invalidate()
+            isolatedWindow.orderOut(nil)
+        }
+        try await isolated.prepare()
+        let isolatedScriptResult = try await isolated.evaluateInSVGDocument(
+            "document.documentElement.getAttribute('data-script')"
+        )
+
+        #expect(isolatedScriptResult as? String == "executed")
+        #expect(isolated.hasAnimation)
+        #expect(isolated.capabilitySnapshot.playback == .authored)
+    }
+
+    @MainActor
+    @Test func firstCompositorFrameCannotWaitForever() async throws {
+        let fixture = try StaticStyledSVGFixture()
+        defer { fixture.cleanUp() }
+        let probe = WebKitFrameProbe(snapshotStarter: { _, _, _ in })
+        let policy = SVGReadinessPolicy(
+            navigationTimeout: .seconds(2),
+            firstFrameTimeout: .milliseconds(200),
+            transitionSnapshotTimeout: .milliseconds(20),
+            zoomExactFrameTimeout: .milliseconds(20)
+        )
+        let presentation = try SVGPresentationController(
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
+            autoplay: false,
+            frameProbe: probe,
+            readinessPolicy: policy
+        )
+        let window = mountedWindow(for: presentation)
+        defer {
+            presentation.invalidate()
+            window.orderOut(nil)
+        }
+        let clock = ContinuousClock()
+        let started = clock.now
+
+        await #expect(throws: PresentationPreparationError.timedOut) {
+            try await presentation.prepare()
+        }
+        #expect(started.duration(to: clock.now) < .seconds(3))
+    }
+
+    @MainActor
     @Test func vectorZoomResizesTheSurfaceAndUsesWebKitMagnification() async throws {
         let fixture = try LiveSVGFixture()
         defer { fixture.cleanUp() }
         let presentation = try SVGPresentationController(
-            document: SVGDocumentLoader.loadSynchronously(fixture.url),
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
             autoplay: false
         )
         let window = mountedWindow(for: presentation)
@@ -136,7 +268,7 @@ struct SVGPresentationIntegrationTests {
         let scrollView = ImageCanvasScrollView(frame: presentation.canvasView.bounds)
         scrollView.contentScalingMode = .documentResize
         scrollView.documentView = presentation.canvasView
-        scrollView.updateImagePointSize(presentation.document.sourceGeometry.size)
+        scrollView.updateImagePointSize(presentation.source.sourceGeometry.size)
         scrollView.layoutSubtreeIfNeeded()
         scrollView.fitImage()
         let fittedMagnification = scrollView.presentationMagnification
@@ -169,7 +301,7 @@ struct SVGPresentationIntegrationTests {
         let fixture = try LiveSVGFixture()
         defer { fixture.cleanUp() }
         let presentation = try SVGPresentationController(
-            document: SVGDocumentLoader.loadSynchronously(fixture.url),
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
             autoplay: false
         )
         let window = mountedWindow(for: presentation)
@@ -183,7 +315,7 @@ struct SVGPresentationIntegrationTests {
         let scrollView = ImageCanvasScrollView(frame: CGRect(origin: .zero, size: viewport))
         scrollView.contentScalingMode = .documentResize
         scrollView.documentView = presentation.canvasView
-        scrollView.updateImagePointSize(presentation.document.sourceGeometry.size)
+        scrollView.updateImagePointSize(presentation.source.sourceGeometry.size)
         window.contentView = scrollView
         scrollView.layoutSubtreeIfNeeded()
         scrollView.fitImage()
@@ -227,8 +359,8 @@ struct SVGPresentationIntegrationTests {
     @Test func copyPreservesTheExactSVGSourceRepresentation() throws {
         let fixture = try StaticStyledSVGFixture()
         defer { fixture.cleanUp() }
-        let document = try SVGDocumentLoader.loadSynchronously(fixture.url)
-        let presentation = SVGPresentationController(document: document, autoplay: false)
+        let document = try SVGPreparedSourceLoader.loadSynchronously(fixture.url)
+        let presentation = SVGPresentationController(source: document, autoplay: false)
         defer { presentation.invalidate() }
         let pasteboard = NSPasteboard(name: .init("oneview-svg-copy-\(UUID().uuidString)"))
 
@@ -303,98 +435,8 @@ struct SVGPresentationIntegrationTests {
     }
 }
 
-private struct StaticStyledSVGFixture {
-    let directory: URL
-    let url: URL
-
-    init() throws {
-        directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("oneview-static-svg-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        url = directory.appendingPathComponent("styled.svg")
-        try Data(
-            """
-            <svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180">
-              <style>circle { fill: #0a84ff; }</style>
-              <circle cx="160" cy="90" r="64"/>
-            </svg>
-            """.utf8
-        ).write(to: url)
-    }
-
-    func cleanUp() {
-        try? FileManager.default.removeItem(at: directory)
-    }
-}
-
-private struct RelativeStylesheetSVGFixture {
-    let directory: URL
-    let url: URL
-
-    init() throws {
-        directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("oneview-relative-svg-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        url = directory.appendingPathComponent("external-style.svg")
-        try Data(
-            """
-            @keyframes move { from { transform: translateX(0); } to { transform: translateX(120px); } }
-            #moving { animation: move 1s linear infinite alternate; }
-            """.utf8
-        ).write(to: directory.appendingPathComponent("style.css"))
-        try Data(
-            """
-            <?xml version="1.0"?>
-            <?xml-stylesheet type="text/css" href="style.css"?>
-            <svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180">
-              <rect id="moving" x="20" y="60" width="80" height="60" fill="#0a84ff"/>
-            </svg>
-            """.utf8
-        ).write(to: url)
-    }
-
-    func cleanUp() {
-        try? FileManager.default.removeItem(at: directory)
-    }
-}
-
 private struct SVGTimeSample {
     let smilX: Double
-}
-
-struct LiveSVGFixture {
-    let directory: URL
-    let url: URL
-
-    init(preserveAspectRatio: String? = nil) throws {
-        directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("oneview-live-svg-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        url = directory.appendingPathComponent("animated.svg")
-        let aspect = preserveAspectRatio.map { " preserveAspectRatio=\"\($0)\"" } ?? ""
-        try Data(
-            """
-            <svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 400 200"\(aspect)>
-              <style>
-                @keyframes slide { from { transform: translateX(0px); } to { transform: translateX(160px); } }
-                #css {
-                  animation: slide 0.6s linear infinite alternate;
-                  transform-box: fill-box;
-                  transform-origin: center;
-                }
-              </style>
-              <circle id="smil" cx="40" cy="60" r="20" fill="#ff375f">
-                <animate attributeName="cx" from="40" to="360" dur="0.6s" repeatCount="indefinite"/>
-              </circle>
-              <rect id="css" x="20" y="120" width="60" height="40" fill="#0a84ff"/>
-            </svg>
-            """.utf8
-        ).write(to: url)
-    }
-
-    func cleanUp() {
-        try? FileManager.default.removeItem(at: directory)
-    }
 }
 
 private extension SVGPresentationController {

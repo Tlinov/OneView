@@ -2,26 +2,49 @@ import Foundation
 @testable import OneView
 import Testing
 
-struct TextDocumentBridgeUpdateTests {
-    @Test func sendsExactSourceAndStableProfileAsStructuredData() throws {
+struct TextDocumentBridgeTests {
+    @Test func versionSixSendsExactSourceAsStructuredData() throws {
         let source = String(repeating: "large </script> document 📄\n", count: 20000)
-        let update = try TextDocumentBridgeUpdate(
+        let document = try TextDocumentBridgeDocument(
             documentID: "document-id",
             revision: 7,
             source: source,
             presentationProfile: .source(.typescript),
             documentBaseURL: URL(fileURLWithPath: "/tmp"),
-            resourceBaseURL: #require(URL(string: "oneview-document://resource/document-id/"))
+            resourceBaseURL: #require(
+                URL(string: "oneview-document://resource/document-id/")
+            ),
+            isEditable: true
         )
 
-        #expect(TextDocumentBridgeUpdate.protocolVersion == 5)
-        #expect(!TextDocumentBridgeUpdate.invocationScript.contains(source))
-        #expect(update.bridgePayload["source"] as? String == source)
-        #expect(update.bridgePayload["documentID"] as? String == "document-id")
-        let profile = try #require(update.bridgePayload["presentationProfile"] as? [String: String])
+        #expect(TextDocumentBridge.protocolVersion == 6)
+        #expect(!TextDocumentBridge.operationScript.contains(source))
+        #expect(document.bridgePayload["source"] as? String == source)
+        #expect(document.bridgePayload["documentID"] as? String == "document-id")
+        #expect(document.bridgePayload["isEditable"] as? Bool == true)
+        let profile = try #require(
+            document.bridgePayload["presentationProfile"] as? [String: String]
+        )
         #expect(profile["kind"] == "source")
         #expect(profile["language"] == "typescript")
         #expect(profile["wrapsLines"] == "false")
-        #expect(TextDocumentBridgeUpdate.invocationScript.contains("await bridge.update(payload)"))
+    }
+
+    @Test func operationScriptExposesOnlyTheAtomicTransaction() {
+        let script = TextDocumentBridge.operationScript
+        #expect(script.contains("prepareDocument"))
+        #expect(script.contains("await method(arguments.payload)"))
+        #expect(script.contains("await method(arguments.revision)"))
+        #expect(script.contains("errorCode"))
+        #expect(!script.contains("bridge.update"))
+    }
+
+    @Test func rendererShellCarriesStableFailureAndLocalizedAccessibilityContracts() throws {
+        let shell = try TextDocumentHTML.shell()
+
+        #expect(shell.contains("runtime_initialization_failed"))
+        #expect(!shell.contains("{{ONEVIEW_DOCUMENT_LABEL}}"))
+        #expect(shell.contains(OneViewL10n.string("text.document")))
+        #expect(!shell.contains("Не удалось запустить редактор"))
     }
 }

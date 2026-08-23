@@ -123,8 +123,8 @@ private extension ViewerTextNavigationTests {
 
     @MainActor
     func currentDocumentURL(in viewer: ViewerModel) -> URL? {
-        guard case let .presented(_, .text(document)) = viewer.state else { return nil }
-        return document.url
+        guard case let .presented(_, .text(presentation)) = viewer.state else { return nil }
+        return presentation.document?.url
     }
 }
 

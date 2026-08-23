@@ -559,10 +559,14 @@ private struct TextZoomHarness: View {
     let windowScaler: TextDocumentWindowScaler
 
     var body: some View {
-        TextDocumentCanvas(
-            document: document,
+        TextDocumentFixtureView(
+            source: document.source,
+            presentationProfile: document.format.presentationProfile,
+            documentURL: document.url,
+            isEditable: true,
             command: controls.command,
-            windowScaler: windowScaler
+            windowScaler: windowScaler,
+            replaceSource: document.replaceSource
         )
         .ignoresSafeArea()
     }

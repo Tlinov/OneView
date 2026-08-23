@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+@testable import OneView
 
 enum BenchmarkEnvironmentProbe {
     static var hardwareModel: String {
@@ -14,15 +15,47 @@ enum BenchmarkEnvironmentProbe {
     }
 }
 
-struct BenchmarkFileManifest: Codable {
+struct BenchmarkFileManifest: Codable, Equatable {
     let name: String
     let origin: String
     let bytes: Int64
     let sha256: String
 }
 
-struct DecodeBenchmarkMeasurement: Codable {
+enum RasterBenchmarkTier: String, Codable, Equatable {
+    case viewport
+    case detail
+}
+
+struct BenchmarkMillisecondsMetric: Codable, Equatable {
+    let samples: [Double]
+    let p95: Double
+
+    init(_ samples: [Double]) {
+        self.samples = samples.map { ($0 * 100).rounded() / 100 }
+        p95 = Self.nearestRankP95(self.samples)
+    }
+
+    func validate() throws {
+        guard !samples.isEmpty,
+              samples.allSatisfy({ $0.isFinite && $0 >= 0 }),
+              p95 == Self.nearestRankP95(samples)
+        else {
+            throw BenchmarkValidationError.invalidMetric
+        }
+    }
+
+    static func nearestRankP95(_ samples: [Double]) -> Double {
+        guard !samples.isEmpty else { return 0 }
+        let sorted = samples.sorted()
+        let index = max(Int(ceil(Double(sorted.count) * 0.95)) - 1, 0)
+        return sorted[index]
+    }
+}
+
+struct DecodeBenchmarkMeasurement: Codable, Equatable {
     let file: String
+    let tier: RasterBenchmarkTier
     let frameIndex: Int
     let frameCount: Int
     let requestedMaxPixelSize: Int
@@ -31,8 +64,8 @@ struct DecodeBenchmarkMeasurement: Codable {
     let rasterWidth: Int
     let rasterHeight: Int
     let rasterBytes: Int
-    let pipelineColdMilliseconds: Double
-    let cacheHitMilliseconds: Double
+    let pipelineCold: BenchmarkMillisecondsMetric
+    let cacheHit: BenchmarkMillisecondsMetric
     let coldResidentMemory: BenchmarkResidentMemory
 }
 
@@ -48,44 +81,78 @@ struct BenchmarkResidentMemory: Codable, Equatable {
     }
 }
 
-struct FolderBenchmarkMeasurement: Codable {
+struct FolderBenchmarkMeasurement: Codable, Equatable {
     let expectedFiles: Int
     let discoveredFiles: Int
-    let discoveryMilliseconds: Double
+    let discovery: BenchmarkMillisecondsMetric
 }
 
-struct BenchmarkEnvironment: Codable {
+struct BenchmarkEnvironment: Codable, Equatable {
     let generatedAt: String
-    let commit: String
     let hardwareModel: String
     let operatingSystem: String
     let processorCount: Int
     let physicalMemoryBytes: UInt64
-    let screenDecodeBudget: Int
-    let detailDecodeBudget: Int
 
-    static func current(screenDecodeBudget: Int, detailDecodeBudget: Int) -> Self {
+    static func current() -> Self {
         let process = ProcessInfo.processInfo
         return Self(
             generatedAt: ISO8601DateFormatter().string(from: Date()),
-            commit: process.environment["ONEVIEW_BENCHMARK_COMMIT"] ?? "unknown",
             hardwareModel: BenchmarkEnvironmentProbe.hardwareModel,
             operatingSystem: process.operatingSystemVersionString,
             processorCount: process.processorCount,
-            physicalMemoryBytes: process.physicalMemory,
-            screenDecodeBudget: screenDecodeBudget,
-            detailDecodeBudget: detailDecodeBudget
+            physicalMemoryBytes: process.physicalMemory
         )
     }
 }
 
-struct BenchmarkReceipt: Codable {
+struct BenchmarkReceipt: Codable, Equatable {
+    let identity: ReleasePerformanceReceiptIdentity
     let environment: BenchmarkEnvironment
+    let rasterBudget: RasterReleasePerformanceBudget
+    let folderBudget: FolderReleasePerformanceBudget
     let corpus: [BenchmarkFileManifest]
     let decodes: [DecodeBenchmarkMeasurement]
     let folder: FolderBenchmarkMeasurement
 
+    func validate() throws {
+        try identity.validate()
+        let approved = ReleasePerformanceBudgets.shared.manifest
+        guard rasterBudget == approved.raster, folderBudget == approved.folder else {
+            throw BenchmarkValidationError.budgetMismatch
+        }
+        guard !corpus.isEmpty,
+              corpus.allSatisfy({
+                  $0.bytes > 0
+                      && $0.sha256.count == 64
+                      && $0.sha256.allSatisfy(\.isHexDigit)
+              })
+        else {
+            throw BenchmarkValidationError.invalidCorpus
+        }
+        guard folder.expectedFiles == folderBudget.fileCount,
+              folder.discoveredFiles == folderBudget.fileCount
+        else {
+            throw BenchmarkValidationError.folderCount(
+                expected: folderBudget.fileCount,
+                actual: folder.discoveredFiles
+            )
+        }
+        try folder.discovery.validate()
+        guard folder.discovery.p95 <= folderBudget.discoveryP95Milliseconds else {
+            throw BenchmarkValidationError.folder(milliseconds: folder.discovery.p95)
+        }
+        try validate(.viewport, expectedDimension: rasterBudget.viewportPixelDimension)
+        try validate(.detail, expectedDimension: rasterBudget.detailPixelDimension)
+        let cacheSamples = decodes.flatMap(\.cacheHit.samples)
+        let cacheP95 = BenchmarkMillisecondsMetric.nearestRankP95(cacheSamples)
+        guard cacheP95 <= rasterBudget.cacheP95Milliseconds else {
+            throw BenchmarkValidationError.cache(milliseconds: cacheP95)
+        }
+    }
+
     func write(to url: URL) throws {
+        try validate()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         let data = try encoder.encode(self)
@@ -95,6 +162,74 @@ struct BenchmarkReceipt: Codable {
         )
         try data.write(to: url, options: .atomic)
     }
+
+    private func validate(
+        _ tier: RasterBenchmarkTier,
+        expectedDimension: Int
+    ) throws {
+        let measurements = decodes.filter { $0.tier == tier }
+        guard !measurements.isEmpty else {
+            throw BenchmarkValidationError.missingTier(tier)
+        }
+        for measurement in measurements {
+            guard measurement.requestedMaxPixelSize == expectedDimension else {
+                throw BenchmarkValidationError.dimension(
+                    tier: tier,
+                    expected: expectedDimension,
+                    actual: measurement.requestedMaxPixelSize
+                )
+            }
+            guard measurement.sourceWidth > 0, measurement.sourceHeight > 0,
+                  measurement.rasterWidth > 0, measurement.rasterHeight > 0,
+                  measurement.rasterBytes > 0
+            else {
+                throw BenchmarkValidationError.invalidRaster(measurement.file)
+            }
+            try measurement.pipelineCold.validate()
+            try measurement.cacheHit.validate()
+        }
+        let coldSamples = measurements.flatMap(\.pipelineCold.samples)
+        guard coldSamples.count >= 20 else {
+            throw BenchmarkValidationError.insufficientColdSamples(
+                tier: tier,
+                actual: coldSamples.count
+            )
+        }
+        let coldP95 = BenchmarkMillisecondsMetric.nearestRankP95(coldSamples)
+        let coldLimit = tier == .viewport
+            ? rasterBudget.coldP95Milliseconds
+            : rasterBudget.detailP95Milliseconds
+        guard coldP95 <= coldLimit else {
+            throw BenchmarkValidationError.cold(tier: tier, milliseconds: coldP95)
+        }
+        let peakResidentIncrease = measurements
+            .map(\.coldResidentMemory.peakIncreaseBytes)
+            .max() ?? 0
+        let residentLimit = tier == .viewport
+            ? rasterBudget.viewportPeakResidentIncreaseBytes
+            : rasterBudget.detailPeakResidentIncreaseBytes
+        guard peakResidentIncrease <= residentLimit else {
+            throw BenchmarkValidationError.residentIncrease(
+                tier: tier,
+                bytes: peakResidentIncrease
+            )
+        }
+    }
+}
+
+enum BenchmarkValidationError: Error, Equatable {
+    case budgetMismatch
+    case invalidCorpus
+    case invalidMetric
+    case invalidRaster(String)
+    case missingTier(RasterBenchmarkTier)
+    case dimension(tier: RasterBenchmarkTier, expected: Int, actual: Int)
+    case insufficientColdSamples(tier: RasterBenchmarkTier, actual: Int)
+    case cold(tier: RasterBenchmarkTier, milliseconds: Double)
+    case cache(milliseconds: Double)
+    case residentIncrease(tier: RasterBenchmarkTier, bytes: UInt64)
+    case folderCount(expected: Int, actual: Int)
+    case folder(milliseconds: Double)
 }
 
 enum BenchmarkProcessMemory {

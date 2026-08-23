@@ -6,15 +6,15 @@ import Testing
 struct OneViewMenuControllerTests {
     @Test func mainMenuContainsNativeEditMenu() throws {
         let menu = makeMainMenu()
-        let editItem = try #require(menu.item(withTitle: "Правка"))
+        let editItem = try #require(menu.item(withTitle: OneViewL10n.string("menu.edit")))
         let editMenu = try #require(editItem.submenu)
 
-        #expect(editMenu.item(withTitle: "Отменить") != nil)
-        #expect(editMenu.item(withTitle: "Повторить") != nil)
-        #expect(editMenu.item(withTitle: "Вырезать") != nil)
-        #expect(editMenu.item(withTitle: "Копировать") != nil)
-        #expect(editMenu.item(withTitle: "Вставить") != nil)
-        #expect(editMenu.item(withTitle: "Выбрать все") != nil)
+        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.undo")) != nil)
+        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.redo")) != nil)
+        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.cut")) != nil)
+        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.copy")) != nil)
+        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.paste")) != nil)
+        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.select_all")) != nil)
     }
 
     @Test func settingsUsesTheStandardShortcutAndOnePresentationOwner() throws {
@@ -26,7 +26,7 @@ struct OneViewMenuControllerTests {
         )
         let mainMenu = controller.makeMainMenu()
         let applicationMenu = try #require(mainMenu.item(withTitle: "OneView")?.submenu)
-        let settings = try #require(applicationMenu.item(withTitle: "Настройки…"))
+        let settings = try #require(applicationMenu.item(withTitle: OneViewL10n.string("menu.application.settings")))
 
         #expect(settings.keyEquivalent == ",")
         #expect(settings.keyEquivalentModifierMask == .command)
@@ -37,30 +37,73 @@ struct OneViewMenuControllerTests {
         #expect(presentationCount == 2)
     }
 
+    @Test func updateCommandUsesTheSingleInjectedUpdaterOwner() throws {
+        let updates = UpdateCheckerSpy()
+        let controller = OneViewMenuController(
+            viewer: ViewerModel(),
+            controls: ViewerControls(),
+            updates: updates
+        )
+        let applicationMenu = try #require(
+            controller.makeMainMenu().item(withTitle: "OneView")?.submenu
+        )
+        let update = try #require(applicationMenu.item(withTitle: OneViewL10n.string("menu.application.check_updates")))
+
+        #expect(controller.validateMenuItem(update))
+        controller.perform(update.action, with: nil)
+        #expect(updates.checkCount == 1)
+
+        updates.canCheckForUpdates = false
+        #expect(!controller.validateMenuItem(update))
+    }
+
     @Test func editMenuRoutesDocumentHistoryAndKeepsCanonicalClipboardActions() throws {
         let controller = OneViewMenuController(viewer: ViewerModel(), controls: ViewerControls())
-        let editMenu = try #require(controller.makeMainMenu().item(withTitle: "Правка")?.submenu)
+        let editMenu = try #require(
+            controller.makeMainMenu()
+                .item(withTitle: OneViewL10n.string("menu.edit"))?.submenu
+        )
 
-        try expectItem(editMenu, title: "Отменить", action: NSSelectorFromString("undoTextEdit:"), key: "z")
         try expectItem(
             editMenu,
-            title: "Повторить",
+            title: OneViewL10n.string("menu.edit.undo"),
+            action: NSSelectorFromString("undoTextEdit:"),
+            key: "z"
+        )
+        try expectItem(
+            editMenu,
+            title: OneViewL10n.string("menu.edit.redo"),
             action: NSSelectorFromString("redoTextEdit:"),
             key: "z",
             modifiers: [.command, .shift]
         )
-        #expect(editMenu.item(withTitle: "Отменить")?.target === controller)
-        #expect(editMenu.item(withTitle: "Повторить")?.target === controller)
-        try expectItem(editMenu, title: "Вырезать", action: #selector(NSText.cut(_:)), key: "x")
-        try expectItem(editMenu, title: "Копировать", action: #selector(NSText.copy(_:)), key: "c")
-        try expectItem(editMenu, title: "Вставить", action: #selector(NSText.paste(_:)), key: "v")
-        let selectAll = try #require(editMenu.item(withTitle: "Выбрать все"))
+        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.undo"))?.target === controller)
+        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.redo"))?.target === controller)
+        try expectItem(
+            editMenu,
+            title: OneViewL10n.string("menu.edit.cut"),
+            action: #selector(NSText.cut(_:)),
+            key: "x"
+        )
+        try expectItem(
+            editMenu,
+            title: OneViewL10n.string("menu.edit.copy"),
+            action: #selector(NSText.copy(_:)),
+            key: "c"
+        )
+        try expectItem(
+            editMenu,
+            title: OneViewL10n.string("menu.edit.paste"),
+            action: #selector(NSText.paste(_:)),
+            key: "v"
+        )
+        let selectAll = try #require(editMenu.item(withTitle: OneViewL10n.string("menu.edit.select_all")))
         #expect(selectAll.keyEquivalent == "a")
         #expect(selectAll.keyEquivalentModifierMask == .command)
         #expect(selectAll.target is OneViewMenuController)
         let controlSelectAll = try #require(
             editMenu.items.first {
-                $0.title == "Выбрать все" && $0.keyEquivalentModifierMask == .control
+                $0.title == OneViewL10n.string("menu.edit.select_all") && $0.keyEquivalentModifierMask == .control
             }
         )
         #expect(controlSelectAll.isAlternate)
@@ -69,8 +112,15 @@ struct OneViewMenuControllerTests {
 
     @Test func clipboardCommandsAreOwnedByResponderChain() throws {
         let controller = OneViewMenuController(viewer: ViewerModel(), controls: ViewerControls())
-        let editMenu = try #require(controller.makeMainMenu().item(withTitle: "Правка")?.submenu)
-        let commandTitles = ["Вырезать", "Копировать", "Вставить"]
+        let editMenu = try #require(
+            controller.makeMainMenu()
+                .item(withTitle: OneViewL10n.string("menu.edit"))?.submenu
+        )
+        let commandTitles = [
+            OneViewL10n.string("menu.edit.cut"),
+            OneViewL10n.string("menu.edit.copy"),
+            OneViewL10n.string("menu.edit.paste"),
+        ]
 
         for title in commandTitles {
             let item = try #require(editMenu.item(withTitle: title))
@@ -92,8 +142,8 @@ struct OneViewMenuControllerTests {
         let controller = OneViewMenuController(viewer: viewer, controls: ViewerControls())
         viewer.open(firstURL)
         try await waitUntil { viewer.canShowNext && viewer.isShowingTextDocument }
-        let viewMenu = try #require(controller.makeMainMenu().item(withTitle: "Просмотр")?.submenu)
-        let next = try #require(viewMenu.item(withTitle: "Следующий файл"))
+        let viewMenu = try #require(controller.makeMainMenu().item(withTitle: OneViewL10n.string("menu.view"))?.submenu)
+        let next = try #require(viewMenu.item(withTitle: OneViewL10n.string("menu.view.next_file")))
 
         #expect(viewer.canShowNext)
         #expect(!controller.validateMenuItem(next))
@@ -110,8 +160,8 @@ struct OneViewMenuControllerTests {
             recentDocuments: store
         )
         let mainMenu = controller.makeMainMenu()
-        let fileMenu = try #require(mainMenu.item(withTitle: "Файл")?.submenu)
-        let recentItem = try #require(fileMenu.item(withTitle: "Открыть недавние"))
+        let fileMenu = try #require(mainMenu.item(withTitle: OneViewL10n.string("menu.file"))?.submenu)
+        let recentItem = try #require(fileMenu.item(withTitle: OneViewL10n.string("menu.file.open_recent")))
         let recentMenu = try #require(recentItem.submenu)
 
         #expect(!controller.validateMenuItem(recentItem))
@@ -151,6 +201,16 @@ struct OneViewMenuControllerTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(condition())
+    }
+}
+
+@MainActor
+private final class UpdateCheckerSpy: OneViewUpdateChecking {
+    var canCheckForUpdates = true
+    private(set) var checkCount = 0
+
+    func checkForUpdates() {
+        checkCount += 1
     }
 }
 

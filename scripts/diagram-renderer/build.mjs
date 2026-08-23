@@ -126,7 +126,7 @@ const runtimeArtifacts = await Promise.all(runtimeOutputs.map(async ({ path, out
     artifact: relative(outDir, path),
     bytes: data.length,
     sha256: hash(data),
-    entryPoint: output.entryPoint ? relative(repoRoot, resolve(output.entryPoint)) : null,
+    entryPoint: output.entryPoint ? canonicalInputPath(output.entryPoint) : null,
     imports: output.imports.filter(item => item.kind !== 'dynamic-import')
       .map(item => relative(outDir, resolve(item.path))),
     dynamicImports: output.imports.filter(item => item.kind === 'dynamic-import')
@@ -163,7 +163,7 @@ const metadata = {
   upstream,
   packageVersions,
   runtime: {
-    protocolVersion: 5,
+    protocolVersion: 6,
     entry: 'text-document-runtime.min.js',
     format: 'esm',
     splitting: true,
@@ -221,6 +221,20 @@ function packageNameForInput(input) {
   if (index < 0) return null
   const rest = input.slice(index + marker.length).split('/')
   return rest[0]?.startsWith('@') ? `${rest[0]}/${rest[1]}` : rest[0]
+}
+
+function canonicalInputPath(input) {
+  const normalized = resolve(input).replaceAll('\\', '/')
+  const dependencyMarker = '/node_modules/'
+  const dependencyIndex = normalized.lastIndexOf(dependencyMarker)
+  if (dependencyIndex >= 0) {
+    return `scripts/diagram-renderer/node_modules/${normalized.slice(dependencyIndex + dependencyMarker.length)}`
+  }
+  const repositoryPath = relative(repoRoot, normalized).replaceAll('\\', '/')
+  if (repositoryPath === '..' || repositoryPath.startsWith('../')) {
+    throw new Error(`renderer input escaped the repository: ${input}`)
+  }
+  return repositoryPath
 }
 
 async function writeLicenseReceipt(names) {

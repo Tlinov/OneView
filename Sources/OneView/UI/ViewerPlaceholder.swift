@@ -16,16 +16,16 @@ struct ViewerEmptyState: View {
             }
             .frame(width: 102, height: 102)
 
-            Text("Откройте файл")
+            Text(OneViewL10n.string("viewer.placeholder.title"))
                 .font(.system(size: 20, weight: .medium, design: .rounded))
                 .foregroundStyle(.white.opacity(0.92))
 
-            Button("Выбрать файл", action: open)
+            Button(OneViewL10n.string("viewer.placeholder.choose"), action: open)
                 .buttonStyle(ViewerPrimaryButtonStyle())
                 .focusEffectDisabled()
                 .keyboardShortcut(.defaultAction)
                 .background {
-                    Button("Открыть файл", action: open)
+                    Button(OneViewL10n.string("viewer.placeholder.open"), action: open)
                         .keyboardShortcut(.space, modifiers: [])
                         .opacity(0)
                         .accessibilityHidden(true)
@@ -52,7 +52,7 @@ struct ViewerFailureState: View {
                 .font(.system(size: 13))
                 .foregroundStyle(.white.opacity(0.46))
                 .multilineTextAlignment(.center)
-            Button("Открыть другой файл", action: openAnother)
+            Button(OneViewL10n.string("viewer.placeholder.open_another"), action: openAnother)
                 .buttonStyle(ViewerPrimaryButtonStyle())
                 .focusEffectDisabled()
         }

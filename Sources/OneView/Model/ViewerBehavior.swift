@@ -16,6 +16,7 @@ struct ViewerBehaviorSnapshot: Equatable {
     let zoomBehavior: ViewerZoomBehavior
     let autoplayAnimations: Bool
     let autoplayVideos: Bool
+    let svgScriptPolicy: SVGScriptPolicy
     let singleClickTogglesChrome: Bool
     let horizontalSwipeNavigation: Bool
     let verticalPageSwipeNavigation: Bool
@@ -26,6 +27,7 @@ struct ViewerBehaviorSnapshot: Equatable {
         zoomBehavior: .windowThenCanvas,
         autoplayAnimations: true,
         autoplayVideos: false,
+        svgScriptPolicy: .isolated,
         singleClickTogglesChrome: true,
         horizontalSwipeNavigation: true,
         verticalPageSwipeNavigation: true

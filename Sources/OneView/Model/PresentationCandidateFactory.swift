@@ -1,0 +1,345 @@
+import Foundation
+
+/// The complete intent needed to prepare one interactive presentation.
+/// Format engines receive policy here instead of reading UI or preferences.
+@MainActor
+struct PresentationCandidateOptions {
+    typealias SessionFailure = @MainActor (PreparedPresentation, Error) -> Void
+
+    enum RasterLoad {
+        case navigation
+        case reload
+    }
+
+    var itemIndex = 0
+    var rasterMaxPixelSize = ImageRenderPolicy.prefetchMaxPixelSize
+    var rasterLoad = RasterLoad.navigation
+    var rasterAllowsProgressivePreview = false
+    var rasterSourceGeometryOverride: ImageSourceGeometry?
+    var autoplayAnimations = true
+    var autoplayVideos = false
+    var svgScriptPolicy = SVGScriptPolicy.isolated
+    var textAllowsEditing = true
+    var textPresentation: TextPresentationController?
+    var textViewportMemory = TextDocumentViewportMemory()
+    var reuseMatchingTextDocument = false
+    var sessionFailure: SessionFailure?
+}
+
+/// The sole interactive family switch. It resolves the file, prepares the
+/// exact format-native source, creates its native engine, and returns one
+/// candidate whose first-frame proof and commit have bounded ownership.
+@MainActor
+final class PresentationCandidateFactory {
+    typealias BuildOverride = @MainActor (
+        ImageAsset,
+        PresentationCandidateOptions
+    ) async throws -> PresentationCandidate
+
+    private let resolver: PresentationResolver
+    private let sourceRepository: PresentationSourceRepository
+    private let rasterPipeline: RasterPipeline
+    private let buildOverride: BuildOverride?
+
+    init(
+        resolver: PresentationResolver = PresentationResolver(),
+        sourceRepository: PresentationSourceRepository = .shared,
+        rasterPipeline: RasterPipeline = RasterPipeline(),
+        buildOverride: BuildOverride? = nil
+    ) {
+        self.resolver = resolver
+        self.sourceRepository = sourceRepository
+        self.rasterPipeline = rasterPipeline
+        self.buildOverride = buildOverride
+    }
+
+    func makeCandidate(
+        for asset: ImageAsset,
+        options: PresentationCandidateOptions
+    ) async throws -> PresentationCandidate {
+        if let buildOverride {
+            return try await buildOverride(asset, options)
+        }
+
+        let plan = try await resolver.resolve(asset.url)
+        try Task.checkCancellation()
+        switch plan {
+        case .raster:
+            return try await makeRasterCandidate(for: asset, options: options)
+        case .pdf:
+            return try await makePDFCandidate(for: asset, options: options)
+        case .svg:
+            return try await makeSVGCandidate(for: asset, options: options)
+        case .video:
+            return try await makeVideoCandidate(for: asset, options: options)
+        case let .text(format):
+            return try await makeTextCandidate(
+                for: asset,
+                format: format,
+                options: options
+            )
+        case .systemPreview:
+            return try await makeSystemPreviewCandidate(for: asset, options: options)
+        }
+    }
+}
+
+private extension PresentationCandidateFactory {
+    func makePDFCandidate(
+        for asset: ImageAsset,
+        options: PresentationCandidateOptions
+    ) async throws -> PresentationCandidate {
+        let source = try await sourceRepository.takePDF(asset.url)
+        try Task.checkCancellation()
+        let controller = try await PDFPresentationController.load(
+            source,
+            pageIndex: options.itemIndex
+        )
+        return PresentationCandidate(
+            asset: asset,
+            presentation: .pdf(controller),
+            preparation: { try await controller.prepare() }
+        )
+    }
+
+    func makeSVGCandidate(
+        for asset: ImageAsset,
+        options: PresentationCandidateOptions
+    ) async throws -> PresentationCandidate {
+        let source = try await sourceRepository.takeSVG(asset.url)
+        try Task.checkCancellation()
+        let controller = SVGPresentationController(
+            source: source,
+            autoplay: options.autoplayAnimations,
+            scriptPolicy: options.svgScriptPolicy
+        )
+        let sessionFailure = options.sessionFailure
+        controller.onSessionFailure { [weak controller] error in
+            guard let controller else { return }
+            sessionFailure?(.svg(controller), error)
+        }
+        return PresentationCandidate(
+            asset: asset,
+            presentation: .svg(controller),
+            preparation: { try await controller.prepare() }
+        )
+    }
+
+    func makeVideoCandidate(
+        for asset: ImageAsset,
+        options: PresentationCandidateOptions
+    ) async throws -> PresentationCandidate {
+        let source = try await sourceRepository.takeVideo(asset.url)
+        try Task.checkCancellation()
+        let controller = VideoPlaybackController.load(source)
+        return PresentationCandidate(
+            asset: asset,
+            presentation: .video(controller),
+            preparation: { try await controller.prepare() },
+            commit: {
+                if options.autoplayVideos { controller.play() }
+            }
+        )
+    }
+
+    func makeSystemPreviewCandidate(
+        for asset: ImageAsset,
+        options: PresentationCandidateOptions
+    ) async throws -> PresentationCandidate {
+        let source = try await sourceRepository.takeSystemPreview(asset.url)
+        try Task.checkCancellation()
+        let controller = SystemPreviewController(
+            url: asset.url,
+            autoplay: options.autoplayVideos,
+            sourceGeometry: source.sourceGeometry,
+            sourceFingerprint: source.sourceFingerprint
+        )
+        return PresentationCandidate(
+            asset: asset,
+            presentation: .systemPreview(controller),
+            preparation: { try await controller.prepare() }
+        )
+    }
+
+    func makeRasterCandidate(
+        for asset: ImageAsset,
+        options: PresentationCandidateOptions
+    ) async throws -> PresentationCandidate {
+        let decoded = try await decodeRaster(for: asset, options: options)
+        try Task.checkCancellation()
+        let exactDecode = stabilizeRasterGeometry(decoded, options: options)
+        let playback = RasterPlaybackSession(
+            autoplay: exactDecode.isAnimated && options.autoplayAnimations
+        )
+        if exactDecode.isAnimated { playback.accept(exactDecode.frame) }
+        let presentation = PreparedPresentation.raster(RasterPresentation(
+            decode: exactDecode,
+            playbackSession: playback
+        ))
+        return PresentationCandidate(
+            prepared: asset,
+            presentation: presentation
+        )
+    }
+
+    func decodeRaster(
+        for asset: ImageAsset,
+        options: PresentationCandidateOptions
+    ) async throws -> RasterDecode {
+        switch options.rasterLoad {
+        case .navigation:
+            if let cached = await navigationRasterPreview(for: asset, options: options) {
+                return cached
+            }
+            return try await rasterPipeline.decode(
+                asset,
+                frameIndex: options.itemIndex,
+                maxPixelSize: options.rasterMaxPixelSize
+            )
+        case .reload:
+            return try await rasterPipeline.reload(
+                asset,
+                frameIndex: options.itemIndex,
+                maxPixelSize: options.rasterMaxPixelSize
+            )
+        }
+    }
+
+    func navigationRasterPreview(
+        for asset: ImageAsset,
+        options: PresentationCandidateOptions
+    ) async -> RasterDecode? {
+        guard options.rasterAllowsProgressivePreview else { return nil }
+        return await cachedRasterCandidate(for: asset, options: options)
+    }
+
+    func cachedRasterCandidate(
+        for asset: ImageAsset,
+        options: PresentationCandidateOptions
+    ) async -> RasterDecode? {
+        if let exact = await rasterPipeline.cachedDecoded(
+            asset,
+            frameIndex: options.itemIndex,
+            satisfying: options.rasterMaxPixelSize
+        ) {
+            return exact
+        }
+        return await rasterPipeline.cachedPreview(
+            asset,
+            frameIndex: options.itemIndex
+        )
+    }
+
+    func stabilizeRasterGeometry(
+        _ decoded: RasterDecode,
+        options: PresentationCandidateOptions
+    ) -> RasterDecode {
+        guard let geometry = options.rasterSourceGeometryOverride,
+              decoded.sourceGeometry.isInferred
+        else { return decoded }
+        return decoded.replacingSourceGeometry(geometry)
+    }
+
+    func makeTextCandidate(
+        for asset: ImageAsset,
+        format: TextDocumentFormat,
+        options: PresentationCandidateOptions
+    ) async throws -> PresentationCandidate {
+        if let reused = reusedTextCandidate(for: asset, options: options) {
+            return reused
+        }
+        let loaded: TextDocumentLoader.LoadedDocument
+        do {
+            loaded = try await sourceRepository.takeText(asset.url, format: format)
+        } catch {
+            guard isTextDecodingFailure(error) else { throw error }
+            return try await makeSystemPreviewCandidate(for: asset, options: options)
+        }
+        try Task.checkCancellation()
+        return loadedTextCandidate(
+            loaded,
+            for: asset,
+            options: options
+        )
+    }
+
+    func reusedTextCandidate(
+        for asset: ImageAsset,
+        options: PresentationCandidateOptions
+    ) -> PresentationCandidate? {
+        guard options.reuseMatchingTextDocument,
+              let controller = options.textPresentation,
+              controller.document?.url.standardizedFileURL == asset.url.standardizedFileURL
+        else { return nil }
+        installTextFailureHandler(on: controller, options: options)
+        return PresentationCandidate(
+            prepared: asset,
+            presentation: .text(controller),
+            mountsPendingSurface: false,
+            commit: {
+                controller.update(
+                    allowsEditing: options.textAllowsEditing,
+                    behavior: .staging
+                )
+            },
+            discard: {}
+        )
+    }
+
+    func loadedTextCandidate(
+        _ loaded: TextDocumentLoader.LoadedDocument,
+        for asset: ImageAsset,
+        options: PresentationCandidateOptions
+    ) -> PresentationCandidate {
+        let document = EditableTextDocument(
+            url: asset.url,
+            format: loaded.format,
+            source: loaded.source,
+            fileSnapshot: loaded.fileSnapshot
+        )
+        let reusesController = options.textPresentation != nil
+        let controller = options.textPresentation ?? TextPresentationController(
+            viewportMemory: options.textViewportMemory
+        )
+        installTextFailureHandler(on: controller, options: options)
+        return PresentationCandidate(
+            asset: asset,
+            presentation: .text(controller),
+            mountsPendingSurface: !reusesController,
+            preparation: {
+                try await controller.prepareReplacement(
+                    document,
+                    allowsEditing: options.textAllowsEditing
+                )
+            },
+            commit: {
+                try controller.commitPreparedReplacement(document)
+                controller.update(
+                    allowsEditing: options.textAllowsEditing,
+                    behavior: .staging
+                )
+            },
+            discard: {
+                await controller.discardPreparedReplacement()
+                if !reusesController { controller.invalidate() }
+            }
+        )
+    }
+
+    func installTextFailureHandler(
+        on controller: TextPresentationController,
+        options: PresentationCandidateOptions
+    ) {
+        let sessionFailure = options.sessionFailure
+        controller.onSessionFailure { [weak controller] error in
+            guard let controller else { return }
+            sessionFailure?(.text(controller), error)
+        }
+    }
+}
+
+private func isTextDecodingFailure(_ error: Error) -> Bool {
+    let error = error as NSError
+    return error.domain == NSCocoaErrorDomain
+        && error.code == CocoaError.fileReadInapplicableStringEncoding.rawValue
+}

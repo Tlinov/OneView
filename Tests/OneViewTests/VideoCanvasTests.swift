@@ -1,5 +1,4 @@
 import AppKit
-import AVFoundation
 @testable import OneView
 import Testing
 
@@ -23,14 +22,13 @@ struct VideoCanvasTests {
     @Test func copyPutsTheVideoFileOnThePasteboard() {
         let surface = VideoSurfaceView()
         let url = URL(fileURLWithPath: "/tmp/oneview-copy-video.mov")
-        surface.player = AVPlayer(playerItem: AVPlayerItem(asset: AVURLAsset(url: url)))
-        let pasteboard = NSPasteboard(name: NSPasteboard.Name("oneview-video-copy-\(UUID().uuidString)"))
-        defer { pasteboard.releaseGlobally() }
+        surface.representedURL = url
+        let pasteboard = RecordingVideoPasteboard()
 
         surface.copyContent(to: pasteboard)
 
-        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [:]) as? [URL]
-        #expect(urls == [url])
+        #expect(pasteboard.clearCount == 1)
+        #expect(pasteboard.urls == [url])
     }
 
     private func mouseEvent(type: NSEvent.EventType) -> NSEvent? {
@@ -45,5 +43,28 @@ struct VideoCanvasTests {
             clickCount: 1,
             pressure: 0
         )
+    }
+}
+
+private final class RecordingVideoPasteboard: OneViewPasteboardWriting {
+    private(set) var clearCount = 0
+    private(set) var urls: [URL] = []
+
+    func clearContents() -> Int {
+        clearCount += 1
+        return clearCount
+    }
+
+    func writeObjects(_ objects: [NSPasteboardWriting]) -> Bool {
+        urls = objects.compactMap { ($0 as? NSURL).map { $0 as URL } }
+        return true
+    }
+
+    func setData(_: Data?, forType _: NSPasteboard.PasteboardType) -> Bool {
+        true
+    }
+
+    func setString(_: String, forType _: NSPasteboard.PasteboardType) -> Bool {
+        true
     }
 }

@@ -66,9 +66,9 @@ struct ViewerBottomBar: View {
         .buttonStyle(ChromeLabelButtonStyle())
         .contentShape(Capsule())
         .allowsWindowActivationEvents()
-        .accessibilityLabel("Показать \(asset.name) в Finder")
+        .accessibilityLabel(OneViewL10n.string("viewer.reveal_file", asset.name))
         .accessibilityIdentifier("viewer.fileName")
-        .help("Показать в Finder")
+        .help(OneViewL10n.string("menu.file.reveal"))
         .contextMenu {
             MediaFileContextMenu(
                 asset: asset,
@@ -147,7 +147,7 @@ struct ViewerBottomBar: View {
             Image(systemName: "chevron.left")
         }
         .disabled(!viewer.canShowPrevious)
-        .accessibilityLabel("Предыдущий файл")
+        .accessibilityLabel(OneViewL10n.string("viewer.previous_file"))
     }
 
     private var nextButton: some View {
@@ -155,7 +155,7 @@ struct ViewerBottomBar: View {
             Image(systemName: "chevron.right")
         }
         .disabled(!viewer.canShowNext)
-        .accessibilityLabel("Следующий файл")
+        .accessibilityLabel(OneViewL10n.string("viewer.next_file"))
     }
 
     private var separator: some View {
@@ -187,7 +187,9 @@ private struct SVGPlaybackButton: View {
         Button(action: togglePlayback) {
             Image(systemName: presentation.isPlaying ? "pause.fill" : "play.fill")
         }
-        .accessibilityLabel(presentation.isPlaying ? "Приостановить анимацию" : "Запустить анимацию")
+        .accessibilityLabel(OneViewL10n.string(
+            presentation.isPlaying ? "viewer.pause_animation" : "viewer.play_animation"
+        ))
     }
 }
 

@@ -344,7 +344,7 @@ private struct MarkdownGestureHarness: View {
     @ObservedObject var input: MarkdownGestureInput
 
     var body: some View {
-        TextDocumentPreview(
+        TextDocumentFixtureView(
             source: input.source,
             presentationProfile: input.profile,
             documentURL: input.url,

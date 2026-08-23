@@ -5,15 +5,37 @@ import Foundation
 import PDFKit
 import Testing
 
+@Suite(.serialized)
 struct PDFPresentationIntegrationTests {
+    @MainActor
+    @Test func visiblePDFDocumentIsReleasedWithItsMainActorController() async throws {
+        let url = try makeDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let source = try await PDFPreparedSource.load(url)
+
+        for _ in 0 ..< 20 {
+            var presentation: PDFPresentationController? = try await .load(
+                source,
+                pageIndex: 0,
+                firstFrameReadiness: { _, _, _ in }
+            )
+            let document = WeakPDFDocumentReference(presentation?.document)
+
+            presentation?.invalidate()
+            presentation = nil
+
+            #expect(document.value == nil)
+        }
+    }
+
     @MainActor
     @Test func livePDFKeepsTextLinksAndVectorZoomInOneController() async throws {
         let url = try makeDocument()
         defer { try? FileManager.default.removeItem(at: url) }
 
-        let presentation = try await PDFPresentationController.load(url, pageIndex: 0)
+        let presentation = try await loadPDFPresentation(url, pageIndex: 0)
         defer { presentation.invalidate() }
-        let host = PresentationPreparationHostView(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
+        let host = PDFPresentationTestWindow.shared.host
         host.mount(.pdf(presentation))
         try await presentation.prepare()
 
@@ -39,8 +61,11 @@ struct PDFPresentationIntegrationTests {
         let url = try makeDocument()
         defer { try? FileManager.default.removeItem(at: url) }
 
-        let presentation = try await PDFPresentationController.load(url, pageIndex: 0)
+        let presentation = try await loadPDFPresentation(url, pageIndex: 0)
         defer { presentation.invalidate() }
+        let host = PDFPresentationTestWindow.shared.host
+        host.mount(.pdf(presentation))
+        try await presentation.prepare()
         let identity = ObjectIdentifier(presentation)
         let firstGeometry = presentation.sourceGeometry
 
@@ -52,10 +77,56 @@ struct PDFPresentationIntegrationTests {
     }
 
     @MainActor
+    @Test func controllerCannotCommitBeforeItsInjectedFirstFrameReceipt() async throws {
+        let url = try makeDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let source = try await PDFPreparedSource.load(url)
+        let gate = PDFPreparationGate()
+        let presentation = try await PDFPresentationController.load(
+            source,
+            pageIndex: 0,
+            firstFrameReadiness: gate.wait
+        )
+        defer { presentation.invalidate() }
+        let host = PDFPresentationTestWindow.shared.host
+        host.mount(.pdf(presentation))
+        let preparation = Task { try await presentation.prepare() }
+
+        try await waitForPDFPreparation { gate.hasStarted }
+        #expect(!gate.hasCompleted)
+        gate.release()
+        try await preparation.value
+        #expect(gate.hasCompleted)
+    }
+
+    @MainActor
+    @Test func sourceReplacementAtTheFirstFrameBoundaryCannotCommitMixedPDF() async throws {
+        let url = try makeDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let source = try await PDFPreparedSource.load(url)
+        let presentation = try await PDFPresentationController.load(
+            source,
+            pageIndex: 0,
+            firstFrameReadiness: { _, _, _ in
+                try Data("replacement".utf8).write(to: url, options: .atomic)
+            }
+        )
+        defer { presentation.invalidate() }
+        let host = PDFPresentationTestWindow.shared.host
+        host.mount(.pdf(presentation))
+
+        await #expect(
+            throws: PresentationPreparationError.sourceChangedDuringPreparation
+        ) {
+            try await presentation.prepare()
+        }
+    }
+
+    @MainActor
     @Test func zoomedPDFHandsAnEdgeDragFromPDFKitToFileNavigation() async throws {
         let url = try makeDocument()
         defer { try? FileManager.default.removeItem(at: url) }
-        let presentation = try await PDFPresentationController.load(url, pageIndex: 0)
+        let presentation = try await loadPDFPresentation(url, pageIndex: 0)
         defer { presentation.invalidate() }
         let viewport = CGSize(width: 400, height: 240)
         let scrollView = ImageCanvasScrollView(frame: CGRect(origin: .zero, size: viewport))
@@ -96,19 +167,11 @@ struct PDFPresentationIntegrationTests {
 
     @MainActor
     @Test func lockedPDFFailsBeforePublishingANativeSurface() async throws {
-        let plain = try makeDocument()
-        defer { try? FileManager.default.removeItem(at: plain) }
-        let locked = FileManager.default.temporaryDirectory
-            .appendingPathComponent("oneview-live-locked-\(UUID().uuidString).pdf")
+        let locked = try makeLockedDocument()
         defer { try? FileManager.default.removeItem(at: locked) }
-        let document = try #require(PDFDocument(url: plain))
-        #expect(document.write(to: locked, withOptions: [
-            .userPasswordOption: "secret",
-            .ownerPasswordOption: "secret",
-        ]))
 
         await #expect(throws: PresentationPreparationError.passwordProtected) {
-            _ = try await PDFPresentationController.load(locked, pageIndex: 0)
+            _ = try await PDFPreparedSource.load(locked)
         }
     }
 
@@ -133,17 +196,18 @@ struct PDFPresentationIntegrationTests {
     }
 
     private func makeDocument() throws -> URL {
-        let baseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("oneview-live-pdf-source-\(UUID().uuidString).pdf")
         let outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-live-pdf-\(UUID().uuidString).pdf")
-        defer { try? FileManager.default.removeItem(at: baseURL) }
-        let consumer = try #require(CGDataConsumer(url: baseURL as CFURL))
+        let consumer = try #require(CGDataConsumer(url: outputURL as CFURL))
         var mediaBox = CGRect(x: 0, y: 0, width: 400, height: 240)
         let context = try #require(CGContext(consumer: consumer, mediaBox: &mediaBox, nil))
 
         context.beginPDFPage(nil)
         draw("Selectable OneView", in: context, at: CGPoint(x: 40, y: 140))
+        try context.setURL(
+            #require(URL(string: "https://oneview.local")) as CFURL,
+            for: CGRect(x: 35, y: 125, width: 220, height: 40)
+        )
         context.endPDFPage()
 
         mediaBox = CGRect(x: 0, y: 0, width: 300, height: 500)
@@ -152,18 +216,27 @@ struct PDFPresentationIntegrationTests {
         draw("Second page", in: context, at: CGPoint(x: 40, y: 400))
         context.endPDFPage()
         context.closePDF()
-
-        let document = try #require(PDFDocument(url: baseURL))
-        let firstPage = try #require(document.page(at: 0))
-        let link = PDFAnnotation(
-            bounds: CGRect(x: 35, y: 125, width: 220, height: 40),
-            forType: .link,
-            withProperties: nil
-        )
-        link.url = URL(string: "https://oneview.local")
-        firstPage.addAnnotation(link)
-        #expect(document.write(to: outputURL))
         return outputURL
+    }
+
+    private func makeLockedDocument() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-live-locked-\(UUID().uuidString).pdf")
+        let consumer = try #require(CGDataConsumer(url: url as CFURL))
+        var mediaBox = CGRect(x: 0, y: 0, width: 400, height: 240)
+        let options = [
+            kCGPDFContextUserPassword: "secret",
+            kCGPDFContextOwnerPassword: "secret",
+        ] as CFDictionary
+        let context = try #require(CGContext(
+            consumer: consumer,
+            mediaBox: &mediaBox,
+            options
+        ))
+        context.beginPDFPage(nil)
+        context.endPDFPage()
+        context.closePDF()
+        return url
     }
 
     private func draw(_ string: String, in context: CGContext, at point: CGPoint) {
@@ -196,6 +269,86 @@ struct PDFPresentationIntegrationTests {
         )
         return NSEvent(cgEvent: event)
     }
+}
+
+@MainActor
+private func loadPDFPresentation(
+    _ url: URL,
+    pageIndex: Int
+) async throws -> PDFPresentationController {
+    let source = try await PDFPreparedSource.load(url)
+    return try await PDFPresentationController.load(source, pageIndex: pageIndex)
+}
+
+private final class WeakPDFDocumentReference {
+    weak var value: PDFDocument?
+
+    init(_ value: PDFDocument?) {
+        self.value = value
+    }
+}
+
+/// PDFKit's page tile tree is a window-backed AppKit surface. The serialized
+/// integration suite therefore exercises every live controller in the same
+/// persistent window, matching the one-window production lifecycle instead of
+/// repeatedly rendering unattached PDFViews into temporary hosts.
+@MainActor
+private final class PDFPresentationTestWindow {
+    static let shared = PDFPresentationTestWindow()
+
+    let host: PresentationPreparationHostView
+    private let window: NSWindow
+
+    private init() {
+        _ = NSApplication.shared
+        let frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+        host = PresentationPreparationHostView(frame: frame)
+        window = NSWindow(
+            contentRect: frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = host
+        window.orderFrontRegardless()
+    }
+}
+
+@MainActor
+private final class PDFPreparationGate {
+    private(set) var hasStarted = false
+    private(set) var hasCompleted = false
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    func wait(
+        _: PDFCanvasView,
+        _: PDFLoadingReceipt,
+        _: Duration
+    ) async throws {
+        hasStarted = true
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+        }
+        hasCompleted = true
+    }
+
+    func release() {
+        continuation?.resume()
+        continuation = nil
+    }
+}
+
+@MainActor
+private func waitForPDFPreparation(
+    timeout: Duration = .seconds(1),
+    _ condition: @escaping @MainActor () -> Bool
+) async throws {
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: timeout)
+    while !condition(), clock.now < deadline {
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    guard condition() else { throw PresentationPreparationError.timedOut }
 }
 
 private extension ViewerModel {

@@ -24,21 +24,78 @@ struct ImageIORasterDecoder: RasterDecoder {
         let clampedDelay: CFString
     }
 
+    private struct SourceProbe {
+        let pixelSize: CGSize
+        let typeIdentifier: String?
+        let bitsPerComponent: Int
+        let hasExtendedRangeAuxiliaryData: Bool
+    }
+
+    private let memoryBudget: PresentationMemoryBudget
+    private let workingSetPolicy: RasterWorkingSetPolicy
+
+    init(
+        memoryBudget: PresentationMemoryBudget = .shared,
+        workingSetPolicy: RasterWorkingSetPolicy = .standard
+    ) {
+        self.memoryBudget = memoryBudget
+        self.workingSetPolicy = workingSetPolicy
+    }
+
     func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> RasterDecode {
-        try autoreleasepool {
-            try decodeSynchronously(
-                url,
-                frameIndex: frameIndex,
-                maxPixelSize: maxPixelSize
+        try await decode(RasterDecodeRequest(
+            url: url,
+            frameIndex: frameIndex,
+            maxPixelSize: maxPixelSize,
+            priority: Task.currentPriority
+        ))
+    }
+
+    func decode(_ request: RasterDecodeRequest) async throws -> RasterDecode {
+        try Self.requireFingerprint(request.expectedFingerprint, at: request.url)
+        let probe = try autoreleasepool {
+            try Self.probeSource(request.url, frameIndex: request.frameIndex)
+        }
+        try Self.requireFingerprint(request.expectedFingerprint, at: request.url)
+        let plan = workingSetPolicy.plan(
+            sourcePixelSize: probe.pixelSize,
+            requestedMaxPixelSize: request.maxPixelSize,
+            typeIdentifier: probe.typeIdentifier,
+            filenameExtension: request.url.pathExtension,
+            sourceBitsPerComponent: probe.bitsPerComponent,
+            hasExtendedRangeAuxiliaryData: probe.hasExtendedRangeAuxiliaryData
+        )
+        return try await memoryBudget.withReservation(
+            cost: plan.reservedWorkingBytes,
+            priority: .init(taskPriority: request.priority)
+        ) {
+            try Task.checkCancellation()
+            try Self.requireFingerprint(request.expectedFingerprint, at: request.url)
+            let decoded = try autoreleasepool {
+                try Self.decodeSynchronously(
+                    request.url,
+                    frameIndex: request.frameIndex,
+                    maxPixelSize: plan.effectiveMaxPixelSize,
+                    expectedFingerprint: request.expectedFingerprint
+                )
+            }
+            try Self.requireFingerprint(request.expectedFingerprint, at: request.url)
+            try Task.checkCancellation()
+            return RasterDecode(
+                container: decoded.container,
+                frame: decoded.frame,
+                effectiveMaxPixelSize: plan.effectiveMaxPixelSize
             )
         }
     }
 
-    private func decodeSynchronously(
+    private static func decodeSynchronously(
         _ url: URL,
         frameIndex: Int,
-        maxPixelSize: Int
+        maxPixelSize: Int,
+        expectedFingerprint: String
     ) throws -> RasterDecode {
+        try requireFingerprint(expectedFingerprint, at: url)
         let prepared = try PresentationInstrumentation.measure("PrepareSource") {
             try Self.prepareSource(
                 url,
@@ -46,6 +103,7 @@ struct ImageIORasterDecoder: RasterDecoder {
                 maxPixelSize: maxPixelSize
             )
         }
+        try requireFingerprint(expectedFingerprint, at: url)
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -64,6 +122,7 @@ struct ImageIORasterDecoder: RasterDecoder {
             }
             return image
         }
+        try requireFingerprint(expectedFingerprint, at: url)
 
         let sourceGeometry = prepared.description.geometry.size == .zero
             ? ImageSourceGeometry.pixels(CGSize(width: image.width, height: image.height))
@@ -89,7 +148,52 @@ struct ImageIORasterDecoder: RasterDecoder {
                 image: image,
                 index: frameIndex,
                 duration: duration
-            )
+            ),
+            effectiveMaxPixelSize: prepared.description.targetMaxPixelSize
+        )
+    }
+
+    private static func requireFingerprint(_ expected: String, at url: URL) throws {
+        guard FileContentFingerprint.make(for: url) == expected else {
+            throw PresentationPreparationError.sourceChangedDuringPreparation
+        }
+    }
+
+    private static func probeSource(_ url: URL, frameIndex: Int) throws -> SourceProbe {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [
+            kCGImageSourceShouldCache: false,
+        ] as CFDictionary) else {
+            throw PresentationPreparationError.unreadable
+        }
+        let count = CGImageSourceGetCount(source)
+        guard count > 0, frameIndex >= 0, frameIndex < count else {
+            throw PresentationPreparationError.unsupported
+        }
+        let containerProperties = CGImageSourceCopyProperties(source, nil) as? [CFString: Any]
+        let frameProperties = CGImageSourceCopyPropertiesAtIndex(source, frameIndex, nil)
+            as? [CFString: Any]
+        let width = number(
+            frameProperties?[kCGImagePropertyPixelWidth] ?? containerProperties?[kCGImagePropertyPixelWidth]
+        )
+        let height = number(
+            frameProperties?[kCGImagePropertyPixelHeight] ?? containerProperties?[kCGImagePropertyPixelHeight]
+        )
+        let orientation = Int(number(frameProperties?[kCGImagePropertyOrientation]))
+        let size = [5, 6, 7, 8].contains(orientation)
+            ? CGSize(width: height, height: width)
+            : CGSize(width: width, height: height)
+        return SourceProbe(
+            pixelSize: size,
+            typeIdentifier: CGImageSourceGetType(source) as String?,
+            bitsPerComponent: Int(number(
+                frameProperties?[kCGImagePropertyDepth]
+                    ?? containerProperties?[kCGImagePropertyDepth]
+            )),
+            hasExtendedRangeAuxiliaryData: CGImageSourceCopyAuxiliaryDataInfoAtIndex(
+                source,
+                frameIndex,
+                kCGImageAuxiliaryDataTypeHDRGainMap
+            ) != nil
         )
     }
 

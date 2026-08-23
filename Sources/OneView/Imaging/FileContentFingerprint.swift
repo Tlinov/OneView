@@ -1,27 +1,169 @@
+import Darwin
 import Foundation
 
-/// Единый отпечаток версии файла: канонический путь и не подделываемый обычной
-/// записью ctime дополняют размер, inode и точный mtime.
-/// На нём стоят кэш декодов RasterPipeline и кэш распарсенных PDF-документов.
+/// One metadata identity for the exact filesystem object at a canonical path.
+/// Raster, PDF, and semantic source caches all use the same representation.
 enum FileContentFingerprint {
     static func make(for url: URL) -> String {
         let targetURL = url.standardizedFileURL.resolvingSymlinksInPath()
-        guard let values = try? targetURL.resourceValues(forKeys: [
-            .attributeModificationDateKey,
-            .contentModificationDateKey,
-            .fileResourceIdentifierKey,
-            .fileSizeKey,
-            .volumeIdentifierKey,
-        ]) else {
+        guard let identity = FileStatIdentity.read(path: targetURL.path) else {
             return "missing|\(targetURL.path)"
         }
-        return [
-            targetURL.path,
-            String(describing: values.volumeIdentifier),
-            String(describing: values.fileResourceIdentifier),
-            String(values.fileSize ?? 0),
-            String(values.contentModificationDate?.timeIntervalSince1970 ?? 0),
-            String(values.attributeModificationDate?.timeIntervalSince1970 ?? 0),
+        return identity.fingerprint(path: targetURL.path)
+    }
+}
+
+struct StableFileContentSnapshot {
+    let data: Data
+    let fingerprint: String
+}
+
+enum StableFileContentRead {
+    case snapshot(StableFileContentSnapshot)
+    case changed
+}
+
+/// Reads bytes and their identity from the same open file. A replace or write
+/// observed during the read is reported to the preparation owner, which can
+/// re-admit the new source size before retrying.
+enum StableFileContentReader {
+    static func regularFileSize(_ url: URL) throws -> Int {
+        let targetURL = url.standardizedFileURL.resolvingSymlinksInPath()
+        guard let identity = FileStatIdentity.read(path: targetURL.path),
+              identity.isRegularFile,
+              identity.size >= 0
+        else {
+            throw PresentationPreparationError.unreadable
+        }
+        return identity.size
+    }
+
+    static func readAttempt(
+        _ url: URL,
+        expectedBytes: Int,
+        maximumBytes: Int
+    ) throws -> StableFileContentRead {
+        guard expectedBytes >= 0, maximumBytes >= 0, expectedBytes <= maximumBytes else {
+            throw PresentationPreparationError.resourceLimitExceeded(
+                actualBytes: max(expectedBytes, 0),
+                maximumBytes: max(maximumBytes, 0)
+            )
+        }
+        let targetURL = url.standardizedFileURL.resolvingSymlinksInPath()
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forReadingFrom: targetURL)
+        } catch {
+            throw PresentationPreparationError.unreadable
+        }
+        defer { try? handle.close() }
+
+        guard let before = FileStatIdentity.read(fileDescriptor: handle.fileDescriptor),
+              before.isRegularFile,
+              before.size >= 0
+        else { throw PresentationPreparationError.unreadable }
+        guard before.size <= maximumBytes else {
+            throw PresentationPreparationError.resourceLimitExceeded(
+                actualBytes: before.size,
+                maximumBytes: maximumBytes
+            )
+        }
+        guard before.size == expectedBytes else {
+            return .changed
+        }
+
+        let data: Data
+        do {
+            data = try readBounded(handle, expectedBytes: expectedBytes)
+        } catch {
+            if let error = error as? PresentationPreparationError { throw error }
+            if error is CancellationError { throw CancellationError() }
+            throw PresentationPreparationError.unreadable
+        }
+
+        guard let after = FileStatIdentity.read(fileDescriptor: handle.fileDescriptor),
+              let currentPath = FileStatIdentity.read(path: targetURL.path),
+              before == after,
+              after == currentPath,
+              after.size == expectedBytes,
+              data.count == expectedBytes
+        else { return .changed }
+
+        return .snapshot(StableFileContentSnapshot(
+            data: data,
+            fingerprint: after.fingerprint(path: targetURL.path)
+        ))
+    }
+
+    private static func readBounded(
+        _ handle: FileHandle,
+        expectedBytes: Int
+    ) throws -> Data {
+        let chunkSize = 256 * 1024
+        var data = Data()
+        data.reserveCapacity(expectedBytes)
+        while data.count <= expectedBytes {
+            try Task.checkCancellation()
+            let remainingThroughOverflowSentinel = expectedBytes - data.count + 1
+            let requested = min(chunkSize, remainingThroughOverflowSentinel)
+            guard let chunk = try handle.read(upToCount: requested), !chunk.isEmpty else {
+                return data
+            }
+            try Task.checkCancellation()
+            data.append(chunk)
+            if data.count > expectedBytes { return data }
+        }
+        return data
+    }
+}
+
+private struct FileStatIdentity: Equatable {
+    let device: UInt64
+    let inode: UInt64
+    let mode: UInt16
+    let size: Int
+    let modificationSeconds: Int
+    let modificationNanoseconds: Int
+    let changeSeconds: Int
+    let changeNanoseconds: Int
+
+    var isRegularFile: Bool {
+        mode & UInt16(S_IFMT) == UInt16(S_IFREG)
+    }
+
+    static func read(path: String) -> Self? {
+        guard let handle = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) else {
+            return nil
+        }
+        defer { try? handle.close() }
+        return read(fileDescriptor: handle.fileDescriptor)
+    }
+
+    static func read(fileDescriptor: Int32) -> Self? {
+        var value = stat()
+        guard fstat(fileDescriptor, &value) == 0 else { return nil }
+        return Self(value)
+    }
+
+    init(_ value: stat) {
+        device = UInt64(value.st_dev)
+        inode = UInt64(value.st_ino)
+        mode = UInt16(value.st_mode)
+        size = Int(value.st_size)
+        modificationSeconds = value.st_mtimespec.tv_sec
+        modificationNanoseconds = value.st_mtimespec.tv_nsec
+        changeSeconds = value.st_ctimespec.tv_sec
+        changeNanoseconds = value.st_ctimespec.tv_nsec
+    }
+
+    func fingerprint(path: String) -> String {
+        [
+            path,
+            String(device),
+            String(inode),
+            String(size),
+            "\(modificationSeconds).\(modificationNanoseconds)",
+            "\(changeSeconds).\(changeNanoseconds)",
         ].joined(separator: "|")
     }
 }

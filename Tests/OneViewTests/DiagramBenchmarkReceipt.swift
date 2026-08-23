@@ -1,9 +1,9 @@
 import Darwin
 import Foundation
+@testable import OneView
 
 struct DiagramBenchmarkEnvironment: Codable {
     let generatedAt: String
-    let commit: String
     let hardwareModel: String
     let operatingSystem: String
     let processorCount: Int
@@ -32,12 +32,24 @@ struct DiagramBenchmarkBundleSizes: Codable {
 }
 
 struct DiagramBenchmarkReceipt: Codable {
+    let identity: ReleasePerformanceReceiptIdentity
     let environment: DiagramBenchmarkEnvironment
+    let budgets: DiagramReleasePerformanceBudget
     let bundleSizes: DiagramBenchmarkBundleSizes
     let officialBaseline: DiagramRendererLaneBenchmark
     let hybrid: DiagramRendererLaneBenchmark
 
+    func validate() throws {
+        try identity.validate()
+        guard budgets == ReleasePerformanceBudgets.shared.manifest.diagram else {
+            throw DiagramBenchmarkValidationError.budgetMismatch
+        }
+        try validate(officialBaseline)
+        try validate(hybrid)
+    }
+
     func write(to url: URL) throws {
+        try validate()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         let data = try encoder.encode(self)
@@ -47,6 +59,69 @@ struct DiagramBenchmarkReceipt: Codable {
         )
         try data.write(to: url, options: .atomic)
     }
+
+    private func validate(_ lane: DiagramRendererLaneBenchmark) throws {
+        guard lane.coldRenderMilliseconds.count == environment.sampleCounts.cold,
+              lane.warmRenderMilliseconds.count == environment.sampleCounts.warm,
+              lane.cacheHitMilliseconds.count == environment.sampleCounts.cacheHit,
+              lane.coldRenderMilliseconds.allSatisfy({ $0.isFinite && $0 >= 0 }),
+              lane.warmRenderMilliseconds.allSatisfy({ $0.isFinite && $0 >= 0 }),
+              lane.cacheHitMilliseconds.allSatisfy({ $0.isFinite && $0 >= 0 }),
+              lane.coldP95Milliseconds
+              == DiagramBenchmarkMath.roundedMilliseconds(
+                  DiagramBenchmarkMath.p95(lane.coldRenderMilliseconds)
+              ),
+              lane.warmP95Milliseconds
+              == DiagramBenchmarkMath.roundedMilliseconds(
+                  DiagramBenchmarkMath.p95(lane.warmRenderMilliseconds)
+              ),
+              lane.cacheHitP95Milliseconds
+              == DiagramBenchmarkMath.roundedMilliseconds(
+                  DiagramBenchmarkMath.p95(lane.cacheHitMilliseconds)
+              )
+        else {
+            throw DiagramBenchmarkValidationError.invalidMetric(lane: lane.name)
+        }
+        guard !lane.finalEngines.isEmpty,
+              lane.finalEngines.allSatisfy({ $0 == lane.expectedEngine })
+        else {
+            throw DiagramBenchmarkValidationError.engine(lane: lane.name)
+        }
+        guard lane.resourceURLs.allSatisfy({ value in
+            let lowercased = value.lowercased()
+            return !lowercased.hasPrefix("http://") && !lowercased.hasPrefix("https://")
+        }) else {
+            throw DiagramBenchmarkValidationError.remoteResource(lane: lane.name)
+        }
+        guard lane.coldP95Milliseconds <= budgets.coldP95Milliseconds else {
+            throw DiagramBenchmarkValidationError.cold(
+                lane: lane.name,
+                milliseconds: lane.coldP95Milliseconds
+            )
+        }
+        guard lane.warmP95Milliseconds <= budgets.warmP95Milliseconds else {
+            throw DiagramBenchmarkValidationError.warm(
+                lane: lane.name,
+                milliseconds: lane.warmP95Milliseconds
+            )
+        }
+        guard lane.cacheHitP95Milliseconds <= budgets.cacheP95Milliseconds else {
+            throw DiagramBenchmarkValidationError.cache(
+                lane: lane.name,
+                milliseconds: lane.cacheHitP95Milliseconds
+            )
+        }
+    }
+}
+
+enum DiagramBenchmarkValidationError: Error, Equatable {
+    case budgetMismatch
+    case invalidMetric(lane: String)
+    case engine(lane: String)
+    case remoteResource(lane: String)
+    case cold(lane: String, milliseconds: Double)
+    case warm(lane: String, milliseconds: Double)
+    case cache(lane: String, milliseconds: Double)
 }
 
 struct DiagramRendererLaneBenchmark: Codable {
@@ -122,9 +197,6 @@ extension DiagramBenchmarkEnvironment {
         let process = ProcessInfo.processInfo
         return Self(
             generatedAt: ISO8601DateFormatter().string(from: Date()),
-            commit: process.environment["ONEVIEW_DIAGRAM_BENCHMARK_COMMIT"]
-                ?? process.environment["ONEVIEW_BENCHMARK_COMMIT"]
-                ?? "unknown",
             hardwareModel: BenchmarkEnvironmentProbe.hardwareModel,
             operatingSystem: process.operatingSystemVersionString,
             processorCount: process.processorCount,

@@ -5,6 +5,22 @@ struct RasterDecodeRequest {
     let frameIndex: Int
     let maxPixelSize: Int
     let priority: TaskPriority
+    let expectedFingerprint: String
+
+    init(
+        url: URL,
+        frameIndex: Int,
+        maxPixelSize: Int,
+        priority: TaskPriority,
+        expectedFingerprint: String? = nil
+    ) {
+        self.url = url
+        self.frameIndex = frameIndex
+        self.maxPixelSize = maxPixelSize
+        self.priority = priority
+        self.expectedFingerprint = expectedFingerprint
+            ?? FileContentFingerprint.make(for: url)
+    }
 }
 
 protocol RasterDecoder: Sendable {
@@ -19,23 +35,5 @@ extension RasterDecoder {
             frameIndex: request.frameIndex,
             maxPixelSize: request.maxPixelSize
         )
-    }
-}
-
-enum PresentationPreparationError: LocalizedError, Equatable {
-    case unreadable
-    case unsupported
-    case renderingFailed
-    case timedOut
-    case passwordProtected
-
-    var errorDescription: String? {
-        switch self {
-        case .unreadable: "Не удалось прочитать файл."
-        case .unsupported: "Формат не поддерживается системными декодерами macOS."
-        case .renderingFailed: "Не удалось подготовить изображение к показу."
-        case .timedOut: "Системный декодер не ответил вовремя."
-        case .passwordProtected: "PDF защищён паролем."
-        }
     }
 }

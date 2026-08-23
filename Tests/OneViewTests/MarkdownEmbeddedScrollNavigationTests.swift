@@ -59,7 +59,7 @@ private extension MarkdownEmbeddedScrollNavigationTests {
         url: URL,
         recorder: MarkdownNavigationRecorder
     ) -> NSWindow {
-        let preview = TextDocumentPreview(
+        let preview = TextDocumentFixtureView(
             source: source,
             presentationProfile: .source(.swift),
             documentURL: url,

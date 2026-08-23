@@ -19,8 +19,8 @@ final class OneViewSettingsWindowController: NSWindowController, NSWindowDelegat
         )
         let hostingController = NSHostingController(rootView: rootView)
         let window = NSWindow(contentViewController: hostingController)
-        window.title = "Настройки OneView"
-        window.setAccessibilityTitle("Настройки OneView")
+        window.title = OneViewL10n.string("settings.window.title")
+        window.setAccessibilityTitle(OneViewL10n.string("settings.window.title"))
         window.styleMask = [.titled, .closable]
         window.toolbarStyle = .preference
         window.tabbingMode = .disallowed

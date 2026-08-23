@@ -17,8 +17,8 @@ final class PresentationPreparationHostView: NSView {
             systemPreview.canvasView
         case let .video(video):
             video.canvasView
-        case let .text(document):
-            document.presentationSurface.canvasView
+        case let .text(presentation):
+            presentation.canvasView
         case .raster, nil:
             nil
         }

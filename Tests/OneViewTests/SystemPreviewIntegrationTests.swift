@@ -4,6 +4,89 @@ import Foundation
 import Testing
 
 struct SystemPreviewIntegrationTests {
+    @MainActor
+    @Test func firstFramePollingHasOneInjectedBoundedOutcome() async {
+        let url = URL(fileURLWithPath: "/tmp/oneview-system-preview-timeout.data")
+        var observedTimeout: Duration?
+        var invocationCount = 0
+        let presentation = SystemPreviewController(
+            url: url,
+            autoplay: false,
+            firstFrameReadiness: { _, _, timeout in
+                invocationCount += 1
+                observedTimeout = timeout
+                throw PresentationPreparationError.timedOut
+            }
+        )
+        let host = PresentationPreparationHostView(
+            frame: CGRect(x: 0, y: 0, width: 640, height: 420)
+        )
+        host.mount(.systemPreview(presentation))
+        defer { presentation.invalidate() }
+
+        await #expect(throws: PresentationPreparationError.timedOut) {
+            try await presentation.prepare()
+        }
+        #expect(observedTimeout == .seconds(2))
+        #expect(invocationCount == 1)
+    }
+
+    @MainActor
+    @Test func sourceReplacementAtTheFirstFrameBoundaryCannotCommitMixedPreview() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-system-source-\(UUID().uuidString).data")
+        try Data("original".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let presentation = SystemPreviewController(
+            url: url,
+            autoplay: false,
+            firstFrameReadiness: { _, _, _ in
+                try Data("replacement".utf8).write(to: url, options: .atomic)
+            }
+        )
+        defer { presentation.invalidate() }
+        let host = PresentationPreparationHostView(
+            frame: CGRect(x: 0, y: 0, width: 640, height: 420)
+        )
+        host.mount(.systemPreview(presentation))
+
+        await #expect(
+            throws: PresentationPreparationError.sourceChangedDuringPreparation
+        ) {
+            try await presentation.prepare()
+        }
+    }
+
+    @Test func readinessRequiresTwoStableNonBaselineFrames() {
+        let baseline = sample(fill: 0)
+        let contentA = sample(fill: 80)
+        let contentB = sample(fill: 160)
+        var policy = StableNativeFramePolicy(baseline: baseline)
+
+        let acceptsBaseline = policy.accepts(baseline)
+        let acceptsFirstA = policy.accepts(contentA)
+        let acceptsB = policy.accepts(contentB)
+        let acceptsSecondA = policy.accepts(contentA)
+        let acceptsStableA = policy.accepts(contentA)
+        #expect(!acceptsBaseline)
+        #expect(!acceptsFirstA)
+        #expect(!acceptsB)
+        #expect(!acceptsSecondA)
+        #expect(acceptsStableA)
+    }
+
+    @Test func stableUniformContentDiffersFromTheBlankBaseline() {
+        let baseline = sample(fill: 0)
+        let white = sample(fill: 255)
+        var policy = StableNativeFramePolicy(baseline: baseline)
+
+        let acceptsFirstWhite = policy.accepts(white)
+        let acceptsStableWhite = policy.accepts(white)
+        #expect(white.isMeaningfullyDifferent(from: baseline))
+        #expect(!acceptsFirstWhite)
+        #expect(acceptsStableWhite)
+    }
+
     @Test func unknownQuickLookDocumentResolvesToTheSystemPresentation() async throws {
         let fixture = try makeWebLocation()
         defer { fixture.cleanUp() }
@@ -52,6 +135,14 @@ struct SystemPreviewIntegrationTests {
         )
         try data.write(to: url)
         return SystemPreviewFixture(directory: directory, url: url)
+    }
+
+    private func sample(fill: UInt8) -> NativeFrameSample {
+        NativeFrameSample(
+            pixelsWide: 2,
+            pixelsHigh: 2,
+            bytes: Data(repeating: fill, count: 16)
+        )
     }
 }
 

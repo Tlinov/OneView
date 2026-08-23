@@ -1,68 +1,114 @@
 import SwiftUI
 
 struct TextDocumentCanvas: View {
-    @ObservedObject var document: EditableTextDocument
-    @ObservedObject private var finder: TextDocumentFinder
-    private let presentationSurface: TextDocumentPresentationSurface
+    @ObservedObject var presentation: TextPresentationController
     let allowsEditing: Bool
-    let viewportMemory: TextDocumentViewportMemory
     let command: ViewerControls.Event?
     let windowScaler: TextDocumentWindowScaler
     let horizontalNavigationEnabled: Bool
     let canNavigateHorizontally: (NavigationDirection) -> Bool
     let navigateHorizontally: (NavigationDirection) -> Void
+    let presentationDidMount: () -> Void
 
     init(
-        document: EditableTextDocument,
+        presentation: TextPresentationController,
         allowsEditing: Bool = true,
-        viewportMemory: TextDocumentViewportMemory = TextDocumentViewportMemory(),
         command: ViewerControls.Event? = nil,
         windowScaler: TextDocumentWindowScaler = .inert,
         horizontalNavigationEnabled: Bool = true,
         canNavigateHorizontally: @escaping (NavigationDirection) -> Bool = { _ in true },
-        navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in }
+        navigateHorizontally: @escaping (NavigationDirection) -> Void = { _ in },
+        presentationDidMount: @escaping () -> Void = {}
     ) {
-        self.document = document
-        presentationSurface = document.presentationSurface
-        _finder = ObservedObject(wrappedValue: document.presentationSurface.finder)
+        self.presentation = presentation
         self.allowsEditing = allowsEditing
-        self.viewportMemory = viewportMemory
         self.command = command
         self.windowScaler = windowScaler
         self.horizontalNavigationEnabled = horizontalNavigationEnabled
         self.canNavigateHorizontally = canNavigateHorizontally
         self.navigateHorizontally = navigateHorizontally
+        self.presentationDidMount = presentationDidMount
+    }
+
+    var body: some View {
+        Group {
+            if let document = presentation.document {
+                ActiveTextDocumentCanvas(
+                    presentation: presentation,
+                    document: document,
+                    allowsEditing: allowsEditing,
+                    command: command,
+                    windowScaler: windowScaler,
+                    horizontalNavigationEnabled: horizontalNavigationEnabled,
+                    canNavigateHorizontally: canNavigateHorizontally,
+                    navigateHorizontally: navigateHorizontally,
+                    presentationDidMount: presentationDidMount
+                )
+            }
+        }
+        .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    static func showsSaveControl(for state: EditableTextDocument.SaveState) -> Bool {
+        state != .saved
+    }
+}
+
+private struct ActiveTextDocumentCanvas: View {
+    @ObservedObject var presentation: TextPresentationController
+    @ObservedObject var document: EditableTextDocument
+    @ObservedObject private var finder: TextDocumentFinder
+    let allowsEditing: Bool
+    let command: ViewerControls.Event?
+    let windowScaler: TextDocumentWindowScaler
+    let horizontalNavigationEnabled: Bool
+    let canNavigateHorizontally: (NavigationDirection) -> Bool
+    let navigateHorizontally: (NavigationDirection) -> Void
+    let presentationDidMount: () -> Void
+
+    init(
+        presentation: TextPresentationController,
+        document: EditableTextDocument,
+        allowsEditing: Bool,
+        command: ViewerControls.Event?,
+        windowScaler: TextDocumentWindowScaler,
+        horizontalNavigationEnabled: Bool,
+        canNavigateHorizontally: @escaping (NavigationDirection) -> Bool,
+        navigateHorizontally: @escaping (NavigationDirection) -> Void,
+        presentationDidMount: @escaping () -> Void
+    ) {
+        self.presentation = presentation
+        self.document = document
+        _finder = ObservedObject(wrappedValue: presentation.finder)
+        self.allowsEditing = allowsEditing
+        self.command = command
+        self.windowScaler = windowScaler
+        self.horizontalNavigationEnabled = horizontalNavigationEnabled
+        self.canNavigateHorizontally = canNavigateHorizontally
+        self.navigateHorizontally = navigateHorizontally
+        self.presentationDidMount = presentationDidMount
     }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            content
+            TextPresentationView(
+                presentation: presentation,
+                allowsEditing: allowsEditing && document.acceptsEdits,
+                behavior: TextDocumentSurfaceBehavior(
+                    command: command,
+                    windowScaler: windowScaler,
+                    horizontalNavigationEnabled: horizontalNavigationEnabled,
+                    canNavigateHorizontally: canNavigateHorizontally,
+                    navigateHorizontally: navigateHorizontally
+                ),
+                presentationDidMount: presentationDidMount
+            )
             if finder.isVisible || showsSaveControl {
                 topBar
                     .padding(.top, 12)
                     .padding(.horizontal, 16)
             }
         }
-        .background(Color(nsColor: .textBackgroundColor))
-    }
-
-    private var content: some View {
-        TextDocumentPreview(
-            surface: presentationSurface,
-            source: document.source,
-            sourceRevision: document.sourceRevision,
-            presentationSessionID: document.presentationSessionID,
-            presentationProfile: document.format.presentationProfile,
-            documentURL: document.url,
-            viewportMemory: viewportMemory,
-            isEditable: allowsEditing && document.acceptsEdits,
-            command: command,
-            windowScaler: windowScaler,
-            horizontalNavigationEnabled: horizontalNavigationEnabled,
-            canNavigateHorizontally: canNavigateHorizontally,
-            navigateHorizontally: navigateHorizontally,
-            replaceSource: document.replaceSource
-        )
     }
 
     private var topBar: some View {
@@ -78,7 +124,7 @@ struct TextDocumentCanvas: View {
     }
 
     private var showsSaveControl: Bool {
-        allowsEditing && Self.showsSaveControl(for: document.saveState)
+        allowsEditing && TextDocumentCanvas.showsSaveControl(for: document.saveState)
     }
 
     private var documentControls: some View {
@@ -89,7 +135,7 @@ struct TextDocumentCanvas: View {
         }
         .buttonStyle(.plain)
         .disabled(!document.isModified)
-        .accessibilityLabel("Сохранить документ")
+        .accessibilityLabel(OneViewL10n.string("text.save_document"))
         .help(saveHelp)
         .padding(6)
         .glassEffect(.regular.interactive(), in: Capsule())
@@ -109,10 +155,6 @@ struct TextDocumentCanvas: View {
         if case let .failed(message) = document.saveState {
             return message
         }
-        return document.isModified ? "Сохранить" : "Сохранено"
-    }
-
-    static func showsSaveControl(for state: EditableTextDocument.SaveState) -> Bool {
-        state != .saved
+        return OneViewL10n.string(document.isModified ? "text.save" : "text.saved")
     }
 }

@@ -3,27 +3,13 @@ import Foundation
 import Testing
 
 struct DocumentRendererAssetSchemeHandlerTests {
-    @Test("Packaged resources win without touching the SwiftPM fallback")
-    func packagedResourceLookupIsLazy() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("oneview-renderer-resource-\(UUID().uuidString)", isDirectory: true)
-        let rendererRoot = root.appendingPathComponent("DocumentRenderer", isDirectory: true)
-        try FileManager.default.createDirectory(at: rendererRoot, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let bundled = rendererRoot.appendingPathComponent("runtime.js")
-        try Data("runtime".utf8).write(to: bundled)
-        var packageLookups = 0
-
+    @Test func runtimeComesOnlyFromTheOneViewResourceBundle() throws {
         let resolved = try DocumentRendererResource.url(
-            named: "runtime.js",
-            bundledResourceRoot: root
-        ) {
-            packageLookups += 1
-            return URL(fileURLWithPath: "/should-not-be-used")
-        }
+            named: "text-document-runtime.min.js"
+        )
 
-        #expect(resolved == bundled)
-        #expect(packageLookups == 0)
+        #expect(resolved.isFileURL)
+        #expect(resolved.path.hasPrefix(OneViewResourceBundle.shared.bundleURL.path + "/"))
     }
 
     @MainActor

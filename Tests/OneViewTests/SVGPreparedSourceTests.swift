@@ -1,0 +1,209 @@
+import CoreGraphics
+import CryptoKit
+import Foundation
+@testable import OneView
+import Testing
+
+struct SVGPreparedSourceTests {
+    @Test func resolvesIntrinsicGeometryFromCSSUnitsAndViewBox() throws {
+        let physical = try fixture(
+            name: "physical.svg",
+            source: """
+            <svg xmlns="http://www.w3.org/2000/svg" width="2in" height="25.4mm"/>
+            """
+        )
+        defer { physical.cleanUp() }
+        #expect(
+            try SVGPreparedSourceLoader.loadSynchronously(physical.url).sourceGeometry
+                == .points(CGSize(width: 192, height: 96))
+        )
+
+        let viewBoxOnly = try fixture(
+            name: "viewbox.vector",
+            source: """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360"/>
+            """
+        )
+        defer { viewBoxOnly.cleanUp() }
+        #expect(
+            try SVGPreparedSourceLoader.loadSynchronously(viewBoxOnly.url).sourceGeometry
+                == .points(CGSize(width: 640, height: 360))
+        )
+
+        let oneAxis = try fixture(
+            name: "one-axis.svg",
+            source: """
+            <svg xmlns="http://www.w3.org/2000/svg" width="320" viewBox="0 0 16 9"/>
+            """
+        )
+        defer { oneAxis.cleanUp() }
+        #expect(
+            try SVGPreparedSourceLoader.loadSynchronously(oneAxis.url).sourceGeometry
+                == .points(CGSize(width: 320, height: 180))
+        )
+    }
+
+    @Test func rejectsAnotherXMLRootEvenWhenTheExtensionLooksLikeSVG() throws {
+        let fixture = try fixture(name: "not-svg.svg", source: "<html><body>text</body></html>")
+        defer { fixture.cleanUp() }
+
+        #expect(throws: PresentationPreparationError.self) {
+            _ = try SVGPreparedSourceLoader.loadSynchronously(fixture.url)
+        }
+    }
+
+    @Test func capturesExactBytesAndTheirStableFilesystemIdentityTogether() async throws {
+        let source = """
+        <svg xmlns="http://www.w3.org/2000/svg" width="120" height="80">
+          <rect id="original" width="120" height="80"/>
+        </svg>
+        """
+        let fixture = try fixture(name: "identity.svg", source: source)
+        defer { fixture.cleanUp() }
+
+        let document = try SVGPreparedSourceLoader.loadSynchronously(fixture.url)
+        let capturedFingerprint = document.sourceFingerprint
+        let expectedHash = SHA256.hash(data: Data(source.utf8))
+            .map { String(format: "%02x", $0) }
+            .joined()
+
+        try await Task.sleep(for: .milliseconds(10))
+        try Data(source.replacingOccurrences(of: "original", with: "replaced").utf8)
+            .write(to: fixture.url, options: .atomic)
+
+        #expect(document.sourceData == Data(source.utf8))
+        #expect(document.contentHash == expectedHash)
+        #expect(document.contentHash.count == 64)
+        #expect(document.sourceFingerprint == capturedFingerprint)
+        #expect(FileContentFingerprint.make(for: fixture.url) != capturedFingerprint)
+    }
+
+    @Test func asyncLoadReAdmitsBothGrowthAndShrinkBeforeItsSecondAttempt() async throws {
+        try await assertRetry(
+            initial: #"<svg xmlns="http://www.w3.org/2000/svg" width="8"/>"#,
+            replacement: #"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"/>"#
+        )
+        try await assertRetry(
+            initial: #"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"/>"#,
+            replacement: #"<svg xmlns="http://www.w3.org/2000/svg" width="8"/>"#
+        )
+    }
+
+    @Test func aSecondSVGIdentityChangeHasAnExplicitOutcome() async throws {
+        let initial = #"<svg xmlns="http://www.w3.org/2000/svg" width="8"/>"#
+        let fixture = try fixture(name: "unstable.svg", source: initial)
+        defer { fixture.cleanUp() }
+        let reader = AlwaysChangingSVGSourceReader()
+        let budget = PresentationMemoryBudget(
+            maximumRetainedBytes: 1024,
+            maximumTransientBytes: 1024
+        )
+
+        await #expect(throws: PresentationPreparationError.sourceChangedDuringPreparation) {
+            _ = try await SVGPreparedSourceLoader.load(
+                fixture.url,
+                admissionPolicy: .init(maximumSVGBytes: 1024, maximumTextBytes: 1024),
+                memoryBudget: budget,
+                readSource: { url, expectedBytes, maximumBytes in
+                    await reader.read(
+                        url,
+                        expectedBytes: expectedBytes,
+                        maximumBytes: maximumBytes
+                    )
+                }
+            )
+        }
+
+        #expect(await reader.attempts == 2)
+        #expect(await budget.snapshot().reservedBytes == 0)
+    }
+
+    private func assertRetry(initial: String, replacement: String) async throws {
+        let fixture = try fixture(name: "resized.svg", source: initial)
+        defer { fixture.cleanUp() }
+        let reader = ResizingSVGSourceReader(replacement: Data(replacement.utf8))
+        let budget = PresentationMemoryBudget(
+            maximumRetainedBytes: 1024,
+            maximumTransientBytes: 1024
+        )
+
+        let source = try await SVGPreparedSourceLoader.load(
+            fixture.url,
+            admissionPolicy: .init(maximumSVGBytes: 1024, maximumTextBytes: 1024),
+            memoryBudget: budget,
+            readSource: { url, expectedBytes, maximumBytes in
+                try await reader.read(
+                    url,
+                    expectedBytes: expectedBytes,
+                    maximumBytes: maximumBytes
+                )
+            }
+        )
+
+        #expect(source.sourceData == Data(replacement.utf8))
+        #expect(await reader.expectedSizes == [initial.utf8.count, replacement.utf8.count])
+        #expect(await budget.snapshot().reservedBytes == 0)
+    }
+
+    private func fixture(name: String, source: String) throws -> SVGFixture {
+        try SVGFixture(name: name, source: source)
+    }
+}
+
+private actor AlwaysChangingSVGSourceReader {
+    private(set) var attempts = 0
+
+    func read(
+        _: URL,
+        expectedBytes _: Int,
+        maximumBytes _: Int
+    ) -> StableFileContentRead {
+        attempts += 1
+        return .changed
+    }
+}
+
+private actor ResizingSVGSourceReader {
+    private let replacement: Data
+    private var attempt = 0
+    private(set) var expectedSizes: [Int] = []
+
+    init(replacement: Data) {
+        self.replacement = replacement
+    }
+
+    func read(
+        _ url: URL,
+        expectedBytes: Int,
+        maximumBytes: Int
+    ) throws -> StableFileContentRead {
+        expectedSizes.append(expectedBytes)
+        attempt += 1
+        if attempt == 1 {
+            try replacement.write(to: url, options: .atomic)
+            return .changed
+        }
+        return try StableFileContentReader.readAttempt(
+            url,
+            expectedBytes: expectedBytes,
+            maximumBytes: maximumBytes
+        )
+    }
+}
+
+private struct SVGFixture {
+    let directory: URL
+    let url: URL
+
+    init(name: String, source: String) throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-svg-document-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        url = directory.appendingPathComponent(name)
+        try Data(source.utf8).write(to: url)
+    }
+
+    func cleanUp() {
+        try? FileManager.default.removeItem(at: directory)
+    }
+}

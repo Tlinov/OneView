@@ -185,8 +185,8 @@ private extension ViewerModel {
     }
 
     var textDocumentURL: URL? {
-        guard case let .presented(_, .text(document)) = state else { return nil }
-        return document.url
+        guard case let .presented(_, .text(presentation)) = state else { return nil }
+        return presentation.document?.url
     }
 }
 

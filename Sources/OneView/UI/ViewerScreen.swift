@@ -6,16 +6,20 @@ struct ViewerScreen: View {
     @Bindable private var preferences: OneViewPreferences
     @State private var isDropTargeted = false
     let presentationGeometry: ViewerPresentationGeometryController?
+    let acceptedPresentationDidMount: ((ImageAsset, PreparedPresentation) -> Void)?
 
     init(
         viewer: ViewerModel,
         controls: ViewerControls,
-        presentationGeometry: ViewerPresentationGeometryController? = nil
+        presentationGeometry: ViewerPresentationGeometryController? = nil,
+        acceptedPresentationDidMount: ((ImageAsset, PreparedPresentation) -> Void)? = nil
     ) {
         self.viewer = viewer
+        viewer.requirePresentationMountReceipts()
         self.controls = controls
         _preferences = Bindable(wrappedValue: viewer.preferences)
         self.presentationGeometry = presentationGeometry
+        self.acceptedPresentationDidMount = acceptedPresentationDidMount
     }
 
     var body: some View {
@@ -68,6 +72,7 @@ struct ViewerScreen: View {
             }
         case let .presented(asset, presentation):
             presentedContent(asset: asset, presentation: presentation)
+                .id(asset.presentationSessionID)
         case let .failed(asset, message):
             HorizontalMediaNavigationSurface(
                 navigate: navigateHorizontally,
@@ -86,17 +91,23 @@ struct ViewerScreen: View {
         asset: ImageAsset,
         presentation: PreparedPresentation
     ) -> some View {
+        let didMount = {
+            if viewer.presentationDidMount(asset: asset, presentation: presentation) {
+                acceptedPresentationDidMount?(asset, presentation)
+            }
+        }
         switch presentation {
         case let .raster(raster):
             rasterContent(
                 asset: asset,
                 raster: raster,
-                pagination: presentation.capabilities.pagination
+                pagination: presentation.capabilities.pagination,
+                presentationDidMount: didMount
             )
         case let .pdf(pdf):
-            pdfContent(asset: asset, presentation: pdf)
+            pdfContent(asset: asset, presentation: pdf, presentationDidMount: didMount)
         case let .svg(svg):
-            svgContent(asset: asset, presentation: svg)
+            svgContent(asset: asset, presentation: svg, presentationDidMount: didMount)
         case let .video(playback):
             HorizontalMediaNavigationSurface(
                 navigate: navigateHorizontally,
@@ -105,29 +116,35 @@ struct ViewerScreen: View {
             ) {
                 VideoCanvas(
                     surface: playback.canvasView,
-                    singleClick: viewer.handlePrimaryMediaClick
+                    singleClick: viewer.handlePrimaryMediaClick,
+                    presentationDidMount: didMount
                 )
             }
             .id(asset.presentationSessionID)
-        case let .text(document):
+        case let .text(presentation):
             TextDocumentCanvas(
-                document: document,
-                viewportMemory: viewer.textDocumentViewportMemory,
+                presentation: presentation,
                 command: controls.command,
                 windowScaler: presentationGeometry?.textWindowScaler ?? .inert,
                 horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
                 canNavigateHorizontally: canNavigateHorizontally,
-                navigateHorizontally: navigateHorizontally
+                navigateHorizontally: navigateHorizontally,
+                presentationDidMount: didMount
             )
         case let .systemPreview(systemPreview):
-            systemPreviewContent(asset: asset, presentation: systemPreview)
+            systemPreviewContent(
+                asset: asset,
+                presentation: systemPreview,
+                presentationDidMount: didMount
+            )
         }
     }
 
     private func rasterContent(
         asset: ImageAsset,
         raster: RasterPresentation,
-        pagination: PresentationPaginationCapability?
+        pagination: PresentationPaginationCapability?,
+        presentationDidMount: @escaping () -> Void
     ) -> some View {
         let decoded = raster.decode
         let presentationID = MediaPresentationID(asset: asset, raster: raster)
@@ -148,14 +165,16 @@ struct ViewerScreen: View {
             requestRender: { maxPixelSize in
                 viewer.requestRender(maxPixelSize: maxPixelSize, for: presentationID)
             },
-            accessibilityName: asset.name
+            accessibilityName: asset.name,
+            presentationDidMount: presentationDidMount
         )
         .id(asset.presentationSessionID)
     }
 
     private func svgContent(
         asset: ImageAsset,
-        presentation: SVGPresentationController
+        presentation: SVGPresentationController,
+        presentationDidMount: @escaping () -> Void
     ) -> some View {
         ZoomableSVGCanvas(
             presentation: presentation,
@@ -167,14 +186,16 @@ struct ViewerScreen: View {
             canNavigateHorizontally: canNavigateHorizontally,
             horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
             singleClick: viewer.handlePrimaryMediaClick,
-            accessibilityName: asset.name
+            accessibilityName: asset.name,
+            presentationDidMount: presentationDidMount
         )
         .id(asset.presentationSessionID)
     }
 
     private func pdfContent(
         asset: ImageAsset,
-        presentation: PDFPresentationController
+        presentation: PDFPresentationController,
+        presentationDidMount: @escaping () -> Void
     ) -> some View {
         ZoomablePDFCanvas(
             presentation: presentation,
@@ -189,14 +210,16 @@ struct ViewerScreen: View {
             horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
             verticalPageNavigationEnabled: preferences.verticalPageSwipeNavigation,
             singleClick: viewer.handlePrimaryMediaClick,
-            accessibilityName: asset.name
+            accessibilityName: asset.name,
+            presentationDidMount: presentationDidMount
         )
         .id(asset.presentationSessionID)
     }
 
     private func systemPreviewContent(
         asset: ImageAsset,
-        presentation: SystemPreviewController
+        presentation: SystemPreviewController,
+        presentationDidMount: @escaping () -> Void
     ) -> some View {
         ZoomableSystemPreviewCanvas(
             presentation: presentation,
@@ -207,7 +230,8 @@ struct ViewerScreen: View {
             navigateHorizontally: navigateHorizontally,
             canNavigateHorizontally: canNavigateHorizontally,
             horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
-            accessibilityName: asset.name
+            accessibilityName: asset.name,
+            presentationDidMount: presentationDidMount
         )
         .id(asset.presentationSessionID)
     }
@@ -288,6 +312,7 @@ private struct AnimationAwareImageCanvas: View {
     let singleClick: () -> Void
     let requestRender: (Int) -> Void
     let accessibilityName: String
+    let presentationDidMount: () -> Void
 
     var body: some View {
         ZoomableImageCanvas(
@@ -305,7 +330,8 @@ private struct AnimationAwareImageCanvas: View {
             verticalPageNavigationEnabled: verticalPageNavigationEnabled,
             singleClick: singleClick,
             requestRender: requestRender,
-            accessibilityName: accessibilityName
+            accessibilityName: accessibilityName,
+            presentationDidMount: presentationDidMount
         )
     }
 

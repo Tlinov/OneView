@@ -12,7 +12,7 @@ struct MediaFileContextMenu: View {
         Button {
             actions.open(asset, using: openOptions)
         } label: {
-            Label("Открыть", systemImage: "arrow.up.forward.app")
+            Label(OneViewL10n.string("context.open"), systemImage: "arrow.up.forward.app")
         }
         .disabled(openOptions.preferredApplication == nil)
 
@@ -23,14 +23,14 @@ struct MediaFileContextMenu: View {
                 }
             }
         } label: {
-            Label("Открыть в приложении", systemImage: "app.badge")
+            Label(OneViewL10n.string("context.open_in_app"), systemImage: "app.badge")
         }
         .disabled(openOptions.applications.isEmpty)
 
         Button {
             actions.reveal(asset)
         } label: {
-            Label("Показать в Finder", systemImage: "finder")
+            Label(OneViewL10n.string("context.reveal"), systemImage: "finder")
         }
 
         Divider()
@@ -38,19 +38,19 @@ struct MediaFileContextMenu: View {
         Button {
             actions.copy(asset)
         } label: {
-            Label("Копировать", systemImage: "doc.on.doc")
+            Label(OneViewL10n.string("context.copy"), systemImage: "doc.on.doc")
         }
 
         Button {
             actions.cut(asset)
         } label: {
-            Label("Вырезать", systemImage: "scissors")
+            Label(OneViewL10n.string("context.cut"), systemImage: "scissors")
         }
 
         Button {
             actions.copyPath(asset)
         } label: {
-            Label("Скопировать путь", systemImage: "link")
+            Label(OneViewL10n.string("context.copy_path"), systemImage: "link")
         }
 
         Divider()
@@ -58,14 +58,14 @@ struct MediaFileContextMenu: View {
         Button {
             actions.requestRename(asset, viewer: viewer)
         } label: {
-            Label("Переименовать…", systemImage: "pencil")
+            Label(OneViewL10n.string("context.rename"), systemImage: "pencil")
         }
         .disabled(!viewer.canManageFile(asset))
 
         Button(role: .destructive) {
             actions.moveToTrash(asset, viewer: viewer)
         } label: {
-            Label("Переместить в Корзину", systemImage: "trash")
+            Label(OneViewL10n.string("context.trash"), systemImage: "trash")
         }
         .disabled(!viewer.canManageFile(asset))
 
@@ -74,7 +74,7 @@ struct MediaFileContextMenu: View {
         Button {
             showDetails()
         } label: {
-            Label("Свойства", systemImage: "info.circle")
+            Label(OneViewL10n.string("context.properties"), systemImage: "info.circle")
         }
     }
 }

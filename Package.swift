@@ -13,12 +13,24 @@ let package = Package(
         .target(
             name: "OneView",
             path: "Sources/OneView",
-            resources: [.copy("Resources")]
+            resources: [
+                .copy("Resources/DocumentRenderer"),
+                .copy("Resources/ReleasePerformanceBudgets.json"),
+                .copy("Resources/SupportedFormats.json"),
+                .process("Resources/Localizable.xcstrings"),
+            ]
         ),
         .executableTarget(
             name: "OneViewApp",
-            dependencies: ["OneView"],
+            dependencies: [
+                "OneView",
+                "Sparkle",
+            ],
             path: "Sources/OneViewApp"
+        ),
+        .binaryTarget(
+            name: "Sparkle",
+            path: "Vendor/Sparkle.xcframework"
         ),
         .testTarget(
             name: "OneViewTests",

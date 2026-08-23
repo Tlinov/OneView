@@ -81,7 +81,9 @@ struct TextDocumentTests {
             return false
         }
 
-        guard case let .presented(asset, .text(document)) = viewer.state else {
+        guard case let .presented(asset, .text(presentation)) = viewer.state,
+              let document = presentation.document
+        else {
             Issue.record("Viewer did not open Markdown as an editable text document")
             return
         }

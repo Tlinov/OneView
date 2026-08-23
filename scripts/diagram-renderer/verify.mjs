@@ -35,7 +35,7 @@ requireValue(metadata.upstream?.version === expectedUpstream.version, 'beautiful
 requireValue(metadata.upstream?.commit === expectedUpstream.commit, 'beautiful-mermaid commit drifted')
 requireValue(metadata.upstream?.resolved?.includes(expectedUpstream.commit), 'pinned upstream URL drifted')
 requireValue(Boolean(metadata.upstream?.integrity), 'pinned upstream integrity is missing')
-requireValue(metadata.runtime?.protocolVersion === 5, 'text bridge protocol is not version 5')
+requireValue(metadata.runtime?.protocolVersion === 6, 'text bridge protocol is not version 6')
 requireValue(metadata.runtime?.entry === 'text-document-runtime.min.js', 'runtime entry is wrong')
 requireValue(metadata.runtime?.format === 'esm' && metadata.runtime?.splitting === true, 'runtime is not split ESM')
 requireValue(metadata.runtime?.target === 'es2022', 'runtime browser target drifted')
@@ -55,6 +55,15 @@ requireExactNames(rendererArtifacts, [
   'text-document-shell.html',
 ], 'renderer')
 requireValue(runtimeArtifacts.length >= 2, 'split runtime emitted no chunks')
+for (const artifact of runtimeArtifacts) {
+  if (!artifact.entryPoint) continue
+  requireValue(
+    !artifact.entryPoint.startsWith('/')
+      && !artifact.entryPoint.split('/').includes('..')
+      && artifact.entryPoint.startsWith('scripts/diagram-renderer/'),
+    `runtime entry point leaked a machine path: ${artifact.entryPoint}`,
+  )
+}
 requireValue(runtimeByName.has(metadata.runtime.entry), 'runtime entry receipt is missing')
 
 await verifyReceipts(runtimeArtifacts, outDir)
@@ -238,7 +247,7 @@ function verifyReferenceLabels() {
   const longLink = 'https://myaccount.google.com/google-account-email?pli=1&rapt=opaque-token'
   requireValue(compactReferenceLabel(longLink) === 'myaccount.google.com › google-account-email', 'long URL label is not compact')
   requireValue(compactReferenceLabel('https://example.com/') === 'example.com', 'root URL label is not compact')
-  requireValue(compactReferenceLabel('/Users/amir/Documents/projects/OneView/README.md') === 'OneView › README.md', 'path label is not compact')
+  requireValue(compactReferenceLabel('/Users/example/Documents/projects/OneView/README.md') === 'OneView › README.md', 'path label is not compact')
 }
 
 function verifyCompatibilityAnalyzer(renderer) {

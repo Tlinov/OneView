@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 enum TextDocumentLoader {
-    typealias DataReader = @Sendable (_ url: URL) async throws -> Data
+    typealias SourceReader = StableSourcePreparation.SourceReader
     typealias SourceDecoder = @Sendable (_ data: Data) throws -> String
 
     struct LoadedDocument: Equatable {
@@ -65,77 +65,6 @@ enum TextDocumentLoader {
         }
     }
 
-    static func load(
-        _ url: URL,
-        readData: @escaping DataReader = Self.readData,
-        decodeSource: @escaping SourceDecoder = Self.decode
-    ) async throws -> (TextDocumentFormat, String) {
-        try Task.checkCancellation()
-        guard let format = TextDocumentFormat.detect(url) else {
-            throw CocoaError(.fileReadUnsupportedScheme)
-        }
-
-        let worker = Task.detached(priority: .userInitiated) {
-            try Task.checkCancellation()
-            let data = try await readData(url)
-            try Task.checkCancellation()
-            let source = try decodeSource(data)
-            try Task.checkCancellation()
-            return source
-        }
-
-        let source = try await withTaskCancellationHandler {
-            let source = try await worker.value
-            try Task.checkCancellation()
-            return source
-        } onCancel: {
-            worker.cancel()
-        }
-        return (format, source)
-    }
-
-    static func loadDocument(
-        _ url: URL,
-        priority: TaskPriority = Task.currentPriority,
-        readData: @escaping DataReader = Self.readData,
-        decodeText: @escaping @Sendable (Data) throws -> DecodedText = Self.decodedText
-    ) async throws -> LoadedDocument {
-        try await PresentationInstrumentation.measure("PrepareSource") {
-            try Task.checkCancellation()
-            guard let format = TextDocumentFormat.detect(url) else {
-                throw CocoaError(.fileReadUnsupportedScheme)
-            }
-
-            let worker = Task.detached(priority: priority) {
-                try Task.checkCancellation()
-                let fingerprint = FileContentFingerprint.make(for: url)
-                let data = try await readData(url)
-                try Task.checkCancellation()
-                let decoded = try decodeText(data)
-                try Task.checkCancellation()
-                guard fingerprint == FileContentFingerprint.make(for: url) else {
-                    throw TextDocumentPersistenceError.changedDuringRead
-                }
-                return LoadedDocument(
-                    format: format,
-                    source: decoded.source,
-                    fileSnapshot: FileSnapshot(
-                        encoding: decoded.encoding,
-                        fingerprint: fingerprint
-                    )
-                )
-            }
-
-            return try await withTaskCancellationHandler {
-                let loaded = try await worker.value
-                try Task.checkCancellation()
-                return loaded
-            } onCancel: {
-                worker.cancel()
-            }
-        }
-    }
-
     static func decodedText(from data: Data) throws -> DecodedText {
         if data.starts(with: [0xEF, 0xBB, 0xBF]) {
             return try decode(
@@ -192,6 +121,20 @@ enum TextDocumentLoader {
         throw CocoaError(.fileReadInapplicableStringEncoding)
     }
 
+    /// Runtime classification inspects only a bounded prefix. Exact reversible
+    /// decoding proves text; a truncated prefix may drop at most one trailing
+    /// UTF-8 scalar (or UTF-16 code unit) before asking the same decoder again.
+    static func hasReversibleTextEvidence(
+        in prefix: Data,
+        mayEndMidCharacter: Bool
+    ) -> Bool {
+        if (try? decodedText(from: prefix)) != nil { return true }
+        guard mayEndMidCharacter else { return false }
+        return (1 ... min(3, prefix.count)).contains { suffixByteCount in
+            (try? decodedText(from: prefix.dropLast(suffixByteCount))) != nil
+        }
+    }
+
     /// Однобайтовые кодировки принимаются по тому же инварианту, что и UTF:
     /// только когда байты восстановимы один в один. Управляющие байты, кроме
     /// табуляции и переводов строки, оставляют файл бинарным, а кандидаты
@@ -243,14 +186,6 @@ enum TextDocumentLoader {
             encoding: expected.encoding,
             fingerprint: FileContentFingerprint.make(for: targetURL)
         )
-    }
-
-    private static func readData(_ url: URL) async throws -> Data {
-        try Data(contentsOf: url, options: [.mappedIfSafe])
-    }
-
-    private static func decode(_ data: Data) throws -> String {
-        try decodedText(from: data).source
     }
 
     private static func decode(
@@ -342,18 +277,15 @@ enum TextDocumentLoader {
 }
 
 enum TextDocumentPersistenceError: LocalizedError {
-    case changedDuringRead
     case externalChange
     case missingFileSnapshot
 
     var errorDescription: String? {
         switch self {
-        case .changedDuringRead:
-            "Файл изменился во время открытия"
         case .externalChange:
-            "Файл изменён другой программой; сохранение отменено"
+            OneViewL10n.string("error.file_changed_save")
         case .missingFileSnapshot:
-            "Документ не имеет подтверждённой версии файла; сохранение отменено"
+            OneViewL10n.string("error.file_unverified_save")
         }
     }
 }

@@ -12,15 +12,16 @@ struct NativePresentationBenchmarkTests {
     @Test("Warm native presentations reach their first exact frame within budget")
     func recordsWarmFirstFramePerformance() async throws {
         let environment = ProcessInfo.processInfo.environment
-        let sampleCount = Self.envInt(
-            "ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_SAMPLES",
-            default: 5
-        )
+        let budgets = ReleasePerformanceBudgets.shared.manifest.nativePresentation
+        let sampleCount = budgets.samplesPerFamily
         let output = URL(fileURLWithPath: environment["ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_OUTPUT"]
             ?? FileManager.default.currentDirectoryPath + "/Build/Benchmarks/native-presentations-latest.json")
         let corpus = try NativePresentationBenchmarkCorpus()
         defer { corpus.remove() }
-        let resourceBudget = PresentationResourceBudget(maximumBytes: 128 * 1024 * 1024)
+        let resourceBudget = PresentationMemoryBudget(
+            maximumRetainedBytes: 128 * 1024 * 1024,
+            maximumTransientBytes: 1024 * 1024 * 1024
+        )
         let repository = PresentationSourceRepository(resourceBudget: resourceBudget)
         let host = PresentationPreparationHostView(
             frame: CGRect(x: 0, y: 0, width: 720, height: 520)
@@ -45,20 +46,22 @@ struct NativePresentationBenchmarkTests {
             host: host
         )
 
-        let receipt = NativePresentationBenchmarkReceipt(
+        let receipt = try NativePresentationBenchmarkReceipt(
+            identity: .current(corpusHash: BenchmarkCorpusIdentity.hash(files: [
+                corpus.pdf,
+                corpus.svg,
+                corpus.video,
+                corpus.systemPreview,
+            ])),
             environment: NativePresentationBenchmarkEnvironment(
                 generatedAt: ISO8601DateFormatter().string(from: Date()),
-                commit: environment["ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_COMMIT"] ?? "unknown",
                 hardwareModel: BenchmarkEnvironmentProbe.hardwareModel,
                 operatingSystem: ProcessInfo.processInfo.operatingSystemVersionString
             ),
             warmFirstFrame: Dictionary(
                 uniqueKeysWithValues: measurements.map { ($0.key.rawValue, $0.value) }
             ),
-            budgets: NativePresentationBenchmarkBudgets(
-                expectedSamplesPerFamily: sampleCount,
-                warmFirstFrameP95Milliseconds: 100
-            )
+            budgets: budgets
         )
         try receipt.write(to: output)
 
@@ -134,10 +137,10 @@ struct NativePresentationBenchmarkTests {
         repository: PresentationSourceRepository,
         host: PresentationPreparationHostView
     ) async throws -> Double {
-        await repository.prefetch(ImageAsset(url: url), plan: .pdf, maxPixelSize: 2048)
+        await repository.prefetch(ImageAsset(url: url), plan: .pdf)
         let started = DispatchTime.now().uptimeNanoseconds
         let source = try await repository.takePDF(url)
-        let presentation = try PDFPresentationController.load(source, pageIndex: 0)
+        let presentation = try await PDFPresentationController.load(source, pageIndex: 0)
         host.mount(.pdf(presentation))
         defer { presentation.invalidate() }
         try await presentation.prepare()
@@ -150,10 +153,10 @@ struct NativePresentationBenchmarkTests {
         repository: PresentationSourceRepository,
         host: PresentationPreparationHostView
     ) async throws -> Double {
-        await repository.prefetch(ImageAsset(url: url), plan: .svg, maxPixelSize: 2048)
+        await repository.prefetch(ImageAsset(url: url), plan: .svg)
         let started = DispatchTime.now().uptimeNanoseconds
         let document = try await repository.takeSVG(url)
-        let presentation = SVGPresentationController(document: document, autoplay: false)
+        let presentation = SVGPresentationController(source: document, autoplay: false)
         host.mount(.svg(presentation))
         defer { presentation.invalidate() }
         try await presentation.prepare()
@@ -166,7 +169,7 @@ struct NativePresentationBenchmarkTests {
         repository: PresentationSourceRepository,
         host: PresentationPreparationHostView
     ) async throws -> Double {
-        await repository.prefetch(ImageAsset(url: url), plan: .video, maxPixelSize: 2048)
+        await repository.prefetch(ImageAsset(url: url), plan: .video)
         let started = DispatchTime.now().uptimeNanoseconds
         let source = try await repository.takeVideo(url)
         let presentation = VideoPlaybackController.load(source)
@@ -184,20 +187,16 @@ struct NativePresentationBenchmarkTests {
     ) async throws -> Double {
         await repository.prefetch(
             ImageAsset(url: url),
-            plan: .systemPreview,
-            maxPixelSize: 2048
+            plan: .systemPreview
         )
         let started = DispatchTime.now().uptimeNanoseconds
-        let source = try? await repository.takeSystemPreview(url)
-        let presentation = if let source {
-            SystemPreviewController(
-                url: url,
-                autoplay: false,
-                sourceGeometry: source.sourceGeometry
-            )
-        } else {
-            SystemPreviewController(url: url, autoplay: false)
-        }
+        let source = try await repository.takeSystemPreview(url)
+        let presentation = SystemPreviewController(
+            url: url,
+            autoplay: false,
+            sourceGeometry: source.sourceGeometry,
+            sourceFingerprint: source.sourceFingerprint
+        )
         host.mount(.systemPreview(presentation))
         defer { presentation.invalidate() }
         try await presentation.prepare()
@@ -206,13 +205,6 @@ struct NativePresentationBenchmarkTests {
 
     private static func milliseconds(since started: UInt64) -> Double {
         Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
-    }
-
-    private static func envInt(_ key: String, default defaultValue: Int) -> Int {
-        guard let raw = ProcessInfo.processInfo.environment[key],
-              let value = Int(raw), value > 0
-        else { return defaultValue }
-        return value
     }
 }
 

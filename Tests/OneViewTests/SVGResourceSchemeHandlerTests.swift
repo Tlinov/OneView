@@ -1,0 +1,210 @@
+import Foundation
+@testable import OneView
+import Testing
+
+@MainActor
+struct SVGResourceSchemeHandlerTests {
+    @Test func rootAlwaysServesTheExactPreparedBytes() async throws {
+        let fixture = try SVGResourceFixture()
+        defer { fixture.cleanUp() }
+        let original = fixture.svgSource(marker: "prepared")
+        try original.write(to: fixture.documentURL)
+        let document = try SVGPreparedSourceLoader.loadSynchronously(fixture.documentURL)
+        let handler = SVGResourceSchemeHandler(source: document, chunkSize: 7)
+
+        try fixture.svgSource(marker: "changed-on-disk")
+            .write(to: fixture.documentURL, options: .atomic)
+        let consumer = SVGResourceConsumer()
+        handler.startLoad(
+            request: URLRequest(url: handler.presentationURL),
+            consumer: consumer
+        )
+        try await consumer.waitUntilCompleted()
+
+        #expect(consumer.finished)
+        #expect(consumer.error == nil)
+        #expect(consumer.data == original)
+        #expect(consumer.response?.mimeType == "image/svg+xml")
+    }
+
+    @Test func relativeResourcesStayInsideTheCurrentDocumentFolder() async throws {
+        let fixture = try SVGResourceFixture()
+        defer { fixture.cleanUp() }
+        let stylesheet = Data("#shape { fill: rgb(10, 20, 30); }".utf8)
+        try fixture.svgSource(marker: "prepared").write(to: fixture.documentURL)
+        try stylesheet.write(to: fixture.directory.appendingPathComponent("style.css"))
+        let handler = try SVGResourceSchemeHandler(
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.documentURL)
+        )
+        let relativeURL = try #require(URL(string: "style.css", relativeTo: handler.presentationURL)?.absoluteURL)
+        let consumer = SVGResourceConsumer()
+
+        handler.startLoad(request: URLRequest(url: relativeURL), consumer: consumer)
+        try await consumer.waitUntilCompleted()
+
+        #expect(consumer.finished)
+        #expect(consumer.error == nil)
+        #expect(consumer.data == stylesheet)
+        #expect(consumer.response?.mimeType == "text/css")
+    }
+
+    @Test func symlinksCannotEscapeTheDocumentFolder() async throws {
+        let fixture = try SVGResourceFixture()
+        let outside = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-svg-outside-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer {
+            fixture.cleanUp()
+            try? FileManager.default.removeItem(at: outside)
+        }
+        try fixture.svgSource(marker: "prepared").write(to: fixture.documentURL)
+        let secret = outside.appendingPathComponent("secret.txt")
+        try Data("secret".utf8).write(to: secret)
+        let link = fixture.directory.appendingPathComponent("linked.txt")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: secret)
+        let handler = try SVGResourceSchemeHandler(
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.documentURL)
+        )
+        let linkedURL = try #require(URL(string: "linked.txt", relativeTo: handler.presentationURL)?.absoluteURL)
+        let consumer = SVGResourceConsumer()
+
+        handler.startLoad(request: URLRequest(url: linkedURL), consumer: consumer)
+        try await consumer.waitUntilCompleted()
+
+        #expect(!consumer.finished)
+        #expect(consumer.data.isEmpty)
+        #expect((consumer.error as? URLError)?.code == .noPermissionsToReadFile)
+    }
+
+    @Test func arbitrarySiblingSourcesAreNotReadableByTheSVGDocument() async throws {
+        let fixture = try SVGResourceFixture()
+        defer { fixture.cleanUp() }
+        try fixture.svgSource(marker: "prepared").write(to: fixture.documentURL)
+        let handler = try SVGResourceSchemeHandler(
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.documentURL)
+        )
+
+        for name in ["secret.txt", "settings.json", "Source.swift"] {
+            try Data("private-\(name)".utf8)
+                .write(to: fixture.directory.appendingPathComponent(name))
+            let url = try #require(
+                URL(string: name, relativeTo: handler.presentationURL)?.absoluteURL
+            )
+            let consumer = SVGResourceConsumer()
+            handler.startLoad(request: URLRequest(url: url), consumer: consumer)
+            try await consumer.waitUntilCompleted()
+
+            #expect(!consumer.finished)
+            #expect(consumer.data.isEmpty)
+            #expect((consumer.error as? URLError)?.code == .noPermissionsToReadFile)
+        }
+    }
+
+    @Test func resourcesInsideSiblingPackagesAreNotReadable() async throws {
+        let fixture = try SVGResourceFixture()
+        defer { fixture.cleanUp() }
+        try fixture.svgSource(marker: "prepared").write(to: fixture.documentURL)
+        let packageResources = fixture.directory
+            .appendingPathComponent("Sibling.app/Contents/Resources", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: packageResources,
+            withIntermediateDirectories: true
+        )
+        try Data("private-package-image".utf8)
+            .write(to: packageResources.appendingPathComponent("secret.png"))
+        let handler = try SVGResourceSchemeHandler(
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.documentURL)
+        )
+        let url = try #require(
+            URL(
+                string: "Sibling.app/Contents/Resources/secret.png",
+                relativeTo: handler.presentationURL
+            )?.absoluteURL
+        )
+        let consumer = SVGResourceConsumer()
+
+        handler.startLoad(request: URLRequest(url: url), consumer: consumer)
+        try await consumer.waitUntilCompleted()
+
+        #expect(!consumer.finished)
+        #expect(consumer.data.isEmpty)
+        #expect((consumer.error as? URLError)?.code == .noPermissionsToReadFile)
+    }
+}
+
+private struct SVGResourceFixture {
+    let directory: URL
+    let documentURL: URL
+
+    init() throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-svg-resource-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        documentURL = directory.appendingPathComponent("document.svg")
+    }
+
+    func svgSource(marker: String) -> Data {
+        Data(
+            """
+            <svg xmlns="http://www.w3.org/2000/svg" width="120" height="80">
+              <rect id="\(marker)" width="120" height="80"/>
+            </svg>
+            """.utf8
+        )
+    }
+
+    func cleanUp() {
+        try? FileManager.default.removeItem(at: directory)
+    }
+}
+
+private final class SVGResourceConsumer: URLSchemeLoadConsumer, @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedResponse: URLResponse?
+    private var storedData = Data()
+    private var storedFinished = false
+    private var storedError: Error?
+
+    var response: URLResponse? {
+        lock.withLock { storedResponse }
+    }
+
+    var data: Data {
+        lock.withLock { storedData }
+    }
+
+    var finished: Bool {
+        lock.withLock { storedFinished }
+    }
+
+    var error: Error? {
+        lock.withLock { storedError }
+    }
+
+    func didReceive(_ response: URLResponse) {
+        lock.withLock { storedResponse = response }
+    }
+
+    func didReceive(_ data: Data) {
+        lock.withLock { storedData.append(data) }
+    }
+
+    func didFinish() {
+        lock.withLock { storedFinished = true }
+    }
+
+    func didFailWithError(_ error: Error) {
+        lock.withLock { storedError = error }
+    }
+
+    func waitUntilCompleted() async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(2))
+        while !finished, error == nil, clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        if !finished, error == nil {
+            Issue.record("Timed out waiting for SVG resource")
+        }
+    }
+}

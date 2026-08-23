@@ -44,7 +44,7 @@ struct DocumentPageRail: View {
             }
         }
         .allowsWindowActivationEvents()
-        .accessibilityLabel("Страницы документа")
+        .accessibilityLabel(OneViewL10n.string("viewer.pages"))
     }
 }
 
@@ -72,7 +72,11 @@ private struct DocumentPageButton: View {
             .contentShape(RoundedRectangle(cornerRadius: layout.itemCornerRadius))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Страница \(index + 1) из \(count)")
+        .accessibilityLabel(OneViewL10n.string(
+            "viewer.page_position",
+            Int64(index + 1),
+            Int64(count)
+        ))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .task(id: PreviewID(assetID: asset.id, index: index)) {
             image = nil

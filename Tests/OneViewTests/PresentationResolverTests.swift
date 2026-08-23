@@ -58,6 +58,52 @@ struct PresentationResolverTests {
         #expect(try await PresentationResolver().resolve(fixture.url) == .systemPreview)
     }
 
+    @Test func declaredTextRequiresReversibleByteEvidence() async throws {
+        let binary = try ResolverFixture(
+            name: "binary.txt",
+            data: Data([0x00, 0x01, 0x02, 0x03, 0x7F, 0x80])
+        )
+        let cp1251Source = "Привет, OneView\n"
+        let cp1251 = try ResolverFixture(
+            name: "archive.txt",
+            data: #require(cp1251Source.data(using: .windowsCP1251))
+        )
+        var utf16Data = Data([0xFF, 0xFE])
+        try utf16Data.append(#require("OneView".data(using: .utf16LittleEndian)))
+        let utf16 = try ResolverFixture(name: "unicode.txt", data: utf16Data)
+        defer {
+            binary.cleanUp()
+            cp1251.cleanUp()
+            utf16.cleanUp()
+        }
+
+        let resolver = PresentationResolver()
+        #expect(try await resolver.resolve(binary.url) == .systemPreview)
+        #expect(try await resolver.resolve(cp1251.url) == .text(.source(.plain)))
+        #expect(try await resolver.resolve(utf16.url) == .text(.source(.plain)))
+    }
+
+    @Test func truncatedUTF8PrefixStillCarriesTextEvidence() async throws {
+        var data = Data(repeating: 0x61, count: 4095)
+        data.append(contentsOf: "€ continues".utf8)
+        let fixture = try ResolverFixture(name: "long.txt", data: data)
+        defer { fixture.cleanUp() }
+
+        #expect(try await PresentationResolver().resolve(fixture.url) == .text(.source(.plain)))
+    }
+
+    @Test func vectorExtensionsRemainHintsUntilTheirSignaturesAgree() async throws {
+        let svg = try ResolverFixture(name: "broken.svg", data: Self.pngData())
+        let pdf = try ResolverFixture(name: "broken.pdf", data: Self.pngData())
+        defer {
+            svg.cleanUp()
+            pdf.cleanUp()
+        }
+
+        #expect(try await PresentationResolver().resolve(svg.url) == .systemPreview)
+        #expect(try await PresentationResolver().resolve(pdf.url) == .systemPreview)
+    }
+
     private static func pngData() throws -> Data {
         let data = NSMutableData()
         let destination = try #require(CGImageDestinationCreateWithData(

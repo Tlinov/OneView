@@ -117,7 +117,12 @@ struct FolderCatalogTests {
         )
 
         let selected = directory.appendingPathComponent("photo 2.png")
-        let catalog = FolderCatalog(containing: selected)
+        let catalog = try FolderCatalog(
+            selectedURL: selected,
+            candidates: #require(FolderCatalog.candidates(containing: selected)),
+            mode: .allSupported,
+            assignedExtensions: []
+        )
         #expect(
             catalog.assets.map(\.name) == ["clip.mp4", "ignore.txt", "photo 2.png", "photo 10.png"]
         )
@@ -156,6 +161,7 @@ private func behaviorSnapshot(
         zoomBehavior: defaults.zoomBehavior,
         autoplayAnimations: defaults.autoplayAnimations,
         autoplayVideos: defaults.autoplayVideos,
+        svgScriptPolicy: defaults.svgScriptPolicy,
         singleClickTogglesChrome: defaults.singleClickTogglesChrome,
         horizontalSwipeNavigation: defaults.horizontalSwipeNavigation,
         verticalPageSwipeNavigation: defaults.verticalPageSwipeNavigation
@@ -228,7 +234,12 @@ private actor GatedCatalogBuilder {
             Task { await self.recordCancellation() }
         }
         try Task.checkCancellation()
-        return FolderCatalog(containing: selectedURL)
+        return FolderCatalog(
+            selectedURL: selectedURL,
+            candidates: FolderCatalog.candidates(containing: selectedURL) ?? [],
+            mode: .allSupported,
+            assignedExtensions: []
+        )
     }
 
     func release() {

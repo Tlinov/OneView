@@ -5,6 +5,7 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
     private let viewer: ViewerModel
     private let controls: ViewerControls
     private let recentDocuments: RecentDocumentsStore
+    private let updates: any OneViewUpdateChecking
     private let presentSettings: @MainActor () -> Void
     private var recentMenuItem: NSMenuItem?
 
@@ -12,21 +13,23 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         viewer: ViewerModel,
         controls: ViewerControls,
         recentDocuments: RecentDocumentsStore = .shared,
+        updates: (any OneViewUpdateChecking)? = nil,
         presentSettings: @escaping @MainActor () -> Void = {}
     ) {
         self.viewer = viewer
         self.controls = controls
         self.recentDocuments = recentDocuments
+        self.updates = updates ?? UnavailableUpdateChecker.shared
         self.presentSettings = presentSettings
     }
 
     func makeMainMenu() -> NSMenu {
         let main = NSMenu()
         main.addItem(menuItem(title: "OneView", submenu: applicationMenu()))
-        main.addItem(menuItem(title: "Файл", submenu: fileMenu()))
-        main.addItem(menuItem(title: "Правка", submenu: editMenu()))
-        main.addItem(menuItem(title: "Просмотр", submenu: viewMenu()))
-        main.addItem(menuItem(title: "Окно", submenu: windowMenu()))
+        main.addItem(menuItem(title: OneViewL10n.string("menu.file"), submenu: fileMenu()))
+        main.addItem(menuItem(title: OneViewL10n.string("menu.edit"), submenu: editMenu()))
+        main.addItem(menuItem(title: OneViewL10n.string("menu.view"), submenu: viewMenu()))
+        main.addItem(menuItem(title: OneViewL10n.string("menu.window"), submenu: windowMenu()))
         return main
     }
 
@@ -41,6 +44,7 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         case #selector(nextFrame): viewer.canShowNextFrame
         case #selector(togglePlayback): viewer.canTogglePlayback
         case #selector(save): viewer.canSaveTextDocument
+        case #selector(checkForUpdates): updates.canCheckForUpdates
         case #selector(revealInFinder), #selector(renameFile), #selector(moveFileToTrash):
             viewer.selectedAsset != nil
         default: true
@@ -49,65 +53,81 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
 
     private func applicationMenu() -> NSMenu {
         let menu = NSMenu(title: "OneView")
-        menu.addItem(item("Об OneView", action: #selector(showAbout)))
+        menu.addItem(item(OneViewL10n.string("menu.application.about"), action: #selector(showAbout)))
+        menu.addItem(item(OneViewL10n.string("menu.application.check_updates"), action: #selector(checkForUpdates)))
         menu.addItem(.separator())
-        menu.addItem(item("Настройки…", action: #selector(showSettings), key: ","))
+        menu.addItem(item(OneViewL10n.string("menu.application.settings"), action: #selector(showSettings), key: ","))
         menu.addItem(.separator())
-        menu.addItem(item("Скрыть OneView", action: #selector(NSApplication.hide(_:)), key: "h"))
+        menu.addItem(item(
+            OneViewL10n.string("menu.application.hide"),
+            action: #selector(NSApplication.hide(_:)),
+            key: "h"
+        ))
         let hideOthers = item(
-            "Скрыть остальные",
+            OneViewL10n.string("menu.application.hide_others"),
             action: #selector(NSApplication.hideOtherApplications(_:)),
             key: "h"
         )
         hideOthers.keyEquivalentModifierMask = [.command, .option]
         menu.addItem(hideOthers)
-        menu.addItem(item("Показать все", action: #selector(NSApplication.unhideAllApplications(_:))))
+        menu.addItem(item(
+            OneViewL10n.string("menu.application.show_all"),
+            action: #selector(NSApplication.unhideAllApplications(_:))
+        ))
         menu.addItem(.separator())
-        menu.addItem(item("Завершить OneView", action: #selector(NSApplication.terminate(_:)), key: "q"))
+        menu.addItem(item(
+            OneViewL10n.string("menu.application.quit"),
+            action: #selector(NSApplication.terminate(_:)),
+            key: "q"
+        ))
         return menu
     }
 
     private func fileMenu() -> NSMenu {
-        let menu = NSMenu(title: "Файл")
-        menu.addItem(item("Открыть…", action: #selector(open), key: "o"))
-        let recentMenu = NSMenu(title: "Открыть недавние")
+        let menu = NSMenu(title: OneViewL10n.string("menu.file"))
+        menu.addItem(item(OneViewL10n.string("menu.file.open"), action: #selector(open), key: "o"))
+        let recentMenu = NSMenu(title: OneViewL10n.string("menu.file.open_recent"))
         recentMenu.autoenablesItems = false
         recentMenu.delegate = self
-        let recentItem = menuItem(title: "Открыть недавние", submenu: recentMenu)
+        let recentItem = menuItem(title: OneViewL10n.string("menu.file.open_recent"), submenu: recentMenu)
         recentItem.target = self
         recentMenuItem = recentItem
         menu.addItem(recentItem)
-        menu.addItem(item("Сохранить", action: #selector(save), key: "s"))
+        menu.addItem(item(OneViewL10n.string("menu.file.save"), action: #selector(save), key: "s"))
         menu.addItem(.separator())
-        menu.addItem(item("Показать в Finder", action: #selector(revealInFinder)))
-        menu.addItem(item("Переименовать…", action: #selector(renameFile)))
+        menu.addItem(item(OneViewL10n.string("menu.file.reveal"), action: #selector(revealInFinder)))
+        menu.addItem(item(OneViewL10n.string("menu.file.rename"), action: #selector(renameFile)))
         let trash = item(
-            "Переместить в Корзину",
+            OneViewL10n.string("menu.file.trash"),
             action: #selector(moveFileToTrash),
             key: "\u{08}"
         )
         menu.addItem(trash)
         menu.addItem(.separator())
-        menu.addItem(item("Закрыть окно", action: #selector(closeWindow), key: "w"))
+        menu.addItem(item(OneViewL10n.string("menu.file.close"), action: #selector(closeWindow), key: "w"))
         return menu
     }
 
     private func editMenu() -> NSMenu {
-        let menu = NSMenu(title: "Правка")
-        menu.addItem(item("Отменить", action: #selector(undoTextEdit), key: "z"))
+        let menu = NSMenu(title: OneViewL10n.string("menu.edit"))
+        menu.addItem(item(OneViewL10n.string("menu.edit.undo"), action: #selector(undoTextEdit), key: "z"))
         menu.addItem(item(
-            "Повторить",
+            OneViewL10n.string("menu.edit.redo"),
             action: #selector(redoTextEdit),
             key: "z",
             modifiers: [.command, .shift]
         ))
         menu.addItem(.separator())
-        menu.addItem(responderItem("Вырезать", action: #selector(NSText.cut(_:)), key: "x"))
-        menu.addItem(responderItem("Копировать", action: #selector(NSText.copy(_:)), key: "c"))
-        menu.addItem(responderItem("Вставить", action: #selector(NSText.paste(_:)), key: "v"))
-        menu.addItem(item("Выбрать все", action: #selector(selectAll), key: "a"))
+        menu.addItem(responderItem(OneViewL10n.string("menu.edit.cut"), action: #selector(NSText.cut(_:)), key: "x"))
+        menu.addItem(responderItem(OneViewL10n.string("menu.edit.copy"), action: #selector(NSText.copy(_:)), key: "c"))
+        menu.addItem(responderItem(
+            OneViewL10n.string("menu.edit.paste"),
+            action: #selector(NSText.paste(_:)),
+            key: "v"
+        ))
+        menu.addItem(item(OneViewL10n.string("menu.edit.select_all"), action: #selector(selectAll), key: "a"))
         let controlSelectAll = item(
-            "Выбрать все",
+            OneViewL10n.string("menu.edit.select_all"),
             action: #selector(selectAll),
             key: "a",
             modifiers: .control
@@ -116,7 +136,7 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         menu.addItem(controlSelectAll)
         menu.addItem(.separator())
         let find = responderItem(
-            "Найти…",
+            OneViewL10n.string("menu.edit.find"),
             action: #selector(NSResponder.performTextFinderAction(_:)),
             key: "f"
         )
@@ -126,39 +146,39 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
     }
 
     private func viewMenu() -> NSMenu {
-        let menu = NSMenu(title: "Просмотр")
+        let menu = NSMenu(title: OneViewL10n.string("menu.view"))
         menu.addItem(item(
-            "Предыдущий файл",
+            OneViewL10n.string("menu.view.previous_file"),
             action: #selector(previous),
             key: arrowKey(NSLeftArrowFunctionKey),
             modifiers: []
         ))
         menu.addItem(item(
-            "Следующий файл",
+            OneViewL10n.string("menu.view.next_file"),
             action: #selector(next),
             key: arrowKey(NSRightArrowFunctionKey),
             modifiers: []
         ))
         menu.addItem(item(
-            "Предыдущая страница или кадр",
+            OneViewL10n.string("menu.view.previous_page_frame"),
             action: #selector(previousFrame),
             key: arrowKey(NSUpArrowFunctionKey),
             modifiers: [.option]
         ))
         menu.addItem(item(
-            "Следующая страница или кадр",
+            OneViewL10n.string("menu.view.next_page_frame"),
             action: #selector(nextFrame),
             key: arrowKey(NSDownArrowFunctionKey),
             modifiers: [.option]
         ))
         menu.addItem(item(
-            "Воспроизвести или приостановить",
+            OneViewL10n.string("menu.view.play_pause"),
             action: #selector(togglePlayback),
             key: " ",
             modifiers: []
         ))
         let optionSpacePlayback = item(
-            "Воспроизвести или приостановить",
+            OneViewL10n.string("menu.view.play_pause"),
             action: #selector(togglePlayback),
             key: " ",
             modifiers: [.option]
@@ -168,9 +188,9 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         menu.addItem(.separator())
         addZoomItems(to: menu)
         menu.addItem(.separator())
-        menu.addItem(item("Показать или скрыть интерфейс", action: #selector(toggleChrome), key: "i"))
+        menu.addItem(item(OneViewL10n.string("menu.view.toggle_chrome"), action: #selector(toggleChrome), key: "i"))
         menu.addItem(item(
-            "На весь экран",
+            OneViewL10n.string("menu.view.full_screen"),
             action: #selector(toggleFullScreen),
             key: "f",
             modifiers: [.command, .control]
@@ -179,24 +199,24 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
     }
 
     private func addZoomItems(to menu: NSMenu) {
-        menu.addItem(item("Вместить", action: #selector(fit), key: "0"))
-        menu.addItem(item("Исходный размер", action: #selector(actualSize), key: "1"))
-        menu.addItem(item("Увеличить", action: #selector(zoomIn), key: "="))
+        menu.addItem(item(OneViewL10n.string("menu.view.fit"), action: #selector(fit), key: "0"))
+        menu.addItem(item(OneViewL10n.string("menu.view.actual_size"), action: #selector(actualSize), key: "1"))
+        menu.addItem(item(OneViewL10n.string("menu.view.zoom_in"), action: #selector(zoomIn), key: "="))
         let shiftedZoomIn = item(
-            "Увеличить",
+            OneViewL10n.string("menu.view.zoom_in"),
             action: #selector(zoomIn),
             key: "+",
             modifiers: [.command, .shift]
         )
         shiftedZoomIn.isAlternate = true
         menu.addItem(shiftedZoomIn)
-        menu.addItem(item("Уменьшить", action: #selector(zoomOut), key: "-"))
+        menu.addItem(item(OneViewL10n.string("menu.view.zoom_out"), action: #selector(zoomOut), key: "-"))
     }
 
     private func windowMenu() -> NSMenu {
-        let menu = NSMenu(title: "Окно")
-        menu.addItem(item("Свернуть", action: #selector(minimize), key: "m"))
-        menu.addItem(item("Увеличить окно", action: #selector(zoomWindow)))
+        let menu = NSMenu(title: OneViewL10n.string("menu.window"))
+        menu.addItem(item(OneViewL10n.string("menu.window.minimize"), action: #selector(minimize), key: "m"))
+        menu.addItem(item(OneViewL10n.string("menu.window.zoom"), action: #selector(zoomWindow)))
         return menu
     }
 
@@ -251,6 +271,10 @@ private extension OneViewMenuController {
 
     @objc private func showSettings() {
         presentSettings()
+    }
+
+    @objc private func checkForUpdates() {
+        updates.checkForUpdates()
     }
 
     @objc private func open() {

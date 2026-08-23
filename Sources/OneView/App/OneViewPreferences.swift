@@ -11,6 +11,7 @@ final class OneViewPreferences {
         static let zoomBehavior = prefix + "zoomBehavior"
         static let autoplayAnimations = prefix + "autoplayAnimations"
         static let autoplayVideos = prefix + "autoplayVideos"
+        static let svgScriptPolicy = prefix + "svgScriptPolicy"
         static let singleClickTogglesChrome = prefix + "singleClickTogglesChrome"
         static let horizontalSwipeNavigation = prefix + "horizontalSwipeNavigation"
         static let verticalPageSwipeNavigation = prefix + "verticalPageSwipeNavigation"
@@ -38,6 +39,10 @@ final class OneViewPreferences {
 
     var autoplayVideos: Bool {
         didSet { defaults?.set(autoplayVideos, forKey: Key.autoplayVideos) }
+    }
+
+    var svgScriptPolicy: SVGScriptPolicy {
+        didSet { defaults?.set(svgScriptPolicy.rawValue, forKey: Key.svgScriptPolicy) }
     }
 
     var singleClickTogglesChrome: Bool {
@@ -83,6 +88,10 @@ final class OneViewPreferences {
             key: Key.autoplayVideos,
             fallback: fallback.autoplayVideos
         )
+        svgScriptPolicy = defaults
+            .flatMap { $0.string(forKey: Key.svgScriptPolicy) }
+            .flatMap(SVGScriptPolicy.init(rawValue:))
+            ?? fallback.svgScriptPolicy
         singleClickTogglesChrome = Self.bool(
             in: defaults,
             key: Key.singleClickTogglesChrome,
@@ -107,6 +116,7 @@ final class OneViewPreferences {
             zoomBehavior: zoomBehavior,
             autoplayAnimations: autoplayAnimations,
             autoplayVideos: autoplayVideos,
+            svgScriptPolicy: svgScriptPolicy,
             singleClickTogglesChrome: singleClickTogglesChrome,
             horizontalSwipeNavigation: horizontalSwipeNavigation,
             verticalPageSwipeNavigation: verticalPageSwipeNavigation
@@ -120,6 +130,7 @@ final class OneViewPreferences {
         zoomBehavior = fallback.zoomBehavior
         autoplayAnimations = fallback.autoplayAnimations
         autoplayVideos = fallback.autoplayVideos
+        svgScriptPolicy = fallback.svgScriptPolicy
         singleClickTogglesChrome = fallback.singleClickTogglesChrome
         horizontalSwipeNavigation = fallback.horizontalSwipeNavigation
         verticalPageSwipeNavigation = fallback.verticalPageSwipeNavigation

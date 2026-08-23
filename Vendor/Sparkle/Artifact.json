@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "version": "2.9.6",
+  "sourceURL": "https://github.com/sparkle-project/Sparkle/releases/download/2.9.6/Sparkle-for-Swift-Package-Manager.zip",
+  "sourceSHA256": "8d5fb41d960b43f4a68aa14126bf62b098544ec8d191cdcc73eb14e63a8e7606",
+  "licenseSHA256": "389a4e4e9a32f059775b13a06e25a591445ba229d2838d26dd3e7c0c45127cfe",
+  "xcframeworkTreeSHA256": "e07c3efb95a237cba0c0b7773b6e16a833d848e383cd8b73aa830ec67897e14e",
+  "slice": "macos-arm64_x86_64/Sparkle.framework"
+}

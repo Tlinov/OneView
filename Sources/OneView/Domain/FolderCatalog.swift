@@ -9,23 +9,6 @@ struct FolderCatalog {
     let assets: [ImageAsset]
 
     init(
-        containing selectedURL: URL,
-        fileManager: FileManager = .default,
-        isCancelled: () -> Bool = { false }
-    ) {
-        self.init(
-            selectedURL: selectedURL,
-            candidates: Self.candidates(
-                containing: selectedURL,
-                fileManager: fileManager,
-                isCancelled: isCancelled
-            ) ?? [],
-            mode: .allSupported,
-            assignedExtensions: []
-        )
-    }
-
-    init(
         selectedURL: URL,
         candidates: [Candidate],
         mode: FolderNavigationMode,
@@ -40,8 +23,14 @@ struct FolderCatalog {
         )
         assets = candidates
             .filter { policy.includes($0.url, category: $0.category) }
-            .map { ImageAsset(url: $0.url) }
+            .map {
+                (
+                    asset: ImageAsset(url: $0.url),
+                    name: $0.url.lastPathComponent
+                )
+            }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .map(\.asset)
     }
 
     static func candidates(
@@ -51,24 +40,24 @@ struct FolderCatalog {
     ) -> [Candidate]? {
         let selectedURL = selectedURL.standardizedFileURL
         let folder = selectedURL.deletingLastPathComponent()
-        let enumerator = fileManager.enumerator(
+        let siblings = (try? fileManager.contentsOfDirectory(
             at: folder,
-            includingPropertiesForKeys: nil,
-            options: [
-                .skipsHiddenFiles,
-                .skipsPackageDescendants,
-                .skipsSubdirectoryDescendants,
-            ]
-        )
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
         var discovered: [Candidate] = []
+        discovered.reserveCapacity(siblings.count)
         var containsSelected = false
 
-        while let url = enumerator?.nextObject() as? URL {
+        for url in siblings {
             guard !isCancelled() else {
                 return nil
             }
             let standardizedURL = url.standardizedFileURL
-            guard !standardizedURL.hasDirectoryPath,
+            let isDirectory = try? url.resourceValues(forKeys: [.isDirectoryKey])
+                .isDirectory
+            guard isDirectory != true,
+                  !standardizedURL.hasDirectoryPath,
                   let category = MediaFormatPolicy.category(for: standardizedURL)
             else {
                 continue

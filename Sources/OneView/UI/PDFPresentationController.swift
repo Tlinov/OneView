@@ -2,44 +2,35 @@ import AppKit
 import Foundation
 @preconcurrency import PDFKit
 
-struct PDFPreparedSource: @unchecked Sendable {
-    let url: URL
-    let document: PDFDocument
-
-    static func load(
-        _ url: URL,
-        priority: TaskPriority = Task.currentPriority
-    ) async throws -> PDFPreparedSource {
-        let normalizedURL = url.standardizedFileURL
-        let signposter = PresentationInstrumentation.signposter
-        let interval = signposter.beginInterval(
-            "PrepareSource",
-            id: signposter.makeSignpostID()
-        )
-        defer { signposter.endInterval("PrepareSource", interval) }
-
-        return try await Task.detached(priority: priority) {
-            guard let document = PDFDocument(url: normalizedURL) else {
-                throw PresentationPreparationError.unreadable
-            }
-            return PDFPreparedSource(url: normalizedURL, document: document)
-        }.value
-    }
-}
-
 @MainActor
 final class PDFPresentationController: ObservableObject {
+    typealias FirstFrameReadiness = @MainActor (
+        PDFCanvasView,
+        PDFLoadingReceipt,
+        Duration
+    ) async throws -> Void
+
     @Published private(set) var pageIndex: Int
     @Published private(set) var sourceGeometry: ImageSourceGeometry
 
     private(set) var url: URL
-    let document: PDFDocument
+    let pageCount: Int
     let canvasView: PDFCanvasView
 
+    private var ownedDocument: PDFDocument?
+    private var initialPage: PDFPage?
+    private let sourceFingerprint: String
+    private let firstFrameReadiness: FirstFrameReadiness
     private var isPrepared = false
     private var isInvalidated = false
 
-    private init(url: URL, document: PDFDocument, pageIndex: Int) throws {
+    private init(
+        url: URL,
+        document: PDFDocument,
+        sourceFingerprint: String,
+        pageIndex: Int,
+        firstFrameReadiness: @escaping FirstFrameReadiness
+    ) throws {
         guard document.pageCount > 0 else {
             throw PresentationPreparationError.unreadable
         }
@@ -52,33 +43,52 @@ final class PDFPresentationController: ObservableObject {
         }
 
         self.url = url.standardizedFileURL
-        self.document = document
+        ownedDocument = document
+        pageCount = document.pageCount
+        self.sourceFingerprint = sourceFingerprint
         self.pageIndex = pageIndex
+        initialPage = page
+        self.firstFrameReadiness = firstFrameReadiness
         sourceGeometry = .points(Self.displayedSize(of: page))
-        canvasView = PDFCanvasView(document: document, page: page)
+        canvasView = PDFCanvasView()
         canvasView.frame.size = sourceGeometry.size
         canvasView.assetURL = self.url
     }
 
-    static func load(_ url: URL, pageIndex: Int) async throws -> PDFPresentationController {
-        let source = try await PDFPreparedSource.load(url)
-        try Task.checkCancellation()
-        return try load(source, pageIndex: pageIndex)
-    }
-
     static func load(
         _ source: PDFPreparedSource,
-        pageIndex: Int
-    ) throws -> PDFPresentationController {
-        try PDFPresentationController(
-            url: source.url,
-            document: source.document,
-            pageIndex: pageIndex
-        )
+        pageIndex: Int,
+        firstFrameReadiness: @escaping FirstFrameReadiness = PDFFirstFrameProbe.wait
+    ) async throws -> PDFPresentationController {
+        let slot = PDFVisibleDocumentLoadSlot()
+        do {
+            try await source.memoryBudget.withReservation(
+                cost: source.parseWorkingBytes,
+                priority: .visible
+            ) {
+                try Task.checkCancellation()
+                try await slot.load(source)
+                try Task.checkCancellation()
+            }
+            try Task.checkCancellation()
+            return try PDFPresentationController(
+                url: source.url,
+                document: slot.take(),
+                sourceFingerprint: source.sourceFingerprint,
+                pageIndex: pageIndex,
+                firstFrameReadiness: firstFrameReadiness
+            )
+        } catch {
+            slot.discard()
+            throw error
+        }
     }
 
-    var pageCount: Int {
-        document.pageCount
+    var document: PDFDocument {
+        guard let ownedDocument else {
+            preconditionFailure("A retired PDF presentation has no document")
+        }
+        return ownedDocument
     }
 
     func prepare() async throws {
@@ -91,25 +101,30 @@ final class PDFPresentationController: ObservableObject {
         )
         defer { signposter.endInterval("PrepareSurface", interval) }
 
-        canvasView.layoutSubtreeIfNeeded()
-        await Task.yield()
-        try Task.checkCancellation()
-        guard !isInvalidated else { throw CancellationError() }
-
+        guard let document = ownedDocument, let initialPage else {
+            throw CancellationError()
+        }
+        let loadingReceipt = try canvasView.beginLoading(document: document, page: initialPage)
         let frameInterval = signposter.beginInterval(
             "FirstExactFrame",
             id: signposter.makeSignpostID()
         )
         defer { signposter.endInterval("FirstExactFrame", frameInterval) }
-        guard canvasView.proveFirstFrame() else {
-            throw PresentationPreparationError.renderingFailed
+        try await firstFrameReadiness(canvasView, loadingReceipt, .seconds(2))
+        try Task.checkCancellation()
+        guard !isInvalidated, canvasView.matches(loadingReceipt) else {
+            throw CancellationError()
+        }
+        guard sourceFingerprint == FileContentFingerprint.make(for: url) else {
+            throw PresentationPreparationError.sourceChangedDuringPreparation
         }
         isPrepared = true
     }
 
     @discardableResult
     func selectPage(at index: Int) -> Bool {
-        guard !isInvalidated, index >= 0, index < document.pageCount,
+        guard !isInvalidated, let document = ownedDocument,
+              index >= 0, index < document.pageCount,
               index != pageIndex,
               let page = document.page(at: index)
         else { return false }
@@ -128,6 +143,8 @@ final class PDFPresentationController: ObservableObject {
         guard !isInvalidated else { return }
         isInvalidated = true
         canvasView.invalidate()
+        initialPage = nil
+        ownedDocument = nil
     }
 
     private static func displayedSize(of page: PDFPage) -> CGSize {
@@ -138,6 +155,66 @@ final class PDFPresentationController: ObservableObject {
     }
 }
 
+/// The visible parse crosses an async memory-admission boundary, but the
+/// PDFKit object never does. This main-actor slot creates the document, checks
+/// its exact source identity, and transfers it directly to the main-actor
+/// presentation controller. Every failure clears the slot on the same actor.
+@MainActor
+private final class PDFVisibleDocumentLoadSlot {
+    private var document: PDFDocument?
+
+    func load(_ source: PDFPreparedSource) throws {
+        precondition(document == nil)
+        try Task.checkCancellation()
+        guard source.sourceFingerprint == FileContentFingerprint.make(for: source.url) else {
+            throw PresentationPreparationError.sourceChangedDuringPreparation
+        }
+        guard let document = PDFDocument(url: source.url) else {
+            throw PresentationPreparationError.unreadable
+        }
+        guard !document.isLocked else {
+            throw PresentationPreparationError.passwordProtected
+        }
+        guard document.pageCount > 0 else {
+            throw PresentationPreparationError.unreadable
+        }
+        try Task.checkCancellation()
+        guard source.sourceFingerprint == FileContentFingerprint.make(for: source.url),
+              source.pageCount == document.pageCount
+        else {
+            throw PresentationPreparationError.sourceChangedDuringPreparation
+        }
+        self.document = document
+    }
+
+    func take() throws -> PDFDocument {
+        guard let document else { throw PresentationPreparationError.unreadable }
+        self.document = nil
+        return document
+    }
+
+    func discard() {
+        document = nil
+    }
+}
+
+@MainActor
+private enum PDFFirstFrameProbe {
+    static func wait(
+        for canvasView: PDFCanvasView,
+        receipt: PDFLoadingReceipt,
+        timeout: Duration
+    ) async throws {
+        try await canvasView.waitForFirstDisplay(receipt, timeout: timeout)
+    }
+}
+
+struct PDFLoadingReceipt {
+    let revision: UInt64
+    let document: PDFDocument
+    let page: PDFPage
+}
+
 @MainActor
 final class PDFCanvasView: NSView {
     let pdfView: OneViewPDFView
@@ -145,6 +222,9 @@ final class PDFCanvasView: NSView {
     var assetURL: URL?
 
     private var renderingScale: CGFloat = 1
+    private var loadingRevision: UInt64 = 0
+    private var displayedRevision: UInt64 = 0
+    private var displayWaiters: [UUID: PDFDisplayWaiter] = [:]
     private lazy var clickRecognizer: NSClickGestureRecognizer = {
         let recognizer = NSClickGestureRecognizer(target: self, action: #selector(primaryClick))
         recognizer.numberOfClicksRequired = 1
@@ -153,12 +233,11 @@ final class PDFCanvasView: NSView {
         return recognizer
     }()
 
-    init(document: PDFDocument, page: PDFPage) {
+    init() {
         pdfView = OneViewPDFView(frame: .zero)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
-        pdfView.document = document
         pdfView.displayMode = .singlePage
         pdfView.displayBox = .mediaBox
         pdfView.displaysPageBreaks = false
@@ -168,7 +247,9 @@ final class PDFCanvasView: NSView {
         pdfView.minScaleFactor = 0.01
         pdfView.maxScaleFactor = 64
         pdfView.backgroundColor = .clear
-        pdfView.go(to: page)
+        pdfView.onDisplayCycle = { [weak self] revision in
+            self?.completeDisplayCycle(revision: revision)
+        }
         pdfView.frame = bounds
         pdfView.autoresizingMask = [.width, .height]
         addSubview(pdfView)
@@ -200,17 +281,82 @@ final class PDFCanvasView: NSView {
         layoutSubtreeIfNeeded()
     }
 
-    func proveFirstFrame() -> Bool {
-        guard bounds.width > 0, bounds.height > 0 else { return false }
-        pdfView.layoutSubtreeIfNeeded()
-        guard let representation = bitmapImageRepForCachingDisplay(in: bounds) else {
-            return false
+    func beginLoading(
+        document: PDFDocument,
+        page: PDFPage
+    ) throws -> PDFLoadingReceipt {
+        guard pdfView.document == nil else {
+            throw PresentationPreparationError.renderingFailed
         }
-        cacheDisplay(in: bounds, to: representation)
-        return representation.pixelsWide > 0 && representation.pixelsHigh > 0
+        loadingRevision &+= 1
+        let revision = loadingRevision
+        pdfView.loadingRevision = revision
+        pdfView.document = document
+        pdfView.go(to: page)
+        pdfView.layoutSubtreeIfNeeded()
+        pdfView.needsDisplay = true
+        pdfView.displayIfNeeded()
+        return PDFLoadingReceipt(
+            revision: revision,
+            document: document,
+            page: page
+        )
+    }
+
+    func matches(_ receipt: PDFLoadingReceipt) -> Bool {
+        loadingRevision == receipt.revision
+            && pdfView.document === receipt.document
+            && pdfView.currentPage === receipt.page
+    }
+
+    func waitForFirstDisplay(
+        _ receipt: PDFLoadingReceipt,
+        timeout: Duration
+    ) async throws {
+        try Task.checkCancellation()
+        guard matches(receipt) else { throw CancellationError() }
+        if displayedRevision >= receipt.revision { return }
+
+        let waiterID = UUID()
+        let timeoutTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: timeout)
+                self?.failDisplayWaiter(
+                    id: waiterID,
+                    error: PresentationPreparationError.timedOut
+                )
+            } catch {}
+        }
+        do {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    if displayedRevision >= receipt.revision {
+                        continuation.resume()
+                        return
+                    }
+                    displayWaiters[waiterID] = PDFDisplayWaiter(
+                        revision: receipt.revision,
+                        continuation: continuation,
+                        timeoutTask: timeoutTask
+                    )
+                }
+            } onCancel: {
+                Task { @MainActor [weak self] in
+                    self?.failDisplayWaiter(id: waiterID, error: CancellationError())
+                }
+            }
+        } catch {
+            timeoutTask.cancel()
+            throw error
+        }
+        timeoutTask.cancel()
+        guard matches(receipt) else { throw CancellationError() }
     }
 
     func invalidate() {
+        loadingRevision &+= 1
+        failAllDisplayWaiters(with: CancellationError())
+        pdfView.onDisplayCycle = nil
         pdfView.document = nil
         removeFromSuperview()
     }
@@ -223,6 +369,41 @@ final class PDFCanvasView: NSView {
         guard pdfView.document != nil else { return }
         pdfView.scaleFactor = renderingScale
     }
+
+    private func completeDisplayCycle(revision: UInt64) {
+        guard revision == loadingRevision,
+              pdfView.document != nil,
+              pdfView.currentPage != nil
+        else { return }
+        displayedRevision = max(displayedRevision, revision)
+        let completed = displayWaiters.filter { $0.value.revision <= displayedRevision }
+        for (id, waiter) in completed {
+            displayWaiters[id] = nil
+            waiter.timeoutTask.cancel()
+            waiter.continuation.resume()
+        }
+    }
+
+    private func failDisplayWaiter(id: UUID, error: Error) {
+        guard let waiter = displayWaiters.removeValue(forKey: id) else { return }
+        waiter.timeoutTask.cancel()
+        waiter.continuation.resume(throwing: error)
+    }
+
+    private func failAllDisplayWaiters(with error: Error) {
+        let waiters = displayWaiters.values
+        displayWaiters.removeAll(keepingCapacity: false)
+        for waiter in waiters {
+            waiter.timeoutTask.cancel()
+            waiter.continuation.resume(throwing: error)
+        }
+    }
+}
+
+private struct PDFDisplayWaiter {
+    let revision: UInt64
+    let continuation: CheckedContinuation<Void, Error>
+    let timeoutTask: Task<Void, Never>
 }
 
 extension PDFCanvasView: NSGestureRecognizerDelegate {
@@ -243,6 +424,19 @@ extension PDFCanvasView: ImageCanvasDocumentScaling {
 }
 
 final class OneViewPDFView: PDFView {
+    var loadingRevision: UInt64 = 0
+    var onDisplayCycle: ((UInt64) -> Void)?
+
+    override func viewWillDraw() {
+        super.viewWillDraw()
+        let revision = loadingRevision
+        guard revision > 0 else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, loadingRevision == revision else { return }
+            onDisplayCycle?(revision)
+        }
+    }
+
     override func scrollWheel(with event: NSEvent) {
         guard let outerScrollView = enclosingImageCanvasScrollView else {
             super.scrollWheel(with: event)

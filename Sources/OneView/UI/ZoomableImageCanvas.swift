@@ -17,12 +17,25 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     let singleClick: () -> Void
     let requestRender: (Int) -> Void
     let accessibilityName: String
+    var presentationDidMount: () -> Void = {}
 
     func makeCoordinator() -> Coordinator {
         Coordinator(lastCommandID: command?.id)
     }
 
     func makeNSView(context _: Context) -> ImageCanvasScrollView {
+        PresentationMountMeasurement.make {
+            makeScrollView()
+        }
+    }
+
+    func updateNSView(_ scrollView: ImageCanvasScrollView, context: Context) {
+        context.coordinator.mountReceipt.update(onFirstMount: presentationDidMount) {
+            update(scrollView, coordinator: context.coordinator)
+        }
+    }
+
+    private func makeScrollView() -> ImageCanvasScrollView {
         let scrollView = ImageCanvasScrollView()
         scrollView.windowScaler = windowScaler
         scrollView.navigateHorizontally = navigateHorizontally
@@ -39,7 +52,10 @@ struct ZoomableImageCanvas: NSViewRepresentable {
         return scrollView
     }
 
-    func updateNSView(_ scrollView: ImageCanvasScrollView, context: Context) {
+    private func update(
+        _ scrollView: ImageCanvasScrollView,
+        coordinator: Coordinator
+    ) {
         scrollView.windowScaler = windowScaler
         scrollView.navigateHorizontally = navigateHorizontally
         scrollView.canNavigateHorizontally = canNavigateHorizontally
@@ -75,17 +91,17 @@ struct ZoomableImageCanvas: NSViewRepresentable {
         let pointSize = sourceGeometry.naturalPointSize(
             backingScale: scrollView.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
         )
-        let assetChanged = context.coordinator.lastPresentationSessionID
+        let assetChanged = coordinator.lastPresentationSessionID
             != presentationID.presentationSessionID
-        context.coordinator.lastPresentationSessionID = presentationID.presentationSessionID
+        coordinator.lastPresentationSessionID = presentationID.presentationSessionID
         scrollView.updateImagePointSize(pointSize)
         if assetChanged {
             let viewport = fitWindow(presentationID, sourceGeometry)
             scrollView.fitImage(viewport: viewport)
         }
 
-        if let command, context.coordinator.lastCommandID != command.id {
-            context.coordinator.lastCommandID = command.id
+        if let command, coordinator.lastCommandID != command.id {
+            coordinator.lastCommandID = command.id
             DispatchQueue.main.async { [weak scrollView] in
                 guard let scrollView else { return }
                 switch command.command {
@@ -103,6 +119,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     final class Coordinator {
         var lastCommandID: UUID?
         var lastPresentationSessionID: UUID?
+        let mountReceipt = PresentationMountReceipt()
 
         init(lastCommandID: UUID?) {
             self.lastCommandID = lastCommandID

@@ -10,8 +10,7 @@ enum TextDocumentWebNavigationPolicy {
     @MainActor
     static func decision(
         for action: WKNavigationAction,
-        isLoadingShell: Bool,
-        isLoadingFailurePage: Bool
+        isLoadingShell: Bool
     ) -> TextDocumentWebNavigationDecision {
         let url = action.request.url
         let scheme = url?.scheme?.lowercased()
@@ -30,9 +29,6 @@ enum TextDocumentWebNavigationPolicy {
         }
         let allowsShellLoad = isMainFrame && isLoadingShell && (isBlank || isRendererAsset)
         if allowsShellLoad {
-            return .allow
-        }
-        if isMainFrame, isLoadingFailurePage, isBlank {
             return .allow
         }
         if isRendererAsset {

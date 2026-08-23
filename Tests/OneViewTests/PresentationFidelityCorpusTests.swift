@@ -11,7 +11,7 @@ struct PresentationFidelityCorpusTests {
         let fixture = try StaticVectorFidelityFixture()
         defer { fixture.remove() }
         let presentation = try SVGPresentationController(
-            document: SVGDocumentLoader.loadSynchronously(fixture.url),
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
             autoplay: false
         )
         let presentationWindow = makePresentationWindow(presentation)

@@ -35,11 +35,7 @@ final class NeighborPrefetchController {
             case .raster:
                 await pipeline.prefetch(asset, maxPixelSize: maxPixelSize)
             case .pdf, .svg, .video, .text, .systemPreview:
-                await sourceRepository.prefetch(
-                    asset,
-                    plan: plan,
-                    maxPixelSize: maxPixelSize
-                )
+                await sourceRepository.prefetch(asset, plan: plan)
             }
         }
     }

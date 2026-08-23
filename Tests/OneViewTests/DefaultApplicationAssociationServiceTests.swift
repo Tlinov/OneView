@@ -53,15 +53,23 @@ struct DefaultAssociationServiceTests {
     }
 
     @Test func keepsHTMLSupportedWithoutClaimingTheWebBrowserRole() {
+        let alternateFormats = SupportedFormatsCatalog.shared.formats.filter {
+            !$0.defaultAssociation
+        }
+        let alternateExtensions = Set(alternateFormats.map(\.extension))
+        let alternateContentTypes = Set(alternateFormats.map(\.contentType))
+
+        #expect(alternateExtensions == ["html"])
         #expect(DefaultFileAssociationPolicy.allExtensions.contains("html"))
         #expect(DefaultFileAssociationPolicy.textContentTypeIdentifiers.contains("public.text"))
         #expect(
             DefaultFileAssociationPolicy.defaultExtensions
-                == DefaultFileAssociationPolicy.allExtensions.subtracting(["html"])
+                == DefaultFileAssociationPolicy.allExtensions.subtracting(alternateExtensions)
         )
         #expect(
             DefaultFileAssociationPolicy.defaultContentTypeIdentifiers
-                == DefaultFileAssociationPolicy.allContentTypeIdentifiers.subtracting(["public.text"])
+                == DefaultFileAssociationPolicy.allContentTypeIdentifiers
+                .subtracting(alternateContentTypes)
         )
         #expect(
             !DefaultFileAssociationPolicy.associations(for: .text)

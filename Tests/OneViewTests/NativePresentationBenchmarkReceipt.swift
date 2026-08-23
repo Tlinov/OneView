@@ -1,4 +1,5 @@
 import Foundation
+@testable import OneView
 
 enum NativePresentationFamily: String, CaseIterable, Codable {
     case pdf
@@ -23,38 +24,53 @@ struct NativePresentationBenchmarkMetric: Codable, Equatable {
     private static func rounded(_ value: Double) -> Double {
         (value * 100).rounded() / 100
     }
-}
 
-struct NativePresentationBenchmarkBudgets: Codable, Equatable {
-    let expectedSamplesPerFamily: Int
-    let warmFirstFrameP95Milliseconds: Double
+    func validate() throws {
+        let rebuilt = Self(samplesMilliseconds)
+        guard !samplesMilliseconds.isEmpty,
+              samplesMilliseconds.allSatisfy({ $0.isFinite && $0 >= 0 }),
+              rebuilt.p95Milliseconds == p95Milliseconds,
+              rebuilt.maximumMilliseconds == maximumMilliseconds
+        else {
+            throw NativePresentationBenchmarkError.invalidMetric
+        }
+    }
 }
 
 struct NativePresentationBenchmarkEnvironment: Codable, Equatable {
     let generatedAt: String
-    let commit: String
     let hardwareModel: String
     let operatingSystem: String
 }
 
 struct NativePresentationBenchmarkReceipt: Codable, Equatable {
+    let identity: ReleasePerformanceReceiptIdentity
     let environment: NativePresentationBenchmarkEnvironment
     let warmFirstFrame: [String: NativePresentationBenchmarkMetric]
-    let budgets: NativePresentationBenchmarkBudgets
+    let budgets: NativePresentationReleaseBudget
 
     func validate() throws {
+        try identity.validate()
+        guard budgets == ReleasePerformanceBudgets.shared.manifest.nativePresentation else {
+            throw NativePresentationBenchmarkError.budgetMismatch
+        }
+        let expectedFamilies = Set(NativePresentationFamily.allCases.map(\.rawValue))
+        guard Set(warmFirstFrame.keys) == expectedFamilies else {
+            throw NativePresentationBenchmarkError.unexpectedFamilies
+        }
         for family in NativePresentationFamily.allCases {
             guard let metric = warmFirstFrame[family.rawValue] else {
                 throw NativePresentationBenchmarkError.missingFamily(family)
             }
-            guard metric.samplesMilliseconds.count == budgets.expectedSamplesPerFamily else {
+            try metric.validate()
+            guard metric.samplesMilliseconds.count == budgets.samplesPerFamily else {
                 throw NativePresentationBenchmarkError.sampleCount(
                     family: family,
-                    expected: budgets.expectedSamplesPerFamily,
+                    expected: budgets.samplesPerFamily,
                     actual: metric.samplesMilliseconds.count
                 )
             }
-            guard metric.p95Milliseconds <= budgets.warmFirstFrameP95Milliseconds else {
+            guard metric.p95Milliseconds <= budgets.warmExactFrameP95Milliseconds else {
                 throw NativePresentationBenchmarkError.firstFrame(
                     family: family,
                     milliseconds: metric.p95Milliseconds
@@ -76,6 +92,9 @@ struct NativePresentationBenchmarkReceipt: Codable, Equatable {
 }
 
 enum NativePresentationBenchmarkError: LocalizedError {
+    case budgetMismatch
+    case unexpectedFamilies
+    case invalidMetric
     case missingFamily(NativePresentationFamily)
     case sampleCount(family: NativePresentationFamily, expected: Int, actual: Int)
     case firstFrame(family: NativePresentationFamily, milliseconds: Double)
@@ -83,6 +102,12 @@ enum NativePresentationBenchmarkError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .budgetMismatch:
+            "Native presentation receipt uses another release budget."
+        case .unexpectedFamilies:
+            "Native presentation receipt has an incomplete or unknown family set."
+        case .invalidMetric:
+            "Native presentation receipt contains invalid or inconsistent samples."
         case let .missingFamily(family):
             "Missing warm first-frame samples for \(family.rawValue)."
         case let .sampleCount(family, expected, actual):

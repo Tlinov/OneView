@@ -14,6 +14,7 @@ struct TextDocumentBenchmarkTests {
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let counts = Self.sampleCounts()
         let corpus = Self.corpus()
+        let baselineResidentBytes = try await Self.measureBaselineResidentBytes()
         var samples = TextBenchmarkSamples()
         try await measureCold(counts.coldRuntime, corpus: corpus, samples: &samples)
         try await measureWarm(counts.warmSwitch, corpus: corpus, samples: &samples)
@@ -22,11 +23,12 @@ struct TextDocumentBenchmarkTests {
         try await measureInput(counts.input, corpus: corpus, samples: &samples)
         try await measureViewport(counts.viewport, corpus: corpus, samples: &samples)
         let bundleAnalysis = try Self.bundleAnalysis(root: root)
-        let receipt = Self.makeReceipt(
-            environment: environment,
+        let receipt = try Self.makeReceipt(
             counts: counts,
+            corpus: corpus,
             samples: samples,
-            bundleAnalysis: bundleAnalysis
+            bundleAnalysis: bundleAnalysis,
+            baselineResidentBytes: baselineResidentBytes
         )
         let output = URL(fileURLWithPath: environment["ONEVIEW_TEXT_BENCHMARK_OUTPUT"]
             ?? root.appendingPathComponent("Build/Benchmarks/text-document-latest.json").path)
@@ -52,6 +54,14 @@ struct TextDocumentBenchmarkTests {
             plain1MB: documentSource(minimumUTF8Bytes: 1024 * 1024, markdown: false),
             json: jsonSource(itemCount: 4000)
         )
+    }
+
+    @MainActor
+    private static func measureBaselineResidentBytes() async throws -> UInt64 {
+        let host = WebViewBenchmarkHost()
+        defer { host.close() }
+        try await host.loadShell()
+        return host.residentBytes
     }
 
     @MainActor
@@ -177,35 +187,23 @@ struct TextDocumentBenchmarkTests {
 
 private extension TextDocumentBenchmarkTests {
     private static func makeReceipt(
-        environment: [String: String],
         counts: TextDocumentBenchmarkSampleCounts,
+        corpus: TextBenchmarkCorpus,
         samples: TextBenchmarkSamples,
-        bundleAnalysis: BundleAnalysis
-    ) -> TextDocumentBenchmarkReceipt {
+        bundleAnalysis: BundleAnalysis,
+        baselineResidentBytes: UInt64
+    ) throws -> TextDocumentBenchmarkReceipt {
         let input100Metric = TextDocumentBenchmarkMetric(samples.input100KB)
         let input1MBMetric = TextDocumentBenchmarkMetric(samples.input1MB)
         let viewportMetric = TextDocumentBenchmarkMetric(samples.viewport)
-        let baselineRSS = environment["ONEVIEW_TEXT_BENCHMARK_BASELINE_RSS_BYTES"].flatMap(UInt64.init)
-        let rssRatio = baselineRSS.map {
-            Double(samples.peakResidentBytes) / Double(max($0, 1))
-        } ?? 0
-        let budgets = TextDocumentBenchmarkBudgets(
-            input100KBP95Milliseconds: 16,
-            input1MBP95Milliseconds: 33,
-            mainRuntimeBytes: 650 * 1024,
-            oneLanguageBytes: 350 * 1024,
-            rssRegressionRatio: 1.15,
-            warmViewportP95Milliseconds: 16
-        )
-        #expect(input100Metric.p95Milliseconds <= budgets.input100KBP95Milliseconds)
-        #expect(input1MBMetric.p95Milliseconds <= budgets.input1MBP95Milliseconds)
-        #expect(viewportMetric.p95Milliseconds <= budgets.warmViewportP95Milliseconds)
-        #expect(bundleAnalysis.sizes.baseLoadedBytes <= budgets.mainRuntimeBytes)
-        #expect(bundleAnalysis.sizes.jsonIncrementalLoadedBytes <= budgets.oneLanguageBytes)
-        if baselineRSS != nil { #expect(rssRatio <= budgets.rssRegressionRatio) }
-        return TextDocumentBenchmarkReceipt(
+        return try TextDocumentBenchmarkReceipt(
+            identity: .current(corpusHash: BenchmarkCorpusIdentity.hash([
+                corpus.markdown100KB,
+                corpus.plain100KB,
+                corpus.plain1MB,
+                corpus.json,
+            ])),
             generatedAt: ISO8601DateFormatter().string(from: Date()),
-            commit: environment["ONEVIEW_TEXT_BENCHMARK_COMMIT"] ?? "unknown",
             operatingSystem: ProcessInfo.processInfo.operatingSystemVersionString,
             hardwareModel: BenchmarkEnvironmentProbe.hardwareModel,
             sampleCounts: counts,
@@ -217,10 +215,10 @@ private extension TextDocumentBenchmarkTests {
             input1MB: input1MBMetric,
             warmViewport: viewportMetric,
             peakResidentBytes: samples.peakResidentBytes,
-            baselinePeakResidentBytes: baselineRSS,
+            baselineResidentBytes: baselineResidentBytes,
             bundleSizes: bundleAnalysis.sizes,
             loadedResources: bundleAnalysis.loadedResources,
-            budgets: budgets
+            releaseBudgets: ReleasePerformanceBudgets.shared.manifest.text
         )
     }
 

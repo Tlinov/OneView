@@ -21,7 +21,7 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
         )
         configuration.userContentController.add(
             messageSink,
-            name: TextDocumentPreviewCoordinator.messageHandlerName
+            name: TextDocumentBridgeCoordinator.messageHandlerName
         )
 
         let frame = CGRect(x: 0, y: 0, width: 900, height: 640)
@@ -73,7 +73,7 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
         webView.windowScaler = .inert
         webView.navigationDelegate = nil
         webView.configuration.userContentController.removeScriptMessageHandler(
-            forName: TextDocumentPreviewCoordinator.messageHandlerName
+            forName: TextDocumentBridgeCoordinator.messageHandlerName
         )
         shellContinuation = nil
         window.orderOut(nil)
@@ -121,21 +121,28 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
         profile: TextDocumentPresentationProfile,
         revision: Int
     ) async throws -> DiagramRenderState {
-        let update = TextDocumentBridgeUpdate(
+        let document = TextDocumentBridgeDocument(
             documentID: "benchmark-document",
             revision: revision,
             source: source,
             presentationProfile: profile,
             documentBaseURL: URL(fileURLWithPath: "/tmp/"),
-            resourceBaseURL: URL(string: "oneview-document://resource/benchmark-document/")!
+            resourceBaseURL: URL(string: "oneview-document://resource/benchmark-document/")!,
+            isEditable: true
         )
         let started = DispatchTime.now().uptimeNanoseconds
-        _ = try await webView.callAsyncJavaScript(
-            TextDocumentBridgeUpdate.invocationScript,
-            arguments: ["payload": update.bridgePayload],
-            in: nil,
-            contentWorld: .page
-        )
+        for operation in ["prepareDocument", "installPreparedDocument", "acknowledgeCommit"] {
+            _ = try await webView.callAsyncJavaScript(
+                TextDocumentBridge.operationScript,
+                arguments: [
+                    "operation": operation,
+                    "payload": document.bridgePayload,
+                    "revision": revision,
+                ],
+                in: nil,
+                contentWorld: .page
+            )
+        }
         let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
         var state = try await inspect()
         state.elapsedMilliseconds = elapsed

@@ -193,8 +193,8 @@ private extension ViewerModel {
     }
 
     var behaviorTextDocument: EditableTextDocument? {
-        guard case let .presented(_, .text(document)) = state else { return nil }
-        return document
+        guard case let .presented(_, .text(presentation)) = state else { return nil }
+        return presentation.document
     }
 
     var behaviorVideoAssetID: URL? {
@@ -216,7 +216,12 @@ private actor BehaviorCatalogDiscoveryProbe: FolderCatalogDiscovering {
         behavior _: ViewerBehaviorSnapshot
     ) -> FolderCatalog {
         callCount += 1
-        return FolderCatalog(containing: selectedURL)
+        return FolderCatalog(
+            selectedURL: selectedURL,
+            candidates: FolderCatalog.candidates(containing: selectedURL) ?? [],
+            mode: .allSupported,
+            assignedExtensions: []
+        )
     }
 }
 

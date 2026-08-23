@@ -26,12 +26,14 @@ struct AnimatedFrameNavigator: View {
                 Image(systemName: "chevron.left")
             }
             .disabled(selection == 0)
-            .accessibilityLabel("Предыдущий кадр")
+            .accessibilityLabel(OneViewL10n.string("viewer.previous_frame"))
 
             Button(action: togglePlayback) {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
             }
-            .accessibilityLabel(isPlaying ? "Приостановить" : "Воспроизвести")
+            .accessibilityLabel(OneViewL10n.string(
+                isPlaying ? "viewer.pause" : "viewer.play"
+            ))
 
             if !compact {
                 Slider(
@@ -51,8 +53,12 @@ struct AnimatedFrameNavigator: View {
                     }
                 )
                 .frame(minWidth: 150, maxWidth: 420)
-                .accessibilityLabel("Кадр")
-                .accessibilityValue("\(displayedFrame + 1) из \(count)")
+                .accessibilityLabel(OneViewL10n.string("viewer.frame"))
+                .accessibilityValue(OneViewL10n.string(
+                    "viewer.position_of",
+                    Int64(displayedFrame + 1),
+                    Int64(count)
+                ))
             }
 
             Text("\(displayedFrame + 1)/\(count)")
@@ -64,7 +70,7 @@ struct AnimatedFrameNavigator: View {
                 Image(systemName: "chevron.right")
             }
             .disabled(selection + 1 >= count)
-            .accessibilityLabel("Следующий кадр")
+            .accessibilityLabel(OneViewL10n.string("viewer.next_frame"))
         }
     }
 
@@ -84,7 +90,9 @@ struct VideoTimelineNavigator: View {
             Button(action: playback.togglePlayback) {
                 Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
             }
-            .accessibilityLabel(playback.isPlaying ? "Приостановить" : "Воспроизвести")
+            .accessibilityLabel(OneViewL10n.string(
+                playback.isPlaying ? "viewer.pause" : "viewer.play"
+            ))
 
             Slider(
                 value: Binding(
@@ -106,7 +114,7 @@ struct VideoTimelineNavigator: View {
                 }
             )
             .frame(minWidth: compact ? 88 : 190, maxWidth: compact ? 150 : 560)
-            .accessibilityLabel("Позиция видео")
+            .accessibilityLabel(OneViewL10n.string("viewer.video_position"))
 
             Text("\(timeLabel(playback.currentTime)) / \(timeLabel(playback.duration))")
                 .font(.caption.monospacedDigit().weight(.medium))

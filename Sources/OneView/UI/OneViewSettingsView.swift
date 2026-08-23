@@ -29,69 +29,75 @@ struct OneViewSettingsView: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            Tab("Просмотр", systemImage: "play.rectangle", value: .viewing) {
+            Tab(OneViewL10n.string("settings.tab.viewing"), systemImage: "play.rectangle", value: .viewing) {
                 viewingSettings
             }
-            Tab("Файлы", systemImage: "folder", value: .files) {
+            Tab(OneViewL10n.string("settings.tab.files"), systemImage: "folder", value: .files) {
                 fileSettings
             }
         }
         .frame(width: Self.contentSize.width, height: Self.contentSize.height)
-        .alert("Вернуть исходные настройки?", isPresented: $showsResetConfirmation) {
-            Button("Сбросить", role: .destructive) {
+        .alert(OneViewL10n.string("settings.reset.title"), isPresented: $showsResetConfirmation) {
+            Button(OneViewL10n.string("settings.reset.action"), role: .destructive) {
                 preferences.resetBehavior()
             }
-            Button("Отмена", role: .cancel) {}
+            Button(OneViewL10n.string("common.cancel"), role: .cancel) {}
         } message: {
-            Text("Системные назначения приложений сохранятся.")
+            Text(OneViewL10n.string("settings.reset.message"))
         }
     }
 
     private var viewingSettings: some View {
         Form {
-            Section("Окно") {
+            Section(OneViewL10n.string("settings.section.window")) {
                 Toggle(
-                    "Подгонять окно при смене файла",
+                    OneViewL10n.string("settings.window.fit_each_file"),
                     isOn: fitsWindowOnFileChange
                 )
             }
 
-            Section("Масштаб") {
-                Picker("При увеличении", selection: $preferences.zoomBehavior) {
-                    Text("Окно, затем холст").tag(ViewerZoomBehavior.windowThenCanvas)
-                    Text("Только холст").tag(ViewerZoomBehavior.canvasOnly)
+            Section(OneViewL10n.string("settings.section.zoom")) {
+                Picker(OneViewL10n.string("settings.zoom.label"), selection: $preferences.zoomBehavior) {
+                    Text(OneViewL10n.string("settings.zoom.window_then_canvas"))
+                        .tag(ViewerZoomBehavior.windowThenCanvas)
+                    Text(OneViewL10n.string("settings.zoom.canvas_only"))
+                        .tag(ViewerZoomBehavior.canvasOnly)
                 }
                 .pickerStyle(.menu)
             }
 
-            Section("Воспроизведение") {
+            Section(OneViewL10n.string("settings.section.playback")) {
                 Toggle(
-                    "Запускать анимации автоматически",
+                    OneViewL10n.string("settings.playback.animations"),
                     isOn: $preferences.autoplayAnimations
                 )
                 Toggle(
-                    "Запускать видео автоматически",
+                    OneViewL10n.string("settings.playback.video"),
                     isOn: $preferences.autoplayVideos
+                )
+                Toggle(
+                    OneViewL10n.string("settings.playback.svg_scripts"),
+                    isOn: executesEmbeddedSVGScripts
                 )
             }
 
-            Section("Жесты") {
+            Section(OneViewL10n.string("settings.section.gestures")) {
                 Toggle(
-                    "Одиночный щелчок скрывает интерфейс",
+                    OneViewL10n.string("settings.gestures.single_click"),
                     isOn: $preferences.singleClickTogglesChrome
                 )
                 Toggle(
-                    "Горизонтальный свайп листает файлы",
+                    OneViewL10n.string("settings.gestures.horizontal"),
                     isOn: $preferences.horizontalSwipeNavigation
                 )
                 Toggle(
-                    "Вертикальный свайп листает страницы",
+                    OneViewL10n.string("settings.gestures.vertical"),
                     isOn: $preferences.verticalPageSwipeNavigation
                 )
             }
 
             Section {
-                Button("Вернуть исходные настройки…") {
+                Button(OneViewL10n.string("settings.reset.button")) {
                     showsResetConfirmation = true
                 }
             }
@@ -107,13 +113,23 @@ struct OneViewSettingsView: View {
         )
     }
 
+    private var executesEmbeddedSVGScripts: Binding<Bool> {
+        Binding(
+            get: { preferences.svgScriptPolicy.allowsJavaScript },
+            set: { preferences.svgScriptPolicy = $0 ? .isolated : .disabled }
+        )
+    }
+
     private var fileSettings: some View {
         Form {
-            Section("Листание папки") {
-                Picker("Соседние файлы", selection: $preferences.folderNavigationMode) {
-                    Text("По назначениям macOS").tag(FolderNavigationMode.systemAssignments)
-                    Text("Только такой же тип").tag(FolderNavigationMode.sameCategory)
-                    Text("Все поддерживаемые").tag(FolderNavigationMode.allSupported)
+            Section(OneViewL10n.string("settings.section.folder_browsing")) {
+                Picker(OneViewL10n.string("settings.folder.neighbors"), selection: $preferences.folderNavigationMode) {
+                    Text(OneViewL10n.string("settings.folder.system"))
+                        .tag(FolderNavigationMode.systemAssignments)
+                    Text(OneViewL10n.string("settings.folder.same_category"))
+                        .tag(FolderNavigationMode.sameCategory)
+                    Text(OneViewL10n.string("settings.folder.all"))
+                        .tag(FolderNavigationMode.allSupported)
                 }
                 .pickerStyle(.menu)
 
@@ -123,12 +139,12 @@ struct OneViewSettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Section("Приложение по умолчанию") {
+            Section(OneViewL10n.string("settings.section.default_app")) {
                 ForEach(FileCategory.allCases, id: \.self) { category in
                     associationRow(category)
                 }
 
-                Text("HTML открывается явно и остаётся за выбранным браузером.")
+                Text(OneViewL10n.string("settings.default.html_note"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -140,11 +156,11 @@ struct OneViewSettingsView: View {
     private var folderNavigationExplanation: String {
         switch preferences.folderNavigationMode {
         case .systemAssignments:
-            "Тип открытого файла листается всегда. Остальные входят, когда OneView назначен для них в macOS."
+            OneViewL10n.string("settings.folder.system_explanation")
         case .sameCategory:
-            "Изображения листаются с изображениями, видео — с видео, текст — с текстом."
+            OneViewL10n.string("settings.folder.same_explanation")
         case .allSupported:
-            "Листание включает изображения, PDF, видео и текстовые документы одной папки."
+            OneViewL10n.string("settings.folder.all_explanation")
         }
     }
 
@@ -156,7 +172,11 @@ struct OneViewSettingsView: View {
                 HStack(spacing: 10) {
                     associationStatus(state.coverage)
                     if state.coverage != .selected {
-                        Button(state.coverage.isPartial ? "Назначить всё" : "Назначить") {
+                        Button(OneViewL10n.string(
+                            state.coverage.isPartial
+                                ? "settings.default.assign_all"
+                                : "settings.default.assign"
+                        )) {
                             Task {
                                 await associations.assign(category)
                                 associationsDidChange()
@@ -167,7 +187,7 @@ struct OneViewSettingsView: View {
                     if state.isAssigning {
                         ProgressView()
                             .controlSize(.small)
-                            .accessibilityLabel("Назначение выполняется")
+                            .accessibilityLabel(OneViewL10n.string("settings.default.assigning"))
                     }
                 }
             } label: {
@@ -179,7 +199,7 @@ struct OneViewSettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel("Ошибка: \(errorMessage)")
+                    .accessibilityLabel(OneViewL10n.string("error.prefix", errorMessage))
             }
         }
     }
@@ -212,31 +232,35 @@ private extension DefaultApplicationAssociationCoverage {
         switch self {
         case .checking:
             SettingsPresentation(
-                title: "Проверяем…",
+                title: OneViewL10n.string("settings.default.checking"),
                 symbol: "clock",
                 color: .secondary,
-                accessibilityLabel: "Проверяется"
+                accessibilityLabel: OneViewL10n.string("settings.default.checked")
             )
         case .otherApplication:
             SettingsPresentation(
-                title: "Другое приложение",
+                title: OneViewL10n.string("settings.default.other"),
                 symbol: "circle",
                 color: .secondary,
-                accessibilityLabel: "Выбрано другое приложение"
+                accessibilityLabel: OneViewL10n.string("settings.default.other_accessibility")
             )
         case let .partial(selected, total):
             SettingsPresentation(
-                title: "Частично",
+                title: OneViewL10n.string("settings.default.partial"),
                 symbol: "circle.lefthalf.filled",
                 color: .orange,
-                accessibilityLabel: "OneView назначен для \(selected) из \(total) форматов"
+                accessibilityLabel: OneViewL10n.string(
+                    "settings.default.partial_accessibility",
+                    Int64(selected),
+                    Int64(total)
+                )
             )
         case .selected:
             SettingsPresentation(
-                title: "Назначено",
+                title: OneViewL10n.string("settings.default.assigned"),
                 symbol: "checkmark.circle.fill",
                 color: .green,
-                accessibilityLabel: "OneView назначен"
+                accessibilityLabel: OneViewL10n.string("settings.default.assigned_accessibility")
             )
         }
     }
@@ -245,10 +269,10 @@ private extension DefaultApplicationAssociationCoverage {
 private extension FileCategory {
     var settingsTitle: String {
         switch self {
-        case .images: "Изображения"
-        case .pdf: "PDF"
-        case .video: "Видео"
-        case .text: "Текст и код"
+        case .images: OneViewL10n.string("format.category.images")
+        case .pdf: OneViewL10n.string("format.category.pdf")
+        case .video: OneViewL10n.string("format.category.video")
+        case .text: OneViewL10n.string("format.category.text")
         }
     }
 

@@ -6,11 +6,14 @@ struct TextDocumentLoadingTests {
     @Test func cancellationStopsTheReaderAndSkipsDecode() async throws {
         let reader = GatedTextDataReader(data: Data("# Stale".utf8))
         let decoder = DecodeSourceProbe()
-        let url = URL(fileURLWithPath: "/tmp/cancelled.md")
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-cancelled-\(UUID().uuidString).md")
+        try Data("# Placeholder".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
         let task = Task {
             try await TextDocumentLoader.load(
                 url,
-                readData: reader.read,
+                readSource: reader.read,
                 decodeSource: decoder.decode
             )
         }
@@ -105,7 +108,11 @@ private actor GatedTextDataReader {
         cancelled
     }
 
-    func read(_: URL) async throws -> Data {
+    func read(
+        _ url: URL,
+        _: Int,
+        _: Int
+    ) async throws -> StableFileContentRead {
         started = true
         await withTaskCancellationHandler {
             await waitUntilReleased()
@@ -113,7 +120,10 @@ private actor GatedTextDataReader {
             Task { await self.recordCancellation() }
         }
         try Task.checkCancellation()
-        return data
+        return .snapshot(StableFileContentSnapshot(
+            data: data,
+            fingerprint: FileContentFingerprint.make(for: url)
+        ))
     }
 
     func release() {

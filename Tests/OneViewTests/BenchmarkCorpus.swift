@@ -7,14 +7,23 @@ struct BenchmarkCorpus {
     let folderSelection: URL
     let folderFileCount: Int
 
-    init(workDirectory: URL, externalDirectory: URL?) async throws {
+    init(
+        workDirectory: URL,
+        externalDirectory: URL?,
+        rasterBudget: RasterReleasePerformanceBudget,
+        folderBudget: FolderReleasePerformanceBudget
+    ) async throws {
         let fileManager = FileManager.default
         if fileManager.fileExists(atPath: workDirectory.path) {
             try fileManager.removeItem(at: workDirectory)
         }
         try fileManager.createDirectory(at: workDirectory, withIntermediateDirectories: true)
 
-        let synthetic = try SyntheticBenchmarkCorpus.create(in: workDirectory)
+        let synthetic = try SyntheticBenchmarkCorpus.create(
+            in: workDirectory,
+            folderFileCount: folderBudget.fileCount,
+            detailPixelDimension: rasterBudget.detailPixelDimension
+        )
         var media = try synthetic.rasterMedia.map {
             try BenchmarkMedia(url: $0, origin: "synthetic")
         }

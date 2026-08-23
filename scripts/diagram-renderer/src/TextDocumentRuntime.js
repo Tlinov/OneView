@@ -1,6 +1,6 @@
 import { TextDocumentEditor } from "./TextDocumentEditor.js";
 
-const BRIDGE_VERSION = 5;
+const BRIDGE_VERSION = 6;
 const root = document.getElementById("document-editor");
 const assets = Object.freeze({
   beautifulWorkerURL: new URL("./beautiful-mermaid-worker.min.js", import.meta.url).href,
@@ -17,9 +17,9 @@ const postMessage = (message) => {
 const renderer = new globalThis.MermaidDiagramRenderer(assets);
 const editor = new TextDocumentEditor({ parent: root, diagramRenderer: renderer, postMessage });
 
-async function update(rawPayload) {
+async function prepareDocument(rawPayload) {
   const payload = validate(rawPayload);
-  return editor.update(payload);
+  return editor.prepareDocument(payload);
 }
 
 function validate(payload) {
@@ -34,6 +34,9 @@ function validate(payload) {
   }
   if (typeof payload.source !== "string") {
     throw new TypeError("Document source must be a string");
+  }
+  if (typeof payload.isEditable !== "boolean") {
+    throw new TypeError("Document editing state is required");
   }
   let documentBase;
   let resourceBase;
@@ -64,6 +67,8 @@ function inspect() {
     revision: editor.pendingRevision,
     pendingRevision: editor.pendingRevision,
     committedRevision: editor.committedRevision,
+    preparedDocumentID: editor.preparedDocument?.payload.documentID || "",
+    installedDocumentID: editor.installedDocument?.candidate.payload.documentID || "",
     commitCount: editor.commitCount,
     source: editor.source,
     pending: editor.pendingRevision !== editor.committedRevision,
@@ -107,7 +112,11 @@ function svgForBlock(index) {
 
 const bridge = Object.freeze({
   version: BRIDGE_VERSION,
-  update,
+  prepareDocument,
+  installPreparedDocument: (revision) => editor.installPreparedDocument(revision),
+  acknowledgeCommit: (revision) => editor.acknowledgeCommit(revision),
+  rollbackCommit: (revision) => editor.rollbackCommit(revision),
+  discardPreparedDocument: (revision) => editor.discardPreparedDocument(revision),
   inspect,
   selectAll: () => editor.selectAll(),
   undo: () => editor.undo(),

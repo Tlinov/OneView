@@ -43,6 +43,38 @@ struct ImageIORasterDecoderTests {
         #expect(nativeSize.image.height == 400)
     }
 
+    @Test func workingSetPolicyPublishesAndRendersTheEffectiveTier() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-working-set-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let destination = try #require(CGImageDestinationCreateWithURL(
+            url as CFURL,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ))
+        try CGImageDestinationAddImage(
+            destination,
+            sizedImage(width: 800, height: 400, color: .systemIndigo),
+            nil
+        )
+        #expect(CGImageDestinationFinalize(destination))
+        let budget = PresentationMemoryBudget(
+            maximumRetainedBytes: 1024,
+            maximumTransientBytes: 100 * 1024
+        )
+        let decoder = ImageIORasterDecoder(
+            memoryBudget: budget,
+            workingSetPolicy: RasterWorkingSetPolicy(maximumWorkingBytes: 100 * 1024)
+        )
+
+        let decoded = try await decoder.decode(url, frameIndex: 0, maxPixelSize: 800)
+
+        #expect(decoded.effectiveMaxPixelSize < 800)
+        #expect(max(decoded.image.width, decoded.image.height) <= decoded.effectiveMaxPixelSize)
+        #expect(await budget.snapshot().reservedBytes == 0)
+    }
+
     @Test func decodesEveryAnimatedFrameAndItsTiming() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-animation-\(UUID().uuidString).gif")

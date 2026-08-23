@@ -4,6 +4,8 @@ import Foundation
 import PDFKit
 import Testing
 
+@MainActor
+@Suite(.serialized)
 struct PDFPreviewRendererTests {
     @Test func decodesRequestedPage() async throws {
         let url = FileManager.default.temporaryDirectory
@@ -28,12 +30,21 @@ struct PDFPreviewRendererTests {
         #expect(decoded.image.width > 0)
     }
 
-    @Test func rejectsNonPDFExtensionBeforeOpeningDocument() async {
-        let url = URL(fileURLWithPath: "/tmp/oneview-not-a-pdf.png")
+    @Test func rendersPDFIdentityWithoutReclassifyingItsExtension() async throws {
+        let sourceURL = try makePDF(pages: 1)
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-signature-pdf-\(UUID().uuidString).data")
+        try FileManager.default.moveItem(at: sourceURL, to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
 
-        await #expect(throws: PresentationPreparationError.unsupported) {
-            _ = try await PDFPreviewRenderer().render(url, itemIndex: 0, maxPixelSize: 800)
-        }
+        let preview = try await PDFPreviewRenderer().render(
+            url,
+            itemIndex: 0,
+            maxPixelSize: 800
+        )
+
+        #expect(preview.formatName == "PDF")
+        #expect(preview.itemCount == 1)
     }
 
     @Test func rotatedPagePublishesAndRendersItsDisplayedOrientation() async throws {
@@ -58,7 +69,7 @@ struct PDFPreviewRendererTests {
         #expect(decoded.image.height == 800)
     }
 
-    @Test func parsesTheDocumentOnceAcrossPagesAndZoomLevels() async throws {
+    @Test func releasesOpaquePDFKitDocumentsBetweenSequentialRenders() async throws {
         let url = try makePDF(pages: 2)
         defer { try? FileManager.default.removeItem(at: url) }
         let store = PDFDocumentStore()
@@ -68,23 +79,61 @@ struct PDFPreviewRendererTests {
         _ = try await decoder.render(url, itemIndex: 1, maxPixelSize: 800)
         _ = try await decoder.render(url, itemIndex: 0, maxPixelSize: 4096)
 
-        #expect(store.documentLoads == 1)
+        #expect(store.documentLoads == 3)
     }
 
-    @Test func processBudgetEvictionDropsTheParsedPassiveDocument() async throws {
-        let url = try makePDF(pages: 2)
+    @Test func passivePDFKitDocumentNeverLeavesItsSerialExecutor() async throws {
+        let url = try makePDF(pages: 1)
         defer { try? FileManager.default.removeItem(at: url) }
-        let budget = PresentationResourceBudget(maximumBytes: 1024 * 1024)
-        let store = PDFDocumentStore(resourceBudget: budget)
+        let executor = PDFKitRenderingExecutor(label: "com.oneview.tests.pdfkit-lifetime")
+        let lifetime = PDFKitExecutorLifetimeProbe(executor: executor)
+        let store = PDFDocumentStore(
+            documentLoader: { url in
+                ObservedPDFDocument(url: url, lifetime: lifetime)
+            },
+            pdfKitExecutor: executor,
+            renderHook: lifetime.recordRender
+        )
 
-        _ = try await store.render(url) { $0.pageCount }
-        _ = try await store.render(url) { $0.pageCount }
-        #expect(store.documentLoads == 1)
+        let pageCount = try await renderPDF(store: store, url: url).itemCount
 
-        await budget.handleMemoryPressure()
-        _ = try await store.render(url) { $0.pageCount }
+        #expect(pageCount == 1)
+        try await waitForPDFCondition { lifetime.hasRetired }
+        #expect(lifetime.creationWasConfined)
+        #expect(lifetime.renderWasConfined)
+        #expect(lifetime.retirementWasConfined)
+    }
 
-        #expect(store.documentLoads == 2)
+    @Test func parseAdmissionRejectsBeforePDFKitStarts() async throws {
+        let url = try makePDF(pages: 1)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let loader = PDFDocumentLoaderProbe()
+        let budget = PresentationMemoryBudget(
+            maximumRetainedBytes: 1024,
+            maximumTransientBytes: 1
+        )
+        let store = PDFDocumentStore(
+            documentLoader: loader.load,
+            memoryBudget: budget,
+            memoryPolicy: PDFPreparationMemoryPolicy(
+                maximumSourceBytes: 64 * 1024,
+                minimumWorkingBytes: 16 * 1024,
+                workingSetMultiplier: 1
+            )
+        )
+
+        await #expect(throws: PresentationMemoryError.transientLimitExceeded(
+            requestedBytes: 16 * 1024,
+            maximumBytes: 1
+        )) {
+            _ = try await PDFPreviewRenderer(store: store).render(
+                url,
+                itemIndex: 0,
+                maxPixelSize: 64
+            )
+        }
+        #expect(loader.loadCount == 0)
+        #expect(await budget.snapshot().reservations == 0)
     }
 
     @Test func coalescesConcurrentColdDocumentLoads() async throws {
@@ -94,12 +143,12 @@ struct PDFPreviewRendererTests {
         let store = PDFDocumentStore(documentLoader: loader.load)
 
         let first = Task.detached {
-            try await store.render(url) { $0.pageCount }
+            try await renderPDF(store: store, url: url).itemCount
         }
         #expect(loader.waitUntilFirstLoadStarts())
 
         let second = Task.detached {
-            try await store.render(url) { $0.pageCount }
+            try await renderPDF(store: store, url: url).itemCount
         }
         let duplicateLoadStarted = loader.waitForDuplicateLoad()
         loader.releaseLoads()
@@ -118,12 +167,12 @@ struct PDFPreviewRendererTests {
         let store = PDFDocumentStore(documentLoader: loader.load)
 
         let first = Task.detached {
-            try await store.render(url) { $0.pageCount }
+            try await renderPDF(store: store, url: url).itemCount
         }
         #expect(loader.waitUntilFirstLoadStarts())
 
         let second = Task.detached {
-            try await store.render(url) { $0.pageCount }
+            try await renderPDF(store: store, url: url).itemCount
         }
         let duplicateLoadStarted = loader.waitForDuplicateLoad()
         loader.releaseLoads()
@@ -145,7 +194,7 @@ struct PDFPreviewRendererTests {
         let loader = BlockingPDFDocumentLoader()
         let store = PDFDocumentStore(documentLoader: loader.load)
         let leader = Task.detached {
-            try await store.render(url) { $0.pageCount }
+            try await renderPDF(store: store, url: url).itemCount
         }
         #expect(loader.waitUntilFirstLoadStarts())
 
@@ -154,7 +203,7 @@ struct PDFPreviewRendererTests {
         let waiter = Task.detached {
             started.recordStart()
             defer { completed.recordCompletion() }
-            return try await store.render(url) { $0.pageCount }
+            return try await renderPDF(store: store, url: url).itemCount
         }
         #expect(started.waitUntilStarted())
         try await Task.sleep(for: .milliseconds(20))
@@ -170,16 +219,48 @@ struct PDFPreviewRendererTests {
         #expect(try await leader.value == 1)
     }
 
+    @Test func cancelledColdParseKeepsItsTransientReservationUntilPDFKitReturns() async throws {
+        let url = try makePDF(pages: 1)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let loader = BlockingPDFDocumentLoader()
+        let budget = PresentationMemoryBudget(
+            maximumRetainedBytes: 1024,
+            maximumTransientBytes: 64 * 1024
+        )
+        let store = PDFDocumentStore(
+            documentLoader: loader.load,
+            memoryBudget: budget,
+            memoryPolicy: PDFPreparationMemoryPolicy(
+                maximumSourceBytes: 64 * 1024,
+                minimumWorkingBytes: 16 * 1024,
+                workingSetMultiplier: 1
+            )
+        )
+        let render = Task.detached {
+            try await renderPDF(store: store, url: url).itemCount
+        }
+        #expect(loader.waitUntilFirstLoadStarts())
+
+        render.cancel()
+        await #expect(throws: CancellationError.self) {
+            try await render.value
+        }
+        #expect(await budget.snapshot().reservations == 1)
+
+        loader.releaseLoads()
+        try await waitForPDFCondition {
+            await budget.snapshot().reservations == 0
+        }
+    }
+
     @Test func cancelledRenderWaiterNeverEntersTheExpensiveRenderBody() async throws {
         let url = try makePDF(pages: 1)
         defer { try? FileManager.default.removeItem(at: url) }
-        let store = PDFDocumentStore()
-        _ = try await store.render(url) { $0.pageCount }
         let holder = BlockingPDFRender()
-        let cancelledBody = PDFRenderCallProbe()
+        let store = PDFDocumentStore(renderHook: holder.holdFirstRender)
 
         let activeRender = Task.detached {
-            try await store.render(url) { _ in holder.hold() }
+            try await renderPDF(store: store, url: url)
         }
         #expect(holder.waitUntilHeld())
 
@@ -188,7 +269,7 @@ struct PDFPreviewRendererTests {
         let cancelledRender = Task.detached {
             waiterStart.recordStart()
             defer { waiterCompletion.recordCompletion() }
-            return try await store.render(url) { _ in cancelledBody.recordCall() }
+            return try await renderPDF(store: store, url: url)
         }
         #expect(waiterStart.waitUntilStarted())
         try await Task.sleep(for: .milliseconds(20))
@@ -200,8 +281,8 @@ struct PDFPreviewRendererTests {
         await #expect(throws: CancellationError.self) {
             try await cancelledRender.value
         }
-        try await activeRender.value
-        #expect(cancelledBody.callCount == 0)
+        _ = try await activeRender.value
+        #expect(holder.callCount == 1)
     }
 
     @Test func contentChangeInvalidatesTheParsedDocument() async throws {
@@ -257,6 +338,31 @@ struct PDFPreviewRendererTests {
     }
 }
 
+private func waitForPDFCondition(
+    timeout: Duration = .seconds(1),
+    _ condition: @escaping @Sendable () async -> Bool
+) async throws {
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: timeout)
+    while await !condition() {
+        guard clock.now < deadline else {
+            throw PresentationPreparationError.timedOut
+        }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+}
+
+private func renderPDF(
+    store: PDFDocumentStore,
+    url: URL
+) async throws -> PassivePreviewArtifact {
+    try await PDFPreviewRenderer(store: store).render(
+        url,
+        itemIndex: 0,
+        maxPixelSize: 64
+    )
+}
+
 private final class BlockingPDFDocumentLoader: @unchecked Sendable {
     private let lock = NSLock()
     private let firstLoadStarted = DispatchSemaphore(value: 0)
@@ -304,11 +410,36 @@ private final class BlockingPDFDocumentLoader: @unchecked Sendable {
     }
 }
 
+private final class PDFDocumentLoaderProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+
+    var loadCount: Int {
+        lock.withLock { calls }
+    }
+
+    func load(_ url: URL) -> PDFDocument? {
+        lock.withLock { calls += 1 }
+        return PDFDocument(url: url)
+    }
+}
+
 private final class BlockingPDFRender: @unchecked Sendable {
+    private let lock = NSLock()
     private let held = DispatchSemaphore(value: 0)
     private let releaseSignal = DispatchSemaphore(value: 0)
+    private var calls = 0
 
-    func hold() {
+    var callCount: Int {
+        lock.withLock { calls }
+    }
+
+    func holdFirstRender() {
+        let call = lock.withLock {
+            calls += 1
+            return calls
+        }
+        guard call == 1 else { return }
         held.signal()
         releaseSignal.wait()
     }
@@ -334,23 +465,6 @@ private final class PDFRenderStartProbe: @unchecked Sendable {
     }
 }
 
-private final class PDFRenderCallProbe: @unchecked Sendable {
-    private let lock = NSLock()
-    private var calls = 0
-
-    var callCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return calls
-    }
-
-    func recordCall() {
-        lock.lock()
-        calls += 1
-        lock.unlock()
-    }
-}
-
 private final class PDFTaskCompletionProbe: @unchecked Sendable {
     private let completed = DispatchSemaphore(value: 0)
 
@@ -360,5 +474,59 @@ private final class PDFTaskCompletionProbe: @unchecked Sendable {
 
     func waitUntilCompleted() -> Bool {
         completed.wait(timeout: .now() + 1) == .success
+    }
+}
+
+private final class ObservedPDFDocument: PDFDocument {
+    private let lifetime: PDFKitExecutorLifetimeProbe
+
+    init?(url: URL, lifetime: PDFKitExecutorLifetimeProbe) {
+        self.lifetime = lifetime
+        super.init(url: url)
+        lifetime.recordCreation()
+    }
+
+    deinit {
+        lifetime.recordRetirement()
+    }
+}
+
+private final class PDFKitExecutorLifetimeProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private let executor: PDFKitRenderingExecutor
+    private var creation: Bool?
+    private var render: Bool?
+    private var retirement: Bool?
+
+    init(executor: PDFKitRenderingExecutor) {
+        self.executor = executor
+    }
+
+    var creationWasConfined: Bool {
+        lock.withLock { creation == true }
+    }
+
+    var renderWasConfined: Bool {
+        lock.withLock { render == true }
+    }
+
+    var retirementWasConfined: Bool {
+        lock.withLock { retirement == true }
+    }
+
+    var hasRetired: Bool {
+        lock.withLock { retirement != nil }
+    }
+
+    func recordCreation() {
+        lock.withLock { creation = executor.isCurrentExecutor }
+    }
+
+    func recordRender() {
+        lock.withLock { render = executor.isCurrentExecutor }
+    }
+
+    func recordRetirement() {
+        lock.withLock { retirement = executor.isCurrentExecutor }
     }
 }

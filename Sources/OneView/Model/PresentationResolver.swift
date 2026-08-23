@@ -12,6 +12,11 @@ enum PresentationPlan: Equatable {
     case systemPreview
 }
 
+private struct PresentationFilePrefix {
+    let data: Data
+    let isTruncated: Bool
+}
+
 actor PresentationResolver {
     typealias ResolutionOverride = @Sendable (URL) async throws -> PresentationPlan
 
@@ -35,20 +40,13 @@ actor PresentationResolver {
 
         let url = url.standardizedFileURL
         let prefix = try filePrefix(url, maximumCount: 4096)
-        let hintedKind = MediaFormatPolicy.kind(for: url)
-        if SVGSourceSniffer.recognizes(prefix) { return .svg }
-        if prefix.starts(with: Data("%PDF-".utf8)) { return .pdf }
+        if SVGSourceSniffer.recognizes(prefix.data) { return .svg }
+        if prefix.data.starts(with: Data("%PDF-".utf8)) { return .pdf }
 
-        switch hintedKind {
-        case .image:
-            if imageIOCanOpen(url) { return .raster }
-            return .systemPreview
-        case .video:
-            return await videoIsPlayable(url) ? .video : .systemPreview
-        case let .text(format):
-            return .text(format)
-        case nil:
-            break
+        if let declared = SupportedFormatsCatalog.definition(
+            for: url.pathExtension.lowercased()
+        ) {
+            return await resolveDeclared(declared, url: url, prefix: prefix)
         }
 
         if imageIOCanOpen(url) { return .raster }
@@ -57,6 +55,34 @@ actor PresentationResolver {
             return .video
         }
         return .systemPreview
+    }
+
+    private func resolveDeclared(
+        _ format: SupportedFormatDefinition,
+        url: URL,
+        prefix: PresentationFilePrefix
+    ) async -> PresentationPlan {
+        switch format.runtimeHint {
+        case .raster:
+            imageIOCanOpen(url) ? .raster : .systemPreview
+        case .pdf, .svg:
+            // Their signatures were checked before this method. A file carrying
+            // only the extension does not get silently flattened by ImageIO.
+            .systemPreview
+        case .video:
+            await videoIsPlayable(url) ? .video : .systemPreview
+        case .text:
+            if TextDocumentLoader.hasReversibleTextEvidence(
+                in: prefix.data,
+                mayEndMidCharacter: prefix.isTruncated
+            ), let documentFormat = TextDocumentFormat.detectExplicit(
+                filenameExtension: format.extension
+            ) {
+                .text(documentFormat)
+            } else {
+                .systemPreview
+            }
+        }
     }
 
     private func imageIOCanOpen(_ url: URL) -> Bool {
@@ -71,7 +97,10 @@ actor PresentationResolver {
         return await (try? asset.load(.isPlayable)) == true
     }
 
-    private func filePrefix(_ url: URL, maximumCount: Int) throws -> Data {
+    private func filePrefix(
+        _ url: URL,
+        maximumCount: Int
+    ) throws -> PresentationFilePrefix {
         let handle: FileHandle
         do {
             handle = try FileHandle(forReadingFrom: url)
@@ -80,7 +109,11 @@ actor PresentationResolver {
         }
         defer { try? handle.close() }
         do {
-            return try handle.read(upToCount: maximumCount) ?? Data()
+            let data = try handle.read(upToCount: maximumCount + 1) ?? Data()
+            return PresentationFilePrefix(
+                data: Data(data.prefix(maximumCount)),
+                isTruncated: data.count > maximumCount
+            )
         } catch {
             throw PresentationPreparationError.unreadable
         }

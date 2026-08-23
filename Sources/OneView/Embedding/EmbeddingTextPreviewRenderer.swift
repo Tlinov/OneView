@@ -1,7 +1,6 @@
 import AppKit
 import CoreGraphics
-import SwiftUI
-import WebKit
+@preconcurrency import WebKit
 
 @MainActor
 enum EmbeddingTextPreviewRenderer {
@@ -13,23 +12,15 @@ enum EmbeddingTextPreviewRenderer {
         fileURL: URL,
         maximumPixelDimension: Int
     ) async throws -> CGImage {
-        await renderGate.acquire()
-        do {
-            let image = switch format {
-            case .markdown, .mermaid, .source:
-                try await renderFormattedText(
-                    source,
-                    format: format,
-                    fileURL: fileURL,
-                    maximumPixelDimension: maximumPixelDimension
-                )
-            }
-            await renderGate.release()
-            return image
-        } catch {
-            await renderGate.release()
-            throw error
-        }
+        try await renderGate.acquire()
+        defer { renderGate.release() }
+        try Task.checkCancellation()
+        return try await renderFormattedText(
+            source,
+            format: format,
+            fileURL: fileURL,
+            maximumPixelDimension: maximumPixelDimension
+        )
     }
 
     private static func renderFormattedText(
@@ -38,11 +29,15 @@ enum EmbeddingTextPreviewRenderer {
         fileURL: URL,
         maximumPixelDimension: Int
     ) async throws -> CGImage {
-        let document = EditableTextDocument(url: fileURL, format: format, source: source)
-        let controller = NSHostingController(
-            rootView: TextDocumentCanvas(document: document, allowsEditing: false)
+        let document = EditableTextDocument(
+            url: fileURL,
+            format: format,
+            source: source,
+            writer: { _, _ in }
         )
+        let presentation = TextPresentationController()
         let size = previewSize(maximumPixelDimension)
+        presentation.canvasView.frame = NSRect(origin: .zero, size: size)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless],
@@ -50,78 +45,32 @@ enum EmbeddingTextPreviewRenderer {
             defer: false
         )
         window.isReleasedWhenClosed = false
-        window.contentViewController = controller
+        window.contentView = presentation.canvasView
         window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
         window.orderFrontRegardless()
-        defer { window.orderOut(nil) }
+        defer {
+            presentation.invalidate()
+            window.orderOut(nil)
+        }
 
-        let webView = try await waitForWebView(in: controller.view)
-        try await waitForDocumentCommit(in: webView)
-        let snapshot = try await snapshot(webView)
-        return try rasterize(snapshot)
+        try await presentation.prepareReplacement(document, allowsEditing: false)
+        try Task.checkCancellation()
+        try presentation.commitPreparedReplacement(document)
+
+        let configuration = WKSnapshotConfiguration()
+        configuration.rect = presentation.surface.renderingView.bounds
+        configuration.afterScreenUpdates = true
+        let image = try await WebKitFrameProbe().snapshot(
+            of: presentation.surface.renderingView,
+            configuration: configuration,
+            timeout: .seconds(2)
+        )
+        return try rasterize(image)
     }
 
     private static func previewSize(_ maximumPixelDimension: Int) -> CGSize {
         let width = CGFloat(maximumPixelDimension)
         return CGSize(width: width, height: max(48, width * 0.75))
-    }
-
-    private static func findWebView(in view: NSView) -> WKWebView? {
-        if let webView = view as? WKWebView { return webView }
-        for subview in view.subviews {
-            if let webView = findWebView(in: subview) { return webView }
-        }
-        return nil
-    }
-
-    private static func waitForWebView(in view: NSView) async throws -> WKWebView {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(2))
-        while clock.now < deadline {
-            view.layoutSubtreeIfNeeded()
-            if let webView = findWebView(in: view) { return webView }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        throw EmbeddingTextPreviewError("SwiftUI did not mount WKWebView")
-    }
-
-    private static func waitForDocumentCommit(in webView: WKWebView) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(4))
-        while clock.now < deadline {
-            let committed = try? await evaluateCommitState(in: webView)
-            if committed == true { return }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        throw EmbeddingTextPreviewError("Markdown renderer did not commit")
-    }
-
-    private static func evaluateCommitState(in webView: WKWebView) async throws -> Bool {
-        try await withCheckedThrowingContinuation { continuation in
-            webView.evaluateJavaScript(
-                "window.OneViewDocumentBridge?.inspect?.().commitCount > 0"
-            ) { value, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume(returning: value as? Bool ?? false)
-                }
-            }
-        }
-    }
-
-    private static func snapshot(_ webView: WKWebView) async throws -> NSImage {
-        try await withCheckedThrowingContinuation { continuation in
-            webView.takeSnapshot(with: nil) { image, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else if let image {
-                    continuation.resume(returning: image)
-                } else {
-                    continuation.resume(throwing: EmbeddingTextPreviewError("WKWebView returned no snapshot"))
-                }
-            }
-        }
     }
 
     private static func rasterize(_ image: NSImage) throws -> CGImage {
@@ -139,7 +88,7 @@ enum EmbeddingTextPreviewRenderer {
             bytesPerRow: 0,
             bitsPerPixel: 0
         ), let context = NSGraphicsContext(bitmapImageRep: bitmap)
-        else { throw EmbeddingTextPreviewError("could not allocate snapshot raster") }
+        else { throw PresentationPreparationError.renderingFailed }
 
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
@@ -147,35 +96,50 @@ enum EmbeddingTextPreviewRenderer {
         context.flushGraphics()
         NSGraphicsContext.restoreGraphicsState()
         guard let rendered = bitmap.cgImage else {
-            throw EmbeddingTextPreviewError("snapshot raster has no CGImage")
+            throw PresentationPreparationError.renderingFailed
         }
         return rendered
     }
 }
 
-private struct EmbeddingTextPreviewError: LocalizedError {
-    let errorDescription: String?
-
-    init(_ description: String) {
-        errorDescription = description
+@MainActor
+final class EmbeddingSnapshotGate {
+    private struct Waiter {
+        let id: UUID
+        let continuation: CheckedContinuation<Void, Error>
     }
-}
 
-private actor EmbeddingSnapshotGate {
     private var available: Int
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var waiters: [Waiter] = []
 
     init(limit: Int) {
         available = max(limit, 1)
     }
 
-    func acquire() async {
+    func acquire() async throws {
+        try Task.checkCancellation()
         if available > 0 {
             available -= 1
             return
         }
-        await withCheckedContinuation { continuation in
-            waiters.append(continuation)
+        let waiterID = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                waiters.append(Waiter(id: waiterID, continuation: continuation))
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.cancel(waiterID)
+            }
+        }
+        do {
+            try Task.checkCancellation()
+        } catch {
+            // `release()` may have granted this waiter just before its task was
+            // cancelled. Return that already-consumed slot before the caller
+            // gets a chance to install its own lease defer.
+            release()
+            throw error
         }
     }
 
@@ -183,7 +147,12 @@ private actor EmbeddingSnapshotGate {
         if waiters.isEmpty {
             available += 1
         } else {
-            waiters.removeFirst().resume()
+            waiters.removeFirst().continuation.resume()
         }
+    }
+
+    private func cancel(_ waiterID: UUID) {
+        guard let index = waiters.firstIndex(where: { $0.id == waiterID }) else { return }
+        waiters.remove(at: index).continuation.resume(throwing: CancellationError())
     }
 }

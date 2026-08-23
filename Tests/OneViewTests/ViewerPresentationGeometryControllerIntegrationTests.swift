@@ -103,6 +103,29 @@ struct ViewerGeometryControllerTests {
 
 extension ViewerGeometryControllerTests {
     @MainActor
+    @Test func implicitWindowScalerUsesTheDisplayThatEstablishedTheFit() throws {
+        let window = makeWindow()
+        let sizer = ViewerPresentationGeometryController()
+        let fittedDisplay = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 4000, y: 25, width: 8000, height: 6000),
+            backingScale: 2
+        )
+
+        sizer.fit(
+            window: window,
+            assetID: URL(fileURLWithPath: "/tmp/display-owned-zoom.png"),
+            sourceGeometry: .pixels(CGSize(width: 1200, height: 800)),
+            display: fittedDisplay
+        )
+
+        let plan = try #require(sizer.windowScaler(for: window).plan(4))
+
+        #expect(plan.magnification == 4)
+        #expect(plan.backingScale == fittedDisplay.backingScale)
+        #expect(fittedDisplay.visibleFrame.contains(plan.targetFrame))
+    }
+
+    @MainActor
     @Test func renameKeepsTheFittedSessionAndItsCurrentWindowZoom() {
         let window = makeWindow()
         let sizer = ViewerPresentationGeometryController()

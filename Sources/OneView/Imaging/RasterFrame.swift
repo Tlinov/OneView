@@ -85,10 +85,17 @@ struct RasterFrame: @unchecked Sendable {
 struct RasterDecode: @unchecked Sendable {
     let container: RasterContainer
     let frame: RasterFrame
+    let effectiveMaxPixelSize: Int
 
-    init(container: RasterContainer, frame: RasterFrame) {
+    init(
+        container: RasterContainer,
+        frame: RasterFrame,
+        effectiveMaxPixelSize: Int? = nil
+    ) {
         self.container = container
         self.frame = frame
+        self.effectiveMaxPixelSize = effectiveMaxPixelSize
+            ?? max(frame.image.width, frame.image.height)
     }
 
     init(
@@ -98,7 +105,8 @@ struct RasterDecode: @unchecked Sendable {
         frameIndex: Int,
         frameCount: Int,
         frameDuration: TimeInterval?,
-        temporalModel: RasterTemporalModel
+        temporalModel: RasterTemporalModel,
+        effectiveMaxPixelSize: Int? = nil
     ) {
         container = RasterContainer(
             sourceGeometry: sourceGeometry,
@@ -112,6 +120,7 @@ struct RasterDecode: @unchecked Sendable {
             )
         )
         frame = RasterFrame(image: image, index: frameIndex, duration: frameDuration)
+        self.effectiveMaxPixelSize = effectiveMaxPixelSize ?? max(image.width, image.height)
     }
 
     var image: CGImage {
@@ -149,7 +158,8 @@ struct RasterDecode: @unchecked Sendable {
     func replacingSourceGeometry(_ sourceGeometry: ImageSourceGeometry) -> RasterDecode {
         RasterDecode(
             container: container.replacingSourceGeometry(sourceGeometry),
-            frame: frame
+            frame: frame,
+            effectiveMaxPixelSize: effectiveMaxPixelSize
         )
     }
 }

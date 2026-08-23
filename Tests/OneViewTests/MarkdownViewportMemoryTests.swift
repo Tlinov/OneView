@@ -16,9 +16,13 @@ struct MarkdownViewportMemoryTests {
             source: String(repeating: "A real CodeMirror reading line.\n\n", count: 400)
         )
         let memory = TextDocumentViewportMemory()
-        let hostingView = NSHostingView(rootView: TextDocumentCanvas(
-            document: document,
-            viewportMemory: memory
+        let hostingView = NSHostingView(rootView: TextDocumentFixtureView(
+            source: document.source,
+            presentationProfile: document.format.presentationProfile,
+            documentURL: document.url,
+            viewportMemory: memory,
+            isEditable: true,
+            replaceSource: document.replaceSource
         ))
         hostingView.sizingOptions = []
         let window = NSWindow(

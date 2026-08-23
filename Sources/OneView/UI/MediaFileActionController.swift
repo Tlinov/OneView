@@ -8,7 +8,7 @@ protocol MediaFileManaging: AnyObject {
 
 extension FileManager: MediaFileManaging {}
 
-protocol MediaFilePasteboardWriting: AnyObject {
+protocol OneViewPasteboardWriting: AnyObject {
     @discardableResult
     func clearContents() -> Int
     @discardableResult
@@ -19,7 +19,7 @@ protocol MediaFilePasteboardWriting: AnyObject {
     func setString(_ string: String, forType dataType: NSPasteboard.PasteboardType) -> Bool
 }
 
-extension NSPasteboard: MediaFilePasteboardWriting {}
+extension NSPasteboard: OneViewPasteboardWriting {}
 
 struct MediaFileApplication: Identifiable, Equatable {
     let url: URL
@@ -46,12 +46,12 @@ final class MediaFileActionController {
 
     private let workspace: any ExternalReferenceWorkspace
     private let fileManager: any MediaFileManaging
-    private let pasteboard: any MediaFilePasteboardWriting
+    private let pasteboard: any OneViewPasteboardWriting
 
     init(
         workspace: any ExternalReferenceWorkspace = NSWorkspace.shared,
         fileManager: any MediaFileManaging = FileManager.default,
-        pasteboard: any MediaFilePasteboardWriting = NSPasteboard.general
+        pasteboard: any OneViewPasteboardWriting = NSPasteboard.general
     ) {
         self.workspace = workspace
         self.fileManager = fileManager
@@ -122,14 +122,17 @@ final class MediaFileActionController {
 
     func rename(_ asset: ImageAsset, to fileName: String, viewer: ViewerModel) {
         guard let destinationURL = Self.destinationURL(for: asset, fileName: fileName) else {
-            presentError(title: "Не удалось переименовать", message: "Недопустимое имя файла.")
+            presentError(
+                title: OneViewL10n.string("file.rename.invalid_title"),
+                message: OneViewL10n.string("file.rename.invalid_name")
+            )
             return
         }
         guard destinationURL != asset.url.standardizedFileURL else { return }
         guard !fileManager.fileExists(atPath: destinationURL.path) else {
             presentError(
-                title: "Не удалось переименовать",
-                message: "Файл с таким именем уже существует."
+                title: OneViewL10n.string("file.rename.invalid_title"),
+                message: OneViewL10n.string("file.rename.exists")
             )
             return
         }
@@ -138,8 +141,8 @@ final class MediaFileActionController {
             guard let self, let viewer else { return }
             guard await viewer.prepareForFileMutation(asset) else {
                 presentError(
-                    title: "Не удалось переименовать",
-                    message: "Изменения документа не удалось сохранить."
+                    title: OneViewL10n.string("file.rename.invalid_title"),
+                    message: OneViewL10n.string("file.rename.save_failed")
                 )
                 return
             }
@@ -147,7 +150,10 @@ final class MediaFileActionController {
                 try fileManager.moveItem(at: asset.url, to: destinationURL)
                 viewer.acceptMovedFile(asset, to: destinationURL)
             } catch {
-                presentError(title: "Не удалось переименовать", message: error.localizedDescription)
+                presentError(
+                    title: OneViewL10n.string("file.rename.invalid_title"),
+                    message: error.localizedDescription
+                )
             }
         }
     }
@@ -158,8 +164,8 @@ final class MediaFileActionController {
             guard let self, let viewer else { return }
             guard await viewer.prepareForFileMutation(asset) else {
                 presentError(
-                    title: "Не удалось удалить файл",
-                    message: "Изменения документа не удалось сохранить."
+                    title: OneViewL10n.string("file.trash.failed_title"),
+                    message: OneViewL10n.string("file.rename.save_failed")
                 )
                 return
             }
@@ -167,7 +173,10 @@ final class MediaFileActionController {
                 try fileManager.trashItem(at: asset.url, resultingItemURL: nil)
                 viewer.acceptRemovedFile(asset)
             } catch {
-                presentError(title: "Не удалось удалить файл", message: error.localizedDescription)
+                presentError(
+                    title: OneViewL10n.string("file.trash.failed_title"),
+                    message: error.localizedDescription
+                )
             }
         }
     }
@@ -195,11 +204,11 @@ final class MediaFileActionController {
 
     private func renamedFileName(for asset: ImageAsset) -> String? {
         let alert = NSAlert()
-        alert.messageText = "Переименовать файл"
-        alert.informativeText = "Введите новое имя вместе с расширением."
+        alert.messageText = OneViewL10n.string("file.rename.title")
+        alert.informativeText = OneViewL10n.string("file.rename.prompt")
         alert.alertStyle = .informational
-        alert.addButton(withTitle: "Переименовать")
-        alert.addButton(withTitle: "Отмена")
+        alert.addButton(withTitle: OneViewL10n.string("file.rename.action"))
+        alert.addButton(withTitle: OneViewL10n.string("common.cancel"))
 
         let field = NSTextField(string: asset.name)
         field.frame.size = CGSize(width: 340, height: 24)
@@ -220,7 +229,7 @@ final class MediaFileActionController {
         alert.messageText = title
         alert.informativeText = message
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: OneViewL10n.string("common.ok"))
         alert.runModal()
     }
 

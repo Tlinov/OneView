@@ -3,58 +3,20 @@ import Combine
 import CoreGraphics
 import Foundation
 
-enum VideoPlaybackError: LocalizedError {
-    case unreadable
-
-    var errorDescription: String? {
-        "Не удалось открыть видео"
-    }
-}
-
-struct VideoPreparedSource: @unchecked Sendable {
-    let url: URL
-    let asset: AVURLAsset
-    let pixelSize: CGSize
-    let duration: TimeInterval
-
-    static func load(_ url: URL) async throws -> VideoPreparedSource {
-        try await PresentationInstrumentation.measure("PrepareSource") {
-            try Task.checkCancellation()
-            let url = url.standardizedFileURL
-            let asset = AVURLAsset(url: url)
-            guard try await asset.load(.isPlayable),
-                  let track = try await asset.loadTracks(withMediaType: .video).first
-            else {
-                throw VideoPlaybackError.unreadable
-            }
-
-            let duration = try await asset.load(.duration).seconds
-            let naturalSize = try await track.load(.naturalSize)
-            let transform = try await track.load(.preferredTransform)
-            let transformed = CGRect(origin: .zero, size: naturalSize).applying(transform)
-            let pixelSize = CGSize(width: abs(transformed.width), height: abs(transformed.height))
-            guard duration.isFinite, duration > 0, pixelSize.width > 0, pixelSize.height > 0 else {
-                throw VideoPlaybackError.unreadable
-            }
-
-            try Task.checkCancellation()
-            return VideoPreparedSource(
-                url: url,
-                asset: asset,
-                pixelSize: pixelSize,
-                duration: duration
-            )
-        }
-    }
-}
-
 @MainActor
 final class VideoPlaybackController: ObservableObject {
+    typealias FirstFrameReadiness = @MainActor (
+        VideoSurfaceView,
+        Duration
+    ) async throws -> Void
+
     let player: AVPlayer
     let canvasView: VideoSurfaceView
     let pixelSize: CGSize
     let duration: TimeInterval
 
+    private(set) var sourceURL: URL
+    private let sourceFingerprint: String
     @Published private(set) var currentTime: TimeInterval = 0
     @Published private(set) var isPlaying = false
 
@@ -64,30 +26,46 @@ final class VideoPlaybackController: ObservableObject {
     private var timeControlObserver: NSKeyValueObservation?
     private var previewSeekTask: Task<Void, Never>?
     private var preparationTask: Task<Void, Error>?
+    private let firstFrameReadiness: FirstFrameReadiness
     private var isScrubbing = false
     private var isPrepared = false
     private var isInvalidated = false
 
-    static func load(_ url: URL) async throws -> VideoPlaybackController {
-        let source = try await VideoPreparedSource.load(url)
-        try Task.checkCancellation()
-        return load(source)
+    static func load(_ source: VideoPreparedSource) -> VideoPlaybackController {
+        load(source, firstFrameReadiness: VideoFirstFrameProbe.wait)
     }
 
-    static func load(_ source: VideoPreparedSource) -> VideoPlaybackController {
+    static func load(
+        _ source: VideoPreparedSource,
+        firstFrameReadiness: @escaping FirstFrameReadiness
+    ) -> VideoPlaybackController {
         VideoPlaybackController(
+            sourceURL: source.url,
+            sourceFingerprint: source.sourceFingerprint,
             playerItem: AVPlayerItem(asset: source.asset),
             pixelSize: source.pixelSize,
-            duration: source.duration
+            duration: source.duration,
+            firstFrameReadiness: firstFrameReadiness
         )
     }
 
-    private init(playerItem: AVPlayerItem, pixelSize: CGSize, duration: TimeInterval) {
+    private init(
+        sourceURL: URL,
+        sourceFingerprint: String,
+        playerItem: AVPlayerItem,
+        pixelSize: CGSize,
+        duration: TimeInterval,
+        firstFrameReadiness: @escaping FirstFrameReadiness
+    ) {
         player = AVPlayer(playerItem: playerItem)
         canvasView = VideoSurfaceView()
+        self.sourceURL = sourceURL
+        self.sourceFingerprint = sourceFingerprint
         self.pixelSize = pixelSize
         self.duration = duration
+        self.firstFrameReadiness = firstFrameReadiness
         canvasView.player = player
+        canvasView.representedURL = sourceURL
         canvasView.frame.size = pixelSize
         observePlayback()
     }
@@ -130,6 +108,11 @@ final class VideoPlaybackController: ObservableObject {
         timeControlObserver?.invalidate()
         timeControlObserver = nil
         canvasView.invalidate()
+    }
+
+    func move(to url: URL) {
+        sourceURL = url.standardizedFileURL
+        canvasView.representedURL = sourceURL
     }
 
     func prepare() async throws {
@@ -294,19 +277,50 @@ final class VideoPlaybackController: ObservableObject {
             id: signposter.makeSignpostID()
         )
         defer { signposter.endInterval("FirstExactFrame", frameInterval) }
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(4))
-        while clock.now < deadline {
-            try Task.checkCancellation()
-            guard !isInvalidated else { throw CancellationError() }
-            canvasView.layoutSubtreeIfNeeded()
-            if canvasView.hasDrawableFrame {
-                isPrepared = true
-                return
-            }
-            try await Task.sleep(for: .milliseconds(10))
+        try await firstFrameReadiness(canvasView, .seconds(2))
+        try Task.checkCancellation()
+        guard !isInvalidated else { throw CancellationError() }
+        guard sourceFingerprint == FileContentFingerprint.make(for: sourceURL) else {
+            throw PresentationPreparationError.sourceChangedDuringPreparation
         }
-        throw PresentationPreparationError.timedOut
+        canvasView.layoutSubtreeIfNeeded()
+        guard canvasView.hasDrawableFrame else {
+            throw PresentationPreparationError.renderingFailed
+        }
+        isPrepared = true
+    }
+}
+
+private enum VideoFirstFrameProbe {
+    @MainActor
+    static func wait(
+        for canvasView: VideoSurfaceView,
+        timeout: Duration
+    ) async throws {
+        guard canvasView.bounds.width > 0, canvasView.bounds.height > 0 else {
+            throw PresentationPreparationError.renderingFailed
+        }
+        if canvasView.hasDrawableFrame { return }
+
+        let events = canvasView.readyForDisplayEvents()
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                for await isReady in events {
+                    try Task.checkCancellation()
+                    if isReady { return }
+                }
+                throw CancellationError()
+            }
+            group.addTask {
+                try await Task.sleep(for: timeout)
+                throw PresentationPreparationError.timedOut
+            }
+            defer { group.cancelAll() }
+            guard let result = try await group.next() else {
+                throw CancellationError()
+            }
+            return result
+        }
     }
 }
 

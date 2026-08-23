@@ -152,8 +152,8 @@ struct ViewerLifecycleTests {
 
 private extension ViewerModel {
     var visibleTextDocument: EditableTextDocument? {
-        guard case let .presented(_, .text(document)) = state else { return nil }
-        return document
+        guard case let .presented(_, .text(presentation)) = state else { return nil }
+        return presentation.document
     }
 
     var visibleReadyAssetID: URL? {

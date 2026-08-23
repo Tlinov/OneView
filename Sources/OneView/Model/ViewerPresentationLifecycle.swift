@@ -20,6 +20,11 @@ extension ViewerModel {
     private func requestSelectedFrameRender(maxPixelSize: Int) {
         let demand = max(maxPixelSize, 1)
         renderMaxPixelSize = demand
+        if var handoff = presentationHandoff {
+            handoff.refinementDemand = max(handoff.refinementDemand ?? 0, demand)
+            presentationHandoff = handoff
+            return
+        }
         guard case let .presented(committedAsset, .raster(presentation)) = state,
               let asset = selectedAsset,
               committedAsset.id == asset.id
@@ -40,6 +45,13 @@ extension ViewerModel {
             return
         }
         guard demand > loadedMaxPixelSize else { return }
+        if completedImageDemand?.covers(
+            assetID: asset.id,
+            frameIndex: targetFrameIndex,
+            maxPixelSize: demand
+        ) == true {
+            return
+        }
         presentation.playbackSession.cancelScheduledFrame()
         loadSelected(presentation: .refinement)
     }
@@ -60,21 +72,32 @@ extension ViewerModel {
         }
         if presentation != .refinement { publishPendingAsset(asset) }
         guard presentation != .refinement else {
-            loadImage(asset, presentation: presentation, epoch: epoch)
+            loadImageRefinement(
+                asset,
+                epoch: epoch
+            )
             return
         }
 
         loadingTask = Task { [weak self] in
-            await self?.resolveAndLoad(asset, presentation: presentation, epoch: epoch)
+            guard let self else { return }
+            await presentationRetirement.wait()
+            guard isCurrent(asset: asset, epoch: epoch), !Task.isCancelled else {
+                return
+            }
+            await loadInitialCandidate(
+                asset,
+                presentation: presentation,
+                epoch: epoch
+            )
         }
     }
 
     private func beginPresentationOperation() -> UInt64 {
+        cancelUnconsumedPresentationHandoff()
         loadingTask?.cancel()
-        if let pendingPresentation {
-            pendingPresentation.invalidate()
-            publishPendingPresentation(nil)
-        }
+        if let pendingCandidate { presentationRetirement.retire(pendingCandidate) }
+        publishPendingCandidate(nil)
         inFlightImageRequest = nil
         operationEpoch &+= 1
         return operationEpoch
@@ -82,69 +105,197 @@ extension ViewerModel {
 
     private func clearCommittedPresentation() {
         publishPendingAsset(nil)
-        if case let .presented(_, presentation) = state {
-            presentation.invalidate()
-        }
+        let previous = state
         publishState(.empty)
+        if case let .presented(_, presentation) = previous { presentation.invalidate() }
     }
 
-    private func resolveAndLoad(
+    private func loadInitialCandidate(
         _ asset: ImageAsset,
-        presentation: LoadPresentation,
+        presentation intent: LoadPresentation,
         epoch: UInt64
     ) async {
+        let requestedItemIndex = rasterTargetFrameIndex
+        let requestedMaxPixelSize = renderMaxPixelSize
+        var candidate: PresentationCandidate?
         do {
-            let plan = try await presentationResolver.resolve(asset.url)
-            guard isCurrent(asset: asset, epoch: epoch) else { return }
-            switch plan {
-            case .raster:
-                loadImage(asset, presentation: presentation, epoch: epoch)
-            case .pdf:
-                loadPDF(asset, epoch: epoch)
-            case .svg:
-                loadSVG(asset, epoch: epoch)
-            case .video:
-                loadVideo(asset, epoch: epoch)
-            case let .text(format):
-                loadTextDocument(asset, format: format, epoch: epoch)
-            case .systemPreview:
-                loadSystemPreview(asset, epoch: epoch)
-            }
-        } catch {
-            guard !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else { return }
-            commit(.failed(asset, error.localizedDescription), for: asset, epoch: epoch)
-        }
-    }
-
-    /// Полностью удовлетворяющий кэш коммитится один раз; prefetch-tier
-    /// показывается мгновенным первым кадром перед полным декодом.
-    private func presentCachedFrame(
-        _ asset: ImageAsset,
-        frameIndex: Int,
-        demand: Int,
-        epoch: UInt64
-    ) async -> Bool {
-        if let satisfied = await pipeline.cachedDecoded(
-            asset, frameIndex: frameIndex, satisfying: demand
-        ) {
-            guard !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else { return true }
-            acceptDecoded(satisfied, asset: asset, maxPixelSize: demand, epoch: epoch)
-            return true
-        }
-        if let preview = await pipeline.cachedPreview(asset, frameIndex: frameIndex) {
-            guard !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else { return true }
-            acceptDecoded(
-                preview, asset: asset,
-                maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize,
-                epoch: epoch
+            let built = try await candidateFactory.makeCandidate(
+                for: asset,
+                options: candidateOptions(
+                    for: asset,
+                    intent: intent,
+                    itemIndex: requestedItemIndex,
+                    maxPixelSize: requestedMaxPixelSize
+                )
             )
+            candidate = built
+            guard isCurrent(asset: asset, epoch: epoch), !Task.isCancelled else {
+                await presentationRetirement.retire(built).value
+                return
+            }
+
+            publishPendingCandidate(built)
+            await Task.yield()
+            try await built.prepare()
+            guard isCurrent(asset: asset, epoch: epoch),
+                  pendingCandidate === built,
+                  !Task.isCancelled
+            else {
+                await discardCandidate(built)
+                return
+            }
+
+            let prepared = try built.commit()
+            acceptInitialPresentation(
+                prepared,
+                asset: asset,
+                epoch: epoch,
+                requestedItemIndex: requestedItemIndex,
+                requestedMaxPixelSize: requestedMaxPixelSize
+            )
+        } catch is CancellationError {
+            if let candidate { await discardCandidate(candidate) }
+        } catch {
+            if let candidate { await discardCandidate(candidate) }
+            guard !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else { return }
+            if requestedItemIndex > 0 {
+                pageMemory.forget(asset.id)
+                frameTargetIndex = 0
+                pageTargetIndex = 0
+                loadSelected(presentation: .navigation)
+            } else {
+                commit(.failed(asset, error.localizedDescription), for: asset, epoch: epoch)
+            }
         }
-        return false
     }
 
-    private func loadImage(
+    private func candidateOptions(
+        for asset: ImageAsset,
+        intent: LoadPresentation,
+        itemIndex: Int,
+        maxPixelSize: Int
+    ) -> PresentationCandidateOptions {
+        var options = PresentationCandidateOptions()
+        options.itemIndex = itemIndex
+        options.rasterMaxPixelSize = maxPixelSize
+        options.rasterLoad = intent == .reload ? .reload : .navigation
+        options.rasterAllowsProgressivePreview = intent == .navigation
+        options.rasterSourceGeometryOverride = stableRasterGeometry(
+            for: asset,
+            frameIndex: itemIndex
+        )
+        options.autoplayAnimations = preferences.autoplayAnimations
+        options.autoplayVideos = preferences.autoplayVideos
+        options.svgScriptPolicy = preferences.svgScriptPolicy
+        options.textPresentation = currentTextPresentation
+        options.textViewportMemory = textDocumentViewportMemory
+        options.sessionFailure = { [weak self] presentation, error in
+            self?.handleSessionFailure(presentation, error: error)
+        }
+        return options
+    }
+
+    private func discardCandidate(_ candidate: PresentationCandidate) async {
+        if pendingCandidate === candidate { publishPendingCandidate(nil) }
+        await presentationRetirement.retire(candidate).value
+    }
+
+    private func stableRasterGeometry(
+        for asset: ImageAsset,
+        frameIndex: Int
+    ) -> ImageSourceGeometry? {
+        guard case let .presented(currentAsset, .raster(presentation)) = state,
+              currentAsset.id == asset.id,
+              presentation.frame.index == frameIndex,
+              presentation.container.sourceGeometry.isInferred
+        else { return nil }
+        return presentation.container.sourceGeometry
+    }
+
+    private func handleSessionFailure(
+        _ presentation: PreparedPresentation,
+        error: Error
+    ) {
+        guard case let .presented(asset, current) = state,
+              current.sharesLifecycleOwner(with: presentation)
+        else { return }
+        commit(
+            .failed(asset, error.localizedDescription),
+            for: asset,
+            epoch: operationEpoch
+        )
+    }
+
+    private func acceptInitialPresentation(
+        _ presentation: PreparedPresentation,
+        asset: ImageAsset,
+        epoch: UInt64,
+        requestedItemIndex: Int,
+        requestedMaxPixelSize: Int
+    ) {
+        guard isCurrent(asset: asset, epoch: epoch) else {
+            presentation.invalidate()
+            return
+        }
+
+        switch presentation {
+        case let .raster(raster):
+            let decoded = raster.decode
+            guard decoded.frameIndex == requestedItemIndex else {
+                presentation.invalidate()
+                commit(
+                    .failed(asset, PresentationPreparationError.renderingFailed.localizedDescription),
+                    for: asset,
+                    epoch: epoch
+                )
+                return
+            }
+            failedImageRequest = nil
+            loadedMaxPixelSize = max(loadedMaxPixelSize, decoded.effectiveMaxPixelSize)
+            completedImageDemand = CompletedImageDemand(
+                assetID: asset.id,
+                frameIndex: decoded.frameIndex,
+                maxPixelSize: decoded.effectiveMaxPixelSize
+            )
+            let refinementDemand = decoded.effectiveMaxPixelSize < requestedMaxPixelSize
+                ? requestedMaxPixelSize
+                : nil
+            commit(
+                .presented(asset, presentation),
+                for: asset,
+                epoch: epoch,
+                refinementDemand: refinementDemand
+            )
+            documentPagePrefetch.prefetchNeighbors(
+                of: asset,
+                visibleFrame: decoded,
+                maxPixelSize: viewportMaxPixelSize
+            )
+            if raster.playbackSession.isPlaying {
+                schedulePlayback(asset: asset, presentation: raster, frame: decoded)
+            }
+            prefetchNeighborsIfNeeded(for: asset)
+        case let .pdf(controller):
+            frameTargetIndex = controller.pageIndex
+            pageTargetIndex = controller.pageIndex
+            commit(.presented(asset, presentation), for: asset, epoch: epoch)
+        case .svg, .video, .text, .systemPreview:
+            commit(.presented(asset, presentation), for: asset, epoch: epoch)
+        }
+    }
+
+    private func prefetchNeighborsIfNeeded(for asset: ImageAsset) {
+        guard prefetchedAssetID != asset.id else { return }
+        prefetchedAssetID = asset.id
+        neighborPrefetch.prefetch(
+            catalog: catalog,
+            selectedIndex: selectedIndex,
+            maxPixelSize: viewportMaxPixelSize
+        )
+    }
+
+    private func loadImageRefinement(
         _ asset: ImageAsset,
-        presentation: LoadPresentation,
         epoch: UInt64
     ) {
         let targetFrameIndex = rasterTargetFrameIndex
@@ -158,45 +309,31 @@ extension ViewerModel {
         loadingTask = Task { [weak self, pipeline] in
             defer { self?.clearImageRequest(id: requestID) }
             do {
-                if presentation == .navigation {
-                    let satisfied = await self?.presentCachedFrame(
-                        asset,
-                        frameIndex: targetFrameIndex,
-                        demand: requestedMaxPixelSize,
-                        epoch: epoch
-                    ) == true
-                    if satisfied { return }
+                guard let self else { return }
+                await presentationRetirement.wait()
+                guard isCurrent(asset: asset, epoch: epoch), !Task.isCancelled else {
+                    return
                 }
-
                 let decoded = try await RasterPresentationLoad.decode(
                     asset,
                     frameIndex: targetFrameIndex,
                     maxPixelSize: requestedMaxPixelSize,
-                    intent: presentation,
+                    intent: .refinement,
                     pipeline: pipeline
                 )
-                guard let self, !Task.isCancelled,
+                guard !Task.isCancelled,
                       isCurrent(asset: asset, epoch: epoch),
                       rasterTargetFrameIndex == targetFrameIndex
                 else { return }
-                acceptDecoded(
-                    decoded,
-                    asset: asset,
-                    maxPixelSize: requestedMaxPixelSize,
-                    epoch: epoch
-                )
+                if acceptDecoded(decoded, asset: asset, epoch: epoch) {
+                    completedImageDemand = CompletedImageDemand(request)
+                }
             } catch {
                 guard let self, !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
                     return
                 }
                 if recoverFromFailedImageLoad(asset: asset, request: request) {
                     finishPendingLoad(of: asset)
-                } else if presentation != .refinement, targetFrameIndex > 0 {
-                    // Запомненная страница исчезла из файла — честный фолбэк к первой.
-                    pageMemory.forget(asset.id)
-                    frameTargetIndex = 0
-                    pageTargetIndex = 0
-                    loadSelected(presentation: .navigation)
                 } else {
                     commit(.failed(asset, error.localizedDescription), for: asset, epoch: epoch)
                 }
@@ -204,169 +341,18 @@ extension ViewerModel {
         }
     }
 
-    private func loadSVG(_ asset: ImageAsset, epoch: UInt64) {
-        let shouldAutoplay = preferences.autoplayAnimations
-        loadingTask = Task { [weak self, sourceRepository] in
-            do {
-                let document = try await sourceRepository.takeSVG(asset.url)
-                try Task.checkCancellation()
-                let presentation = SVGPresentationController(
-                    document: document,
-                    autoplay: shouldAutoplay
-                )
-                guard let self, isCurrent(asset: asset, epoch: epoch) else {
-                    presentation.invalidate()
-                    return
-                }
-                publishPendingPresentation(.svg(presentation))
-                await Task.yield()
-                do {
-                    try await presentation.prepare()
-                } catch {
-                    presentation.invalidate()
-                    throw error
-                }
-                guard !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
-                    presentation.invalidate()
-                    return
-                }
-                commit(.presented(asset, .svg(presentation)), for: asset, epoch: epoch)
-            } catch {
-                guard let self, !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
-                    return
-                }
-                commit(.failed(asset, error.localizedDescription), for: asset, epoch: epoch)
-            }
-        }
-    }
-
-    private func loadPDF(_ asset: ImageAsset, epoch: UInt64) {
-        let requestedPageIndex = frameTargetIndex
-        loadingTask = Task { [weak self, sourceRepository] in
-            do {
-                let source = try await sourceRepository.takePDF(asset.url)
-                try Task.checkCancellation()
-                let presentation = try PDFPresentationController.load(
-                    source,
-                    pageIndex: requestedPageIndex
-                )
-                guard let self, isCurrent(asset: asset, epoch: epoch) else {
-                    presentation.invalidate()
-                    return
-                }
-                frameTargetIndex = presentation.pageIndex
-                pageTargetIndex = presentation.pageIndex
-                publishPendingPresentation(.pdf(presentation))
-                await Task.yield()
-                do {
-                    try await presentation.prepare()
-                } catch {
-                    presentation.invalidate()
-                    throw error
-                }
-                guard !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
-                    presentation.invalidate()
-                    return
-                }
-                commit(.presented(asset, .pdf(presentation)), for: asset, epoch: epoch)
-            } catch {
-                guard let self, !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
-                    return
-                }
-                if requestedPageIndex > 0 {
-                    pageMemory.forget(asset.id)
-                    frameTargetIndex = 0
-                    pageTargetIndex = 0
-                    loadSelected(presentation: .navigation)
-                } else {
-                    commit(.failed(asset, error.localizedDescription), for: asset, epoch: epoch)
-                }
-            }
-        }
-    }
-
-    private func loadVideo(_ asset: ImageAsset, epoch: UInt64) {
-        let shouldAutoplay = preferences.autoplayVideos
-        loadingTask = Task { [weak self, sourceRepository] in
-            do {
-                let source = try await sourceRepository.takeVideo(asset.url)
-                try Task.checkCancellation()
-                let playback = VideoPlaybackController.load(source)
-                guard let self, isCurrent(asset: asset, epoch: epoch) else {
-                    playback.invalidate()
-                    return
-                }
-                publishPendingPresentation(.video(playback))
-                await Task.yield()
-                do {
-                    try await playback.prepare()
-                } catch {
-                    playback.invalidate()
-                    throw error
-                }
-                guard !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
-                    playback.invalidate()
-                    return
-                }
-                commit(.presented(asset, .video(playback)), for: asset, epoch: epoch)
-                if shouldAutoplay { playback.play() }
-            } catch {
-                guard let self, !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
-                    return
-                }
-                commit(.failed(asset, error.localizedDescription), for: asset, epoch: epoch)
-            }
-        }
-    }
-
-    private func loadSystemPreview(_ asset: ImageAsset, epoch: UInt64) {
-        let shouldAutoplay = preferences.autoplayVideos
-        loadingTask = Task { [weak self, sourceRepository] in
-            let source = try? await sourceRepository.takeSystemPreview(asset.url)
-            guard !Task.isCancelled else { return }
-            let presentation = SystemPreviewController(
-                url: asset.url,
-                autoplay: shouldAutoplay,
-                sourceGeometry: source?.sourceGeometry
-                    ?? .inferredPoints(CGSize(width: 900, height: 600))
-            )
-            guard let self, isCurrent(asset: asset, epoch: epoch) else {
-                presentation.invalidate()
-                return
-            }
-            publishPendingPresentation(.systemPreview(presentation))
-            await Task.yield()
-            do {
-                try await presentation.prepare()
-                guard !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
-                    presentation.invalidate()
-                    return
-                }
-                commit(
-                    .presented(asset, .systemPreview(presentation)),
-                    for: asset,
-                    epoch: epoch
-                )
-            } catch {
-                presentation.invalidate()
-                guard !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else { return }
-                commit(.failed(asset, error.localizedDescription), for: asset, epoch: epoch)
-            }
-        }
-    }
-
+    @discardableResult
     private func acceptDecoded(
         _ decoded: RasterDecode,
         asset: ImageAsset,
-        maxPixelSize: Int,
         epoch: UInt64
-    ) {
+    ) -> Bool {
         guard isCurrent(asset: asset, epoch: epoch),
               decoded.frameIndex == rasterTargetFrameIndex
-        else { return }
+        else { return false }
         let visibleDecoded = decodedWithStableInferredGeometry(decoded, asset: asset)
         failedImageRequest = nil
-        loadedMaxPixelSize = max(loadedMaxPixelSize, maxPixelSize)
+        loadedMaxPixelSize = max(loadedMaxPixelSize, visibleDecoded.effectiveMaxPixelSize)
         let isFrameTick = visibleDecoded.isAnimated
             && committedAnimationAsset == asset.id
             && pendingAsset == nil
@@ -405,6 +391,7 @@ extension ViewerModel {
                 catalog: catalog, selectedIndex: selectedIndex, maxPixelSize: viewportMaxPixelSize
             )
         }
+        return true
     }
 
     private var committedAnimationAsset: URL? {
@@ -444,57 +431,9 @@ extension ViewerModel {
         return true
     }
 
-    private func finishPendingLoad(of asset: ImageAsset) {
+    func finishPendingLoad(of asset: ImageAsset) {
         guard pendingAsset?.id == asset.id else { return }
         publishPendingAsset(nil)
-    }
-
-    func commit(_ nextState: State, for asset: ImageAsset, epoch: UInt64) {
-        guard isCurrent(asset: asset, epoch: epoch) else { return }
-
-        let retainsCurrentPresentation: Bool = if case let .presented(
-            _, currentPresentation
-        ) = state, case let .presented(_, nextPresentation) = nextState {
-            currentPresentation.sharesLifecycleOwner(with: nextPresentation)
-        } else {
-            false
-        }
-        let signposter = PresentationInstrumentation.signposter
-        let commitInterval = retainsCurrentPresentation ? nil : signposter.beginInterval(
-            "CommitPresentation",
-            id: signposter.makeSignpostID()
-        )
-        let updateInterval = retainsCurrentPresentation ? signposter.beginInterval(
-            "UpdatePresentation",
-            id: signposter.makeSignpostID()
-        ) : nil
-        defer {
-            if let commitInterval {
-                signposter.endInterval("CommitPresentation", commitInterval)
-            }
-            if let updateInterval {
-                signposter.endInterval("UpdatePresentation", updateInterval)
-            }
-        }
-
-        if let pendingPresentation {
-            let becomesCommitted: Bool = if case let .presented(_, nextPresentation) = nextState {
-                pendingPresentation.sharesLifecycleOwner(with: nextPresentation)
-            } else {
-                false
-            }
-            if !becomesCommitted {
-                pendingPresentation.invalidate()
-            }
-            publishPendingPresentation(nil)
-        }
-        if case let .presented(_, currentPresentation) = state {
-            if !retainsCurrentPresentation {
-                currentPresentation.invalidate()
-            }
-        }
-        publishState(nextState)
-        finishPendingLoad(of: asset)
     }
 
     func isCurrent(asset: ImageAsset, epoch: UInt64) -> Bool {
@@ -534,6 +473,7 @@ extension ViewerModel {
         pageTargetIndex = index
         loadedMaxPixelSize = 0
         failedImageRequest = nil
+        completedImageDemand = nil
         loadSelected(presentation: .navigation)
     }
 
@@ -554,7 +494,13 @@ extension ViewerModel {
                       selectedAsset?.id == asset.id,
                       presentation.playbackSession.targetFrameIndex == index
                 else { return }
-                acceptDecoded(decoded, asset: asset, maxPixelSize: demand, epoch: epoch)
+                if acceptDecoded(decoded, asset: asset, epoch: epoch) {
+                    completedImageDemand = CompletedImageDemand(
+                        assetID: asset.id,
+                        frameIndex: index,
+                        maxPixelSize: demand
+                    )
+                }
             } catch {
                 guard let self, !Task.isCancelled, selectedAsset?.id == asset.id else { return }
                 _ = recoverFromFailedImageLoad(

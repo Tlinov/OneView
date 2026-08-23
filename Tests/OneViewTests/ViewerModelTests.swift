@@ -285,88 +285,103 @@ struct ViewerModelTests {
 
         #expect(await requests.count(maxPixelSize: 4096) == 1)
     }
+
+    @MainActor
+    @Test func cappedDecodeKeepsItsActualTierWithoutRepeatingTheSameDemand() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let requests = DecodeRequests()
+        let viewer = ViewerModel(
+            pipeline: RasterPipeline(decoder: ViewerTestDecoder(
+                sourcePixelSize: CGSize(width: 12000, height: 8000),
+                effectiveMaxPixelSize: 512,
+                requests: requests
+            )),
+            presentationResolver: presentationResolverFixture(.raster)
+        )
+        let url = directory.appendingPathComponent("capped-detail.tiff")
+        try Data().write(to: url)
+        viewer.open(url)
+        try await waitUntil { viewer.isReady }
+
+        viewer.requestRender(maxPixelSize: 4096)
+        try await waitUntil {
+            viewer.completedImageDemand?.covers(
+                assetID: url,
+                frameIndex: 0,
+                maxPixelSize: 4096
+            ) == true
+        }
+        #expect(viewer.loadedMaxPixelSize == 512)
+
+        let completedSmallerDemandCount = await requests.count(maxPixelSize: 2048)
+        viewer.requestRender(maxPixelSize: 4096)
+        viewer.requestRender(maxPixelSize: 2048)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await requests.count(maxPixelSize: 4096) == 1)
+        #expect(await requests.count(maxPixelSize: 2048) == completedSmallerDemandCount)
+
+        viewer.requestRender(maxPixelSize: 8192)
+        try await waitUntil {
+            viewer.completedImageDemand?.covers(
+                assetID: url,
+                frameIndex: 0,
+                maxPixelSize: 8192
+            ) == true
+        }
+        #expect(await requests.count(maxPixelSize: 8192) == 1)
+        #expect(viewer.loadedMaxPixelSize == 512)
+    }
 }
 
 extension ViewerModelTests {
     @MainActor
     @Test func textNavigationFlushesEditsBeforeChangingFiles() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let firstURL = directory.appendingPathComponent("01.md")
-        let secondURL = directory.appendingPathComponent("02.md")
-        try Data("# First".utf8).write(to: firstURL)
-        try Data("# Second".utf8).write(to: secondURL)
-        let viewer = ViewerModel()
-
-        viewer.open(firstURL)
-        try await waitUntil { viewer.textDocument?.url == firstURL && viewer.catalog.count == 2 }
-        let document = try #require(viewer.textDocument)
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-transition-\(UUID().uuidString).md")
+        try Data("# First".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let loaded = try await TextDocumentLoader.loadDocument(url)
+        let document = EditableTextDocument(
+            url: url,
+            format: loaded.format,
+            source: loaded.source,
+            fileSnapshot: loaded.fileSnapshot
+        )
+        let gate = TextDocumentTransitionGate()
+        var transitioned = false
         document.replaceSource("# Saved before navigation")
-        viewer.showNext()
 
-        try await waitUntil { viewer.textDocument?.url == secondURL }
-        #expect(try String(contentsOf: firstURL, encoding: .utf8) == "# Saved before navigation")
+        gate.perform(afterSaving: document) { transitioned = true }
+        try await waitUntil { transitioned }
+
+        #expect(try String(contentsOf: url, encoding: .utf8) == "# Saved before navigation")
     }
 
     @MainActor
     @Test func failedTextSaveKeepsTheDocumentVisible() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer {
-            try? FileManager.default.setAttributes(
-                [.posixPermissions: 0o700],
-                ofItemAtPath: directory.path
-            )
-            try? FileManager.default.removeItem(at: directory)
-        }
-        let firstURL = directory.appendingPathComponent("01.md")
-        let secondURL = directory.appendingPathComponent("02.md")
-        try Data("# First".utf8).write(to: firstURL)
-        try Data("# Second".utf8).write(to: secondURL)
-        let viewer = ViewerModel()
-
-        viewer.open(firstURL)
-        try await waitUntil { viewer.textDocument?.url == firstURL && viewer.catalog.count == 2 }
-        let document = try #require(viewer.textDocument)
-        document.replaceSource("# Must not be lost")
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o500],
-            ofItemAtPath: directory.path
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-transition-failure-\(UUID().uuidString).md")
+        let document = EditableTextDocument(
+            url: url,
+            format: .markdown,
+            source: "# First",
+            writer: { _, _ in throw ViewerTextWriterError.failed }
         )
-        viewer.showNext()
+        let gate = TextDocumentTransitionGate()
+        var transitioned = false
+        document.replaceSource("# Must not be lost")
 
+        gate.perform(afterSaving: document) { transitioned = true }
         try await waitUntil {
             if case .failed = document.saveState { return true }
             return false
         }
-        #expect(viewer.textDocument === document)
-        #expect(viewer.selectedIndex == 0)
-    }
 
-    @MainActor
-    @Test func aNewAssetStartsAtViewportResolutionInsteadOfInheritedDetailZoom() async throws {
-        let requests = DecodeRequests()
-        let viewer = ViewerModel(
-            pipeline: RasterPipeline(decoder: ViewerTestDecoder(
-                sourcePixelSize: CGSize(width: 12000, height: 8000),
-                requests: requests
-            )),
-
-            presentationResolver: presentationResolverFixture(.raster)
-        )
-        viewer.updateRenderViewport(size: CGSize(width: 1512, height: 982), backingScale: 2)
-        viewer.open(URL(fileURLWithPath: "/tmp/first.tiff"))
-        try await waitUntil { await requests.count(maxPixelSize: 3072) == 1 }
-
-        viewer.requestRender(maxPixelSize: 8192)
-        try await waitUntil { await requests.count(maxPixelSize: 8192) == 1 }
-        viewer.open(URL(fileURLWithPath: "/tmp/second.tiff"))
-        try await waitUntil { await requests.count(maxPixelSize: 3072) == 2 }
-
-        #expect(await requests.count(maxPixelSize: 8192) == 1)
+        #expect(!transitioned)
+        #expect(document.source == "# Must not be lost")
     }
 
     @MainActor
@@ -403,8 +418,8 @@ private extension ViewerModel {
     }
 
     var textDocument: EditableTextDocument? {
-        guard case let .presented(_, .text(document)) = state else { return nil }
-        return document
+        guard case let .presented(_, .text(presentation)) = state else { return nil }
+        return presentation.document
     }
 }
 
@@ -417,7 +432,12 @@ private actor ControlledCatalogDiscovery: FolderCatalogDiscovering {
         behavior _: ViewerBehaviorSnapshot
     ) async -> FolderCatalog {
         await waitUntilReleased()
-        return FolderCatalog(containing: selectedURL)
+        return FolderCatalog(
+            selectedURL: selectedURL,
+            candidates: FolderCatalog.candidates(containing: selectedURL) ?? [],
+            mode: .allSupported,
+            assignedExtensions: []
+        )
     }
 
     func release() {
@@ -485,6 +505,7 @@ private struct ViewerTestDecoder: RasterDecoder {
     var frameCount = 1
     var frameDuration: TimeInterval?
     var sourcePixelSize = CGSize(width: 2, height: 1)
+    var effectiveMaxPixelSize: Int?
     var requests: DecodeRequests?
     var decodeGate: DecodeGate?
 
@@ -509,7 +530,12 @@ private struct ViewerTestDecoder: RasterDecoder {
             frameDuration: frameDuration,
             temporalModel: frameDuration == nil
                 ? (frameCount == 1 ? .still : .pages(count: frameCount))
-                : .animation(RasterFrameTimeline(count: frameCount))
+                : .animation(RasterFrameTimeline(count: frameCount)),
+            effectiveMaxPixelSize: effectiveMaxPixelSize
         )
     }
+}
+
+private enum ViewerTextWriterError: Error {
+    case failed
 }

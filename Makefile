@@ -101,4 +101,8 @@ notarize:
 release: notarize
 	./scripts/publish-release.sh --dry-run
 
-release-verify: verify benchmark diagram-benchmark text-benchmark native-presentation-benchmark presentation-trace
+release-verify: verify benchmark diagram-benchmark text-benchmark native-presentation-benchmark
+	rm -rf "$(CURDIR)/Build/Benchmarks/presentation-trace"
+	ONEVIEW_PRESENTATION_PROFILE_OUTPUT_DIR="$(CURDIR)/Build/Benchmarks/presentation-trace" \
+	$(MAKE) presentation-trace
+	./scripts/package-release-evidence.sh collect

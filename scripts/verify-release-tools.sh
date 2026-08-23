@@ -58,7 +58,8 @@ zsh -n scripts/release-common.sh scripts/package-app.sh scripts/app-bundle-build
     scripts/app-bundle-signer.sh scripts/verify-app.sh \
     scripts/install-app.sh scripts/notarize-app.sh scripts/release-app.sh scripts/publish-release.sh \
     scripts/verify-app-runtime.sh scripts/verify-build-host.sh \
-    scripts/verify-oneviewkit-boundary.sh scripts/verify-sparkle-update-integration.sh
+    scripts/verify-oneviewkit-boundary.sh scripts/verify-sparkle-update-integration.sh \
+    scripts/package-release-evidence.sh
 
 DRAFT_LINE="$(/usr/bin/grep -n '^ensure_exact_github_release$' scripts/publish-release.sh | \
     /usr/bin/cut -d: -f1)"
@@ -86,6 +87,7 @@ scripts/app-bundle-signer.sh --self-test
     SWIFTPM_MODULECACHE_OVERRIDE="${SWIFTPM_MODULECACHE_OVERRIDE:-$ROOT/.build/module-cache}" \
     scripts/install-app.sh --self-test
 scripts/publish-release.sh --self-test
+scripts/package-release-evidence.sh --self-test
 scripts/verify-sparkle-update-integration.sh --self-test
 /usr/bin/swift scripts/verify-update-feed.swift --self-test
 

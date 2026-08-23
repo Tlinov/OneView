@@ -25,6 +25,13 @@ jobs:
       - run: brew install swiftformat swiftlint
       - run: make test-tsan
       - run: make release-verify
+      - name: Preserve exact performance evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: OneView-${{ github.sha }}-release-evidence
+          path: Build/ReleaseEvidence
+          if-no-files-found: error
+          retention-days: 90
 
   sign-notarize:
     needs: gate
@@ -41,6 +48,13 @@ jobs:
           fetch-depth: 0
       - name: Verify macOS 26 arm64 host
         run: ./scripts/verify-build-host.sh
+      - name: Restore exact performance evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: OneView-${{ github.sha }}-release-evidence
+          path: Build/ReleaseEvidence
+      - name: Verify performance evidence identity
+        run: ./scripts/package-release-evidence.sh verify
       - id: release-metadata
         shell: zsh {0}
         run: |
@@ -90,8 +104,10 @@ jobs:
           test "$(dwarfdump --uuid Build/OneView.app/Contents/MacOS/OneView | awk '{print $2}')" = \
             "$(dwarfdump --uuid "$BIN_PATH/OneView.dSYM" | awk '{print $2}')"
           ditto -c -k --keepParent "$BIN_PATH/OneView.dSYM" Build/Releases/OneView.dSYM.zip
+          ditto -c -k --keepParent Build/ReleaseEvidence Build/Releases/OneView-Release-Evidence.zip
           gh release create "$GITHUB_REF_NAME" \
             Build/Releases/OneView.dSYM.zip \
+            Build/Releases/OneView-Release-Evidence.zip \
             Build/Releases/notary-result.json \
             Build/Releases/notary-log.json \
             Build/Releases/ReleaseReceipt.json \

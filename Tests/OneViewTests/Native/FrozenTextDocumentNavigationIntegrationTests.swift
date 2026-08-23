@@ -72,7 +72,7 @@ struct FrozenTextNavigationTests {
         let viewer = ViewerModel(
             sourceRepository: PresentationSourceRepository(textDocumentLoader: loader.load)
         )
-        let presentation = TextPresentationController()
+        let presentation = TextPresentationController(firstFrameProof: { _ in })
         let document = fixture.makeFirstDocument()
         viewer.open([fixture.firstURL, fixture.secondURL])
         viewer.loadingTask?.cancel()

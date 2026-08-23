@@ -119,14 +119,16 @@ struct FrozenTextNavigationTests {
     private func makePreparationWindow(
         presentation: TextPresentationController
     ) -> NSWindow {
+        let frame = CGRect(x: 0, y: 0, width: 720, height: 480)
+        let host = PresentationPreparationHostView(frame: frame)
+        host.mount(.text(presentation))
         let window = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 720, height: 480),
-            styleMask: [.titled, .resizable, .fullSizeContentView],
+            contentRect: frame,
+            styleMask: [.titled, .resizable],
             backing: .buffered,
             defer: false
         )
-        presentation.canvasView.frame = window.contentLayoutRect
-        window.contentView = presentation.canvasView
+        window.contentView = host
         return window
     }
 

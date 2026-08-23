@@ -200,9 +200,16 @@ def main() -> None:
     if arguments.lane in ("all", "application"):
         run_target(TARGETS["application"], arguments.sanitize)
     if arguments.lane in ("all", "native"):
+        failures = []
         for suite in selected_suites:
             print(f"=== isolated native suite: {suite} ===", flush=True)
-            run_native_suite(target, suite, arguments.sanitize)
+            try:
+                run_native_suite(target, suite, arguments.sanitize)
+            except GateError as error:
+                failures.append(suite)
+                print(f"=== failed native suite: {suite}: {error} ===", file=sys.stderr)
+        if failures:
+            raise GateError("failed native suites: " + ", ".join(failures))
 
 
 if __name__ == "__main__":

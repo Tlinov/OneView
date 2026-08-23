@@ -29,6 +29,34 @@ validate_compiled_resources() {
     }
 }
 
+swiftpm_build_arguments() {
+    local configuration="$1"
+    local architecture="$2"
+    local policy="$3"
+    reply=(build -c "$configuration" --arch "$architecture")
+    guard_managed_development_sandbox "$policy"
+    if [[ "${ONEVIEW_SWIFTPM_DISABLE_SANDBOX:-0}" == 1 ]]; then
+        reply+=(--disable-sandbox)
+    fi
+}
+
+guard_managed_development_sandbox() {
+    local policy="$1"
+    case "${ONEVIEW_SWIFTPM_DISABLE_SANDBOX:-0}" in
+        0) ;;
+        1)
+            [[ "$policy" == development ]] || {
+                print -u2 "SwiftPM sandbox bypass is available only for development packaging"
+                return 2
+            }
+            ;;
+        *)
+            print -u2 "ONEVIEW_SWIFTPM_DISABLE_SANDBOX must be 0 or 1"
+            return 2
+            ;;
+    esac
+}
+
 write_build_receipt() {
     local receipt="$1"
     local module_resources="$2"
@@ -112,9 +140,12 @@ build_bundle() {
     trap '/bin/rm -rf "$staging"' EXIT
 
     cd "$ROOT"
-    /usr/bin/swift build -c "$configuration" --arch "$architecture"
+    local -a swiftpm_arguments
+    swiftpm_build_arguments "$configuration" "$architecture" "$policy"
+    swiftpm_arguments=("${reply[@]}")
+    /usr/bin/swift "${swiftpm_arguments[@]}"
     /usr/bin/swift "$ROOT/scripts/generate-app-icon.swift"
-    bin_path="$(/usr/bin/swift build -c "$configuration" --arch "$architecture" --show-bin-path)"
+    bin_path="$(/usr/bin/swift "${swiftpm_arguments[@]}" --show-bin-path)"
     package_resources="$bin_path/OneView_OneView.bundle"
     validate_compiled_resources "$package_resources" "$ROOT/Sources/OneView/Resources"
     [[ -d "$bin_path/Sparkle.framework" ]] || {
@@ -188,6 +219,17 @@ expect_failure() {
 
 self_test() {
     validate_release_manifest
+    guard_managed_development_sandbox development
+    if ONEVIEW_SWIFTPM_DISABLE_SANDBOX=1 \
+        guard_managed_development_sandbox distribution >/dev/null 2>&1; then
+        print -u2 "AppBundleBuilder self-test failed: distribution accepted SwiftPM sandbox bypass"
+        return 1
+    fi
+    if ONEVIEW_SWIFTPM_DISABLE_SANDBOX=unexpected \
+        guard_managed_development_sandbox development >/dev/null 2>&1; then
+        print -u2 "AppBundleBuilder self-test failed: invalid SwiftPM sandbox policy was accepted"
+        return 1
+    fi
     local directory source compiled wrong_manifest
     directory="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/oneview-builder.XXXXXX")"
     source="$directory/source"

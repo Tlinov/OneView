@@ -206,6 +206,32 @@ struct WebKitFrameProbeTests {
     }
 
     @MainActor
+    @Test func textFrameReceiptKeepsADeadlineFallbackWhenDisplayLinkIsSuspended() async throws {
+        var script = ""
+        let probe = WebKitFrameProbe(asyncJavaScriptStarter: { _, source, _, completion in
+            script = source
+            completion(.success([
+                "visibleDocumentID": "document-a",
+                "visibleGeneration": 7,
+            ]))
+        })
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 120, height: 80))
+
+        let receipt = try await probe.animationFrameTextDocumentReceipt(
+            in: webView,
+            timeout: .seconds(1)
+        )
+
+        #expect(receipt == WebKitTextDocumentFrameReceipt(
+            visibleDocumentID: "document-a",
+            visibleGeneration: 7
+        ))
+        #expect(script.contains("requestAnimationFrame(capture)"))
+        #expect(script.contains("setTimeout"))
+        #expect(script.contains("cancelAnimationFrame"))
+    }
+
+    @MainActor
     @Test func contentRuleCompilationTimeoutIgnoresALateWebKitCallback() async throws {
         var lateCompletion: WebKitFrameProbe.ContentRuleCompletion?
         let probe = WebKitFrameProbe(contentRuleStarter: { _, _, completion in

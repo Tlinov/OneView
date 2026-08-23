@@ -138,7 +138,7 @@ extension TextDocumentFixtureView {
                     // A newer fixture update owns the same presentation now.
                 } catch {
                     guard revision == expectedRevision else { return }
-                    Issue.record("Text fixture failed to prepare: \(error.localizedDescription)")
+                    Issue.record("Text fixture failed to prepare: \(String(reflecting: error))")
                 }
             }
         }

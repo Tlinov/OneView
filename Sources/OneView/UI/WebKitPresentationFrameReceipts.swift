@@ -18,10 +18,16 @@ extension WebKitFrameProbe {
         in webView: WKWebView,
         timeout: Duration
     ) async throws -> WebKitTextDocumentFrameReceipt {
+        // A hidden pending WebView can pause its display link. The short timer
+        // keeps the identity receipt live; the paired snapshot remains the
+        // compositor proof for the same document and generation.
         let value = try await callAsyncJavaScript(
             """
             return await new Promise((resolve, reject) => {
-              requestAnimationFrame(() => {
+              let finished = false;
+              const capture = () => {
+                if (finished) return;
+                finished = true;
                 const bridge = window.OneViewDocumentBridge;
                 if (!bridge || typeof bridge.inspect !== 'function') {
                   reject(Object.assign(new Error('Text bridge unavailable'), {
@@ -34,7 +40,12 @@ extension WebKitFrameProbe {
                   visibleDocumentID: state.visibleDocumentID || '',
                   visibleGeneration: state.visibleGeneration || 0
                 });
-              });
+              };
+              const frameRequest = requestAnimationFrame(capture);
+              setTimeout(() => {
+                cancelAnimationFrame(frameRequest);
+                capture();
+              }, 50);
             });
             """,
             in: webView,

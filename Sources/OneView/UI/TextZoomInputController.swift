@@ -21,6 +21,10 @@ final class TextZoomInputController {
         gestureViewportAnchor = nil
     }
 
+    func seedCommandID(_ commandID: UUID?) {
+        lastCommandID = commandID
+    }
+
     func command(for event: ViewerControls.Event?) -> ViewerControls.Command? {
         guard let event, event.id != lastCommandID else { return nil }
         lastCommandID = event.id

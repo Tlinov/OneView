@@ -12,7 +12,7 @@ struct MermaidDiagramCompatibilityTests {
 
         try await harness.update(source: MermaidRendererFixture.compatibilityCorpus, revision: 1)
         let state = try await harness.waitForState(description: "compatibility corpus") { state in
-            state.engines == [
+            state.commitCount == 1 && state.engines == [
                 "beautiful", "beautiful", "beautiful", "beautiful", "beautiful", "beautiful",
                 "official", "official", "official", "official", "official", "official",
             ]

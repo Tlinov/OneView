@@ -43,6 +43,10 @@ final class TextDocumentViewportController {
         input = TextZoomInputController(lastCommandID: lastCommandID)
     }
 
+    func seedCommandID(_ commandID: UUID?) {
+        input.seedCommandID(commandID)
+    }
+
     func reset(in webView: TextDocumentWebView, restoredScrollTop: CGFloat = 0) {
         input.reset()
         transitionTask?.cancel()
@@ -106,9 +110,12 @@ final class TextDocumentViewportController {
             viewportWidth: webView.bounds.width,
             magnification: webView.magnification
         )
+        let intendedMagnification = viewportState.intendedMagnification(
+            fallback: webView.magnification
+        )
         guard enqueuesTransaction else { return }
         enqueue(
-            magnification: webView.magnification,
+            magnification: intendedMagnification,
             camera: Camera(
                 anchor: CGPoint(x: 0.5, y: 0.5),
                 resetsCamera: false,

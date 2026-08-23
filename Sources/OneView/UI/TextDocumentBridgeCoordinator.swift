@@ -403,6 +403,7 @@ extension TextDocumentBridgeCoordinator {
         behavior: TextDocumentSurfaceBehavior
     ) {
         webView.updateRepresentation(
+            documentID: activeDocumentID,
             documentURL: update.documentURL,
             horizontalNavigationEnabled: behavior.horizontalNavigationEnabled,
             canNavigateHorizontally: behavior.canNavigateHorizontally,

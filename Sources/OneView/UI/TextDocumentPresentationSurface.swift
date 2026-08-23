@@ -106,6 +106,7 @@ final class TextDocumentPresentationSurface {
     let injectedFirstFrameProof: FirstFrameProof?
     var coverView: NSImageView?
     var commitFinalizationTask: Task<Void, Never>?
+    var viewHierarchyLease: UUID?
     var seededZoomInput = false
     var isInvalidated = false
 
@@ -344,8 +345,15 @@ final class TextDocumentPresentationSurface {
         canvasView.removeFromSuperview()
     }
 
-    func detachFromViewHierarchy() {
+    func attachToViewHierarchy(lease: UUID) {
         guard !isInvalidated else { return }
+        viewHierarchyLease = lease
+    }
+
+    func detachFromViewHierarchy(lease: UUID) {
+        guard !isInvalidated else { return }
+        guard viewHierarchyLease == lease else { return }
+        viewHierarchyLease = nil
         coordinator.captureViewport(in: webView)
         finder.detach(from: webView)
         webView.textFinder = nil

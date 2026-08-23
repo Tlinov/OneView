@@ -34,6 +34,7 @@ enum MermaidDiagramIntegrationHarness {
         _ webView: WKWebView,
         description: String,
         timeout: Duration = .seconds(3),
+        requiresNativeCommit: Bool = true,
         predicate: (MermaidIntegrationState) -> Bool
     ) async throws -> MermaidIntegrationState {
         let clock = ContinuousClock()
@@ -42,12 +43,28 @@ enum MermaidDiagramIntegrationHarness {
         while clock.now < deadline {
             if let current = try? await rendererState(webView) {
                 last = current
-                if predicate(current) { return current }
+                let nativeCommitMatches = hasMatchingNativeCommit(
+                    current,
+                    in: webView,
+                    required: requiresNativeCommit
+                )
+                if nativeCommitMatches, predicate(current) { return current }
             }
             try await Task.sleep(for: .milliseconds(20))
         }
         Issue.record("Timed out waiting for \(description). Last state: \(last)")
         return last
+    }
+
+    @MainActor
+    private static func hasMatchingNativeCommit(
+        _ state: MermaidIntegrationState,
+        in webView: WKWebView,
+        required: Bool
+    ) -> Bool {
+        guard required, let textWebView = webView as? TextDocumentWebView else { return true }
+        return textWebView.represents(documentID: state.visibleDocumentID)
+            && textWebView.isDocumentViewportSettled
     }
 
     @MainActor
@@ -237,6 +254,7 @@ struct MermaidIntegrationState: CustomStringConvertible {
     let pending: Bool
     let preparedDocumentID: String
     let installedDocumentID: String
+    let visibleDocumentID: String
     let editorCount: Int
     let engines: [String]
     let officialLoaded: Bool
@@ -263,6 +281,7 @@ struct MermaidIntegrationState: CustomStringConvertible {
         pending = payload["pending"] as? Bool ?? false
         preparedDocumentID = payload["preparedDocumentID"] as? String ?? ""
         installedDocumentID = payload["installedDocumentID"] as? String ?? ""
+        visibleDocumentID = payload["visibleDocumentID"] as? String ?? ""
         editorCount = payload["cmEditorCount"] as? Int ?? 0
         engines = payload["engines"] as? [String] ?? []
         officialLoaded = payload["officialLoaded"] as? Bool ?? false

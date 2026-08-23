@@ -66,7 +66,8 @@ struct MermaidDiagramRendererIntegrationTests {
         )
         let state = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
-            description: "cross-engine duplicate ID isolation"
+            description: "cross-engine duplicate ID isolation",
+            requiresNativeCommit: false
         ) {
             $0.source == MermaidRendererFixture.crossEngineDuplicateIDDocument &&
                 $0.committedRevision == revision &&
@@ -113,7 +114,8 @@ struct MermaidDiagramRendererIntegrationTests {
         expectDetachedBuild(sameTurn)
         let committed = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
-            description: "atomic revision commit"
+            description: "atomic revision commit",
+            requiresNativeCommit: false
         ) { $0.source == nextSource && $0.committedRevision == nextRevision }
         expectAtomicCommit(committed, after: hybrid, firstRender: flow)
 
@@ -128,7 +130,8 @@ struct MermaidDiagramRendererIntegrationTests {
         )
         let newest = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
-            description: "stale worker response rejection"
+            description: "stale worker response rejection",
+            requiresNativeCommit: false
         ) { $0.source == newestSource && $0.committedRevision == newestRevision }
         try await Task.sleep(for: .milliseconds(80))
         let stillNewest = try await MermaidDiagramIntegrationHarness.rendererState(webView)
@@ -150,7 +153,8 @@ struct MermaidDiagramRendererIntegrationTests {
         )
         let failed = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
-            description: "readable per-widget Mermaid failure"
+            description: "readable per-widget Mermaid failure",
+            requiresNativeCommit: false
         ) {
             $0.source == partiallyInvalidSource
                 && $0.committedRevision == checkpoint.revision + 1

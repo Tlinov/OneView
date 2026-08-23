@@ -15,7 +15,10 @@ struct TextPresentationView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         PresentationMountMeasurement.make {
-            context.coordinator.presentation.canvasView
+            context.coordinator.presentation.attachToViewHierarchy(
+                lease: context.coordinator.viewHierarchyLease
+            )
+            return context.coordinator.presentation.canvasView
         }
     }
 
@@ -29,11 +32,14 @@ struct TextPresentationView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_: NSView, coordinator: Coordinator) {
-        coordinator.presentation.detachFromViewHierarchy()
+        coordinator.presentation.detachFromViewHierarchy(
+            lease: coordinator.viewHierarchyLease
+        )
     }
 
     final class Coordinator {
         let presentation: TextPresentationController
+        let viewHierarchyLease = UUID()
         let mountReceipt = PresentationMountReceipt()
 
         init(presentation: TextPresentationController) {

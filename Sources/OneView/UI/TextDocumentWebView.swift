@@ -14,6 +14,7 @@ package final class TextDocumentWebView: WKWebView {
     weak var textFinder: TextDocumentFinder?
     var windowScaler: TextDocumentWindowScaler = .inert
     private var didClaimInitialFocus = false
+    private var representedDocumentID = ""
     private var representedDocumentURL: URL?
     private var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
     private var canNavigateHorizontally: (NavigationDirection) -> Bool = { _ in true }
@@ -26,7 +27,7 @@ package final class TextDocumentWebView: WKWebView {
     private var viewportController = TextDocumentViewportController()
 
     func seedZoomCommand(_ commandID: UUID?) {
-        viewportController = TextDocumentViewportController(lastCommandID: commandID)
+        viewportController.seedCommandID(commandID)
     }
 
     override package func setFrameSize(_ newSize: NSSize) {
@@ -39,6 +40,7 @@ package final class TextDocumentWebView: WKWebView {
     }
 
     func updateRepresentation(
+        documentID: String,
         documentURL: URL,
         horizontalNavigationEnabled: Bool,
         canNavigateHorizontally: @escaping (NavigationDirection) -> Bool,
@@ -48,10 +50,17 @@ package final class TextDocumentWebView: WKWebView {
         self.canNavigateHorizontally = canNavigateHorizontally
         self.horizontalNavigationEnabled = horizontalNavigationEnabled
         let normalizedURL = documentURL.standardizedFileURL
-        guard representedDocumentURL != normalizedURL else { return }
+        guard representedDocumentID != documentID
+            || representedDocumentURL != normalizedURL
+        else { return }
+        representedDocumentID = documentID
         representedDocumentURL = normalizedURL
         representationGeneration &+= 1
         pendingArbitration = nil
+    }
+
+    func represents(documentID: String) -> Bool {
+        !documentID.isEmpty && representedDocumentID == documentID
     }
 
     func acceptDocumentViewportCommit(scrollOffset: CGFloat) {

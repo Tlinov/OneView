@@ -325,8 +325,12 @@ package final class TextPresentationController: ObservableObject {
         surface.invalidate()
     }
 
-    func detachFromViewHierarchy() {
-        surface.detachFromViewHierarchy()
+    func attachToViewHierarchy(lease: UUID) {
+        surface.attachToViewHierarchy(lease: lease)
+    }
+
+    func detachFromViewHierarchy(lease: UUID) {
+        surface.detachFromViewHierarchy(lease: lease)
     }
 }
 
@@ -353,7 +357,6 @@ private extension TextPresentationController {
     func reportTerminalFailure(_ error: Error) {
         guard terminalSessionFailure == nil, !isInvalidated else { return }
         terminalSessionFailure = error
-        preparationFlight?.task.cancel()
         sourceSyncTask?.cancel()
         sourceSyncTask = nil
         preparedReplacement = nil

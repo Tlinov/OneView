@@ -100,6 +100,10 @@ struct ViewerMarkdownNavigationIntegrationTests {
         ) {
             $0.source == fixture.secondSource && $0.engines == ["beautiful"]
         }
+        try await waitUntil("the second document viewport reset") {
+            abs(webView.magnification - 1) < 0.001
+                && (webView as? TextDocumentWebView)?.isDocumentViewportSettled == true
+        }
 
         let contentView = try #require(window.contentView)
         let presentedWebView = try #require(findWebView(in: contentView))

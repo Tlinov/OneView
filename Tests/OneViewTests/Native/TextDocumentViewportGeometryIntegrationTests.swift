@@ -248,7 +248,7 @@ extension TextDocumentWindowZoomIntegrationTests {
             """
             const current = window.OneViewDocumentBridge.viewportState();
             const result = await window.OneViewDocumentBridge.prepareViewport({
-              version: 5,
+              version: \(TextDocumentBridge.protocolVersion),
               revision: Math.max(1, current.appliedRevision - 1),
               pageWidth: current.pageWidth * 0.5,
               viewportWidth: current.viewportWidth * 0.5,

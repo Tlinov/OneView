@@ -56,6 +56,10 @@ final class TextDocumentViewportState {
         return requested
     }
 
+    func intendedMagnification(fallback: CGFloat) -> CGFloat {
+        desiredMagnification ?? fallback
+    }
+
     func beginApplyingZoom() {
         isApplyingZoom = true
     }

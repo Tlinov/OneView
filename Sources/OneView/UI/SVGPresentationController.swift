@@ -25,7 +25,7 @@ final class SVGPresentationController: NSObject, ObservableObject {
     private var viewportRecoveryRevision: UInt64 = 0
     private var sessionFailureHandler: SessionFailureHandler?
     private var terminalSessionFailure: Error?
-    private var navigationGate: SVGNavigationGate?
+    private var navigationReceipt: WebKitFrameProbe.NavigationReceipt?
     private var isPrepared = false
     private var isInvalidated = false
     private var isWindowMorphing = false
@@ -138,8 +138,8 @@ final class SVGPresentationController: NSObject, ObservableObject {
         viewportRecoveryRevision &+= 1
         viewportRecoveryTask?.cancel()
         viewportRecoveryTask = nil
-        navigationGate?.cancel()
-        navigationGate = nil
+        navigationReceipt?.cancel()
+        navigationReceipt = nil
         viewportTransaction.invalidate()
         webView.stopLoading()
         webView.navigationDelegate = nil
@@ -315,16 +315,18 @@ private extension SVGPresentationController {
     }
 
     private func waitForNavigation(_ navigation: WKNavigation) async throws {
-        let gate = SVGNavigationGate(navigation: navigation)
-        navigationGate = gate
+        let receipt = frameProbe.navigationReceipt(for: navigation)
+        navigationReceipt = receipt
         defer {
-            if navigationGate === gate { navigationGate = nil }
+            if navigationReceipt === receipt { navigationReceipt = nil }
         }
         try await withTaskCancellationHandler {
-            try await gate.value(timeout: readinessPolicy.navigationTimeout)
+            try await frameProbe.waitForNavigation(
+                receipt,
+                timeout: readinessPolicy.navigationTimeout
+            )
         } onCancel: {
-            Task { @MainActor [weak self, weak gate] in
-                gate?.cancel()
+            Task { @MainActor [weak self] in
                 self?.webView.stopLoading()
             }
         }
@@ -412,12 +414,12 @@ extension SVGPresentationController: WKNavigationDelegate {
 
     func webView(_: WKWebView, didFinish navigation: WKNavigation!) {
         guard let navigation else { return }
-        navigationGate?.resolveSuccess(for: navigation)
+        navigationReceipt?.resolveSuccess(for: navigation)
     }
 
     func webView(_: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         guard let navigation else { return }
-        navigationGate?.resolveFailure(error, for: navigation)
+        navigationReceipt?.resolveFailure(error, for: navigation)
     }
 
     func webView(
@@ -426,11 +428,11 @@ extension SVGPresentationController: WKNavigationDelegate {
         withError error: Error
     ) {
         guard let navigation else { return }
-        navigationGate?.resolveFailure(error, for: navigation)
+        navigationReceipt?.resolveFailure(error, for: navigation)
     }
 
     func webViewWebContentProcessDidTerminate(_: WKWebView) {
-        navigationGate?.fail(PresentationPreparationError.renderingFailed)
+        navigationReceipt?.failForWebContentTermination()
         guard isPrepared, !isInvalidated else { return }
         isPrepared = false
         preparationTask = nil
@@ -473,64 +475,6 @@ extension SVGPresentationController: WKNavigationDelegate {
                 reportTerminalSessionFailure(error)
             }
         }
-    }
-}
-
-@MainActor
-private final class SVGNavigationGate {
-    private weak var navigation: WKNavigation?
-    private var continuation: CheckedContinuation<Void, Error>?
-    private var timeoutTask: Task<Void, Never>?
-    private var terminalResult: Result<Void, Error>?
-
-    init(navigation: WKNavigation) {
-        self.navigation = navigation
-    }
-
-    func value(timeout: Duration) async throws {
-        try await withCheckedThrowingContinuation { continuation in
-            if let terminalResult {
-                continuation.resume(with: terminalResult)
-                return
-            }
-            self.continuation = continuation
-            timeoutTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: max(timeout, .zero))
-                guard !Task.isCancelled else { return }
-                self?.fail(PresentationPreparationError.timedOut)
-            }
-        }
-    }
-
-    func resolveSuccess(for navigation: WKNavigation) {
-        guard self.navigation === navigation else { return }
-        resolve(.success(()))
-    }
-
-    func resolveFailure(_ error: Error, for navigation: WKNavigation) {
-        guard self.navigation === navigation else { return }
-        if (error as? URLError)?.code == .cancelled {
-            cancel()
-        } else {
-            fail(error)
-        }
-    }
-
-    func fail(_ error: Error) {
-        resolve(.failure(error))
-    }
-
-    func cancel() {
-        resolve(.failure(CancellationError()))
-    }
-
-    private func resolve(_ result: Result<Void, Error>) {
-        guard terminalResult == nil else { return }
-        terminalResult = result
-        timeoutTask?.cancel()
-        timeoutTask = nil
-        continuation?.resume(with: result)
-        continuation = nil
     }
 }
 

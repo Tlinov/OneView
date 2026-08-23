@@ -14,6 +14,49 @@ struct WebKitTextDocumentFrameReceipt: Equatable {
 
 @MainActor
 struct WebKitFrameProbe {
+    @MainActor
+    final class NavigationReceipt {
+        private let navigation: WKNavigation
+        private let gate = WebKitCallbackGate<Void>()
+
+        fileprivate init(navigation: WKNavigation) {
+            self.navigation = navigation
+        }
+
+        fileprivate func value(timeout: Duration) async throws {
+            try await withTaskCancellationHandler {
+                try await gate.wait(timeout: timeout)
+                try Task.checkCancellation()
+            } onCancel: {
+                Task { @MainActor [weak self] in
+                    self?.cancel()
+                }
+            }
+        }
+
+        func resolveSuccess(for navigation: WKNavigation) {
+            guard self.navigation === navigation else { return }
+            gate.resolve(.success(()))
+        }
+
+        func resolveFailure(_ error: Error, for navigation: WKNavigation) {
+            guard self.navigation === navigation else { return }
+            if (error as? URLError)?.code == .cancelled {
+                cancel()
+            } else {
+                gate.resolve(.failure(error))
+            }
+        }
+
+        func failForWebContentTermination() {
+            gate.resolve(.failure(PresentationPreparationError.renderingFailed))
+        }
+
+        func cancel() {
+            gate.cancel()
+        }
+    }
+
     typealias SnapshotCompletion = @MainActor (Result<NSImage, Error>) -> Void
     typealias JavaScriptCompletion = @MainActor (Result<Any?, Error>) -> Void
     typealias SnapshotStarter = @MainActor (
@@ -54,6 +97,17 @@ struct WebKitFrameProbe {
         self.javaScriptStarter = javaScriptStarter ?? Self.startLiveJavaScript
         self.asyncJavaScriptStarter = asyncJavaScriptStarter ?? Self.startLiveAsyncJavaScript
         self.contentRuleStarter = contentRuleStarter ?? Self.startLiveContentRuleCompilation
+    }
+
+    func navigationReceipt(for navigation: WKNavigation) -> NavigationReceipt {
+        NavigationReceipt(navigation: navigation)
+    }
+
+    func waitForNavigation(
+        _ receipt: NavigationReceipt,
+        timeout: Duration
+    ) async throws {
+        try await receipt.value(timeout: timeout)
     }
 
     func snapshot(
@@ -301,6 +355,10 @@ private final class WebKitCallbackGate<Value: Sendable> {
     private var timeoutTask: Task<Void, Never>?
     private var terminalResult: Result<Value, Error>?
 
+    func wait(timeout: Duration) async throws -> Value {
+        try await value(timeout: timeout) { _ in }
+    }
+
     func value(
         timeout: Duration,
         start: (@escaping Completion) -> Void
@@ -326,7 +384,7 @@ private final class WebKitCallbackGate<Value: Sendable> {
         resolve(.failure(CancellationError()))
     }
 
-    private func resolve(_ result: Result<Value, Error>) {
+    func resolve(_ result: Result<Value, Error>) {
         guard terminalResult == nil else { return }
         terminalResult = result
         timeoutTask?.cancel()

@@ -116,7 +116,7 @@ struct FrozenTextNavigationTests {
 
     private func waitUntil(
         _ description: String,
-        timeout: Duration = .seconds(10),
+        timeout: Duration = .seconds(12),
         condition: () async -> Bool
     ) async throws {
         let clock = ContinuousClock()

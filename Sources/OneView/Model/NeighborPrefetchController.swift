@@ -1,26 +1,70 @@
 import Foundation
 
+enum NeighborPrefetchDemand: Equatable {
+    case raster(maxPixelSize: Int)
+    case semantic
+
+    func satisfies(_ requested: Self) -> Bool {
+        switch (self, requested) {
+        case let (.raster(available), .raster(required)):
+            available >= required
+        case (.semantic, .semantic):
+            true
+        case (.raster, .semantic), (.semantic, .raster):
+            false
+        }
+    }
+
+    func merging(_ other: Self) -> Self {
+        switch (self, other) {
+        case let (.raster(lhs), .raster(rhs)):
+            .raster(maxPixelSize: max(lhs, rhs))
+        case (.semantic, .semantic):
+            .semantic
+        case let (_, replacement):
+            replacement
+        }
+    }
+}
+
 @MainActor
 final class NeighborPrefetchController {
-    typealias PrefetchAsset = @Sendable (_ asset: ImageAsset, _ maxPixelSize: Int) async -> Void
+    typealias ResolvePlan = @Sendable (ImageAsset) async throws -> PresentationPlan
+    typealias PrefetchAsset = @Sendable (
+        _ asset: ImageAsset,
+        _ plan: PresentationPlan,
+        _ demand: NeighborPrefetchDemand
+    ) async -> Void
 
-    private enum FlightState: Equatable {
-        case scheduled
-        case running
+    private enum FlightPhase: Equatable {
+        case resolving
+        case prefetching
     }
 
     private struct Flight {
         let id: UUID
         let task: Task<Void, Never>
-        let maxPixelSize: Int
-        var state: FlightState
+        let sourceFingerprint: String
+        var rasterMaxPixelSize: Int
+        var demand: NeighborPrefetchDemand?
+        var phase: FlightPhase
     }
 
+    private struct CompletedDemand {
+        let sourceFingerprint: String
+        let demand: NeighborPrefetchDemand
+    }
+
+    private let resolvePlan: ResolvePlan
     private let prefetchAsset: PrefetchAsset
     private var flights: [URL: Flight] = [:]
-    private var completedDemands: [URL: Int] = [:]
+    private var completedDemands: [URL: CompletedDemand] = [:]
 
-    init(prefetchAsset: @escaping PrefetchAsset) {
+    init(
+        resolvePlan: @escaping ResolvePlan,
+        prefetchAsset: @escaping PrefetchAsset
+    ) {
+        self.resolvePlan = resolvePlan
         self.prefetchAsset = prefetchAsset
     }
 
@@ -29,24 +73,47 @@ final class NeighborPrefetchController {
         presentationResolver: PresentationResolver = PresentationResolver(),
         sourceRepository: PresentationSourceRepository = .shared
     ) {
-        self.init { asset, maxPixelSize in
-            guard let plan = try? await presentationResolver.resolve(asset.url) else { return }
-            switch plan {
-            case .raster:
-                await pipeline.prefetch(asset, maxPixelSize: maxPixelSize)
-            case .pdf, .svg, .video, .text, .systemPreview:
-                await sourceRepository.prefetch(asset, plan: plan)
+        self.init(
+            resolvePlan: { asset in
+                try await presentationResolver.resolve(asset.url)
+            },
+            prefetchAsset: { asset, plan, demand in
+                switch (plan, demand) {
+                case let (.raster, .raster(maxPixelSize)):
+                    await pipeline.prefetch(asset, maxPixelSize: maxPixelSize)
+                case (.pdf, .semantic), (.svg, .semantic), (.video, .semantic),
+                     (.text, .semantic), (.systemPreview, .semantic):
+                    await sourceRepository.prefetch(asset, plan: plan)
+                case (.raster, .semantic), (.pdf, .raster), (.svg, .raster),
+                     (.video, .raster), (.text, .raster), (.systemPreview, .raster):
+                    assertionFailure("Neighbor prefetch demand must match its presentation family")
+                }
             }
-        }
+        )
     }
 
     func prefetch(catalog: [ImageAsset], selectedIndex: Int?, maxPixelSize: Int) {
         let assets = neighboringAssets(in: catalog, selectedIndex: selectedIndex)
-        let targetIDs = Set(assets.map(\.id))
         let selectedID = selectedIndex.flatMap { catalog.indices.contains($0) ? catalog[$0].id : nil }
+        reconcileTargets(Set(assets.map(\.id)), selectedID: selectedID)
+
+        let rasterMaxPixelSize = min(
+            max(maxPixelSize, ImageRenderPolicy.prefetchMaxPixelSize),
+            ImageRenderPolicy.maximumCacheablePrefetchPixelSize
+        )
+        for asset in assets {
+            requestPrefetch(
+                asset,
+                sourceFingerprint: FileContentFingerprint.make(for: asset.url),
+                rasterMaxPixelSize: rasterMaxPixelSize
+            )
+        }
+    }
+
+    private func reconcileTargets(_ targetIDs: Set<URL>, selectedID: URL?) {
         let obsoleteFlights = flights.filter { !targetIDs.contains($0.key) }
         for (assetID, flight) in obsoleteFlights {
-            if assetID == selectedID, flight.state == .running { continue }
+            if assetID == selectedID, flight.phase == .prefetching { continue }
             flight.task.cancel()
             flights[assetID] = nil
             completedDemands[assetID] = nil
@@ -54,52 +121,96 @@ final class NeighborPrefetchController {
         for assetID in Array(completedDemands.keys) where !targetIDs.contains(assetID) {
             completedDemands[assetID] = nil
         }
-
-        let demand = min(
-            max(maxPixelSize, ImageRenderPolicy.prefetchMaxPixelSize),
-            ImageRenderPolicy.maximumCacheablePrefetchPixelSize
-        )
-        for asset in assets {
-            let previousDemand = max(
-                flights[asset.id]?.maxPixelSize ?? 0,
-                completedDemands[asset.id] ?? 0
-            )
-            if previousDemand >= demand { continue }
-            flights[asset.id]?.task.cancel()
-            let assetID = asset.id
-            let flightID = UUID()
-            let task = Task(priority: .utility) { [weak self, prefetchAsset] in
-                await Task.yield()
-                guard let self, !Task.isCancelled else { return }
-                markRunning(assetID, flightID: flightID)
-                guard !Task.isCancelled else {
-                    finish(assetID, flightID: flightID, demand: demand, completed: false)
-                    return
-                }
-                await prefetchAsset(asset, demand)
-                finish(
-                    assetID,
-                    flightID: flightID,
-                    demand: demand,
-                    completed: !Task.isCancelled
-                )
-            }
-            flights[assetID] = Flight(
-                id: flightID,
-                task: task,
-                maxPixelSize: demand,
-                state: .scheduled
-            )
-        }
     }
 
-    /// Selection promotion closes the scheduling race: a queued prefetch is
-    /// cancelled before the visible load starts, while an already-running one
-    /// remains alive so RasterPipeline can coalesce with it.
+    private func requestPrefetch(
+        _ asset: ImageAsset,
+        sourceFingerprint: String,
+        rasterMaxPixelSize: Int
+    ) {
+        if let flight = flights[asset.id], flight.sourceFingerprint != sourceFingerprint {
+            flight.task.cancel()
+            flights[asset.id] = nil
+        }
+        if let completed = completedDemands[asset.id], completed.sourceFingerprint != sourceFingerprint {
+            completedDemands[asset.id] = nil
+        }
+        if var flight = flights[asset.id] {
+            if flight.demand == .semantic { return }
+            let request = NeighborPrefetchDemand.raster(maxPixelSize: rasterMaxPixelSize)
+            if flight.demand?.satisfies(request) == true {
+                return
+            }
+            if flight.phase == .resolving {
+                flight.rasterMaxPixelSize = max(
+                    flight.rasterMaxPixelSize,
+                    rasterMaxPixelSize
+                )
+                flights[asset.id] = flight
+                return
+            }
+            flight.task.cancel()
+            flights[asset.id] = nil
+        }
+        if let completed = completedDemands[asset.id]?.demand {
+            if completed == .semantic { return }
+            if completed.satisfies(.raster(maxPixelSize: rasterMaxPixelSize)) { return }
+        }
+        schedule(
+            asset,
+            sourceFingerprint: sourceFingerprint,
+            rasterMaxPixelSize: rasterMaxPixelSize
+        )
+    }
+
+    /// Selection promotion closes the scheduling race: resolution that has
+    /// not produced a family owner is cancelled before the visible load; an
+    /// admitted prefetch remains alive so its raster/source owner can coalesce.
     func prepareVisibleLoad(of assetID: URL) {
-        guard let flight = flights[assetID], flight.state == .scheduled else { return }
+        guard let flight = flights[assetID], flight.phase == .resolving else { return }
         flight.task.cancel()
         flights[assetID] = nil
+    }
+
+    private func schedule(
+        _ asset: ImageAsset,
+        sourceFingerprint: String,
+        rasterMaxPixelSize: Int
+    ) {
+        let assetID = asset.id
+        let flightID = UUID()
+        let task = Task(priority: .utility) { [weak self, resolvePlan, prefetchAsset] in
+            await Task.yield()
+            guard let self, !Task.isCancelled else { return }
+            let plan: PresentationPlan
+            do {
+                plan = try await resolvePlan(asset)
+            } catch {
+                finish(assetID, flightID: flightID, demand: nil, completed: false)
+                return
+            }
+            guard !Task.isCancelled,
+                  let demand = beginPrefetch(assetID, flightID: flightID, plan: plan)
+            else {
+                finish(assetID, flightID: flightID, demand: nil, completed: false)
+                return
+            }
+            await prefetchAsset(asset, plan, demand)
+            finish(
+                assetID,
+                flightID: flightID,
+                demand: demand,
+                completed: !Task.isCancelled
+            )
+        }
+        flights[assetID] = Flight(
+            id: flightID,
+            task: task,
+            sourceFingerprint: sourceFingerprint,
+            rasterMaxPixelSize: rasterMaxPixelSize,
+            demand: nil,
+            phase: .resolving
+        )
     }
 
     private func neighboringAssets(
@@ -112,22 +223,41 @@ final class NeighborPrefetchController {
             .map { catalog[$0] }
     }
 
-    private func markRunning(_ assetID: URL, flightID: UUID) {
-        guard var flight = flights[assetID], flight.id == flightID else { return }
-        flight.state = .running
+    private func beginPrefetch(
+        _ assetID: URL,
+        flightID: UUID,
+        plan: PresentationPlan
+    ) -> NeighborPrefetchDemand? {
+        guard var flight = flights[assetID], flight.id == flightID else { return nil }
+        let demand: NeighborPrefetchDemand = switch plan {
+        case .raster:
+            .raster(maxPixelSize: flight.rasterMaxPixelSize)
+        case .pdf, .svg, .video, .text, .systemPreview:
+            .semantic
+        }
+        if completedDemands[assetID]?.demand.satisfies(demand) == true {
+            flights[assetID] = nil
+            return nil
+        }
+        flight.demand = demand
+        flight.phase = .prefetching
         flights[assetID] = flight
+        return demand
     }
 
     private func finish(
         _ assetID: URL,
         flightID: UUID,
-        demand: Int,
+        demand: NeighborPrefetchDemand?,
         completed: Bool
     ) {
-        guard flights[assetID]?.id == flightID else { return }
+        guard let flight = flights[assetID], flight.id == flightID else { return }
         flights[assetID] = nil
-        if completed {
-            completedDemands[assetID] = max(completedDemands[assetID] ?? 0, demand)
-        }
+        guard completed, let demand else { return }
+        let merged = completedDemands[assetID]?.demand.merging(demand) ?? demand
+        completedDemands[assetID] = CompletedDemand(
+            sourceFingerprint: flight.sourceFingerprint,
+            demand: merged
+        )
     }
 }

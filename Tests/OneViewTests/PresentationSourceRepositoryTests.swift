@@ -133,84 +133,6 @@ struct PresentationSourceRepositoryTests {
         await loader.release()
     }
 
-    @Test func visibleLoadMovesAheadOfQueuedNeighborPreparation() async throws {
-        let directory = try temporaryTextDirectory(fileCount: 3)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let blocker = directory.appendingPathComponent("0.txt")
-        let neighbor = directory.appendingPathComponent("1.txt")
-        let visible = directory.appendingPathComponent("2.txt")
-        let loader = OrderedTextSourceLoader(blockedURL: blocker)
-        let repository = PresentationSourceRepository(
-            textDocumentLoader: loader.load,
-            maximumConcurrentPreparations: 1
-        )
-        let blockerPrefetch = Task {
-            await repository.prefetch(
-                ImageAsset(url: blocker),
-                plan: .text(.source(.plain))
-            )
-        }
-        await loader.waitForStarts(1)
-        let neighborPrefetch = Task {
-            await repository.prefetch(
-                ImageAsset(url: neighbor),
-                plan: .text(.source(.plain))
-            )
-        }
-        let visibleLoad = Task {
-            try await repository.takeText(visible, format: .source(.plain))
-        }
-        try await waitUntil {
-            await repository.preparationSnapshot() == .init(running: 1, queued: 2)
-        }
-
-        await loader.releaseBlockedLoad()
-        _ = try await visibleLoad.value
-        #expect(await loader.startedNames.prefix(2) == ["0.txt", "2.txt"])
-
-        await blockerPrefetch.value
-        await neighborPrefetch.value
-    }
-
-    @Test func cancelledQueuedNeighborNeverConsumesAPreparationSlot() async throws {
-        let directory = try temporaryTextDirectory(fileCount: 2)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let blocker = directory.appendingPathComponent("0.txt")
-        let obsolete = directory.appendingPathComponent("1.txt")
-        let loader = OrderedTextSourceLoader(blockedURL: blocker)
-        let repository = PresentationSourceRepository(
-            textDocumentLoader: loader.load,
-            maximumConcurrentPreparations: 1
-        )
-        let blockerPrefetch = Task {
-            await repository.prefetch(
-                ImageAsset(url: blocker),
-                plan: .text(.source(.plain))
-            )
-        }
-        await loader.waitForStarts(1)
-        let obsoletePrefetch = Task {
-            await repository.prefetch(
-                ImageAsset(url: obsolete),
-                plan: .text(.source(.plain))
-            )
-        }
-        try await waitUntil {
-            await repository.preparationSnapshot() == .init(running: 1, queued: 1)
-        }
-
-        obsoletePrefetch.cancel()
-        await obsoletePrefetch.value
-        try await waitUntil {
-            await repository.preparationSnapshot() == .init(running: 1, queued: 0)
-        }
-        await loader.releaseBlockedLoad()
-        await blockerPrefetch.value
-        try await Task.sleep(for: .milliseconds(20))
-
-        #expect(await loader.startedNames == ["0.txt"])
-    }
-
     @Test func systemPreviewWarmSourceProvidesGeometryWithoutCreatingASurface() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-system-source-\(UUID().uuidString).unknown")
@@ -259,33 +181,6 @@ struct PresentationSourceRepositoryTests {
         let source = try await repository.takePDF(url)
 
         #expect(source.pageCount == 2)
-        #expect(source.sourceFingerprint == FileContentFingerprint.make(for: url))
-        #expect(await budget.snapshot().neighborArtifacts == 0)
-        #expect(await budget.snapshot().reservedBytes == 0)
-    }
-
-    @Test func videoNeighborRetainsOnlyMetadataAndVisibleLoadOwnsFreshAVAsset() async throws {
-        let url = try #require(Bundle.module.url(
-            forResource: "video-playback",
-            withExtension: "mov",
-            subdirectory: "Fixtures"
-        ))
-        let budget = PresentationMemoryBudget(
-            maximumRetainedBytes: 1024,
-            maximumTransientBytes: 64 * 1024 * 1024
-        )
-        let repository = PresentationSourceRepository(resourceBudget: budget)
-
-        await repository.prefetch(ImageAsset(url: url), plan: .video)
-
-        let warmed = await budget.snapshot()
-        #expect(warmed.neighborArtifacts == 1)
-        #expect(warmed.retainedBytes < 1024)
-
-        let source = try await repository.takeVideo(url)
-
-        #expect(source.pixelSize.width > 0)
-        #expect(source.duration > 0)
         #expect(source.sourceFingerprint == FileContentFingerprint.make(for: url))
         #expect(await budget.snapshot().neighborArtifacts == 0)
         #expect(await budget.snapshot().reservedBytes == 0)
@@ -411,52 +306,6 @@ private actor QuickLookSourceGenerator {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )
         return try #require(context?.makeImage())
-    }
-}
-
-private actor OrderedTextSourceLoader {
-    private(set) var startedNames: [String] = []
-    private let blockedURL: URL
-    private var startWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
-    private var blockedContinuation: CheckedContinuation<Void, Never>?
-
-    init(blockedURL: URL) {
-        self.blockedURL = blockedURL.standardizedFileURL
-    }
-
-    func load(_ url: URL) async throws -> TextDocumentLoader.LoadedDocument {
-        startedNames.append(url.lastPathComponent)
-        resumeSatisfiedStartWaiters()
-        if url.standardizedFileURL == blockedURL {
-            await withCheckedContinuation { continuation in
-                blockedContinuation = continuation
-            }
-        }
-        return loadedTextDocument(url)
-    }
-
-    func waitForStarts(_ count: Int) async {
-        if startedNames.count >= count { return }
-        await withCheckedContinuation { continuation in
-            startWaiters.append((count, continuation))
-        }
-    }
-
-    func releaseBlockedLoad() {
-        blockedContinuation?.resume()
-        blockedContinuation = nil
-    }
-
-    private func resumeSatisfiedStartWaiters() {
-        var remaining: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
-        for waiter in startWaiters {
-            if startedNames.count >= waiter.count {
-                waiter.continuation.resume()
-            } else {
-                remaining.append(waiter)
-            }
-        }
-        startWaiters = remaining
     }
 }
 

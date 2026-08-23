@@ -4,11 +4,16 @@ import Testing
 
 struct NeighborPrefetchControllerTests {
     @MainActor
-    @Test func prefetchesBothAdjacentAssetsAtTheGuaranteedCacheableBudget() async throws {
+    @Test func givesRasterPixelsOnlyToRasterAndSemanticDemandToVideo() async throws {
         let recorder = PrefetchRecorder()
-        let controller = NeighborPrefetchController { asset, size in
-            recorder.record(asset: asset, size: size)
-        }
+        let controller = NeighborPrefetchController(
+            resolvePlan: { asset in
+                asset.url.pathExtension == "mov" ? .video : .raster
+            },
+            prefetchAsset: { asset, _, demand in
+                recorder.record(asset: asset, demand: demand)
+            }
+        )
         let catalog = [
             ImageAsset(url: URL(fileURLWithPath: "/library/a.png")),
             ImageAsset(url: URL(fileURLWithPath: "/library/b.mov")),
@@ -21,43 +26,45 @@ struct NeighborPrefetchControllerTests {
         try await recorder.waitForCalls(2)
         try await Task.sleep(for: .milliseconds(40))
 
-        #expect(recorder.calls.map(\.size) == [
-            ImageRenderPolicy.maximumCacheablePrefetchPixelSize,
-            ImageRenderPolicy.maximumCacheablePrefetchPixelSize,
-        ])
-        #expect(recorder.calls.map(\.asset.name).sorted() == ["b.mov", "d.png"])
+        let calls = Dictionary(uniqueKeysWithValues: recorder.calls.map { ($0.asset.name, $0.demand) })
+        #expect(calls["b.mov"] == .semantic)
+        #expect(calls["d.png"] == .raster(
+            maxPixelSize: ImageRenderPolicy.maximumCacheablePrefetchPixelSize
+        ))
     }
 
     @MainActor
-    @Test func repeatsOnlyWhenTheBudgetGrows() async throws {
+    @Test func semanticCompletionIsIndependentOfLaterPixelDemand() async throws {
         let recorder = PrefetchRecorder()
-        let controller = NeighborPrefetchController { asset, size in
-            recorder.record(asset: asset, size: size)
-        }
+        let controller = NeighborPrefetchController(
+            resolvePlan: { _ in .svg },
+            prefetchAsset: { asset, _, demand in
+                recorder.record(asset: asset, demand: demand)
+            }
+        )
         let catalog = [
             ImageAsset(url: URL(fileURLWithPath: "/library/a.png")),
             ImageAsset(url: URL(fileURLWithPath: "/library/b.png")),
             ImageAsset(url: URL(fileURLWithPath: "/library/c.png")),
         ]
 
-        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 2048)
+        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 512)
         try await recorder.waitForCalls(2)
-        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 2048)
-        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 1024)
+        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 8192)
         try await Task.sleep(for: .milliseconds(40))
         #expect(recorder.calls.count == 2)
-
-        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 4096)
-        try await Task.sleep(for: .milliseconds(40))
-        #expect(recorder.calls.count == 2)
+        #expect(recorder.calls.allSatisfy { $0.demand == .semantic })
     }
 
     @MainActor
     @Test func neverRequestsBelowThePrefetchFloor() async throws {
         let recorder = PrefetchRecorder()
-        let controller = NeighborPrefetchController { asset, size in
-            recorder.record(asset: asset, size: size)
-        }
+        let controller = NeighborPrefetchController(
+            resolvePlan: { _ in .raster },
+            prefetchAsset: { asset, _, demand in
+                recorder.record(asset: asset, demand: demand)
+            }
+        )
         let catalog = [
             ImageAsset(url: URL(fileURLWithPath: "/library/a.png")),
             ImageAsset(url: URL(fileURLWithPath: "/library/b.png")),
@@ -66,7 +73,43 @@ struct NeighborPrefetchControllerTests {
         controller.prefetch(catalog: catalog, selectedIndex: 0, maxPixelSize: 512)
         try await recorder.waitForCalls(1)
 
-        #expect(recorder.calls.map(\.size) == [ImageRenderPolicy.prefetchMaxPixelSize])
+        #expect(recorder.calls.map(\.demand) == [
+            .raster(maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize),
+        ])
+    }
+
+    @MainActor
+    @Test func sameURLMutationReplacesSemanticCompletionWithFreshRasterDemand() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-neighbor-mutation-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let neighborURL = directory.appendingPathComponent("neighbor.data")
+        let selectedURL = directory.appendingPathComponent("selected.data")
+        try Data("semantic".utf8).write(to: neighborURL)
+        try Data("selected".utf8).write(to: selectedURL)
+        let recorder = PrefetchRecorder()
+        let controller = NeighborPrefetchController(
+            resolvePlan: { asset in
+                try Data(contentsOf: asset.url) == Data("semantic".utf8) ? .svg : .raster
+            },
+            prefetchAsset: { asset, _, demand in
+                recorder.record(asset: asset, demand: demand)
+            }
+        )
+        let catalog = [ImageAsset(url: neighborURL), ImageAsset(url: selectedURL)]
+
+        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 512)
+        try await recorder.waitForCalls(1)
+        try await Task.sleep(for: .milliseconds(20))
+        try Data("raster".utf8).write(to: neighborURL, options: .atomic)
+        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 512)
+        try await recorder.waitForCalls(2)
+
+        #expect(recorder.calls.map(\.demand) == [
+            .semantic,
+            .raster(maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize),
+        ])
     }
 
     @MainActor
@@ -116,17 +159,17 @@ private struct RecordingPrefetchDecoder: RasterDecoder {
 
 private final class PrefetchRecorder: @unchecked Sendable {
     private let lock = NSLock()
-    private var recorded: [(asset: ImageAsset, size: Int)] = []
+    private var recorded: [(asset: ImageAsset, demand: NeighborPrefetchDemand)] = []
 
-    var calls: [(asset: ImageAsset, size: Int)] {
+    var calls: [(asset: ImageAsset, demand: NeighborPrefetchDemand)] {
         lock.lock()
         defer { lock.unlock() }
         return recorded
     }
 
-    func record(asset: ImageAsset, size: Int) {
+    func record(asset: ImageAsset, demand: NeighborPrefetchDemand) {
         lock.lock()
-        recorded.append((asset, size))
+        recorded.append((asset, demand))
         lock.unlock()
     }
 

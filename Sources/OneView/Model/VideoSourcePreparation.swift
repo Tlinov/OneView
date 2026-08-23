@@ -22,14 +22,29 @@ struct VideoPreparationMemoryPolicy {
     }
 }
 
-struct VideoWarmMetadata {
+/// A neighboring video's exact, already-keyed AVFoundation source.
+///
+/// Warming loads keys on one `AVURLAsset`. Selection transfers that same asset
+/// to the visible `AVPlayerItem`, where the playback engine begins its
+/// lifecycle.
+struct VideoWarmSource: @unchecked Sendable {
+    /// AVFoundation's retained source state is opaque. Charging the same
+    /// conservative 16 MiB used by source preparation keeps the process-wide
+    /// retained budget capable of evicting older warmed video assets.
+    static let conservativeRetainedByteCost = VideoPreparationMemoryPolicy.standard
+        .reservedWorkingBytes
+
     let url: URL
+    let asset: AVURLAsset
     let sourceFingerprint: String
     let pixelSize: CGSize
     let duration: TimeInterval
 
     var byteCost: Int {
-        MemoryLayout<Self>.stride + sourceFingerprint.utf8.count
+        max(
+            Self.conservativeRetainedByteCost,
+            MemoryLayout<Self>.stride + sourceFingerprint.utf8.count
+        )
     }
 
     static func load(
@@ -37,18 +52,29 @@ struct VideoWarmMetadata {
         priority: TaskPriority = Task.currentPriority,
         memoryBudget: PresentationMemoryBudget = .shared,
         memoryPolicy: VideoPreparationMemoryPolicy = .standard
-    ) async throws -> VideoWarmMetadata {
-        let snapshot = try await VideoSourcePreparation.load(
+    ) async throws -> VideoWarmSource {
+        try await VideoSourcePreparation.load(
             url,
             priority: priority,
             memoryBudget: memoryBudget,
             memoryPolicy: memoryPolicy
         )
-        return VideoWarmMetadata(
-            url: snapshot.url,
-            sourceFingerprint: snapshot.sourceFingerprint,
-            pixelSize: snapshot.pixelSize,
-            duration: snapshot.duration
+    }
+
+    func makePreparedSource(for requestedURL: URL) throws -> VideoPreparedSource {
+        try Task.checkCancellation()
+        let requestedURL = requestedURL.standardizedFileURL
+        guard requestedURL == url,
+              sourceFingerprint == FileContentFingerprint.make(for: requestedURL)
+        else {
+            throw PresentationPreparationError.sourceChangedDuringPreparation
+        }
+        return VideoPreparedSource(
+            url: url,
+            asset: asset,
+            sourceFingerprint: sourceFingerprint,
+            pixelSize: pixelSize,
+            duration: duration
         )
     }
 }
@@ -66,28 +92,14 @@ struct VideoPreparedSource: @unchecked Sendable {
         memoryBudget: PresentationMemoryBudget = .shared,
         memoryPolicy: VideoPreparationMemoryPolicy = .standard
     ) async throws -> VideoPreparedSource {
-        let snapshot = try await VideoSourcePreparation.load(
+        let source = try await VideoWarmSource.load(
             url,
             priority: priority,
             memoryBudget: memoryBudget,
             memoryPolicy: memoryPolicy
         )
-        return VideoPreparedSource(
-            url: snapshot.url,
-            asset: snapshot.asset,
-            sourceFingerprint: snapshot.sourceFingerprint,
-            pixelSize: snapshot.pixelSize,
-            duration: snapshot.duration
-        )
+        return try source.makePreparedSource(for: url)
     }
-}
-
-struct VideoSourceSnapshot: @unchecked Sendable {
-    let url: URL
-    let asset: AVURLAsset
-    let sourceFingerprint: String
-    let pixelSize: CGSize
-    let duration: TimeInterval
 }
 
 enum VideoSourcePreparation {
@@ -96,7 +108,7 @@ enum VideoSourcePreparation {
         priority: TaskPriority,
         memoryBudget: PresentationMemoryBudget,
         memoryPolicy: VideoPreparationMemoryPolicy
-    ) async throws -> VideoSourceSnapshot {
+    ) async throws -> VideoWarmSource {
         try await memoryBudget.withReservation(
             cost: memoryPolicy.reservedWorkingBytes,
             priority: .init(taskPriority: priority)
@@ -107,7 +119,7 @@ enum VideoSourcePreparation {
 
     /// Callers that already reserved `VideoPreparationMemoryPolicy` use the
     /// same stable source owner without nesting another process reservation.
-    static func loadWithinReservation(_ url: URL) async throws -> VideoSourceSnapshot {
+    static func loadWithinReservation(_ url: URL) async throws -> VideoWarmSource {
         try await PresentationInstrumentation.measure("PrepareSource") {
             try Task.checkCancellation()
             let url = url.standardizedFileURL
@@ -137,7 +149,7 @@ enum VideoSourcePreparation {
             }
 
             try Task.checkCancellation()
-            return VideoSourceSnapshot(
+            return VideoWarmSource(
                 url: url,
                 asset: asset,
                 sourceFingerprint: fingerprint,

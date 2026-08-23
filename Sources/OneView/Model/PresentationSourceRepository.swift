@@ -2,21 +2,22 @@ import CoreGraphics
 import Foundation
 
 /// The one cache for immutable, format-native source artifacts that can be
-/// prepared before a neighboring file becomes visible. It never creates a
-/// WebView, PDFView, AVPlayer, or Quick Look surface.
+/// prepared before a neighboring file becomes visible. It retains source
+/// bytes, metadata, and keyed assets; visible family controllers create their
+/// native surfaces after take. Flights coalesce the same exact source only;
+/// `PresentationMemoryBudget` alone orders and admits their working sets.
 actor PresentationSourceRepository {
     typealias TextDocumentLoading = @Sendable (URL) async throws -> TextDocumentLoader.LoadedDocument
+    typealias VideoSourceLoading = @Sendable (
+        _ url: URL,
+        _ priority: TaskPriority
+    ) async throws -> VideoWarmSource
 
     static let shared = PresentationSourceRepository()
 
     struct SystemPreviewSource {
         let sourceGeometry: ImageSourceGeometry
         let sourceFingerprint: String
-    }
-
-    struct PreparationSnapshot: Equatable {
-        let running: Int
-        let queued: Int
     }
 
     fileprivate enum Family: String, Hashable {
@@ -52,7 +53,7 @@ actor PresentationSourceRepository {
     fileprivate enum SourceArtifact: @unchecked Sendable {
         case pdf(PDFWarmMetadata)
         case svg(SVGPreparedSource)
-        case video(VideoWarmMetadata)
+        case video(VideoWarmSource)
         case text(TextDocumentLoader.LoadedDocument)
         case systemPreview(SystemPreviewSource)
 
@@ -62,8 +63,8 @@ actor PresentationSourceRepository {
                 metadata.byteCost
             case let .svg(document):
                 max(document.sourceData.count, 1)
-            case let .video(metadata):
-                metadata.byteCost
+            case let .video(source):
+                source.byteCost
             case let .text(document):
                 max(
                     document.source.utf8.count,
@@ -84,8 +85,8 @@ actor PresentationSourceRepository {
                 source.sourceFingerprint
             case let .text(document):
                 document.fileSnapshot.fingerprint
-            case let .video(metadata):
-                metadata.sourceFingerprint
+            case let .video(source):
+                source.sourceFingerprint
             case let .systemPreview(source):
                 source.sourceFingerprint
             }
@@ -103,23 +104,16 @@ actor PresentationSourceRepository {
         let artifactID: PresentationMemoryBudget.ArtifactID
     }
 
-    private enum FlightState {
-        case queued
-        case running(Task<Void, Never>)
-    }
-
     private struct SourceFlight {
         let id: UUID
-        let url: URL
-        let plan: PresentationPlan
         let pendingLoad: PresentationSourcePendingLoad
-        var priority: TaskPriority
-        let sequence: UInt64
-        var state: FlightState
+        let task: Task<Void, Never>
+        let priority: TaskPriority
     }
 
     private struct PreparationDependencies {
         let textDocumentLoader: TextDocumentLoading
+        let videoSourceLoader: VideoSourceLoading
         let systemPreviewRenderer: QuickLookPreviewRenderer
         let resourceBudget: PresentationMemoryBudget
     }
@@ -127,26 +121,31 @@ actor PresentationSourceRepository {
     private static let systemPreviewPixelSize = 512
 
     private let textDocumentLoader: TextDocumentLoading
+    private let videoSourceLoader: VideoSourceLoading
     private let systemPreviewRenderer: QuickLookPreviewRenderer
     private let resourceBudget: PresentationMemoryBudget
-    private let maximumConcurrentPreparations: Int
     private let resourceOwnerID = UUID()
     private var cache: [SourceKey: CachedSource] = [:]
     private var flights: [SourceKey: SourceFlight] = [:]
-    private var flightSequence: UInt64 = 0
 
     init(
         textDocumentLoader: TextDocumentLoading? = nil,
+        videoSourceLoader: VideoSourceLoading? = nil,
         systemPreviewRenderer: QuickLookPreviewRenderer = QuickLookPreviewRenderer(),
-        resourceBudget: PresentationMemoryBudget = .shared,
-        maximumConcurrentPreparations: Int = 2
+        resourceBudget: PresentationMemoryBudget = .shared
     ) {
         self.textDocumentLoader = textDocumentLoader ?? { url in
             try await TextDocumentLoader.loadDocument(url, memoryBudget: resourceBudget)
         }
+        self.videoSourceLoader = videoSourceLoader ?? { url, priority in
+            try await VideoWarmSource.load(
+                url,
+                priority: priority,
+                memoryBudget: resourceBudget
+            )
+        }
         self.systemPreviewRenderer = systemPreviewRenderer
         self.resourceBudget = resourceBudget
-        self.maximumConcurrentPreparations = max(maximumConcurrentPreparations, 1)
     }
 
     deinit {
@@ -160,13 +159,6 @@ extension PresentationSourceRepository {
     func prefetch(_ asset: ImageAsset, plan: PresentationPlan) async {
         guard Family(plan) != nil else { return }
         _ = try? await load(asset.url, plan: plan, priority: .utility)
-    }
-
-    func preparationSnapshot() -> PreparationSnapshot {
-        PreparationSnapshot(
-            running: runningFlightCount,
-            queued: flights.count - runningFlightCount
-        )
     }
 
     func takePDF(_ url: URL) async throws -> PDFPreparedSource {
@@ -188,12 +180,17 @@ extension PresentationSourceRepository {
     }
 
     func takeVideo(_ url: URL) async throws -> VideoPreparedSource {
-        await discardWarmMetadata(for: url, family: .video)
-        return try await VideoPreparedSource.load(
-            url,
-            priority: .userInitiated,
-            memoryBudget: resourceBudget
-        )
+        for attempt in 0 ..< 2 {
+            guard case let .video(source) = try await take(url, plan: .video) else {
+                throw PresentationPreparationError.unsupported
+            }
+            do {
+                return try source.makePreparedSource(for: url)
+            } catch PresentationPreparationError.sourceChangedDuringPreparation where attempt == 0 {
+                continue
+            }
+        }
+        throw PresentationPreparationError.sourceChangedDuringPreparation
     }
 
     func takeText(
@@ -222,23 +219,6 @@ extension PresentationSourceRepository {
         return loaded.artifact
     }
 
-    private func discardWarmMetadata(for url: URL, family: Family) async {
-        let normalizedURL = url.standardizedFileURL
-        let key = SourceKey(
-            fingerprint: FileContentFingerprint.make(for: normalizedURL),
-            family: family
-        )
-        if let cached = cache.removeValue(forKey: key) {
-            await resourceBudget.removeArtifact(cached.artifactID)
-        }
-        guard let flight = flights.removeValue(forKey: key) else { return }
-        if case let .running(task) = flight.state {
-            task.cancel()
-        }
-        await flight.pendingLoad.resolve(.failure(CancellationError()))
-        startQueuedLoads()
-    }
-
     private func load(
         _ url: URL,
         plan: PresentationPlan,
@@ -256,10 +236,12 @@ extension PresentationSourceRepository {
             await resourceBudget.touch(cached.artifactID)
             return cached.loaded
         }
-        if var flight = flights[key] {
-            if priority.rawValue > flight.priority.rawValue {
-                flight.priority = priority
-                flights[key] = flight
+        if let flight = flights[key] {
+            if priority > flight.priority {
+                flight.task.cancel()
+                flights[key] = nil
+                await flight.pendingLoad.resolve(.failure(CancellationError()))
+                return try await load(url, plan: plan, priority: priority)
             }
             return try await flight.pendingLoad.value()
         }
@@ -268,61 +250,12 @@ extension PresentationSourceRepository {
         let pendingLoad = PresentationSourcePendingLoad { [weak self] in
             await self?.cancelFlightIfUnobserved(key, flightID: flightID)
         }
-        flightSequence &+= 1
-        flights[key] = SourceFlight(
-            id: flightID,
-            url: url,
-            plan: plan,
-            pendingLoad: pendingLoad,
-            priority: priority,
-            sequence: flightSequence,
-            state: .queued
-        )
-        startQueuedLoads()
-        return try await pendingLoad.value()
-    }
-}
-
-private extension PresentationSourceRepository {
-    private func startQueuedLoads() {
-        var availableSlots = maximumConcurrentPreparations - runningFlightCount
-        while availableSlots > 0, let key = nextQueuedKey() {
-            startLoad(for: key)
-            availableSlots -= 1
-        }
-    }
-
-    private var runningFlightCount: Int {
-        flights.values.count { flight in
-            if case .running = flight.state { return true }
-            return false
-        }
-    }
-
-    private func nextQueuedKey() -> SourceKey? {
-        flights
-            .filter { if case .queued = $0.value.state { true } else { false } }
-            .sorted { lhs, rhs in
-                if lhs.value.priority.rawValue != rhs.value.priority.rawValue {
-                    return lhs.value.priority.rawValue > rhs.value.priority.rawValue
-                }
-                return lhs.value.sequence < rhs.value.sequence
-            }
-            .first?
-            .key
-    }
-
-    private func startLoad(for key: SourceKey) {
-        guard var flight = flights[key], case .queued = flight.state else { return }
         let dependencies = PreparationDependencies(
             textDocumentLoader: textDocumentLoader,
+            videoSourceLoader: videoSourceLoader,
             systemPreviewRenderer: systemPreviewRenderer,
             resourceBudget: resourceBudget
         )
-        let flightID = flight.id
-        let url = flight.url
-        let plan = flight.plan
-        let priority = flight.priority
         let task = Task(priority: priority) { [self] in
             let result: Result<SourceArtifact, Error>
             do {
@@ -337,10 +270,17 @@ private extension PresentationSourceRepository {
             }
             await completeLoad(result, key: key, flightID: flightID)
         }
-        flight.state = .running(task)
-        flights[key] = flight
+        flights[key] = SourceFlight(
+            id: flightID,
+            pendingLoad: pendingLoad,
+            task: task,
+            priority: priority
+        )
+        return try await pendingLoad.value()
     }
+}
 
+private extension PresentationSourceRepository {
     private func completeLoad(
         _ result: Result<SourceArtifact, Error>,
         key: SourceKey,
@@ -386,11 +326,10 @@ private extension PresentationSourceRepository {
             resolved = .failure(error)
         }
 
-        await flight.pendingLoad.resolve(resolved)
         if flights[key]?.id == flightID {
             flights[key] = nil
-            startQueuedLoads()
         }
+        await flight.pendingLoad.resolve(resolved)
     }
 
     private func cancelFlightIfUnobserved(_ key: SourceKey, flightID: UUID) async {
@@ -398,12 +337,9 @@ private extension PresentationSourceRepository {
               await !flight.pendingLoad.hasWaiters
         else { return }
         guard let current = flights[key], current.id == flightID else { return }
-        if case let .running(task) = current.state {
-            task.cancel()
-        }
+        current.task.cancel()
         flights[key] = nil
         await current.pendingLoad.resolve(.failure(CancellationError()))
-        startQueuedLoads()
     }
 
     private func evictFromBudget(_ key: SourceKey, admissionID: UUID) {
@@ -433,28 +369,29 @@ private extension PresentationSourceRepository {
                 memoryBudget: dependencies.resourceBudget
             ))
         case .video:
-            return try await .video(VideoWarmMetadata.load(
-                url,
-                priority: priority,
-                memoryBudget: dependencies.resourceBudget
-            ))
+            return try await .video(dependencies.videoSourceLoader(url, priority))
         case .text:
             return try await .text(dependencies.textDocumentLoader(url))
         case .systemPreview:
-            let sourceFingerprint = FileContentFingerprint.make(for: url)
-            let preview = try await dependencies.systemPreviewRenderer.render(
-                url,
-                itemIndex: 0,
-                maxPixelSize: systemPreviewPixelSize,
-                priority: priority
-            )
-            guard sourceFingerprint == FileContentFingerprint.make(for: url) else {
-                throw PresentationPreparationError.sourceChangedDuringPreparation
+            return try await dependencies.resourceBudget.withReservation(
+                cost: systemPreviewPixelSize * systemPreviewPixelSize * 4,
+                priority: .init(taskPriority: priority)
+            ) {
+                let sourceFingerprint = FileContentFingerprint.make(for: url)
+                let preview = try await dependencies.systemPreviewRenderer.render(
+                    url,
+                    itemIndex: 0,
+                    maxPixelSize: systemPreviewPixelSize,
+                    priority: priority
+                )
+                guard sourceFingerprint == FileContentFingerprint.make(for: url) else {
+                    throw PresentationPreparationError.sourceChangedDuringPreparation
+                }
+                return .systemPreview(SystemPreviewSource(
+                    sourceGeometry: preview.sourceGeometry,
+                    sourceFingerprint: sourceFingerprint
+                ))
             }
-            return .systemPreview(SystemPreviewSource(
-                sourceGeometry: preview.sourceGeometry,
-                sourceFingerprint: sourceFingerprint
-            ))
         }
     }
 }

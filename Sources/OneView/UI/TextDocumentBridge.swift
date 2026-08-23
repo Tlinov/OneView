@@ -4,16 +4,16 @@ enum TextDocumentBridge {
     static let protocolVersion = 6
     static let operationScript = """
     const bridge = window.OneViewDocumentBridge;
-    const operation = arguments.operation;
+    const requestedOperation = arguments.operation;
     if (!bridge || bridge.version !== 6) {
       return { ok: false, errorCode: 'protocol_mismatch' };
     }
-    const method = bridge[operation];
+    const method = bridge[requestedOperation];
     if (typeof method !== 'function') {
       return { ok: false, errorCode: 'operation_unavailable' };
     }
     try {
-      const result = operation === 'prepareDocument'
+      const result = requestedOperation === 'prepareDocument'
         ? await method(arguments.payload)
         : await method(arguments.revision);
       return { ok: true, result };

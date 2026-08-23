@@ -4,11 +4,77 @@ set -euo pipefail
 ROOT="${0:A:h:h}"
 source "$ROOT/scripts/release-common.sh"
 
-validate_compiled_resources() {
+compiled_resource_root() {
+    local bundle="$1"
+    if [[ -d "$bundle/Contents/Resources" ]]; then
+        reply="$bundle/Contents/Resources"
+    else
+        reply="$bundle"
+    fi
+}
+
+validate_compiled_localizations() {
     local compiled="$1"
     local source="$2"
+    if [[ -f "$compiled/Localizable.xcstrings" ]]; then
+        /usr/bin/cmp -s "$source/Localizable.xcstrings" \
+            "$compiled/Localizable.xcstrings" || {
+            print -u2 "compiled SwiftPM resource is stale: Localizable.xcstrings"
+            return 1
+        }
+        return
+    fi
+
+    local language
+    for language in en ru; do
+        [[ -f "$compiled/$language.lproj/Localizable.strings" ]] || {
+            print -u2 "compiled SwiftPM localization is missing: $language"
+            return 1
+        }
+    done
+    /usr/bin/python3 - \
+        "$source/Localizable.xcstrings" \
+        "$compiled/en.lproj/Localizable.strings" \
+        "$compiled/ru.lproj/Localizable.strings" <<'PY'
+import json
+import subprocess
+import sys
+
+catalog_path, english_path, russian_path = sys.argv[1:]
+with open(catalog_path, encoding="utf-8") as catalog_file:
+    catalog = json.load(catalog_file)
+for language, compiled_path in (("en", english_path), ("ru", russian_path)):
+    expected = {
+        key: entry["localizations"][language]["stringUnit"]["value"]
+        for key, entry in catalog["strings"].items()
+    }
+    actual = json.loads(subprocess.check_output([
+        "/usr/bin/plutil", "-convert", "json", "-o", "-", compiled_path,
+    ]))
+    if actual != expected:
+        missing = sorted(set(expected) - set(actual))
+        unexpected = sorted(set(actual) - set(expected))
+        changed = sorted(
+            key for key in set(expected) & set(actual)
+            if expected[key] != actual[key]
+        )
+        print(
+            f"compiled SwiftPM localization is stale: {language}; "
+            f"missing={missing[:3]} unexpected={unexpected[:3]} changed={changed[:3]}",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+PY
+}
+
+validate_compiled_resources() {
+    local compiled_bundle="$1"
+    local source="$2"
+    local compiled
+    compiled_resource_root "$compiled_bundle"
+    compiled="$reply"
     local resource
-    for resource in ReleasePerformanceBudgets.json SupportedFormats.json Localizable.xcstrings; do
+    for resource in ReleasePerformanceBudgets.json SupportedFormats.json; do
         [[ -f "$compiled/$resource" ]] || {
             print -u2 "compiled SwiftPM resource is missing: $resource"
             return 1
@@ -18,6 +84,7 @@ validate_compiled_resources() {
             return 1
         }
     done
+    validate_compiled_localizations "$compiled" "$source" || return
     [[ -d "$compiled/DocumentRenderer" ]] || {
         print -u2 "compiled SwiftPM resource is missing: DocumentRenderer"
         return 1
@@ -36,7 +103,7 @@ swiftpm_build_arguments() {
     reply=(build -c "$configuration" --arch "$architecture")
     guard_managed_development_sandbox "$policy"
     if [[ "${ONEVIEW_SWIFTPM_DISABLE_SANDBOX:-0}" == 1 ]]; then
-        reply+=(--disable-sandbox)
+        reply+=(--disable-sandbox -debug-info-format none)
     fi
 }
 
@@ -150,6 +217,9 @@ build_bundle() {
     bin_path="$(/usr/bin/swift "${swiftpm_arguments[@]}" --show-bin-path)"
     package_resources="$bin_path/OneView_OneView.bundle"
     validate_compiled_resources "$package_resources" "$ROOT/Sources/OneView/Resources"
+    local package_resource_root
+    compiled_resource_root "$package_resources"
+    package_resource_root="$reply"
     [[ -d "$bin_path/Sparkle.framework" ]] || {
         print -u2 "compiled Sparkle.framework is missing"
         return 1
@@ -158,13 +228,14 @@ build_bundle() {
     /bin/rm -rf "$staging"
     /bin/mkdir -p "$macos" "$resources" "$frameworks" "$module_resources"
     /usr/bin/ditto "$bin_path/OneView" "$macos/OneView"
-    /usr/bin/ditto "$package_resources/DocumentRenderer" \
+    /usr/bin/ditto "$package_resource_root/DocumentRenderer" \
         "$module_resources/DocumentRenderer"
-    /usr/bin/ditto "$package_resources/ReleasePerformanceBudgets.json" \
+    /usr/bin/ditto "$package_resource_root/ReleasePerformanceBudgets.json" \
         "$module_resources/ReleasePerformanceBudgets.json"
-    /usr/bin/ditto "$package_resources/SupportedFormats.json" \
+    /usr/bin/ditto "$package_resource_root/SupportedFormats.json" \
         "$module_resources/SupportedFormats.json"
-    /usr/bin/xcrun xcstringstool compile "$package_resources/Localizable.xcstrings" \
+    /usr/bin/xcrun xcstringstool compile \
+        "$ROOT/Sources/OneView/Resources/Localizable.xcstrings" \
         --output-directory "$module_resources"
     /bin/mkdir -p "$module_resources/Licenses"
     /usr/bin/ditto "$ROOT/Vendor/Sparkle/LICENSE" \
@@ -222,6 +293,13 @@ expect_failure() {
 self_test() {
     validate_release_manifest
     guard_managed_development_sandbox development
+    ONEVIEW_SWIFTPM_DISABLE_SANDBOX=1 \
+        swiftpm_build_arguments release arm64 development
+    [[ " ${reply[*]} " == *" --disable-sandbox "* && \
+       " ${reply[*]} " == *" -debug-info-format none "* ]] || {
+        print -u2 "AppBundleBuilder self-test failed: managed development flags are incomplete"
+        return 1
+    }
     if ONEVIEW_SWIFTPM_DISABLE_SANDBOX=1 \
         guard_managed_development_sandbox distribution >/dev/null 2>&1; then
         print -u2 "AppBundleBuilder self-test failed: distribution accepted SwiftPM sandbox bypass"
@@ -232,10 +310,12 @@ self_test() {
         print -u2 "AppBundleBuilder self-test failed: invalid SwiftPM sandbox policy was accepted"
         return 1
     fi
-    local directory source compiled wrong_manifest
+    local directory source compiled nested nested_resources wrong_manifest
     directory="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/oneview-builder.XXXXXX")"
     source="$directory/source"
     compiled="$directory/compiled"
+    nested="$directory/nested.bundle"
+    nested_resources="$nested/Contents/Resources"
     wrong_manifest="$directory/ReleaseManifest.json"
     trap '/bin/rm -rf "$directory"' EXIT
     /bin/mkdir -p "$source" "$compiled"
@@ -253,6 +333,20 @@ self_test() {
     /usr/bin/ditto "$source/SupportedFormats.json" "$compiled/SupportedFormats.json"
     print 'stale' >> "$compiled/ReleasePerformanceBudgets.json"
     expect_failure "stale resource was accepted" validate_compiled_resources "$compiled" "$source"
+
+    /bin/mkdir -p "$nested_resources"
+    /usr/bin/ditto "$source/ReleasePerformanceBudgets.json" \
+        "$nested_resources/ReleasePerformanceBudgets.json"
+    /usr/bin/ditto "$source/SupportedFormats.json" \
+        "$nested_resources/SupportedFormats.json"
+    /usr/bin/ditto "$source/DocumentRenderer" "$nested_resources/DocumentRenderer"
+    /usr/bin/xcrun xcstringstool compile "$source/Localizable.xcstrings" \
+        --output-directory "$nested_resources"
+    validate_compiled_resources "$nested" "$source"
+    /usr/libexec/PlistBuddy -c 'Set :menu.file stale' \
+        "$nested_resources/en.lproj/Localizable.strings"
+    expect_failure "stale nested localization was accepted" \
+        validate_compiled_resources "$nested" "$source"
 
     /usr/bin/ditto "$ONEVIEW_RELEASE_MANIFEST" "$wrong_manifest"
     /usr/bin/plutil -replace bundleIdentifier -string com.oneview.wrong "$wrong_manifest"

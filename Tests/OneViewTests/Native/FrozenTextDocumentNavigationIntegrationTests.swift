@@ -22,15 +22,16 @@ struct FrozenTextNavigationTests {
         let viewer = ViewerModel(
             sourceRepository: PresentationSourceRepository(textDocumentLoader: loader.load)
         )
+        let window = makeWindow(viewer: viewer)
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+
         viewer.open(fixture.firstURL)
         try await waitUntil("first text document") {
             viewer.currentFrozenTextDocument?.url == fixture.firstURL && viewer.catalog.count == 2
         }
         let firstDocument = try #require(viewer.currentFrozenTextDocument)
         let firstPresentation = try #require(viewer.currentFrozenTextPresentation)
-        let window = makeWindow(viewer: viewer)
-        window.orderFrontRegardless()
-        defer { window.orderOut(nil) }
         let webView = try await waitForWebView(in: #require(window.contentView))
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,

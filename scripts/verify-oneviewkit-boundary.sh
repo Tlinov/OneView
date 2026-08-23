@@ -164,16 +164,26 @@ let mode: OneViewContentMode = .preview
 print(mode.rawValue)
 SWIFT
 
+consumer_build_arguments=(
+    build --disable-sandbox --package-path "$work"
+    --cache-path "$work/cache" --config-path "$work/config"
+    --security-path "$work/security" -c release -debug-info-format none
+)
 HOME="$work/home" \
 XDG_CACHE_HOME="$work/cache" \
 CLANG_MODULE_CACHE_PATH="$work/clang" \
 SWIFTPM_MODULECACHE_OVERRIDE="$work/clang" \
-    /usr/bin/swift build --disable-sandbox --package-path "$work" \
-    --cache-path "$work/cache" --config-path "$work/config" \
-    --security-path "$work/security" -c release -v \
+    /usr/bin/swift "${consumer_build_arguments[@]}" -v \
     > "$work/build.log" 2>&1
+consumer_bin_path="$(
+    HOME="$work/home" \
+    XDG_CACHE_HOME="$work/cache" \
+    CLANG_MODULE_CACHE_PATH="$work/clang" \
+    SWIFTPM_MODULECACHE_OVERRIDE="$work/clang" \
+        /usr/bin/swift "${consumer_build_arguments[@]}" --show-bin-path
+)"
 
-consumer="$work/.build/arm64-apple-macosx/release/BoundaryConsumer"
+consumer="$consumer_bin_path/BoundaryConsumer"
 [[ -x "$consumer" ]] || fail "external OneViewKit consumer was not built"
 [[ "$($consumer)" == "preview" ]] || fail "external OneViewKit consumer did not run"
 

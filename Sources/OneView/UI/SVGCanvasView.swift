@@ -82,7 +82,8 @@ final class SVGCanvasView: NSView {
         interactionMonitor = NSEvent.addLocalMonitorForEvents(
             matching: [.scrollWheel, .magnify, .keyDown]
         ) { [weak self] event in
-            self?.routeInteractiveDocumentEvent(event) ?? event
+            guard let eventWindow = event.window else { return event }
+            return self?.routeInteractiveDocumentEvent(event, in: eventWindow) ?? event
         }
     }
 
@@ -92,15 +93,22 @@ final class SVGCanvasView: NSView {
         self.interactionMonitor = nil
     }
 
-    private func routeInteractiveDocumentEvent(_ event: NSEvent) -> NSEvent? {
+    func routeInteractiveDocumentEvent(
+        _ event: NSEvent,
+        in eventWindow: NSWindow,
+        locationInWindow: CGPoint? = nil
+    ) -> NSEvent? {
         guard presentsInteractiveDocument,
               let window,
-              event.window === window
+              eventWindow === window
         else { return event }
         switch event.type {
         case .scrollWheel, .magnify:
-            guard eventTargetsWebDocument(event, in: window),
-                  let outerScrollView = enclosingImageCanvasScrollView
+            guard eventTargetsWebDocument(
+                in: window,
+                locationInWindow: locationInWindow ?? event.locationInWindow
+            ),
+                let outerScrollView = enclosingImageCanvasScrollView
             else { return event }
             if event.type == .scrollWheel {
                 outerScrollView.scrollWheel(with: event)
@@ -121,9 +129,12 @@ final class SVGCanvasView: NSView {
         }
     }
 
-    private func eventTargetsWebDocument(_ event: NSEvent, in window: NSWindow) -> Bool {
+    private func eventTargetsWebDocument(
+        in window: NSWindow,
+        locationInWindow: CGPoint
+    ) -> Bool {
         guard let contentView = window.contentView else { return false }
-        let point = contentView.convert(event.locationInWindow, from: nil)
+        let point = contentView.convert(locationInWindow, from: nil)
         guard let target = contentView.hitTest(point) else { return false }
         return target === webView || target.isDescendant(of: webView)
     }

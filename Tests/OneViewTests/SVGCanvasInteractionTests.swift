@@ -112,13 +112,19 @@ struct SVGCanvasInteractionTests {
             (CGFloat(47), NSEvent.Phase.changed),
             (CGFloat(1), NSEvent.Phase.changed),
         ] {
-            let event = SVGScrollEvent(
+            let event = try makeSVGScrollEvent(
                 window: window,
                 location: point,
                 deltaX: delta,
                 phase: phase
             )
-            NSApp.sendEvent(event)
+            #expect(
+                canvas.routeInteractiveDocumentEvent(
+                    event,
+                    in: window,
+                    locationInWindow: point
+                ) == nil
+            )
         }
 
         #expect(directions == [.next])
@@ -173,7 +179,9 @@ struct SVGCanvasInteractionTests {
             keyCode: 8
         ))
 
-        NSApp.sendEvent(copy)
+        #expect(
+            presentation.canvasView.routeInteractiveDocumentEvent(copy, in: window) == nil
+        )
 
         #expect(
             pasteboard.data(forType: .init(UTType.svg.identifier)) == source.sourceData
@@ -182,100 +190,44 @@ struct SVGCanvasInteractionTests {
 
         presentation.invalidate()
         pasteboard.clearContents()
-        NSApp.sendEvent(copy)
+        #expect(
+            presentation.canvasView.routeInteractiveDocumentEvent(copy, in: window) === copy
+        )
         #expect(pasteboard.data(forType: .init(UTType.svg.identifier)) == nil)
     }
 }
 
-private final class SVGScrollEvent: NSEvent {
-    private weak var eventWindow: NSWindow?
-    private let eventLocation: CGPoint
-    private let eventDeltaX: CGFloat
-    private let gesturePhase: NSEvent.Phase
-    private let eventWindowNumber: Int
-    private let backingCGEvent: CGEvent
-
-    @MainActor
-    init(
-        window: NSWindow,
-        location: CGPoint,
-        deltaX: CGFloat,
-        phase: NSEvent.Phase
-    ) {
-        eventWindow = window
-        eventLocation = location
-        eventDeltaX = deltaX
-        gesturePhase = phase
-        eventWindowNumber = window.windowNumber
-        guard let cgEvent = CGEvent(
-            scrollWheelEvent2Source: nil,
-            units: .pixel,
-            wheelCount: 2,
-            wheel1: 0,
-            wheel2: Int32(deltaX),
-            wheel3: 0
-        ) else {
-            preconditionFailure("Could not create the SVG scroll event")
-        }
-        cgEvent.setIntegerValueField(
-            .scrollWheelEventScrollPhase,
-            value: Int64(phase.rawValue)
-        )
-        cgEvent.location = window.convertPoint(toScreen: location)
-        cgEvent.setIntegerValueField(
-            .mouseEventWindowUnderMousePointer,
-            value: Int64(eventWindowNumber)
-        )
-        backingCGEvent = cgEvent
-        super.init()
+@MainActor
+private func makeSVGScrollEvent(
+    window: NSWindow,
+    location: CGPoint,
+    deltaX: CGFloat,
+    phase: NSEvent.Phase
+) throws -> NSEvent {
+    let source = CGEventSource(stateID: .combinedSessionState)
+    let cgEvent = try #require(CGEvent(
+        scrollWheelEvent2Source: source,
+        units: .pixel,
+        wheelCount: 2,
+        wheel1: 0,
+        wheel2: Int32(deltaX),
+        wheel3: 0
+    ))
+    cgEvent.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: Double(deltaX))
+    cgEvent.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+    let scrollPhase: Int64 = switch phase {
+    case .began: 1
+    case .changed: 2
+    case .ended: 4
+    case .cancelled: 8
+    case .mayBegin: 128
+    default: 0
     }
-
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var type: NSEvent.EventType {
-        .scrollWheel
-    }
-
-    override var window: NSWindow? {
-        eventWindow
-    }
-
-    override var windowNumber: Int {
-        eventWindowNumber
-    }
-
-    override var cgEvent: CGEvent? {
-        backingCGEvent
-    }
-
-    override var locationInWindow: CGPoint {
-        eventLocation
-    }
-
-    override var scrollingDeltaX: CGFloat {
-        eventDeltaX
-    }
-
-    override var scrollingDeltaY: CGFloat {
-        0
-    }
-
-    override var hasPreciseScrollingDeltas: Bool {
-        true
-    }
-
-    override var isDirectionInvertedFromDevice: Bool {
-        false
-    }
-
-    override var phase: NSEvent.Phase {
-        gesturePhase
-    }
-
-    override var momentumPhase: NSEvent.Phase {
-        []
-    }
+    cgEvent.setIntegerValueField(.scrollWheelEventScrollPhase, value: scrollPhase)
+    cgEvent.setIntegerValueField(
+        .mouseEventWindowUnderMousePointer,
+        value: Int64(window.windowNumber)
+    )
+    cgEvent.location = window.convertPoint(toScreen: location)
+    return try #require(NSEvent(cgEvent: cgEvent))
 }

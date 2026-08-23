@@ -8,10 +8,10 @@ lint:
 	swiftlint lint --strict --quiet --cache-path .build/swiftlint-cache Sources Tests
 
 test:
-	SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=4 swift test
+	SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 swift test --no-parallel
 
 test-tsan:
-	SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=4 swift test --sanitize=thread
+	SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 swift test --sanitize=thread --no-parallel
 
 build:
 	swift build -c release

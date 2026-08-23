@@ -8,18 +8,20 @@ package final class TextDocumentTransitionGate {
     package init() {}
 
     package func perform(
-        afterSaving document: EditableTextDocument?,
+        afterSynchronizing synchronize: @escaping @MainActor () async -> Bool = { true },
+        saving document: EditableTextDocument?,
         transition: @escaping @MainActor () -> Void
     ) {
         task?.cancel()
         task = nil
-        guard let document, document.saveState != .saved else {
+        guard let document else {
             transition()
             return
         }
 
         task = Task { [weak self, weak document] in
             guard let document else { return }
+            guard await synchronize(), !Task.isCancelled else { return }
             let saved = await document.flush()
             guard let self, !Task.isCancelled else { return }
             guard saved else {
@@ -33,10 +35,14 @@ package final class TextDocumentTransitionGate {
         }
     }
 
-    package func prepareForTermination(_ document: EditableTextDocument?) async -> Bool {
+    package func prepareForTermination(
+        _ document: EditableTextDocument?,
+        afterSynchronizing synchronize: @MainActor () async -> Bool = { true }
+    ) async -> Bool {
         task?.cancel()
         task = nil
         guard let document else { return true }
+        guard await synchronize(), !Task.isCancelled else { return false }
         return await document.flush()
     }
 }

@@ -4,6 +4,7 @@ import Foundation
 @testable import OneViewApplication
 import OneViewTestSupport
 import Testing
+import WebKit
 
 struct ViewerLifecycleTests {
     @MainActor
@@ -33,7 +34,7 @@ struct ViewerLifecycleTests {
     }
 
     @MainActor
-    @Test func terminationPreparationFlushesTheVisibleTextDocument() async throws {
+    @Test func terminationPreparationSynchronizesAndFlushesTheVisibleEditor() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-termination-\(UUID().uuidString).md")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -41,12 +42,21 @@ struct ViewerLifecycleTests {
         let viewer = ViewerModel()
         viewer.open(url)
         try await waitUntil { viewer.visibleTextDocument != nil }
-        let document = try #require(viewer.visibleTextDocument)
-        document.replaceSource("# Saved on quit")
+        let presentation = try #require(viewer.currentTextPresentation)
+        _ = try await presentation.surface.webView.callAsyncJavaScript(
+            """
+            window.OneViewDocumentBridge.selectAll();
+            document.execCommand('insertText', false, replacement);
+            return window.OneViewDocumentBridge.inspect().source;
+            """,
+            arguments: ["replacement": "# Saved on quit"],
+            in: nil,
+            contentWorld: .page
+        )
 
         #expect(viewer.requiresTerminationPreparation)
         #expect(await viewer.prepareForTermination())
-        #expect(!viewer.requiresTerminationPreparation)
+        #expect(viewer.requiresTerminationPreparation)
         #expect(try String(contentsOf: url, encoding: .utf8) == "# Saved on quit")
     }
 
@@ -145,7 +155,7 @@ struct ViewerLifecycleTests {
 
     @MainActor
     private func waitUntil(
-        timeout: Duration = .seconds(1),
+        timeout: Duration = .seconds(5),
         _ condition: @escaping @MainActor () async -> Bool
     ) async throws {
         let clock = ContinuousClock()

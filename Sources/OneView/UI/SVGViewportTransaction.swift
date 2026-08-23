@@ -387,14 +387,14 @@ private extension SVGViewportTransaction {
         _ metrics: WebKitViewportFrameReceipt,
         magnification: CGFloat
     ) -> Bool {
-        guard let canvasView else { return false }
+        guard let canvasView, let webView else { return false }
         let expectedWidth = canvasView.bounds.width / magnification
         let expectedHeight = canvasView.bounds.height / magnification
         let dimensionTolerance = max(1, 1 / magnification)
         let scaleTolerance = max(0.001, magnification * 0.001)
         return abs(metrics.width - expectedWidth) <= dimensionTolerance
             && abs(metrics.height - expectedHeight) <= dimensionTolerance
-            && abs(metrics.scale - magnification) <= scaleTolerance
+            && abs(webView.magnification - magnification) <= scaleTolerance
     }
 
     private func installCover(_ image: NSImage) {

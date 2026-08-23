@@ -65,6 +65,48 @@ struct OneViewEmbeddingTests {
     }
 
     @MainActor
+    @Test func publicSaveSynchronizesTheExactRendererSourceBeforeWriting() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-save-\(UUID().uuidString).txt")
+        try Data("before".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let controller = OneViewContentController(fileURL: url, mode: .edit)
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        defer {
+            controller.suspend()
+            window.orderOut(nil)
+        }
+        window.contentViewController = controller
+        window.setContentSize(CGSize(width: 640, height: 480))
+        window.orderFrontRegardless()
+        try await waitUntil("editable text before save") {
+            controller.state == .ready(url) && findWebView(in: controller.view) != nil
+        }
+        let webView = try #require(findWebView(in: controller.view))
+        _ = try await webView.callAsyncJavaScript(
+            """
+            window.OneViewDocumentBridge.selectAll();
+            document.execCommand('insertText', false, replacement);
+            return window.OneViewDocumentBridge.inspect().source;
+            """,
+            arguments: ["replacement": "saved exactly"],
+            in: nil,
+            contentWorld: .page
+        )
+
+        #expect(await controller.save())
+        #expect(try String(contentsOf: url, encoding: .utf8) == "saved exactly")
+        #expect(controller.mode == .edit)
+        #expect(findWebView(in: controller.view) === webView)
+    }
+
+    @MainActor
     @Test func markdownPreviewUsesThePackagedRenderer() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-embedding-\(UUID().uuidString).md")
@@ -79,6 +121,49 @@ struct OneViewEmbeddingTests {
         #expect(frame.kind == .markdown)
         #expect(frame.pixelSize.width > 0)
         #expect(frame.pixelSize.height > 0)
+    }
+
+    @MainActor
+    @Test func readOnlyTextCanMoveToAnotherFileWithoutInventingAnEditFailure() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-read-transition-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let firstURL = directory.appendingPathComponent("first.txt")
+        let secondURL = directory.appendingPathComponent("second.txt")
+        try Data("first".utf8).write(to: firstURL)
+        try Data("second".utf8).write(to: secondURL)
+
+        let controller = OneViewContentController(fileURL: firstURL, mode: .read)
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        defer {
+            controller.suspend()
+            window.orderOut(nil)
+        }
+        window.contentViewController = controller
+        window.setContentSize(CGSize(width: 640, height: 480))
+        window.orderFrontRegardless()
+        try await waitUntil("first read-only text") {
+            controller.state == .ready(firstURL) && findWebView(in: controller.view) != nil
+        }
+        controller.view.layoutSubtreeIfNeeded()
+        let firstWebView = try #require(findWebView(in: controller.view))
+        #expect(controller.view.bounds.height > 0)
+        #expect(firstWebView.bounds.height > 0)
+
+        controller.setFileURL(secondURL)
+        try await waitUntil("second read-only text") {
+            controller.state == .ready(secondURL) && controller.fileURL == secondURL
+        }
+
+        #expect(controller.state == .ready(secondURL), "Observed \(controller.state)")
+        #expect(controller.fileURL == secondURL, "Observed \(String(describing: controller.fileURL))")
+        #expect(controller.mode == .read)
     }
 
     @MainActor

@@ -147,6 +147,7 @@ struct ViewerWindowCanvasSyncIntegrationTests {
 
     @MainActor
     private func canvasFillsWindow(_ window: NSWindow) -> Bool {
+        window.contentView?.layoutSubtreeIfNeeded()
         guard let imageView = findImageView(in: window.contentView),
               imageView.layer?.contentsGravity == .resize,
               let canvas = imageView.enclosingScrollView as? ImageCanvasScrollView

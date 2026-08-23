@@ -20,6 +20,16 @@ final class TextDocumentViewportController {
         let retryCount: Int
     }
 
+    private struct PreparedTransaction {
+        let request: Request
+        let plan: TextDocumentWindowScalePlan?
+        let projectedViewportSize: CGSize
+        let projectedFrameSize: CGSize?
+        let documentMagnification: CGFloat
+        let logicalViewport: CGSize
+        let update: TextDocumentViewportUpdate
+    }
+
     private let input: TextZoomInputController
     private let viewportState = TextDocumentViewportState()
     private var transitionRevision = 0
@@ -264,50 +274,126 @@ private extension TextDocumentViewportController {
     private func drive(in webView: TextDocumentWebView) async {
         while !Task.isCancelled, let request = pendingRequest {
             pendingRequest = nil
-            guard let pageWidth = viewportState.logicalPageWidth else { continue }
-
-            let plan = request.windowScaler.plan(request.magnification)
-            let projectedViewportSize = projectedNativeViewportSize(for: plan, in: webView)
-            let projectedFrameSize = projectedWebViewFrameSize(for: plan, in: webView)
-            let documentMagnification = plan?.documentMagnification
-                ?? request.magnification
-            let logicalViewport = CGSize(
-                width: projectedViewportSize.width / max(documentMagnification, 0.01),
-                height: projectedViewportSize.height / max(documentMagnification, 0.01)
-            )
-            let update = TextDocumentViewportUpdate(
-                revision: request.revision,
-                pageWidth: pageWidth,
-                viewportSize: logicalViewport,
-                anchor: request.camera.anchor,
-                resetsCamera: request.camera.resetsCamera,
-                restoredScrollTop: request.camera.restoredScrollTop
-            )
-            guard await webView.prepareViewport(update) else { continue }
-            guard !Task.isCancelled, request.revision == transitionRevision else { continue }
-
-            viewportState.beginApplyingZoom()
-            defer { finishApplyingViewport(in: webView) }
-            managedFrameSize = projectedFrameSize
-            let committedScale = plan.flatMap(request.windowScaler.commit)
-            if plan != nil, committedScale == nil {
-                managedFrameSize = nil
-                retry(request, in: webView)
-                continue
-            }
-            webView.window?.contentView?.layoutSubtreeIfNeeded()
-            let appliedMagnification = committedScale?.documentMagnification
-                ?? documentMagnification
-            if abs(webView.magnification - appliedMagnification) > 0.000_001 {
-                webView.magnification = appliedMagnification
-            }
-
-            let committedViewport = await webView.commitViewport(revision: request.revision)
-            guard !Task.isCancelled, request.revision == transitionRevision else { continue }
-            if committedViewport.map({ viewportMatches($0, expected: logicalViewport) }) != true {
-                retry(request, in: webView)
-            }
+            guard let transaction = await prepare(request, in: webView) else { continue }
+            await commit(transaction, in: webView)
         }
+    }
+
+    private func prepare(
+        _ request: Request,
+        in webView: TextDocumentWebView
+    ) async -> PreparedTransaction? {
+        guard let pageWidth = viewportState.logicalPageWidth else { return nil }
+        let plan = request.windowScaler.plan(request.magnification)
+        let projectedViewportSize = projectedNativeViewportSize(for: plan, in: webView)
+        let documentMagnification = plan?.documentMagnification ?? request.magnification
+        let logicalViewport = CGSize(
+            width: projectedViewportSize.width / max(documentMagnification, 0.01),
+            height: projectedViewportSize.height / max(documentMagnification, 0.01)
+        )
+        let update = viewportUpdate(
+            for: request,
+            pageWidth: pageWidth,
+            logicalViewport: logicalViewport
+        )
+        guard await webView.prepareViewport(update), isCurrent(request) else { return nil }
+        return PreparedTransaction(
+            request: request,
+            plan: plan,
+            projectedViewportSize: projectedViewportSize,
+            projectedFrameSize: projectedWebViewFrameSize(for: plan, in: webView),
+            documentMagnification: documentMagnification,
+            logicalViewport: logicalViewport,
+            update: update
+        )
+    }
+
+    private func commit(
+        _ transaction: PreparedTransaction,
+        in webView: TextDocumentWebView
+    ) async {
+        let request = transaction.request
+        viewportState.beginApplyingZoom()
+        defer { finishApplyingViewport(in: webView) }
+        managedFrameSize = transaction.projectedFrameSize
+        let committedScale = transaction.plan.flatMap(request.windowScaler.commit)
+        guard transaction.plan == nil || committedScale != nil else {
+            managedFrameSize = nil
+            retry(request, in: webView)
+            return
+        }
+
+        webView.window?.contentView?.layoutSubtreeIfNeeded()
+        let magnification = committedScale?.documentMagnification
+            ?? transaction.documentMagnification
+        var logicalViewport = achievedLogicalViewport(
+            transaction.projectedViewportSize,
+            for: transaction.plan,
+            committedScale: committedScale,
+            magnification: magnification
+        )
+        managedFrameSize = achievedWebViewFrameSize(
+            transaction.projectedFrameSize,
+            for: transaction.plan,
+            committedScale: committedScale
+        )
+        if !sizesMatch(transaction.logicalViewport, logicalViewport) {
+            guard await reprepare(
+                transaction,
+                logicalViewport: logicalViewport,
+                in: webView
+            ) else {
+                retry(request, in: webView)
+                return
+            }
+        } else {
+            logicalViewport = transaction.logicalViewport
+        }
+        guard isCurrent(request) else { return }
+        apply(magnification: magnification, to: webView)
+        let committedViewport = await webView.commitViewport(revision: request.revision)
+        guard isCurrent(request) else { return }
+        guard committedViewport.map({ viewportMatches($0, expected: logicalViewport) }) == true else {
+            retry(request, in: webView)
+            return
+        }
+    }
+
+    private func viewportUpdate(
+        for request: Request,
+        pageWidth: CGFloat,
+        logicalViewport: CGSize
+    ) -> TextDocumentViewportUpdate {
+        TextDocumentViewportUpdate(
+            revision: request.revision,
+            pageWidth: pageWidth,
+            viewportSize: logicalViewport,
+            anchor: request.camera.anchor,
+            resetsCamera: request.camera.resetsCamera,
+            restoredScrollTop: request.camera.restoredScrollTop
+        )
+    }
+
+    private func reprepare(
+        _ transaction: PreparedTransaction,
+        logicalViewport: CGSize,
+        in webView: TextDocumentWebView
+    ) async -> Bool {
+        let update = viewportUpdate(
+            for: transaction.request,
+            pageWidth: transaction.update.pageWidth,
+            logicalViewport: logicalViewport
+        )
+        return await webView.prepareViewport(update) && isCurrent(transaction.request)
+    }
+
+    private func isCurrent(_ request: Request) -> Bool {
+        !Task.isCancelled && request.revision == transitionRevision
+    }
+
+    private func apply(magnification: CGFloat, to webView: TextDocumentWebView) {
+        guard abs(webView.magnification - magnification) > 0.000_001 else { return }
+        webView.setMagnification(magnification, centeredAt: .zero)
     }
 
     private func retry(_ request: Request, in webView: TextDocumentWebView) {
@@ -346,44 +432,5 @@ private extension TextDocumentViewportController {
             x: (point.x - bounds.minX) / bounds.width,
             y: (point.y - bounds.minY) / bounds.height
         )
-    }
-
-    private func projectedNativeViewportSize(
-        for plan: TextDocumentWindowScalePlan?,
-        in webView: TextDocumentWebView
-    ) -> CGSize {
-        let insets = webView.safeAreaInsets
-        let currentSize = CGSize(
-            width: max(1, webView.bounds.width - insets.left - insets.right),
-            height: max(1, webView.bounds.height - insets.top - insets.bottom)
-        )
-        guard let plan, let window = webView.window else { return currentSize }
-        let sourceContentSize = window.contentRect(forFrameRect: plan.sourceFrame).size
-        return CGSize(
-            width: max(1, currentSize.width + plan.contentSize.width - sourceContentSize.width),
-            height: max(1, currentSize.height + plan.contentSize.height - sourceContentSize.height)
-        )
-    }
-
-    private func projectedWebViewFrameSize(
-        for plan: TextDocumentWindowScalePlan?,
-        in webView: TextDocumentWebView
-    ) -> CGSize? {
-        guard let plan, plan.targetFrame != plan.sourceFrame,
-              let window = webView.window
-        else { return nil }
-        let sourceContentSize = window.contentRect(forFrameRect: plan.sourceFrame).size
-        return CGSize(
-            width: max(1, webView.bounds.width + plan.contentSize.width - sourceContentSize.width),
-            height: max(1, webView.bounds.height + plan.contentSize.height - sourceContentSize.height)
-        )
-    }
-
-    private func viewportMatches(
-        _ viewport: TextDocumentViewportSnapshot,
-        expected: CGSize
-    ) -> Bool {
-        abs(viewport.editorViewportSize.width - expected.width) <= 1
-            && abs(viewport.editorViewportSize.height - expected.height) <= 1
     }
 }

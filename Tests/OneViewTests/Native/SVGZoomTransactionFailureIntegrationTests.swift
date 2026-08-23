@@ -64,7 +64,6 @@ extension SVGZoomTransactionIntegrationTests {
                 completion(.success([
                     "width": 160,
                     "height": 80,
-                    "scale": 1.5,
                 ]))
             }
         )
@@ -115,7 +114,6 @@ extension SVGZoomTransactionIntegrationTests {
                     completion(.success([
                         "width": 240,
                         "height": 120,
-                        "scale": 1,
                     ]))
                 }
             }
@@ -161,7 +159,6 @@ extension SVGZoomTransactionIntegrationTests {
                     completion(.success([
                         "width": 240,
                         "height": 120,
-                        "scale": 1,
                     ]))
                 }
             }

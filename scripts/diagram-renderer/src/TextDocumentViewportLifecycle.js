@@ -45,8 +45,28 @@ class TextDocumentViewportMethods {
     if (!prepared || prepared.revision !== revision) {
       return { status: "stale", ...this.viewportState() };
     }
+    await this.waitForNativeViewportTurn();
+    if (this.preparedViewport !== prepared) {
+      return { status: "stale", ...this.viewportState() };
+    }
     this.applyPreparedViewport(prepared);
     return prepared.promise;
+  }
+
+  async waitForNativeViewportTurn() {
+    await new Promise((resolve) => {
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        resolve();
+      };
+      const frame = requestAnimationFrame(finish);
+      setTimeout(() => {
+        cancelAnimationFrame(frame);
+        finish();
+      }, 50);
+    });
   }
 
   viewportState() {

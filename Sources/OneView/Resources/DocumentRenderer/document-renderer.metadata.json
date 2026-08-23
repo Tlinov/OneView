@@ -184,8 +184,8 @@
       },
       {
         "artifact": "text-document-runtime.min.js",
-        "bytes": 125145,
-        "sha256": "67e568652c042f14e6546c296c105ba93e27d635c57f9b8b617651a3a774e072",
+        "bytes": 125497,
+        "sha256": "2f7fde2d417e20a7c504084b25316e933a8771ca07eda7b2f10f847f68903b5d",
         "entryPoint": "scripts/diagram-renderer/src/TextDocumentRuntime.js",
         "imports": [
           "text-document-chunk-TDXWEYRB.js",
@@ -351,8 +351,8 @@
   "rendererArtifacts": [
     {
       "artifact": "text-document-shell.html",
-      "bytes": 4107,
-      "sha256": "b259439c8aa70ecb09afff4bb45f8b8d31dfe9b2a8f0eae2eac2f174598b4878"
+      "bytes": 4210,
+      "sha256": "12a0d01eece91fe537de3584dc2c5b461e8acf887cb78d8937ada20c2a7de516"
     },
     {
       "artifact": "mermaid-diagram-renderer.min.js",
@@ -450,8 +450,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentEditorConfiguration.js",
-      "bytes": 5231,
-      "sha256": "f29e24304e877c5beb498da93f6f3a6837b4e1789b7463f24cd428d77846c0e2"
+      "bytes": 5325,
+      "sha256": "908183ffb1a1f011b07450e04f6f0ed803eec4149821e94138109a27d59ecf8b"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentEditorSupport.js",
@@ -480,8 +480,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentShell.html",
-      "bytes": 4107,
-      "sha256": "b259439c8aa70ecb09afff4bb45f8b8d31dfe9b2a8f0eae2eac2f174598b4878"
+      "bytes": 4210,
+      "sha256": "12a0d01eece91fe537de3584dc2c5b461e8acf887cb78d8937ada20c2a7de516"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentTransactionLifecycle.js",
@@ -490,8 +490,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentViewportLifecycle.js",
-      "bytes": 8894,
-      "sha256": "687db9f5c4c1c914f39691a92d3878d2cb0a8fd35aaa18da7827f099dcd2592b"
+      "bytes": 9422,
+      "sha256": "23723cf8fe87556e7b9a1b15199db83cb14cd67c33e14d2d9f015350d430ee9c"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextLanguageRegistry.js",

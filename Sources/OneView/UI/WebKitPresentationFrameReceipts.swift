@@ -4,7 +4,6 @@ import AppKit
 struct WebKitViewportFrameReceipt {
     let width: CGFloat
     let height: CGFloat
-    let scale: CGFloat
 }
 
 struct WebKitTextDocumentFrameReceipt: Equatable {
@@ -78,8 +77,7 @@ extension WebKitFrameProbe {
                 const viewport = window.visualViewport;
                 resolve({
                   width: viewport?.width ?? window.innerWidth,
-                  height: viewport?.height ?? window.innerHeight,
-                  scale: viewport?.scale ?? 1
+                  height: viewport?.height ?? window.innerHeight
                 });
               };
               const frameRequest = requestAnimationFrame(capture);
@@ -94,13 +92,11 @@ extension WebKitFrameProbe {
         )
         guard let payload = value as? [String: Any],
               let width = payload["width"] as? NSNumber,
-              let height = payload["height"] as? NSNumber,
-              let scale = payload["scale"] as? NSNumber
+              let height = payload["height"] as? NSNumber
         else { throw PresentationPreparationError.renderingFailed }
         return WebKitViewportFrameReceipt(
             width: CGFloat(width.doubleValue),
-            height: CGFloat(height.doubleValue),
-            scale: CGFloat(scale.doubleValue)
+            height: CGFloat(height.doubleValue)
         )
     }
 }

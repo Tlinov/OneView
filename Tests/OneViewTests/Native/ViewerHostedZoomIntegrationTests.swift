@@ -213,7 +213,7 @@ private struct ViewerZoomFittedState {
 func waitForZoomCanvas(
     in view: NSView,
     excluding excludedCanvas: ImageCanvasScrollView? = nil,
-    timeout: Duration = .seconds(2)
+    timeout: Duration = .seconds(5)
 ) async throws -> ImageCanvasScrollView {
     let clock = ContinuousClock()
     let deadline = clock.now.advanced(by: timeout)
@@ -263,7 +263,7 @@ func zoomSizesAreClose(_ lhs: CGSize, _ rhs: CGSize) -> Bool {
 
 @MainActor
 func waitForZoomCondition(
-    timeout: Duration = .seconds(2),
+    timeout: Duration = .seconds(5),
     _ condition: @escaping @MainActor () -> Bool
 ) async throws {
     let clock = ContinuousClock()

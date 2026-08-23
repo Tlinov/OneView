@@ -23,7 +23,7 @@ extension ViewerModelTests {
         var transitioned = false
         document.replaceSource("# Saved before navigation")
 
-        gate.perform(afterSaving: document) { transitioned = true }
+        gate.perform(saving: document) { transitioned = true }
         try await waitUntil { transitioned }
 
         #expect(try String(contentsOf: url, encoding: .utf8) == "# Saved before navigation")
@@ -43,7 +43,7 @@ extension ViewerModelTests {
         var transitioned = false
         document.replaceSource("# Must not be lost")
 
-        gate.perform(afterSaving: document) { transitioned = true }
+        gate.perform(saving: document) { transitioned = true }
         try await waitUntil {
             if case .failed = document.saveState { return true }
             return false

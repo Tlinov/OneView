@@ -124,6 +124,7 @@ public final class OneViewContentController: NSViewController {
         guard let controller = presentationSession.currentTextPresentation,
               let document = controller.document
         else { return true }
+        guard await controller.synchronizeActiveEdits() else { return false }
         return await document.flush()
     }
 
@@ -216,6 +217,14 @@ private extension OneViewContentController {
         guard let controller = presentationSession.currentTextPresentation,
               let document = controller.document
         else { return true }
+        guard await controller.synchronizeActiveEdits() else {
+            if pendingIntent == target { pendingIntent = nil }
+            presentFailure(
+                for: document.url,
+                message: OneViewL10n.string("error.save_before_transition")
+            )
+            return false
+        }
         if document.isModified {
             let saved = await document.flush()
             guard requestID == self.requestID else { return false }

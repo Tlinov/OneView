@@ -82,7 +82,6 @@ private final class SVGRecoveryReceiptDriver {
         completion(.success([
             "width": 400,
             "height": 200,
-            "scale": 1,
         ]))
     }
 }

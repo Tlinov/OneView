@@ -68,7 +68,9 @@ const editorTheme = EditorView.theme({
     fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif",
     lineHeight: "1.65",
     overflow: "auto",
+    scrollbarWidth: "none",
   },
+  ".cm-scroller::-webkit-scrollbar": { width: "0", height: "0" },
   ".cm-content": {
     flexGrow: "0 !important",
     flexShrink: "0 !important",

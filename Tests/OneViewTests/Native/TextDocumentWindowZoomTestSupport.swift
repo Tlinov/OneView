@@ -24,7 +24,7 @@ extension TextDocumentWindowZoomIntegrationTests {
             source: source
         )
         let controls = ViewerControls()
-        let window = NSWindow(
+        let window = UnconstrainedTextZoomWindow(
             contentRect: CGRect(x: 200, y: 150, width: 640, height: 720),
             styleMask: [.titled, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -261,6 +261,12 @@ extension TextDocumentWindowZoomIntegrationTests {
             TextViewportPoint.self,
             from: #require(json.data(using: .utf8))
         )
+    }
+}
+
+private final class UnconstrainedTextZoomWindow: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to _: NSScreen?) -> NSRect {
+        frameRect
     }
 }
 

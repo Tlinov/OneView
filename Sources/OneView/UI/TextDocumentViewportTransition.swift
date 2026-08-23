@@ -61,7 +61,7 @@ final class TextDocumentViewportTransition {
         if let webView = webView as? TextDocumentWebView {
             webView.acceptDocumentViewportCommit(scrollOffset: offset)
         } else {
-            webView?.magnification = 1
+            webView?.setMagnification(1, centeredAt: .zero)
         }
     }
 

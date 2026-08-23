@@ -2,12 +2,17 @@ import OneView
 
 extension ViewerModel {
     var requiresTerminationPreparation: Bool {
-        guard let document = currentTextDocument else { return false }
-        return document.saveState != .saved
+        currentTextPresentation != nil
     }
 
     func prepareForTermination() async -> Bool {
-        await textDocumentTransitions.prepareForTermination(currentTextDocument)
+        let presentation = currentTextPresentation
+        return await textDocumentTransitions.prepareForTermination(
+            presentation?.document,
+            afterSynchronizing: {
+                await presentation?.synchronizeActiveEdits() ?? true
+            }
+        )
     }
 
     var currentTextPresentation: TextPresentationController? {
@@ -24,9 +29,15 @@ extension ViewerModel {
     ) {
         let document = currentTextDocument
         let presentation = currentTextPresentation
-        textDocumentTransitions.perform(afterSaving: document) {
-            presentation?.beginEditTransition()
-            transition()
-        }
+        textDocumentTransitions.perform(
+            afterSynchronizing: {
+                await presentation?.synchronizeActiveEdits() ?? true
+            },
+            saving: document,
+            transition: {
+                presentation?.beginEditTransition()
+                transition()
+            }
+        )
     }
 }

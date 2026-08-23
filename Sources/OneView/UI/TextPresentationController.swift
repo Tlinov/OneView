@@ -71,14 +71,6 @@ package final class TextPresentationController: ObservableObject {
         }
     }
 
-    var canvasView: NSView {
-        surface.canvasView
-    }
-
-    var finder: TextDocumentFinder {
-        surface.finder
-    }
-
     func hasPrepared(_ document: EditableTextDocument) -> Bool {
         preparedReplacement?.document === document
     }
@@ -252,6 +244,18 @@ package final class TextPresentationController: ObservableObject {
         sourceSyncTask = nil
         editTransitionIsActive = true
         applyActiveDocumentUpdate()
+    }
+
+    package func synchronizeActiveEdits() async -> Bool {
+        guard let document, !isInvalidated, !editTransitionIsActive else { return false }
+        if let sourceSyncTask {
+            await sourceSyncTask.value
+            guard !isInvalidated, terminalSessionFailure == nil else { return false }
+        }
+        return await surface.synchronizeActiveSource(
+            modelSource: document.source,
+            modelSourceRevision: document.sourceRevision
+        )
     }
 
     package func endEditTransition(allowsEditing: Bool) {

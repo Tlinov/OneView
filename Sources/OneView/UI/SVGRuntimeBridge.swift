@@ -30,51 +30,8 @@ final class SVGRuntimeBridge {
     }
 
     func state(deadline: PresentationReadinessDeadline) async throws -> SVGRuntimeState {
-        let authoredScript = allowsJavaScript && hasAuthoredScript
         let value = try await frameProbe.evaluateJavaScript(
-            """
-            (() => {
-              const root = document.documentElement;
-              if (document.readyState !== 'complete'
-                  || !root
-                  || root.localName?.toLowerCase() !== 'svg') {
-                return { ready: false, hasAnimation: false, hasInteraction: false };
-              }
-              const smil = document.querySelector('animate, animateMotion, animateTransform, set');
-              const animations = document.getAnimations ? document.getAnimations() : [];
-              const authoredLink = document.querySelector('[tabindex], foreignObject')
-                || Array.from(document.querySelectorAll('a')).some(link =>
-                  link.hasAttribute('href')
-                  || link.hasAttributeNS('http://www.w3.org/1999/xlink', 'href')
-                );
-              const authoredScript = \(authoredScript ? "true" : "false");
-              const authoredHandler = \(allowsJavaScript ? "true" : "false")
-                && Array.from(document.querySelectorAll('*')).some(element =>
-                  Array.from(element.attributes || []).some(attribute =>
-                    attribute.name.toLowerCase().startsWith('on')
-                  )
-                );
-              const interactiveStyle = Array.from(document.styleSheets || []).some(sheet => {
-                try {
-                  const visitsPointerState = rules => Array.from(rules || []).some(rule =>
-                    String(rule.selectorText || '').includes(':hover')
-                    || String(rule.selectorText || '').includes(':active')
-                    || visitsPointerState(rule.cssRules)
-                  );
-                  return visitsPointerState(sheet.cssRules);
-                } catch (_) {
-                  return false;
-                }
-              });
-              return {
-                ready: true,
-                hasAnimation: Boolean(smil || animations.length),
-                hasInteraction: Boolean(
-                  authoredLink || authoredScript || authoredHandler || interactiveStyle
-                )
-              };
-            })()
-            """,
+            stateScript,
             in: webView,
             timeout: deadline.remaining()
         )
@@ -87,6 +44,61 @@ final class SVGRuntimeBridge {
             hasAnimation: payload["hasAnimation"] as? Bool ?? false,
             hasInteraction: payload["hasInteraction"] as? Bool ?? false
         )
+    }
+
+    private var stateScript: String {
+        let authoredScript = allowsJavaScript && hasAuthoredScript
+        return """
+        (() => {
+          const root = document.documentElement;
+          if (document.readyState !== 'complete'
+              || !root
+              || root.localName?.toLowerCase() !== 'svg') {
+            return { ready: false, hasAnimation: false, hasInteraction: false };
+          }
+          if (!window.__oneviewViewportStyle
+              && typeof CSSStyleSheet === 'function'
+              && 'adoptedStyleSheets' in document) {
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync('::-webkit-scrollbar { width: 0; height: 0; display: none; }');
+            document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+            window.__oneviewViewportStyle = sheet;
+          }
+          const smil = document.querySelector('animate, animateMotion, animateTransform, set');
+          const animations = document.getAnimations ? document.getAnimations() : [];
+          const authoredLink = document.querySelector('[tabindex], foreignObject')
+            || Array.from(document.querySelectorAll('a')).some(link =>
+              link.hasAttribute('href')
+              || link.hasAttributeNS('http://www.w3.org/1999/xlink', 'href')
+            );
+          const authoredScript = \(authoredScript ? "true" : "false");
+          const authoredHandler = \(allowsJavaScript ? "true" : "false")
+            && Array.from(document.querySelectorAll('*')).some(element =>
+              Array.from(element.attributes || []).some(attribute =>
+                attribute.name.toLowerCase().startsWith('on')
+              )
+            );
+          const interactiveStyle = Array.from(document.styleSheets || []).some(sheet => {
+            try {
+              const visitsPointerState = rules => Array.from(rules || []).some(rule =>
+                String(rule.selectorText || '').includes(':hover')
+                || String(rule.selectorText || '').includes(':active')
+                || visitsPointerState(rule.cssRules)
+              );
+              return visitsPointerState(sheet.cssRules);
+            } catch (_) {
+              return false;
+            }
+          });
+          return {
+            ready: true,
+            hasAnimation: Boolean(smil || animations.length),
+            hasInteraction: Boolean(
+              authoredLink || authoredScript || authoredHandler || interactiveStyle
+            )
+          };
+        })()
+        """
     }
 
     func evaluateInDocument(_ expression: String, timeout: Duration) async throws -> Any? {

@@ -17,7 +17,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
     let resourceSchemeHandler = DocumentResourceSchemeHandler()
 
     private let shellProvider: () throws -> String
-    private let frameProbe: WebKitFrameProbe
+    let frameProbe: WebKitFrameProbe
     private let viewportTransition: TextDocumentViewportTransition
     let editingGate = TextDocumentEditingGate()
     let diagramActions = DiagramSVGActionController()
@@ -25,8 +25,8 @@ final class TextDocumentBridgeCoordinator: NSObject {
     private var loadedDocumentURL: URL?
     var loadedBaseURL: URL?
     var activeDocumentID = ""
-    private var lastSeenSourceRevision = -1
-    private var expectsSourceEcho = false
+    var lastSeenSourceRevision = -1
+    var expectsSourceEcho = false
     private var revisionHighWatermark = 0
     private var retainedCandidateIDs: Set<String> = []
     private var runtimeFlight: Task<Void, Error>?

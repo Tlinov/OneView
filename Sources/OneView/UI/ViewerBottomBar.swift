@@ -84,27 +84,14 @@ struct ViewerBottomBar: View {
     }
 
     private var fileNameLabel: some View {
-        HStack(spacing: 6) {
-            Text(pendingAsset?.name ?? asset.name)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(pendingAsset == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-                .lineLimit(1)
-                .truncationMode(.middle)
-            if pendingAsset != nil {
-                ProgressView()
-                    .controlSize(.mini)
-            }
-        }
-        .padding(.leading, 4)
-        .padding(.trailing, 3)
-        .frame(height: 26)
-    }
-
-    /// Медленный переход виден сразу: имя цели и спиннер приходят из pendingAsset,
-    /// пока состояние ещё показывает предыдущий файл.
-    private var pendingAsset: ImageAsset? {
-        guard let pending = viewer.pendingAsset, pending.id != asset.id else { return nil }
-        return pending
+        Text(asset.name)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .padding(.leading, 4)
+            .padding(.trailing, 3)
+            .frame(height: 26)
     }
 
     private var navigationControls: some View {

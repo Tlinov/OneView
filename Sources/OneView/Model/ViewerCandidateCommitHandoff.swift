@@ -8,6 +8,7 @@ extension ViewerModel {
         refinementDemand: Int? = nil
     ) {
         guard isCurrent(asset: asset, epoch: epoch) else { return }
+        publishReplacementFailure(nil)
 
         let retainsCurrentPresentation: Bool = if case let .presented(
             _, currentPresentation

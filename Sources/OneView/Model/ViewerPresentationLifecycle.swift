@@ -98,6 +98,7 @@ extension ViewerModel {
         loadingTask?.cancel()
         if let pendingCandidate { presentationRetirement.retire(pendingCandidate) }
         publishPendingCandidate(nil)
+        publishReplacementFailure(nil)
         inFlightImageRequest = nil
         operationEpoch &+= 1
         return operationEpoch
@@ -105,6 +106,7 @@ extension ViewerModel {
 
     private func clearCommittedPresentation() {
         publishPendingAsset(nil)
+        publishReplacementFailure(nil)
         let previous = state
         publishState(.empty)
         if case let .presented(_, presentation) = previous { presentation.invalidate() }
@@ -164,7 +166,11 @@ extension ViewerModel {
                 pageTargetIndex = 0
                 loadSelected(presentation: .navigation)
             } else {
-                commit(.failed(asset, error.localizedDescription), for: asset, epoch: epoch)
+                finishFailedReplacement(
+                    of: asset,
+                    message: error.localizedDescription,
+                    epoch: epoch
+                )
             }
         }
     }
@@ -243,9 +249,9 @@ extension ViewerModel {
             let decoded = raster.decode
             guard decoded.frameIndex == requestedItemIndex else {
                 presentation.invalidate()
-                commit(
-                    .failed(asset, PresentationPreparationError.renderingFailed.localizedDescription),
-                    for: asset,
+                finishFailedReplacement(
+                    of: asset,
+                    message: PresentationPreparationError.renderingFailed.localizedDescription,
                     epoch: epoch
                 )
                 return
@@ -335,7 +341,11 @@ extension ViewerModel {
                 if recoverFromFailedImageLoad(asset: asset, request: request) {
                     finishPendingLoad(of: asset)
                 } else {
-                    commit(.failed(asset, error.localizedDescription), for: asset, epoch: epoch)
+                    finishFailedReplacement(
+                        of: asset,
+                        message: error.localizedDescription,
+                        epoch: epoch
+                    )
                 }
             }
         }
@@ -434,6 +444,22 @@ extension ViewerModel {
     func finishPendingLoad(of asset: ImageAsset) {
         guard pendingAsset?.id == asset.id else { return }
         publishPendingAsset(nil)
+    }
+
+    private func finishFailedReplacement(
+        of asset: ImageAsset,
+        message: String,
+        epoch: UInt64
+    ) {
+        guard isCurrent(asset: asset, epoch: epoch) else { return }
+        if case .presented = state {
+            publishPendingCandidate(nil)
+            publishReplacementFailure(ReplacementFailure(asset: asset, message: message))
+            finishPendingLoad(of: asset)
+        } else {
+            publishReplacementFailure(nil)
+            commit(.failed(asset, message), for: asset, epoch: epoch)
+        }
     }
 
     func isCurrent(asset: ImageAsset, epoch: UInt64) -> Bool {

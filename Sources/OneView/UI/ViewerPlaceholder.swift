@@ -34,6 +34,26 @@ struct ViewerEmptyState: View {
     }
 }
 
+struct ViewerLoadingState: View {
+    let assetName: String
+
+    var body: some View {
+        VStack(spacing: 14) {
+            ProgressView()
+                .controlSize(.regular)
+            Text(assetName)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(28)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(OneViewL10n.string("viewer.loading", assetName))
+        .accessibilityIdentifier("viewer.coldLoading")
+    }
+}
+
 struct ViewerFailureState: View {
     let assetName: String
     let message: String
@@ -57,6 +77,41 @@ struct ViewerFailureState: View {
                 .focusEffectDisabled()
         }
         .padding(40)
+    }
+}
+
+struct ViewerReplacementFailureNotice: View {
+    let assetName: String
+    let message: String
+    let openAnother: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle")
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(assetName)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                Text(message)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Button(OneViewL10n.string("viewer.placeholder.open_another"), action: openAnother)
+                .buttonStyle(.plain)
+                .font(.system(size: 12, weight: .medium))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(.white.opacity(0.1), lineWidth: 1)
+        }
+        .frame(maxWidth: 520)
+        .padding(.horizontal, 24)
+        .accessibilityElement(children: .combine)
     }
 }
 

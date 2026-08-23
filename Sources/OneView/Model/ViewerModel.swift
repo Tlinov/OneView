@@ -8,6 +8,7 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var state: State = .empty
     @Published private(set) var pendingAsset: ImageAsset?
     @Published private(set) var pendingCandidate: PresentationCandidate?
+    @Published private(set) var replacementFailure: ReplacementFailure?
     @Published private(set) var catalog: [ImageAsset] = []
     @Published var selectedIndex: Int?
     @Published var pageTargetIndex = 0
@@ -21,6 +22,11 @@ final class ViewerModel: ObservableObject {
               presentation.container.isAnimated
         else { return false }
         return presentation.playbackSession.isPlaying
+    }
+
+    var coldPendingAsset: ImageAsset? {
+        guard case .empty = state else { return nil }
+        return pendingAsset
     }
 
     let documentPagePreviews: DocumentPagePreviewProvider
@@ -98,6 +104,10 @@ final class ViewerModel: ObservableObject {
 
     func publishPendingCandidate(_ candidate: PresentationCandidate?) {
         pendingCandidate = candidate
+    }
+
+    func publishReplacementFailure(_ failure: ReplacementFailure?) {
+        replacementFailure = failure
     }
 
     func open(_ url: URL) {

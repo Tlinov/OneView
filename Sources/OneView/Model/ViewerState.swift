@@ -2,6 +2,11 @@ import Foundation
 import OSLog
 
 extension ViewerModel {
+    struct ReplacementFailure {
+        let asset: ImageAsset
+        let message: String
+    }
+
     enum LoadPresentation {
         case navigation
         case reload

@@ -69,6 +69,7 @@ struct ViewerLifecycleTests {
 
         viewer.open(firstURL)
         try await waitUntil { viewer.visibleReadyAssetID == firstURL && viewer.catalog.count == 2 }
+        let outgoingPlayback = try #require(viewer.visibleRasterPlaybackSession)
         viewer.showNext()
         try await waitUntil {
             await probe.count(url: secondURL, maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize) == 1
@@ -79,7 +80,11 @@ struct ViewerLifecycleTests {
 
         #expect(await probe.count(url: secondURL, maxPixelSize: 6144) == 0)
         await probe.release()
-        try await waitUntil { viewer.visibleFailureAssetID == secondURL }
+        try await waitUntil { viewer.replacementFailure?.asset.id == secondURL }
+        #expect(viewer.visibleReadyAssetID == firstURL)
+        #expect(viewer.visibleRasterPlaybackSession === outgoingPlayback)
+        #expect(!outgoingPlayback.isInvalidated)
+        #expect(viewer.pendingAsset == nil)
         #expect(
             await probe.count(
                 url: secondURL,
@@ -161,14 +166,14 @@ private extension ViewerModel {
         return asset.id
     }
 
-    var visibleFailureAssetID: URL? {
-        guard case let .failed(asset, _) = state else { return nil }
-        return asset.id
-    }
-
     var visibleReadyFrameIndex: Int? {
         guard case let .presented(_, .raster(raster)) = state else { return nil }
         return raster.frame.index
+    }
+
+    var visibleRasterPlaybackSession: RasterPlaybackSession? {
+        guard case let .presented(_, .raster(presentation)) = state else { return nil }
+        return presentation.playbackSession
     }
 }
 

@@ -40,6 +40,18 @@ struct ViewerScreen: View {
                 EmptyView()
             }
 
+            if let failure = viewer.replacementFailure {
+                ViewerReplacementFailureNotice(
+                    assetName: failure.asset.name,
+                    message: failure.message
+                ) {
+                    viewer.presentOpenPanel()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.top, 44)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
             if isDropTargeted {
                 dropHighlight
             }
@@ -59,16 +71,16 @@ struct ViewerScreen: View {
     private var content: some View {
         switch viewer.state {
         case .empty:
-            if viewer.pendingAsset == nil {
-                ViewerEmptyState { viewer.presentOpenPanel() }
-            } else {
+            if let pending = viewer.coldPendingAsset {
                 HorizontalMediaNavigationSurface(
                     navigate: navigateHorizontally,
                     isEnabled: preferences.horizontalSwipeNavigation,
                     canNavigate: canNavigateHorizontally
                 ) {
-                    ViewerEmptyState { viewer.presentOpenPanel() }
+                    ViewerLoadingState(assetName: pending.name)
                 }
+            } else {
+                ViewerEmptyState { viewer.presentOpenPanel() }
             }
         case let .presented(asset, presentation):
             presentedContent(asset: asset, presentation: presentation)

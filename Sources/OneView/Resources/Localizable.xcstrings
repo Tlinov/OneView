@@ -2619,6 +2619,23 @@
         }
       }
     },
+    "viewer.loading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загрузка %@"
+          }
+        }
+      }
+    },
     "viewer.next_file": {
       "extractionState": "manual",
       "localizations": {

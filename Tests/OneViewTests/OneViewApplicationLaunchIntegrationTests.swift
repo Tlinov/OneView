@@ -35,6 +35,7 @@ struct OneViewApplicationLaunchIntegrationTests {
 
         #expect(viewer.isEmptyForLaunchTest)
         #expect(viewer.pendingAssetURLForLaunchTest == url)
+        #expect(viewer.coldPendingAsset?.url == url)
         #expect(window.title == url.lastPathComponent)
         await gate.waitUntilStarted()
         #expect(!window.isVisible)
@@ -185,6 +186,7 @@ struct OneViewApplicationLaunchIntegrationTests {
         await gate.waitUntilStarted()
 
         #expect(viewer.readyAssetURLForLaunchTest == firstURL)
+        #expect(viewer.coldPendingAsset == nil)
         #expect(!window.isVisible)
 
         await gate.release()

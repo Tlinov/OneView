@@ -29,6 +29,7 @@ struct LocalizationCatalogTests {
             "menu.application.check_updates",
             "settings.playback.svg_scripts",
             "settings.default.partial_accessibility",
+            "viewer.loading",
             "viewer.placeholder.title",
             "error.source_too_large",
             "error.memory_reservation",

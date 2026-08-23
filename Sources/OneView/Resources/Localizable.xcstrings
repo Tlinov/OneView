@@ -987,6 +987,176 @@
         }
       }
     },
+    "help.section.documents.body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF and SVG stay live and sharp. Swipe vertically or use ⌥↑ and ⌥↓ for pages or frames. Press Space to play or pause animation and video."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF и SVG остаются живыми и чёткими. Листайте по вертикали или используйте ⌥↑ и ⌥↓ для страниц и кадров. Пробел запускает и приостанавливает анимацию и видео."
+          }
+        }
+      }
+    },
+    "help.section.documents.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Documents and playback"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Документы и воспроизведение"
+          }
+        }
+      }
+    },
+    "help.section.edit.body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text and Markdown open in the editor. Use ⌘F to find, ⌘Z and ⇧⌘Z to undo or redo, and ⌘S to save."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Текст и Markdown открываются в редакторе. Используйте ⌘F для поиска, ⌘Z и ⇧⌘Z для отмены и повтора, а ⌘S для сохранения."
+          }
+        }
+      }
+    },
+    "help.section.edit.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit and save text"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Редактирование и сохранение"
+          }
+        }
+      }
+    },
+    "help.section.open.body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Press ⌘O to open a file. Swipe horizontally, or use ← and →, to browse nearby supported files."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нажмите ⌘O, чтобы открыть файл. Листайте по горизонтали или используйте ← и → для перехода между соседними поддерживаемыми файлами."
+          }
+        }
+      }
+    },
+    "help.section.open.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open and browse"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открытие и навигация"
+          }
+        }
+      }
+    },
+    "help.section.zoom.body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pinch to zoom. ⌘0 fits the content and ⌘1 shows actual size. At an edge, a horizontal swipe continues to the next file."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сведите или разведите пальцы для масштаба. ⌘0 вмещает содержимое, а ⌘1 показывает исходный размер. У границы горизонтальный свайп открывает следующий файл."
+          }
+        }
+      }
+    },
+    "help.section.zoom.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom and gestures"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Масштаб и жесты"
+          }
+        }
+      }
+    },
+    "help.tagline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Every format. One view."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Все форматы. Один просмотр."
+          }
+        }
+      }
+    },
+    "help.window.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OneView Help"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Справка OneView"
+          }
+        }
+      }
+    },
     "menu.application.about": {
       "extractionState": "manual",
       "localizations": {
@@ -1374,6 +1544,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Переместить в Корзину"
+          }
+        }
+      }
+    },
+    "menu.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Help"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Справка"
+          }
+        }
+      }
+    },
+    "menu.help.oneview_help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OneView Help"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Справка OneView"
           }
         }
       }

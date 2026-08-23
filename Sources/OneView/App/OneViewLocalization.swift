@@ -43,7 +43,20 @@ enum OneViewL10n {
                     .first.map(String.init) ?? ""
             }
             .first(where: supportedLanguages.contains) ?? "en"
-        return sourceCatalog[key]?[language] ?? sourceCatalog[key]?["en"]
+        return sourceCatalog[key]?[language]
+            ?? sourceCatalog[key]?["en"]
+            ?? compiledString(key, language: language)
+            ?? compiledString(key, language: "en")
+    }
+
+    private static func compiledString(_ key: String, language: String) -> String? {
+        guard let localization = OneViewResourceBundle.shared.url(
+            forResource: language,
+            withExtension: "lproj"
+        ), let bundle = Bundle(url: localization)
+        else { return nil }
+        let value = bundle.localizedString(forKey: key, value: key, table: "Localizable")
+        return value == key ? nil : value
     }
 
     /// SwiftPM CLI currently copies a processed String Catalog as source data

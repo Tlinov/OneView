@@ -7,6 +7,7 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
     private let recentDocuments: RecentDocumentsStore
     private let updates: any OneViewUpdateChecking
     private let presentSettings: @MainActor () -> Void
+    private let presentHelp: @MainActor () -> Void
     private var recentMenuItem: NSMenuItem?
 
     init(
@@ -14,13 +15,15 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         controls: ViewerControls,
         recentDocuments: RecentDocumentsStore = .shared,
         updates: (any OneViewUpdateChecking)? = nil,
-        presentSettings: @escaping @MainActor () -> Void = {}
+        presentSettings: @escaping @MainActor () -> Void = {},
+        presentHelp: @escaping @MainActor () -> Void = {}
     ) {
         self.viewer = viewer
         self.controls = controls
         self.recentDocuments = recentDocuments
         self.updates = updates ?? UnavailableUpdateChecker.shared
         self.presentSettings = presentSettings
+        self.presentHelp = presentHelp
     }
 
     func makeMainMenu() -> NSMenu {
@@ -30,6 +33,7 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         main.addItem(menuItem(title: OneViewL10n.string("menu.edit"), submenu: editMenu()))
         main.addItem(menuItem(title: OneViewL10n.string("menu.view"), submenu: viewMenu()))
         main.addItem(menuItem(title: OneViewL10n.string("menu.window"), submenu: windowMenu()))
+        main.addItem(menuItem(title: OneViewL10n.string("menu.help"), submenu: helpMenu()))
         return main
     }
 
@@ -220,6 +224,16 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         return menu
     }
 
+    private func helpMenu() -> NSMenu {
+        let menu = NSMenu(title: OneViewL10n.string("menu.help"))
+        menu.addItem(item(
+            OneViewL10n.string("menu.help.oneview_help"),
+            action: #selector(showHelp),
+            key: "?"
+        ))
+        return menu
+    }
+
     private func menuItem(title: String, submenu: NSMenu) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.submenu = submenu
@@ -271,6 +285,10 @@ private extension OneViewMenuController {
 
     @objc private func showSettings() {
         presentSettings()
+    }
+
+    @objc private func showHelp() {
+        presentHelp()
     }
 
     @objc private func checkForUpdates() {

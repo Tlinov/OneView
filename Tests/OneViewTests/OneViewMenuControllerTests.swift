@@ -37,6 +37,30 @@ struct OneViewMenuControllerTests {
         #expect(presentationCount == 2)
     }
 
+    @Test func helpUsesTheStandardShortcutAndOnePresentationOwner() throws {
+        var presentationCount = 0
+        let controller = OneViewMenuController(
+            viewer: ViewerModel(),
+            controls: ViewerControls(),
+            presentHelp: { presentationCount += 1 }
+        )
+        let mainMenu = controller.makeMainMenu()
+        let helpMenu = try #require(
+            mainMenu.item(withTitle: OneViewL10n.string("menu.help"))?.submenu
+        )
+        let help = try #require(
+            helpMenu.item(withTitle: OneViewL10n.string("menu.help.oneview_help"))
+        )
+
+        #expect(help.keyEquivalent == "?")
+        #expect(help.keyEquivalentModifierMask == .command)
+        #expect(help.target === controller)
+
+        controller.perform(help.action, with: nil)
+        controller.perform(help.action, with: nil)
+        #expect(presentationCount == 2)
+    }
+
     @Test func updateCommandUsesTheSingleInjectedUpdaterOwner() throws {
         let updates = UpdateCheckerSpy()
         let controller = OneViewMenuController(

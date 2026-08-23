@@ -27,6 +27,13 @@ struct LocalizationCatalogTests {
         let keys = try Set(loadCatalog().strings.keys)
         let required = [
             "menu.application.check_updates",
+            "menu.help",
+            "menu.help.oneview_help",
+            "help.window.title",
+            "help.section.open.title",
+            "help.section.zoom.title",
+            "help.section.documents.title",
+            "help.section.edit.title",
             "settings.playback.svg_scripts",
             "settings.default.partial_accessibility",
             "viewer.loading",
@@ -66,13 +73,15 @@ struct LocalizationCatalogTests {
         )
     }
 
-    @Test func menuAndSettingsUseKeysCompleteInBothLanguages() throws {
+    @Test func menuSettingsAndHelpUseKeysCompleteInBothLanguages() throws {
         let catalog = try loadCatalog()
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let sourceURLs = [
             "Sources/OneView/App/OneViewMenuController.swift",
             "Sources/OneView/App/OneViewSettingsWindowController.swift",
+            "Sources/OneView/App/OneViewHelpWindowController.swift",
             "Sources/OneView/UI/OneViewSettingsView.swift",
+            "Sources/OneView/UI/OneViewHelpView.swift",
         ].map { root.appendingPathComponent($0) }
         let expression = try NSRegularExpression(
             pattern: #"OneViewL10n\.string\(\s*\"([^\"]+)\""#

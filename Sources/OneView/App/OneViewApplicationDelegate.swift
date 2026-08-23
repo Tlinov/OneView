@@ -28,6 +28,7 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
             self?.viewer.refreshFolderCatalog()
         }
     )
+    private lazy var helpWindowController = OneViewHelpWindowController()
 
     init(
         viewer: ViewerModel? = nil,
@@ -69,6 +70,9 @@ extension OneViewApplicationDelegate {
             updates: updates,
             presentSettings: { [weak self] in
                 self?.settingsWindowController.present()
+            },
+            presentHelp: { [weak self] in
+                self?.helpWindowController.present()
             }
         )
         self.menuController = menuController
@@ -79,10 +83,13 @@ extension OneViewApplicationDelegate {
         let window = viewerWindow()
         let openedAssetID = openPendingFile()
         requestPresentation(of: window, awaiting: openedAssetID)
-        OneViewRuntimeVerification.writeIfRequested(
-            viewerWindow: window,
-            settingsController: settingsWindowController
-        )
+        if OneViewRuntimeVerification.isRequested {
+            OneViewRuntimeVerification.writeIfRequested(
+                viewerWindow: window,
+                settingsController: settingsWindowController,
+                helpController: helpWindowController
+            )
+        }
     }
 
     func application(_: NSApplication, open urls: [URL]) {

@@ -11,6 +11,18 @@ LOCALIZED_KEYS = {
     "menu.edit",
     "menu.view",
     "menu.window",
+    "menu.help",
+    "menu.help.oneview_help",
+    "help.window.title",
+    "help.tagline",
+    "help.section.open.title",
+    "help.section.open.body",
+    "help.section.zoom.title",
+    "help.section.zoom.body",
+    "help.section.documents.title",
+    "help.section.documents.body",
+    "help.section.edit.title",
+    "help.section.edit.body",
     "settings.window.title",
     "settings.tab.viewing",
     "settings.tab.files",
@@ -22,11 +34,30 @@ LOCALIZED_KEYS = {
     "text.save",
     "format.category.images",
 }
-MENU_KEYS = {"menu.file", "menu.edit", "menu.view", "menu.window"}
-ACCESSIBILITY_KEYS = {
+MENU_KEYS = {
+    "menu.file",
+    "menu.edit",
+    "menu.view",
+    "menu.window",
+    "menu.help",
+    "menu.help.oneview_help",
+}
+SETTINGS_ACCESSIBILITY_KEYS = {
     "settings.window.title",
     "settings.tab.viewing",
     "settings.tab.files",
+}
+HELP_ACCESSIBILITY_KEYS = {
+    "help.window.title",
+    "help.tagline",
+    "help.section.open.title",
+    "help.section.open.body",
+    "help.section.zoom.title",
+    "help.section.zoom.body",
+    "help.section.documents.title",
+    "help.section.documents.body",
+    "help.section.edit.title",
+    "help.section.edit.body",
 }
 
 
@@ -41,7 +72,7 @@ def require_size(receipt: dict, name: str, width: float, height: float) -> None:
 def validate(receipt_path: Path, catalog_path: Path, language: str) -> None:
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))["strings"]
-    if receipt.get("schemaVersion") != 1 or receipt.get("language") != language:
+    if receipt.get("schemaVersion") != 2 or receipt.get("language") != language:
         raise ValueError("runtime interface receipt has another schema or language")
 
     expected = {
@@ -52,10 +83,14 @@ def validate(receipt_path: Path, catalog_path: Path, language: str) -> None:
         raise ValueError("runtime strings differ from the selected compiled localization")
     if not {expected[key] for key in MENU_KEYS} <= set(receipt.get("menuTitles", [])):
         raise ValueError("localized runtime menu is incomplete")
-    if not {expected[key] for key in ACCESSIBILITY_KEYS} <= set(
+    if not {expected[key] for key in SETTINGS_ACCESSIBILITY_KEYS} <= set(
         receipt.get("settingsAccessibilityStrings", [])
     ):
         raise ValueError("localized Settings accessibility tree is incomplete")
+    if not {expected[key] for key in HELP_ACCESSIBILITY_KEYS} <= set(
+        receipt.get("helpAccessibilityStrings", [])
+    ):
+        raise ValueError("localized Help accessibility tree is incomplete")
     examples = receipt.get("userFacingExamples", {})
     if examples != {
         "loading": expected["viewer.loading"].replace("%@", "fixture.svg"),
@@ -65,6 +100,7 @@ def validate(receipt_path: Path, catalog_path: Path, language: str) -> None:
         raise ValueError("localized loading or failure path differs from its owner")
     require_size(receipt, "viewerContentSize", 360, 360)
     require_size(receipt, "settingsContentSize", 580, 430)
+    require_size(receipt, "helpContentSize", 620, 500)
 
 
 def expect_failure(operation, label: str) -> None:
@@ -91,12 +127,15 @@ def self_test() -> None:
         catalog_path.write_text(json.dumps({"strings": strings}), encoding="utf-8")
         expected = {key: f"ru:{key}" for key in LOCALIZED_KEYS}
         receipt = {
-            "schemaVersion": 1,
+            "schemaVersion": 2,
             "language": "ru",
             "localizedStrings": expected,
             "menuTitles": [expected[key] for key in MENU_KEYS],
             "settingsAccessibilityStrings": [
-                expected[key] for key in ACCESSIBILITY_KEYS
+                expected[key] for key in SETTINGS_ACCESSIBILITY_KEYS
+            ],
+            "helpAccessibilityStrings": [
+                expected[key] for key in HELP_ACCESSIBILITY_KEYS
             ],
             "userFacingExamples": {
                 "loading": expected["viewer.loading"].replace("%@", "fixture.svg"),
@@ -105,6 +144,7 @@ def self_test() -> None:
             },
             "viewerContentSize": {"width": 360, "height": 360},
             "settingsContentSize": {"width": 580, "height": 430},
+            "helpContentSize": {"width": 620, "height": 500},
         }
         receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
         validate(receipt_path, catalog_path, "ru")
@@ -117,8 +157,12 @@ def self_test() -> None:
             ),
             ("an incomplete menu", lambda value: value.update(menuTitles=[])),
             (
-                "an incomplete accessibility tree",
+                "an incomplete Settings accessibility tree",
                 lambda value: value.update(settingsAccessibilityStrings=[]),
+            ),
+            (
+                "an incomplete Help accessibility tree",
+                lambda value: value.update(helpAccessibilityStrings=[]),
             ),
             (
                 "another user-facing failure",
@@ -129,6 +173,10 @@ def self_test() -> None:
             (
                 "another viewer geometry",
                 lambda value: value.update(viewerContentSize={"width": 1, "height": 1}),
+            ),
+            (
+                "another Help geometry",
+                lambda value: value.update(helpContentSize={"width": 1, "height": 1}),
             ),
         ]:
             mutated = json.loads(json.dumps(receipt))

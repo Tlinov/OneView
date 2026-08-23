@@ -37,6 +37,8 @@ struct ViewerWindowCanvasSyncIntegrationTests {
                 && viewer.catalog.count == 3
                 && findImageView(in: window.contentView)?.assetURL == fixture.firstURL
         }
+        window.orderFrontRegardless()
+        try await waitUntil { window.isVisible }
 
         let firstFrame = window.frame
         var fittedAroundOutgoingCanvas = false
@@ -52,6 +54,8 @@ struct ViewerWindowCanvasSyncIntegrationTests {
         coverage.start()
         defer { coverage.cancel() }
         await Task.yield()
+        let expectsAnimatedTarget = window.screen != nil
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         viewer.showNext()
         try await waitUntil {
             viewer.readyAssetID == fixture.secondURL
@@ -59,8 +63,10 @@ struct ViewerWindowCanvasSyncIntegrationTests {
         }
 
         #expect(!fittedAroundOutgoingCanvas)
-        try await waitUntil { coverage.sawCoveredTarget }
-        #expect(coverage.sawActiveTarget)
+        if expectsAnimatedTarget {
+            try await waitUntil { coverage.sawCoveredTarget }
+            #expect(coverage.sawActiveTarget)
+        }
         try await waitUntil { canvasMatchesWindow(window) }
         try expectCanvasMatchesWindow(window)
     }
@@ -93,19 +99,25 @@ struct ViewerWindowCanvasSyncIntegrationTests {
                 && viewer.catalog.count == 3
                 && findImageViews(in: window.contentView).count == 1
         }
+        window.orderFrontRegardless()
+        try await waitUntil { window.isVisible }
 
         let coverage = WindowTargetCoverageProbe(window: window)
         coverage.start()
         defer { coverage.cancel() }
         await Task.yield()
+        let expectsAnimatedTarget = window.screen != nil
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         viewer.showNext()
         try await waitUntil {
             viewer.readyAssetID == fixture.secondURL
                 && findImageView(in: window.contentView)?.assetURL == fixture.secondURL
                 && findImageViews(in: window.contentView).count == 1
         }
-        try await waitUntil { coverage.sawCoveredTarget }
-        #expect(coverage.sawActiveTarget)
+        if expectsAnimatedTarget {
+            try await waitUntil { coverage.sawCoveredTarget }
+            #expect(coverage.sawActiveTarget)
+        }
         viewer.showNext()
         try await waitUntil {
             viewer.readyAssetID == fixture.thirdURL

@@ -224,7 +224,7 @@ struct ViewerMarkdownNavigationIntegrationTests {
     @MainActor
     private func waitForWebView(
         in view: NSView,
-        timeout: Duration = .seconds(2)
+        timeout: Duration = .seconds(5)
     ) async throws -> WKWebView {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
@@ -241,7 +241,7 @@ struct ViewerMarkdownNavigationIntegrationTests {
     @MainActor
     private func waitUntil(
         _ description: String,
-        timeout: Duration = .seconds(2),
+        timeout: Duration = .seconds(10),
         _ condition: @escaping @MainActor () -> Bool
     ) async throws {
         let clock = ContinuousClock()

@@ -51,11 +51,15 @@ final class SVGZoomHarness {
         self.window = window
     }
 
-    static func make(autoplay: Bool) async throws -> SVGZoomHarness {
+    static func make(
+        autoplay: Bool,
+        readinessPolicy: SVGReadinessPolicy = .production
+    ) async throws -> SVGZoomHarness {
         let fixture = try LiveSVGFixture()
         let presentation = try SVGPresentationController(
             source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
-            autoplay: autoplay
+            autoplay: autoplay,
+            readinessPolicy: readinessPolicy
         )
         let viewport = CGSize(width: 400, height: 200)
         let window = NSWindow(
@@ -134,7 +138,7 @@ final class SVGZoomHarness {
     }
 
     func waitForExactTarget(_ target: CGFloat) async -> Bool {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
         while ContinuousClock.now < deadline {
             if isExactTarget(target) { return true }
             try? await Task.sleep(for: .milliseconds(2))

@@ -82,7 +82,15 @@ struct SVGZoomTransactionIntegrationTests {
 
     @MainActor
     @Test func twentyAlternatingPinchesLeaveOneExactSurfaceAndNoBuffer() async throws {
-        let harness = try await SVGZoomHarness.make(autoplay: false)
+        let harness = try await SVGZoomHarness.make(
+            autoplay: false,
+            readinessPolicy: SVGReadinessPolicy(
+                navigationTimeout: .seconds(8),
+                firstFrameTimeout: .seconds(2),
+                zoomTimeout: .seconds(2),
+                rollbackTimeout: .milliseconds(750)
+            )
+        )
         defer { harness.cleanUp() }
         let anchor = CGPoint(x: 120, y: 70)
 

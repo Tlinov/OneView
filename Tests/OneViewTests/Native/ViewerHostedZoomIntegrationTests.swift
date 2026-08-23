@@ -188,6 +188,7 @@ private final class ViewerHostedZoomHarness {
         hostingView.autoresizingMask = [.width, .height]
         container.addSubview(hostingView)
         window.contentView = container
+        window.orderFrontRegardless()
         sizer.attach(to: window)
         sizer.fit(
             window: window,
@@ -195,6 +196,7 @@ private final class ViewerHostedZoomHarness {
             sourceGeometry: decoded.sourceGeometry,
             display: display
         )
+        window.contentView?.layoutSubtreeIfNeeded()
     }
 }
 

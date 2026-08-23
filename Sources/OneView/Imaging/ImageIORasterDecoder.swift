@@ -109,7 +109,7 @@ struct ImageIORasterDecoder: RasterDecoder {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: prepared.description.targetMaxPixelSize,
             kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceDecodeToHDR: true,
+            kCGImageSourceDecodeRequest: kCGImageSourceDecodeToHDR,
         ]
 
         let image = try PresentationInstrumentation.measure("FirstExactFrame") {
@@ -141,7 +141,7 @@ struct ImageIORasterDecoder: RasterDecoder {
                 colorMetadata: RasterColorMetadata(
                     colorSpaceName: image.colorSpace?.name as String?,
                     bitsPerComponent: image.bitsPerComponent,
-                    usesExtendedRange: image.bitsPerComponent > 8
+                    usesExtendedRange: image.contentHeadroom > 1
                 )
             ),
             frame: RasterFrame(

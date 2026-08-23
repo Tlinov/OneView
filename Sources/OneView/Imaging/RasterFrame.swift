@@ -116,7 +116,7 @@ struct RasterDecode: @unchecked Sendable {
             colorMetadata: RasterColorMetadata(
                 colorSpaceName: image.colorSpace?.name as String?,
                 bitsPerComponent: image.bitsPerComponent,
-                usesExtendedRange: image.bitsPerComponent > 8
+                usesExtendedRange: image.contentHeadroom > 1
             )
         )
         frame = RasterFrame(image: image, index: frameIndex, duration: frameDuration)

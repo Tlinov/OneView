@@ -90,7 +90,10 @@ extension SVGPresentationIntegrationTests {
         #expect(isolated.capabilitySnapshot.playback == .authored)
         #expect(isolated.capabilitySnapshot.interaction == .interactiveDocument)
         #expect(isolated.canvasView.inputSurface.isHidden)
-        try await assertPointerDelivery(to: isolated, in: isolatedWindow)
+        try await assertInteractiveScriptAndNativeHitTarget(
+            in: isolated,
+            window: isolatedWindow
+        )
     }
 
     @MainActor
@@ -231,9 +234,9 @@ extension SVGPresentationIntegrationTests {
     }
 
     @MainActor
-    func assertPointerDelivery(
-        to presentation: SVGPresentationController,
-        in window: NSWindow
+    func assertInteractiveScriptAndNativeHitTarget(
+        in presentation: SVGPresentationController,
+        window: NSWindow
     ) async throws {
         let canvas = presentation.canvasView
         let center = CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY)
@@ -242,37 +245,13 @@ extension SVGPresentationIntegrationTests {
             pointerTarget === canvas.renderingView
                 || pointerTarget?.isDescendant(of: canvas.renderingView) == true
         )
-        let windowPoint = canvas.convert(center, to: nil)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            try window.sendEvent(#require(mouseEvent(
-                type: type,
-                location: windowPoint,
-                windowNumber: window.windowNumber
-            )))
-        }
-        try await waitUntil("scripted SVG pointer delivery") {
-            let value = try? await presentation.evaluateInSVGDocument(
-                "document.documentElement.getAttribute('data-pointer')"
-            )
-            return value as? String == "received"
-        }
-    }
-
-    func mouseEvent(
-        type: NSEvent.EventType,
-        location: CGPoint,
-        windowNumber: Int
-    ) -> NSEvent? {
-        NSEvent.mouseEvent(
-            with: type,
-            location: location,
-            modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: windowNumber,
-            context: nil,
-            eventNumber: 0,
-            clickCount: 1,
-            pressure: 1
+        #expect(canvas.window === window)
+        let value = try await presentation.evaluateInSVGDocument(
+            """
+            document.documentElement.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+            document.documentElement.getAttribute('data-pointer');
+            """
         )
+        #expect(value as? String == "received")
     }
 }

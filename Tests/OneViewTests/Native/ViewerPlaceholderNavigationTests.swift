@@ -68,11 +68,9 @@ struct ViewerPlaceholderNavigationTests {
         try await waitUntil("intentionally failed accepted file") {
             viewer.failedAssetURL == failedURL
         }
-        let failureNavigationView = try await waitForNavigationSurface(in: window)
+        #expect(viewer.textDocumentURL == fixture.urls[0])
 
-        try failureNavigationView.scrollWheel(
-            with: #require(horizontalScrollEvent(delta: 1))
-        )
+        try webView.scrollWheel(with: #require(horizontalScrollEvent(delta: 1)))
 
         try await waitUntil("document beyond the failed file") {
             viewer.textDocumentURL == fixture.urls[2]
@@ -181,8 +179,7 @@ private extension ViewerModel {
     }
 
     var failedAssetURL: URL? {
-        guard case let .failed(asset, _) = state else { return nil }
-        return asset.url
+        replacementFailure?.asset.url
     }
 
     var textDocumentURL: URL? {

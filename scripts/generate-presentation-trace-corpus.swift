@@ -39,6 +39,18 @@ try writePNG(
     height: 900,
     seed: 131
 )
+let idleDirectory = outputDirectory.appendingPathComponent("Idle", isDirectory: true)
+try FileManager.default.createDirectory(at: idleDirectory, withIntermediateDirectories: true)
+try Data(
+    """
+    <svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+      <rect width="640" height="360" fill="#101820"/>
+      <circle cx="160" cy="180" r="72" fill="#35c9c1">
+        <animate attributeName="cx" values="160;480;160" dur="1s" repeatCount="indefinite"/>
+      </circle>
+    </svg>
+    """.utf8
+).write(to: idleDirectory.appendingPathComponent("paused-animation.svg"), options: .atomic)
 
 func writePNG(to url: URL, width: Int, height: Int, seed: UInt8) throws {
     var pixels = Data(count: width * height * 4)

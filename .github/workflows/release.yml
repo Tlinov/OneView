@@ -1,0 +1,125 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify macOS 26 arm64 host
+        run: ./scripts/verify-build-host.sh
+      - run: brew install swiftformat swiftlint
+      - run: make test-tsan
+      - run: make release-verify
+
+  sign-notarize:
+    needs: gate
+    runs-on: macos-26
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.release-version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify macOS 26 arm64 host
+        run: ./scripts/verify-build-host.sh
+      - id: release-version
+        run: echo "version=$(plutil -extract marketingVersion raw Resources/ReleaseManifest.json)" >> "$GITHUB_OUTPUT"
+      - name: Import exact Developer ID certificate
+        env:
+          CERTIFICATE_BASE64: ${{ secrets.ONEVIEW_DEVELOPER_ID_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.ONEVIEW_DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/oneview-signing.keychain-db"
+          CERTIFICATE="$RUNNER_TEMP/oneview-developer-id.p12"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          printf '%s' "$CERTIFICATE_BASE64" | base64 --decode > "$CERTIFICATE"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$CERTIFICATE" -k "$KEYCHAIN" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN"
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -F\" '/Developer ID Application:.*M94V58FCVP/ {print $2; exit}')"
+          test -n "$IDENTITY"
+          echo "ONEVIEW_CODESIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+      - name: Materialize notarization key
+        env:
+          NOTARY_KEY_BASE64: ${{ secrets.ONEVIEW_NOTARY_API_KEY_BASE64 }}
+        run: |
+          KEY="$RUNNER_TEMP/AuthKey_${{ secrets.ONEVIEW_NOTARY_KEY_ID }}.p8"
+          printf '%s' "$NOTARY_KEY_BASE64" | base64 --decode > "$KEY"
+          chmod 600 "$KEY"
+          echo "ONEVIEW_NOTARY_KEY_PATH=$KEY" >> "$GITHUB_ENV"
+      - name: Build, sign, notarize and verify exact archive
+        env:
+          ONEVIEW_SPARKLE_PUBLIC_KEY: ${{ secrets.ONEVIEW_SPARKLE_PUBLIC_KEY }}
+          ONEVIEW_NOTARY_KEY_ID: ${{ secrets.ONEVIEW_NOTARY_KEY_ID }}
+          ONEVIEW_NOTARY_ISSUER_ID: ${{ secrets.ONEVIEW_NOTARY_ISSUER_ID }}
+        run: ./scripts/release-app.sh --notarize
+      - name: Preserve matching symbols and internal receipts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BIN_PATH="$(swift build -c release --arch arm64 --show-bin-path)"
+          test "$(dwarfdump --uuid Build/OneView.app/Contents/MacOS/OneView | awk '{print $2}')" = \
+            "$(dwarfdump --uuid "$BIN_PATH/OneView.dSYM" | awk '{print $2}')"
+          ditto -c -k --keepParent "$BIN_PATH/OneView.dSYM" Build/Releases/OneView.dSYM.zip
+          gh release create "$GITHUB_REF_NAME" \
+            Build/Releases/OneView.dSYM.zip \
+            Build/Releases/notary-result.json \
+            Build/Releases/notary-log.json \
+            Build/Releases/ReleaseReceipt.json \
+            --repo "$GITHUB_REPOSITORY" --title "OneView ${{ steps.release-version.outputs.version }} internal receipts" \
+            --notes "Private symbols and notarization evidence for the exact public candidate."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OneView-${{ steps.release-version.outputs.version }}-distribution
+          path: Build/Releases
+          retention-days: 90
+
+  publish:
+    needs: sign-notarize
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify macOS 26 arm64 host
+        run: ./scripts/verify-build-host.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: OneView-${{ needs.sign-notarize.outputs.version }}-distribution
+          path: Build/Releases
+      - uses: actions/checkout@v4
+        with:
+          repository: AmirTlinov/OneView-Releases
+          token: ${{ secrets.ONEVIEW_RELEASE_REPOSITORY_TOKEN }}
+          path: Build/PublicReleaseSite
+      - name: Restore exact notarized candidate
+        run: ditto -x -k Build/Releases/OneView-arm64.zip Build
+      - name: Download pinned Sparkle release tools
+        run: |
+          curl --fail --location --silent --show-error \
+            https://github.com/sparkle-project/Sparkle/releases/download/2.9.6/Sparkle-2.9.6.tar.xz \
+            -o "$RUNNER_TEMP/Sparkle-2.9.6.tar.xz"
+          echo '52bf9e88cdd972fc0c81501377a880e90d47031bd8ca5462488f843e2609e192  '"$RUNNER_TEMP/Sparkle-2.9.6.tar.xz" | shasum -a 256 -c -
+          mkdir "$RUNNER_TEMP/Sparkle"
+          tar -xJf "$RUNNER_TEMP/Sparkle-2.9.6.tar.xz" -C "$RUNNER_TEMP/Sparkle" --strip-components=1
+          echo "SPARKLE_GENERATE_APPCAST=$RUNNER_TEMP/Sparkle/bin/generate_appcast" >> "$GITHUB_ENV"
+      - name: Publish immutable binary release and signed appcast
+        env:
+          GH_TOKEN: ${{ secrets.ONEVIEW_RELEASE_REPOSITORY_TOKEN }}
+          ONEVIEW_SPARKLE_PRIVATE_KEY: ${{ secrets.ONEVIEW_SPARKLE_PRIVATE_KEY }}
+          ONEVIEW_RELEASE_SITE_CHECKOUT: ${{ github.workspace }}/Build/PublicReleaseSite
+        run: ./scripts/publish-release.sh --execute

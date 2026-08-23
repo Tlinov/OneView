@@ -1,4 +1,4 @@
-.PHONY: format lint test build app install default benchmark diagram-benchmark text-benchmark native-presentation-benchmark presentation-trace trace-tools-verify diagram-renderer-build diagram-renderer-verify verify release-verify
+.PHONY: format lint test test-tsan build app distribution-app install default benchmark diagram-benchmark text-benchmark native-presentation-benchmark presentation-trace trace-tools-verify diagram-renderer-build diagram-renderer-verify release-tools-verify verify release-dry-run notarize release release-verify
 
 format:
 	swiftformat --swift-version 6.0 Sources Tests scripts/*.swift Package.swift
@@ -10,14 +10,20 @@ lint:
 test:
 	SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=4 swift test
 
+test-tsan:
+	SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=4 swift test --sanitize=thread
+
 build:
 	swift build -c release
 
 app:
-	./scripts/package-app.sh release
+	./scripts/package-app.sh release development
+
+distribution-app:
+	./scripts/package-app.sh release distribution
 
 install: app
-	./scripts/install-app.sh "$(CURDIR)/Build/OneView.app" /Applications/OneView.app
+	./scripts/install-app.sh --policy=development "$(CURDIR)/Build/OneView.app" /Applications/OneView.app
 
 default: install
 	./scripts/make-default-app.sh /Applications/OneView.app "$(CURDIR)/Build/OneView.app"
@@ -63,10 +69,17 @@ presentation-trace: install
 	./scripts/profile-presentations.sh
 
 trace-tools-verify:
-	zsh -n scripts/profile-presentations.sh
-	swiftc -typecheck scripts/generate-presentation-trace-corpus.swift
-	swiftc -typecheck scripts/analyze-presentation-trace.swift
-	swift scripts/analyze-presentation-trace.swift --self-test
+	mkdir -p .build/ModuleCache .build/TraceToolsHome
+	zsh -o NO_BG_NICE -n scripts/profile-presentations.sh
+	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" swiftc -typecheck scripts/generate-presentation-trace-corpus.swift
+	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" swiftc -typecheck scripts/analyze-presentation-trace.swift
+	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" swiftc -typecheck scripts/sample-oneview-idle-cpu.swift
+	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" swiftc Sources/OneView/App/PresentationTraceWireProtocol.swift Sources/OneView/App/PresentationTraceNamedPipe.swift scripts/oneview-presentation-trace-client.swift -o .build/oneview-presentation-trace-client
+	.build/oneview-presentation-trace-client --self-test
+	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" swift scripts/analyze-presentation-trace.swift --self-test
+
+release-tools-verify:
+	./scripts/verify-release-tools.sh
 
 diagram-renderer-build:
 	cd scripts/diagram-renderer && npm ci && npm run build && npm run verify
@@ -74,8 +87,18 @@ diagram-renderer-build:
 diagram-renderer-verify:
 	cd scripts/diagram-renderer && npm run verify
 
-verify: lint trace-tools-verify test app diagram-renderer-verify
+verify: lint trace-tools-verify release-tools-verify test app diagram-renderer-verify
 	plutil -lint Build/OneView.app/Contents/Info.plist
-	codesign --verify --deep --strict Build/OneView.app
+	./scripts/verify-app.sh --policy=development Build/OneView.app
+	./scripts/verify-app-runtime.sh Build/OneView.app
+
+release-dry-run: verify
+	./scripts/release-app.sh --dry-run --reuse-app
+
+notarize:
+	./scripts/release-app.sh --notarize
+
+release: notarize
+	./scripts/publish-release.sh --dry-run
 
 release-verify: verify benchmark diagram-benchmark text-benchmark native-presentation-benchmark presentation-trace

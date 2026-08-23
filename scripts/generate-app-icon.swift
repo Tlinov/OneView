@@ -13,7 +13,6 @@ let source = root.appendingPathComponent("Resources/AppIcon.svg")
 let output = root.appendingPathComponent("Resources/AppIcon.icns")
 let workspace = FileManager.default.temporaryDirectory
     .appendingPathComponent("OneView-AppIcon-\(UUID().uuidString)", isDirectory: true)
-let iconset = workspace.appendingPathComponent("AppIcon.iconset", isDirectory: true)
 let stagedOutput = workspace.appendingPathComponent("AppIcon.icns")
 
 guard let sourceImage = NSImage(contentsOf: source),
@@ -23,44 +22,52 @@ else {
     throw AppIconError.unreadableSource(source.path)
 }
 
-try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
+try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
 defer { try? FileManager.default.removeItem(at: workspace) }
 
-let variants: [(name: String, pixels: Int)] = [
-    ("icon_16x16.png", 16),
-    ("icon_16x16@2x.png", 32),
-    ("icon_32x32.png", 32),
-    ("icon_32x32@2x.png", 64),
-    ("icon_128x128.png", 128),
-    ("icon_128x128@2x.png", 256),
-    ("icon_256x256.png", 256),
-    ("icon_256x256@2x.png", 512),
-    ("icon_512x512.png", 512),
-    ("icon_512x512@2x.png", 1024),
+let variants: [(points: Int, scale: Int)] = [
+    (16, 1),
+    (16, 2),
+    (32, 1),
+    (32, 2),
+    (128, 1),
+    (128, 2),
+    (256, 1),
+    (256, 2),
+    (512, 1),
+    (512, 2),
 ]
 
+guard let destination = CGImageDestinationCreateWithURL(
+    stagedOutput as CFURL,
+    UTType.icns.identifier as CFString,
+    variants.count,
+    nil
+) else {
+    throw AppIconError.icnsDestination
+}
+
 for variant in variants {
-    try render(
-        sourceImage,
-        pixels: variant.pixels,
-        to: iconset.appendingPathComponent(variant.name)
+    let image = try render(sourceImage, pixels: variant.points * variant.scale)
+    CGImageDestinationAddImage(
+        destination,
+        image,
+        [
+            kCGImagePropertyDPIWidth: 72 * variant.scale,
+            kCGImagePropertyDPIHeight: 72 * variant.scale,
+        ] as CFDictionary
     )
 }
 
-let process = Process()
-process.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
-process.arguments = ["-c", "icns", iconset.path, "-o", stagedOutput.path]
-try process.run()
-process.waitUntilExit()
-guard process.terminationStatus == 0 else {
-    throw AppIconError.iconutil(process.terminationStatus)
+guard CGImageDestinationFinalize(destination) else {
+    throw AppIconError.icnsEncoding
 }
 
 try Data(contentsOf: stagedOutput).write(to: output, options: .atomic)
 
 print(output.path)
 
-func render(_ sourceImage: NSImage, pixels: Int, to destination: URL) throws {
+func render(_ sourceImage: NSImage, pixels: Int) throws -> CGImage {
     guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
           let bitmapContext = CGContext(
               data: nil,
@@ -91,27 +98,18 @@ func render(_ sourceImage: NSImage, pixels: Int, to destination: URL) throws {
     bitmapContext.flush()
     NSGraphicsContext.restoreGraphicsState()
 
-    guard let image = bitmapContext.makeImage(),
-          let imageDestination = CGImageDestinationCreateWithURL(
-              destination as CFURL,
-              UTType.png.identifier as CFString,
-              1,
-              nil
-          )
-    else {
-        throw AppIconError.pngEncoding(pixels)
+    guard let image = bitmapContext.makeImage() else {
+        throw AppIconError.bitmapImage(pixels)
     }
-    CGImageDestinationAddImage(imageDestination, image, nil)
-    guard CGImageDestinationFinalize(imageDestination) else {
-        throw AppIconError.pngEncoding(pixels)
-    }
+    return image
 }
 
 enum AppIconError: Error, CustomStringConvertible {
     case unreadableSource(String)
     case bitmapContext(Int)
-    case pngEncoding(Int)
-    case iconutil(Int32)
+    case bitmapImage(Int)
+    case icnsDestination
+    case icnsEncoding
 
     var description: String {
         switch self {
@@ -119,10 +117,12 @@ enum AppIconError: Error, CustomStringConvertible {
             "App icon SVG is unreadable: \(path)"
         case let .bitmapContext(pixels):
             "Could not create the \(pixels)x\(pixels) app icon canvas"
-        case let .pngEncoding(pixels):
-            "Could not encode the \(pixels)x\(pixels) app icon"
-        case let .iconutil(status):
-            "iconutil failed with status \(status)"
+        case let .bitmapImage(pixels):
+            "Could not render the \(pixels)x\(pixels) app icon"
+        case .icnsDestination:
+            "Could not create the ICNS app icon destination"
+        case .icnsEncoding:
+            "Could not encode the ICNS app icon"
         }
     }
 }

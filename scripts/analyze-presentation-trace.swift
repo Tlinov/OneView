@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -5,6 +6,16 @@ struct TraceIntervalMetric: Codable, Equatable {
     let samplesMilliseconds: [Double]
     let p95Milliseconds: Double
     let maximumMilliseconds: Double
+
+    func validate() throws {
+        guard !samplesMilliseconds.isEmpty,
+              samplesMilliseconds.allSatisfy({ $0.isFinite && $0 >= 0 })
+        else { throw TraceAnalysisError.invalidMetric }
+        let rebuilt = PresentationTraceAnalyzer.metric(samplesMilliseconds)
+        guard rebuilt.p95Milliseconds == p95Milliseconds,
+              rebuilt.maximumMilliseconds == maximumMilliseconds
+        else { throw TraceAnalysisError.invalidMetric }
+    }
 }
 
 struct PresentationTraceMemory: Codable, Equatable {
@@ -15,26 +26,173 @@ struct PresentationTraceMemory: Codable, Equatable {
     let peakIncreaseBytes: UInt64
     let finalIncreaseBytes: UInt64
     let monotonicallyIncreasing: Bool
+
+    func validate(expectedSampleCount: Int) throws {
+        guard samplesBytes.count == expectedSampleCount,
+              let first = samplesBytes.first,
+              let last = samplesBytes.last
+        else {
+            throw TraceAnalysisError.memorySampleCount(
+                expected: expectedSampleCount,
+                actual: samplesBytes.count
+            )
+        }
+        let peak = samplesBytes.max() ?? first
+        let monotonic = samplesBytes.count > 2
+            && zip(samplesBytes, samplesBytes.dropFirst()).allSatisfy { $1 > $0 }
+        guard baselineBytes == first,
+              finalBytes == last,
+              peakBytes == peak,
+              peakIncreaseBytes == Self.increase(from: first, to: peak),
+              finalIncreaseBytes == Self.increase(from: first, to: last),
+              monotonicallyIncreasing == monotonic
+        else { throw TraceAnalysisError.invalidMemoryEvidence }
+    }
+
+    private static func increase(from baseline: UInt64, to value: UInt64) -> UInt64 {
+        value > baseline ? value - baseline : 0
+    }
 }
 
-struct PresentationTraceBudgets: Codable, Equatable {
-    let expectedCommittedTransitions: Int
-    let maximumHitches: Int
-    let firstExactFrameP95Milliseconds: Double
-    let commitMaximumMilliseconds: Double
-    let maximumPeakMemoryIncreaseBytes: UInt64
-    let maximumFinalMemoryIncreaseBytes: UInt64
+struct PresentationIdleCPUMetric: Codable, Equatable {
+    let rootProcessID: Int32
+    let bundleIdentifier: String
+    let baselineEngineProcessIDs: [Int32]
+    let sampleIntervalMilliseconds: UInt32
+    let processScope: String
+    let samplesCorePercent: [Double]
+    let p95CorePercent: Double
+
+    init(_ receipt: IdleCPUProcessReceipt) {
+        rootProcessID = receipt.rootProcessID
+        bundleIdentifier = receipt.bundleIdentifier
+        baselineEngineProcessIDs = receipt.baselineEngineProcessIDs
+        sampleIntervalMilliseconds = receipt.sampleIntervalMilliseconds
+        processScope = receipt.processScope
+        let rounded = receipt.samplesCorePercent.map { ($0 * 100).rounded() / 100 }
+        samplesCorePercent = rounded
+        p95CorePercent = Self.p95(rounded)
+    }
+
+    func validate() throws {
+        guard rootProcessID > 0,
+              bundleIdentifier == "com.oneview.viewer",
+              baselineEngineProcessIDs.allSatisfy({ $0 > 0 }),
+              baselineEngineProcessIDs == Array(Set(baselineEngineProcessIDs)).sorted(),
+              sampleIntervalMilliseconds > 0,
+              !processScope.isEmpty,
+              !samplesCorePercent.isEmpty,
+              samplesCorePercent.allSatisfy({ $0.isFinite && $0 >= 0 }),
+              p95CorePercent == Self.p95(samplesCorePercent)
+        else { throw TraceAnalysisError.invalidIdleCPUEvidence }
+    }
+
+    private static func p95(_ samples: [Double]) -> Double {
+        let sorted = samples.sorted()
+        let index = max(Int(ceil(Double(sorted.count) * 0.95)) - 1, 0)
+        return sorted[index]
+    }
+}
+
+struct IdleCPUProcessReceipt: Codable {
+    let rootProcessID: Int32
+    let bundleIdentifier: String
+    let baselineEngineProcessIDs: [Int32]
+    let sampleIntervalMilliseconds: UInt32
+    let processScope: String
+    let samplesCorePercent: [Double]
+}
+
+struct PresentationTraceIdentity: Codable, Equatable {
+    let budgetSchemaVersion: Int
+    let budgetHash: String
+    let corpusHash: String
+    let commit: String
+
+    func validate(budget: TraceBudgetSnapshot, currentCommit: String) throws {
+        guard budgetSchemaVersion == budget.manifest.schemaVersion,
+              budgetHash == budget.contentHash
+        else { throw TraceAnalysisError.budgetIdentity }
+        guard Self.isSHA256(corpusHash) else { throw TraceAnalysisError.corpusIdentity }
+        guard Self.isRevision(commit), Self.isRevision(currentCommit) else {
+            throw TraceAnalysisError.commitIdentity
+        }
+        guard commit.lowercased() == currentCommit.lowercased() else {
+            throw TraceAnalysisError.commitMismatch(expected: currentCommit, actual: commit)
+        }
+    }
+
+    static func isRevision(_ value: String) -> Bool {
+        (value.count == 40 || value.count == 64) && value.allSatisfy(\.isHexDigit)
+    }
+
+    private static func isSHA256(_ value: String) -> Bool {
+        value.count == 64 && value.allSatisfy(\.isHexDigit)
+    }
+}
+
+struct TraceMainThreadBudget: Codable, Equatable {
+    let presentationCommitMaximumMilliseconds: Double
+}
+
+struct TraceProfileBudget: Codable, Equatable {
+    let maximumAnimationHitches: Int
+    let maximumPotentialHangs: Int
+    let peakResidentIncreaseBytes: UInt64
+    let finalResidentIncreaseBytes: UInt64
+    let allowsMonotonicResidentGrowth: Bool
+}
+
+struct TraceIdleBudget: Codable, Equatable {
+    let pausedSVGMaximumCorePercent: Double
+    let pausedVideoMaximumCorePercent: Double
+}
+
+struct TraceBudgetManifest: Codable, Equatable {
+    let schemaVersion: Int
+    let mainThread: TraceMainThreadBudget
+    let profile: TraceProfileBudget
+    let idle: TraceIdleBudget
+}
+
+struct TraceBudgetSnapshot {
+    let manifest: TraceBudgetManifest
+    let contentHash: String
+}
+
+enum TraceBudgetCatalog {
+    static let currentSchemaVersion = 1
+
+    static func load(from url: URL) throws -> TraceBudgetSnapshot {
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let manifest = try JSONDecoder().decode(TraceBudgetManifest.self, from: data)
+        guard manifest.schemaVersion == currentSchemaVersion,
+              manifest.mainThread.presentationCommitMaximumMilliseconds.isFinite,
+              manifest.mainThread.presentationCommitMaximumMilliseconds > 0,
+              manifest.profile.maximumAnimationHitches >= 0,
+              manifest.profile.maximumPotentialHangs >= 0,
+              manifest.profile.peakResidentIncreaseBytes > 0,
+              manifest.profile.finalResidentIncreaseBytes > 0,
+              manifest.profile.finalResidentIncreaseBytes
+              <= manifest.profile.peakResidentIncreaseBytes,
+              manifest.idle.pausedSVGMaximumCorePercent.isFinite,
+              manifest.idle.pausedSVGMaximumCorePercent > 0,
+              manifest.idle.pausedVideoMaximumCorePercent.isFinite,
+              manifest.idle.pausedVideoMaximumCorePercent > 0
+        else { throw TraceAnalysisError.invalidBudget }
+        return TraceBudgetSnapshot(manifest: manifest, contentHash: sha256(data))
+    }
 }
 
 struct PresentationTraceEnvironment: Codable, Equatable {
     let generatedAt: String
-    let commit: String
     let hardwareModel: String
     let operatingSystem: String
     let instrumentsVersion: String
 }
 
 struct PresentationTraceReceipt: Codable, Equatable {
+    let identity: PresentationTraceIdentity
     let environment: PresentationTraceEnvironment
     let requestedTransitions: Int
     let committedTransitions: Int
@@ -42,68 +200,154 @@ struct PresentationTraceReceipt: Codable, Equatable {
     let potentialHangCount: Int
     let intervals: [String: TraceIntervalMetric]
     let memory: PresentationTraceMemory
-    let budgets: PresentationTraceBudgets
+    let pausedSVGCPU: PresentationIdleCPUMetric
+    let pausedVideoCPU: PresentationIdleCPUMetric
+    let mainThreadBudget: TraceMainThreadBudget
+    let profileBudget: TraceProfileBudget
+    let idleBudget: TraceIdleBudget
 
-    func validate() throws {
-        guard committedTransitions == budgets.expectedCommittedTransitions else {
+    func validate(budget: TraceBudgetSnapshot, currentCommit: String) throws {
+        try identity.validate(budget: budget, currentCommit: currentCommit)
+        guard mainThreadBudget == budget.manifest.mainThread,
+              profileBudget == budget.manifest.profile,
+              idleBudget == budget.manifest.idle
+        else { throw TraceAnalysisError.budgetIdentity }
+        guard requestedTransitions > 0,
+              committedTransitions == requestedTransitions
+        else {
             throw TraceAnalysisError.commitCount(
-                expected: budgets.expectedCommittedTransitions,
+                expected: requestedTransitions,
                 actual: committedTransitions
             )
         }
-        guard hitchCount <= budgets.maximumHitches else {
+        guard hitchCount <= profileBudget.maximumAnimationHitches else {
             throw TraceAnalysisError.hitches(hitchCount)
         }
-        if let firstFrame = intervals["FirstExactFrame"] {
-            guard firstFrame.p95Milliseconds <= budgets.firstExactFrameP95Milliseconds else {
-                throw TraceAnalysisError.firstFrame(firstFrame.p95Milliseconds)
+        guard potentialHangCount <= profileBudget.maximumPotentialHangs else {
+            throw TraceAnalysisError.potentialHangs(potentialHangCount)
+        }
+        for name in [
+            "CommitPresentation",
+            "MakePresentationSurface",
+            "UpdatePresentation",
+            "MountPresentation",
+        ] {
+            guard let metric = intervals[name] else {
+                throw TraceAnalysisError.missingInterval(name)
+            }
+            try metric.validate()
+            guard metric.maximumMilliseconds
+                <= mainThreadBudget.presentationCommitMaximumMilliseconds
+            else {
+                throw TraceAnalysisError.commit(
+                    name: name,
+                    milliseconds: metric.maximumMilliseconds
+                )
             }
         }
-        for name in ["CommitPresentation", "UpdatePresentation"] {
-            if let commit = intervals[name] {
-                guard commit.maximumMilliseconds <= budgets.commitMaximumMilliseconds else {
-                    throw TraceAnalysisError.commit(name: name, milliseconds: commit.maximumMilliseconds)
-                }
+        for name in ["MakePresentationSurface", "MountPresentation"] {
+            guard intervals[name]?.samplesMilliseconds.count == requestedTransitions else {
+                throw TraceAnalysisError.commitCount(
+                    expected: requestedTransitions,
+                    actual: intervals[name]?.samplesMilliseconds.count ?? 0
+                )
             }
         }
-        guard memory.peakIncreaseBytes <= budgets.maximumPeakMemoryIncreaseBytes else {
+        guard let displayMetric = intervals["StateToDisplayPresentation"] else {
+            throw TraceAnalysisError.missingInterval("StateToDisplayPresentation")
+        }
+        try displayMetric.validate()
+        guard displayMetric.samplesMilliseconds.count == requestedTransitions else {
+            throw TraceAnalysisError.commitCount(
+                expected: requestedTransitions,
+                actual: displayMetric.samplesMilliseconds.count
+            )
+        }
+        for metric in intervals.values {
+            try metric.validate()
+        }
+        try memory.validate(expectedSampleCount: requestedTransitions + 1)
+        guard memory.peakIncreaseBytes <= profileBudget.peakResidentIncreaseBytes else {
             throw TraceAnalysisError.peakMemory(memory.peakIncreaseBytes)
         }
-        guard memory.finalIncreaseBytes <= budgets.maximumFinalMemoryIncreaseBytes else {
+        guard memory.finalIncreaseBytes <= profileBudget.finalResidentIncreaseBytes else {
             throw TraceAnalysisError.finalMemory(memory.finalIncreaseBytes)
         }
-        guard !memory.monotonicallyIncreasing else {
+        guard profileBudget.allowsMonotonicResidentGrowth || !memory.monotonicallyIncreasing else {
             throw TraceAnalysisError.monotonicMemory
+        }
+        try pausedSVGCPU.validate()
+        try pausedVideoCPU.validate()
+        guard pausedSVGCPU.p95CorePercent <= idleBudget.pausedSVGMaximumCorePercent else {
+            throw TraceAnalysisError.idleCPU(
+                family: "SVG",
+                corePercent: pausedSVGCPU.p95CorePercent
+            )
+        }
+        guard pausedVideoCPU.p95CorePercent <= idleBudget.pausedVideoMaximumCorePercent else {
+            throw TraceAnalysisError.idleCPU(
+                family: "video",
+                corePercent: pausedVideoCPU.p95CorePercent
+            )
         }
     }
 }
 
 enum TraceAnalysisError: LocalizedError {
     case invalidArguments
+    case invalidBudget
+    case budgetIdentity
+    case corpusIdentity
+    case commitIdentity
+    case commitMismatch(expected: String, actual: String)
     case missingRows
+    case missingInterval(String)
+    case invalidMetric
+    case invalidMemoryEvidence
+    case invalidIdleCPUEvidence
     case commitCount(expected: Int, actual: Int)
     case memorySampleCount(expected: Int, actual: Int)
     case hitches(Int)
-    case firstFrame(Double)
+    case potentialHangs(Int)
     case commit(name: String, milliseconds: Double)
     case peakMemory(UInt64)
     case finalMemory(UInt64)
     case monotonicMemory
+    case idleCPU(family: String, corePercent: Double)
+    case selfTest(String)
 
     var errorDescription: String? {
         switch self {
         case .invalidArguments:
-            "usage: analyze-presentation-trace.swift POI_XML HITCHES_XML HANGS_XML RSS_TXT OUTPUT_JSON TRANSITIONS COMMIT INSTRUMENTS_VERSION"
+            "usage: analyze-presentation-trace.swift POI_XML HITCHES_XML HANGS_XML RSS_TXT SVG_CPU_JSON VIDEO_CPU_JSON BUDGET_JSON CORPUS_DIRECTORY OUTPUT_JSON TRANSITIONS COMMIT INSTRUMENTS_VERSION"
+        case .invalidBudget:
+            "The release performance budget manifest is invalid."
+        case .budgetIdentity:
+            "The receipt does not contain the current release budget version and hash."
+        case .corpusIdentity:
+            "The receipt corpus hash is invalid."
+        case .commitIdentity:
+            "The receipt source revision is invalid."
+        case let .commitMismatch(expected, actual):
+            "The receipt belongs to commit \(actual); current commit is \(expected)."
         case .missingRows:
             "The trace contains no presentation intervals or RSS samples."
+        case let .missingInterval(name):
+            "The trace contains no \(name) interval."
+        case .invalidMetric:
+            "A trace interval metric is empty or inconsistent with its samples."
+        case .invalidMemoryEvidence:
+            "The resident-memory summary is inconsistent with its samples."
+        case .invalidIdleCPUEvidence:
+            "Paused presentation CPU evidence is empty or inconsistent."
         case let .commitCount(expected, actual):
             "The trace contains \(actual) commits for \(expected) requested transitions."
         case let .memorySampleCount(expected, actual):
             "The trace contains \(actual) RSS samples; expected \(expected)."
         case let .hitches(count):
             "The trace contains \(count) animation hitches."
-        case let .firstFrame(milliseconds):
-            "FirstExactFrame p95 is \(milliseconds) ms."
+        case let .potentialHangs(count):
+            "The trace contains \(count) potential hangs."
         case let .commit(name, milliseconds):
             "\(name) maximum is \(milliseconds) ms."
         case let .peakMemory(bytes):
@@ -112,6 +356,10 @@ enum TraceAnalysisError: LocalizedError {
             "Final resident-memory increase is \(bytes) bytes."
         case .monotonicMemory:
             "Resident memory increased at every sample."
+        case let .idleCPU(family, corePercent):
+            "Paused \(family) p95 CPU is \(corePercent)% of one core."
+        case let .selfTest(message):
+            "Trace analyzer self-test failed: \(message)"
         }
     }
 }
@@ -132,10 +380,16 @@ struct PresentationTraceAnalyzer {
         hitchesURL: URL,
         hangsURL: URL,
         rssURL: URL,
+        svgCPUURL: URL,
+        videoCPUURL: URL,
+        budgetURL: URL,
+        corpusDirectory: URL,
         requestedTransitions: Int,
-        commit: String,
+        reportedCommit: String,
+        currentCommit: String,
         instrumentsVersion: String
     ) throws -> PresentationTraceReceipt {
+        let budget = try TraceBudgetCatalog.load(from: budgetURL)
         let pointsDocument = try XMLDocument(contentsOf: pointsOfInterestURL)
         let references = try referenceValues(in: pointsDocument)
         let rows = try pointsDocument.nodes(forXPath: "//row").compactMap { $0 as? XMLElement }
@@ -170,41 +424,30 @@ struct PresentationTraceAnalyzer {
             }
         }
 
-        let rssSamples = try String(contentsOf: rssURL, encoding: .utf8)
-            .split(whereSeparator: \.isNewline)
-            .compactMap { UInt64($0.trimmingCharacters(in: .whitespaces)) }
+        let rssSamples = try residentSamples(at: rssURL)
         guard !rows.isEmpty, let baseline = rssSamples.first, let final = rssSamples.last else {
             throw TraceAnalysisError.missingRows
-        }
-        let expectedMemorySamples = requestedTransitions + 1
-        guard rssSamples.count == expectedMemorySamples else {
-            throw TraceAnalysisError.memorySampleCount(
-                expected: expectedMemorySamples,
-                actual: rssSamples.count
-            )
         }
         let peak = rssSamples.max() ?? baseline
         let monotonicallyIncreasing = rssSamples.count > 2
             && zip(rssSamples, rssSamples.dropFirst()).allSatisfy { $1 > $0 }
         let metrics = intervals.mapValues(Self.metric)
-        let budgets = PresentationTraceBudgets(
-            expectedCommittedTransitions: requestedTransitions,
-            maximumHitches: 0,
-            firstExactFrameP95Milliseconds: 100,
-            commitMaximumMilliseconds: 8,
-            maximumPeakMemoryIncreaseBytes: 128 * 1024 * 1024,
-            maximumFinalMemoryIncreaseBytes: 64 * 1024 * 1024
+        let identity = try PresentationTraceIdentity(
+            budgetSchemaVersion: budget.manifest.schemaVersion,
+            budgetHash: budget.contentHash,
+            corpusHash: corpusHash(directory: corpusDirectory),
+            commit: reportedCommit.lowercased()
         )
         let receipt = try PresentationTraceReceipt(
+            identity: identity,
             environment: PresentationTraceEnvironment(
                 generatedAt: ISO8601DateFormatter().string(from: Date()),
-                commit: commit,
                 hardwareModel: Self.hardwareModel(),
                 operatingSystem: ProcessInfo.processInfo.operatingSystemVersionString,
                 instrumentsVersion: instrumentsVersion
             ),
             requestedTransitions: requestedTransitions,
-            committedTransitions: metrics["CommitPresentation"]?.samplesMilliseconds.count ?? 0,
+            committedTransitions: metrics["MountPresentation"]?.samplesMilliseconds.count ?? 0,
             hitchCount: rowCount(in: hitchesURL),
             potentialHangCount: rowCount(in: hangsURL),
             intervals: metrics,
@@ -217,9 +460,13 @@ struct PresentationTraceAnalyzer {
                 finalIncreaseBytes: final > baseline ? final - baseline : 0,
                 monotonicallyIncreasing: monotonicallyIncreasing
             ),
-            budgets: budgets
+            pausedSVGCPU: PresentationIdleCPUMetric(idleCPUReceipt(at: svgCPUURL)),
+            pausedVideoCPU: PresentationIdleCPUMetric(idleCPUReceipt(at: videoCPUURL)),
+            mainThreadBudget: budget.manifest.mainThread,
+            profileBudget: budget.manifest.profile,
+            idleBudget: budget.manifest.idle
         )
-        try receipt.validate()
+        try receipt.validate(budget: budget, currentCommit: currentCommit)
         return receipt
     }
 
@@ -258,7 +505,29 @@ struct PresentationTraceAnalyzer {
         try XMLDocument(contentsOf: url).nodes(forXPath: "//row").count
     }
 
-    private static func metric(_ samples: [Double]) -> TraceIntervalMetric {
+    private func idleCPUReceipt(at url: URL) throws -> IdleCPUProcessReceipt {
+        try JSONDecoder().decode(
+            IdleCPUProcessReceipt.self,
+            from: Data(contentsOf: url, options: .mappedIfSafe)
+        )
+    }
+
+    private func residentSamples(at url: URL) throws -> [UInt64] {
+        try sampleLines(at: url).map { line in
+            guard let value = UInt64(line) else {
+                throw TraceAnalysisError.invalidMemoryEvidence
+            }
+            return value
+        }
+    }
+
+    private func sampleLines(at url: URL) throws -> [String] {
+        try String(contentsOf: url, encoding: .utf8)
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    static func metric(_ samples: [Double]) -> TraceIntervalMetric {
         let rounded = samples.map { ($0 * 100).rounded() / 100 }
         let sorted = rounded.sorted()
         let p95Index = max(Int(ceil(Double(sorted.count) * 0.95)) - 1, 0)
@@ -281,6 +550,51 @@ struct PresentationTraceAnalyzer {
     }
 }
 
+func sha256(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+}
+
+func corpusHash(directory: URL) throws -> String {
+    guard let enumerator = FileManager.default.enumerator(
+        at: directory,
+        includingPropertiesForKeys: [.isRegularFileKey],
+        options: [.skipsHiddenFiles]
+    ) else { throw TraceAnalysisError.corpusIdentity }
+    let files = try enumerator.compactMap { value -> URL? in
+        guard let url = value as? URL,
+              try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+        else { return nil }
+        return url
+    }
+    guard !files.isEmpty else { throw TraceAnalysisError.corpusIdentity }
+    let components = try files.map { url in
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let relativePath = String(url.path.dropFirst(directory.path.count + 1))
+        return "\(relativePath)|\(data.count)|\(sha256(data))"
+    }.sorted()
+    let canonical = components.map { "\($0.utf8.count):\($0)" }.joined(separator: "\n")
+    return sha256(Data(canonical.utf8))
+}
+
+func repositoryCommit(from url: URL) throws -> String {
+    let process = Process()
+    let output = Pipe()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+    process.arguments = ["-C", url.path, "rev-parse", "--verify", "HEAD"]
+    process.standardOutput = output
+    process.standardError = Pipe()
+    try process.run()
+    process.waitUntilExit()
+    let revision = String(
+        decoding: output.fileHandleForReading.readDataToEndOfFile(),
+        as: UTF8.self
+    ).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard process.terminationStatus == 0, PresentationTraceIdentity.isRevision(revision) else {
+        throw TraceAnalysisError.commitIdentity
+    }
+    return revision.lowercased()
+}
+
 func write(_ receipt: PresentationTraceReceipt, to url: URL) throws {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -297,6 +611,103 @@ func runSelfTest() throws {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
 
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+    let budgetURL = root.appendingPathComponent(
+        "Sources/OneView/Resources/ReleasePerformanceBudgets.json"
+    )
+    let commit = try repositoryCommit(from: root)
+    let fixtures = try makeSelfTestFixtures(in: directory)
+    let analyzer = PresentationTraceAnalyzer()
+    let receipt = try analyzer.analyze(
+        pointsOfInterestURL: fixtures.points,
+        hitchesURL: fixtures.hitches,
+        hangsURL: fixtures.hangs,
+        rssURL: fixtures.rss,
+        svgCPUURL: fixtures.svgCPU,
+        videoCPUURL: fixtures.videoCPU,
+        budgetURL: budgetURL,
+        corpusDirectory: fixtures.corpus,
+        requestedTransitions: 20,
+        reportedCommit: commit,
+        currentCommit: commit,
+        instrumentsVersion: "self-test"
+    )
+    guard receipt.committedTransitions == 20,
+          receipt.intervals["CommitPresentation"]?.maximumMilliseconds == 0.5,
+          receipt.intervals["MakePresentationSurface"]?.samplesMilliseconds.count == 20,
+          receipt.intervals["MakePresentationSurface"]?.maximumMilliseconds == 0.3,
+          receipt.intervals["MountPresentation"]?.samplesMilliseconds.count == 20,
+          receipt.intervals["MountPresentation"]?.maximumMilliseconds == 0.4,
+          receipt.intervals["StateToDisplayPresentation"]?.samplesMilliseconds.count == 20,
+          receipt.intervals["UpdatePresentation"]?.samplesMilliseconds.count == 2,
+          receipt.pausedSVGCPU.p95CorePercent == 0.2,
+          !receipt.memory.monotonicallyIncreasing
+    else { throw TraceAnalysisError.selfTest("valid receipt changed") }
+
+    try expectFailure("potential hangs were accepted") {
+        try Data("<trace-query-result><row/></trace-query-result>".utf8)
+            .write(to: fixtures.hangs, options: .atomic)
+        _ = try analyzer.analyze(
+            pointsOfInterestURL: fixtures.points,
+            hitchesURL: fixtures.hitches,
+            hangsURL: fixtures.hangs,
+            rssURL: fixtures.rss,
+            svgCPUURL: fixtures.svgCPU,
+            videoCPUURL: fixtures.videoCPU,
+            budgetURL: budgetURL,
+            corpusDirectory: fixtures.corpus,
+            requestedTransitions: 20,
+            reportedCommit: commit,
+            currentCommit: commit,
+            instrumentsVersion: "self-test"
+        )
+    }
+    try Data("<trace-query-result><node/></trace-query-result>".utf8)
+        .write(to: fixtures.hangs, options: .atomic)
+
+    try expectFailure("paused SVG CPU over budget was accepted") {
+        try writeIdleCPUFixture([1.01], to: fixtures.svgCPU)
+        _ = try analyzer.analyze(
+            pointsOfInterestURL: fixtures.points,
+            hitchesURL: fixtures.hitches,
+            hangsURL: fixtures.hangs,
+            rssURL: fixtures.rss,
+            svgCPUURL: fixtures.svgCPU,
+            videoCPUURL: fixtures.videoCPU,
+            budgetURL: budgetURL,
+            corpusDirectory: fixtures.corpus,
+            requestedTransitions: 20,
+            reportedCommit: commit,
+            currentCommit: commit,
+            instrumentsVersion: "self-test"
+        )
+    }
+    try writeIdleCPUFixture([0.2, 0.1], to: fixtures.svgCPU)
+
+    let otherCommit = commit.first == "0"
+        ? String(repeating: "1", count: commit.count)
+        : String(repeating: "0", count: commit.count)
+    try expectFailure("receipt from another commit was accepted") {
+        try receipt.validate(
+            budget: TraceBudgetCatalog.load(from: budgetURL),
+            currentCommit: otherCommit
+        )
+    }
+}
+
+private struct SelfTestFixtures {
+    let points: URL
+    let hitches: URL
+    let hangs: URL
+    let rss: URL
+    let svgCPU: URL
+    let videoCPU: URL
+    let corpus: URL
+}
+
+private func makeSelfTestFixtures(in directory: URL) throws -> SelfTestFixtures {
     var rows = ""
     var nanoseconds: UInt64 = 1_000_000
     for index in 0 ..< 20 {
@@ -316,15 +727,41 @@ func runSelfTest() throws {
         rows += traceRow(
             time: nanoseconds,
             event: "Begin",
-            identifier: "frame-\(index)",
-            name: "FirstExactFrame"
+            identifier: "display-\(index)",
+            name: "StateToDisplayPresentation"
         )
-        nanoseconds += 4_000_000
+        nanoseconds += 1_000_000
         rows += traceRow(
             time: nanoseconds,
             event: "End",
-            identifier: "frame-\(index)",
-            name: "FirstExactFrame"
+            identifier: "display-\(index)",
+            name: "StateToDisplayPresentation"
+        )
+        rows += traceRow(
+            time: nanoseconds,
+            event: "Begin",
+            identifier: "make-surface-\(index)",
+            name: "MakePresentationSurface"
+        )
+        nanoseconds += 300_000
+        rows += traceRow(
+            time: nanoseconds,
+            event: "End",
+            identifier: "make-surface-\(index)",
+            name: "MakePresentationSurface"
+        )
+        rows += traceRow(
+            time: nanoseconds,
+            event: "Begin",
+            identifier: "mount-\(index)",
+            name: "MountPresentation"
+        )
+        nanoseconds += 400_000
+        rows += traceRow(
+            time: nanoseconds,
+            event: "End",
+            identifier: "mount-\(index)",
+            name: "MountPresentation"
         )
         nanoseconds += 1_000_000
     }
@@ -347,29 +784,49 @@ func runSelfTest() throws {
     let hitches = directory.appendingPathComponent("hitches.xml")
     let hangs = directory.appendingPathComponent("hangs.xml")
     let rss = directory.appendingPathComponent("rss.txt")
-    try Data("<trace-query-result><node>\(rows)</node></trace-query-result>".utf8).write(to: points)
+    let svgCPU = directory.appendingPathComponent("svg-cpu.json")
+    let videoCPU = directory.appendingPathComponent("video-cpu.json")
+    let corpus = directory.appendingPathComponent("Corpus", isDirectory: true)
+    try FileManager.default.createDirectory(at: corpus, withIntermediateDirectories: true)
+    try Data("fixture".utf8).write(to: corpus.appendingPathComponent("fixture.txt"))
+    try Data("<trace-query-result><node>\(rows)</node></trace-query-result>".utf8)
+        .write(to: points)
     try Data("<trace-query-result><node/></trace-query-result>".utf8).write(to: hitches)
     try Data("<trace-query-result><node/></trace-query-result>".utf8).write(to: hangs)
-    let rssSamples = (0 ... 20).map { index in
-        index.isMultiple(of: 3) ? 100_000_000 : 101_000_000
-    }
+    let rssSamples = (0 ... 20).map { $0.isMultiple(of: 3) ? 100_000_000 : 101_000_000 }
     try Data((rssSamples.map(String.init).joined(separator: "\n") + "\n").utf8).write(to: rss)
-
-    let receipt = try PresentationTraceAnalyzer().analyze(
-        pointsOfInterestURL: points,
-        hitchesURL: hitches,
-        hangsURL: hangs,
-        rssURL: rss,
-        requestedTransitions: 20,
-        commit: "self-test",
-        instrumentsVersion: "self-test"
+    try writeIdleCPUFixture([0.2, 0.1], to: svgCPU)
+    try writeIdleCPUFixture([0.3, 0.2], to: videoCPU)
+    return SelfTestFixtures(
+        points: points,
+        hitches: hitches,
+        hangs: hangs,
+        rss: rss,
+        svgCPU: svgCPU,
+        videoCPU: videoCPU,
+        corpus: corpus
     )
-    guard receipt.committedTransitions == 20,
-          receipt.intervals["FirstExactFrame"]?.p95Milliseconds == 4,
-          receipt.intervals["CommitPresentation"]?.maximumMilliseconds == 0.5,
-          receipt.intervals["UpdatePresentation"]?.samplesMilliseconds.count == 2,
-          !receipt.memory.monotonicallyIncreasing
-    else { throw TraceAnalysisError.missingRows }
+}
+
+private func writeIdleCPUFixture(_ samples: [Double], to url: URL) throws {
+    let receipt = IdleCPUProcessReceipt(
+        rootProcessID: 42,
+        bundleIdentifier: "com.oneview.viewer",
+        baselineEngineProcessIDs: [7, 11],
+        sampleIntervalMilliseconds: 250,
+        processScope: "fixture application and WebKit processes",
+        samplesCorePercent: samples
+    )
+    try JSONEncoder().encode(receipt).write(to: url, options: .atomic)
+}
+
+func expectFailure(_ message: String, operation: () throws -> Void) throws {
+    do {
+        try operation()
+    } catch {
+        return
+    }
+    throw TraceAnalysisError.selfTest(message)
 }
 
 func traceRow(
@@ -396,21 +853,34 @@ func runCommand() throws {
         return
     }
 
-    guard arguments.count == 9 else { throw TraceAnalysisError.invalidArguments }
+    guard arguments.count == 13, let transitions = Int(arguments[10]) else {
+        throw TraceAnalysisError.invalidArguments
+    }
+    let budgetURL = URL(fileURLWithPath: arguments[7])
+    let currentCommit = try repositoryCommit(from: budgetURL.deletingLastPathComponent())
     let receipt = try PresentationTraceAnalyzer().analyze(
         pointsOfInterestURL: URL(fileURLWithPath: arguments[1]),
         hitchesURL: URL(fileURLWithPath: arguments[2]),
         hangsURL: URL(fileURLWithPath: arguments[3]),
         rssURL: URL(fileURLWithPath: arguments[4]),
-        requestedTransitions: Int(arguments[6]) ?? 0,
-        commit: arguments[7],
-        instrumentsVersion: arguments[8]
+        svgCPUURL: URL(fileURLWithPath: arguments[5]),
+        videoCPUURL: URL(fileURLWithPath: arguments[6]),
+        budgetURL: budgetURL,
+        corpusDirectory: URL(fileURLWithPath: arguments[8], isDirectory: true),
+        requestedTransitions: transitions,
+        reportedCommit: arguments[11],
+        currentCommit: currentCommit,
+        instrumentsVersion: arguments[12]
     )
-    let outputURL = URL(fileURLWithPath: arguments[5])
+    let outputURL = URL(fileURLWithPath: arguments[9])
     try write(receipt, to: outputURL)
     print(
         "OneView presentation trace: \(receipt.committedTransitions) commits, "
-            + "\(receipt.hitchCount) hitches, \(receipt.potentialHangCount) potential hangs observed"
+            + "\(receipt.hitchCount) hitches, \(receipt.potentialHangCount) potential hangs"
+    )
+    print(
+        "Paused CPU p95: SVG \(receipt.pausedSVGCPU.p95CorePercent)%, "
+            + "video \(receipt.pausedVideoCPU.p95CorePercent)%"
     )
     print("Receipt: \(outputURL.path)")
 }

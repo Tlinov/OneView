@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-gate:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify macOS 26 arm64 host
+        run: ./scripts/verify-build-host.sh
+      - name: Install source check tools
+        run: brew install swiftformat swiftlint
+      - name: Verify source and packaged development app
+        run: make verify
+
+  thread-sanitizer:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify macOS 26 arm64 host
+        run: ./scripts/verify-build-host.sh
+      - name: Run concurrency gate
+        run: make test-tsan

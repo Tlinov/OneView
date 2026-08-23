@@ -1,6 +1,6 @@
 import Foundation
 
-enum TextDocumentPresentationProfile: Equatable {
+package enum TextDocumentPresentationProfile: Equatable {
     case markdown
     case mermaid
     case source(TextDocumentSyntax)

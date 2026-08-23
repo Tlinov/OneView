@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 
-final class TextDocumentWebView: WKWebView {
+package final class TextDocumentWebView: WKWebView {
     private struct PendingArbitration {
         let id: UInt64
         let representationGeneration: UInt64
@@ -29,7 +29,7 @@ final class TextDocumentWebView: WKWebView {
         viewportController = TextDocumentViewportController(lastCommandID: commandID)
     }
 
-    override func setFrameSize(_ newSize: NSSize) {
+    override package func setFrameSize(_ newSize: NSSize) {
         let previousSize = frame.size
         super.setFrameSize(newSize)
         guard abs(previousSize.width - frame.width) > 0.000_001
@@ -58,18 +58,18 @@ final class TextDocumentWebView: WKWebView {
         viewportController.reset(in: self, restoredScrollTop: scrollOffset)
     }
 
-    override func viewDidMoveToWindow() {
+    override package func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard let window, !didClaimInitialFocus else { return }
         didClaimInitialFocus = true
         window.makeFirstResponder(self)
     }
 
-    override func performTextFinderAction(_: Any?) {
+    override package func performTextFinderAction(_: Any?) {
         textFinder?.open()
     }
 
-    override func magnify(with event: NSEvent) {
+    override package func magnify(with event: NSEvent) {
         viewportController.magnify(with: event, in: self, windowScaler: windowScaler)
     }
 
@@ -94,19 +94,19 @@ final class TextDocumentWebView: WKWebView {
         )
     }
 
-    func selectAllDocumentSource(completion: @escaping @MainActor (Bool) -> Void) {
+    package func selectAllDocumentSource(completion: @escaping @MainActor (Bool) -> Void) {
         performEditorCommand("selectAll", completion: completion)
     }
 
-    func undoDocumentEdit(completion: @escaping @MainActor (Bool) -> Void) {
+    package func undoDocumentEdit(completion: @escaping @MainActor (Bool) -> Void) {
         performEditorCommand("undo", completion: completion)
     }
 
-    func redoDocumentEdit(completion: @escaping @MainActor (Bool) -> Void) {
+    package func redoDocumentEdit(completion: @escaping @MainActor (Bool) -> Void) {
         performEditorCommand("redo", completion: completion)
     }
 
-    override func scrollWheel(with event: NSEvent) {
+    override package func scrollWheel(with event: NSEvent) {
         guard horizontalNavigationEnabled else {
             forwardPendingArbitrationToWebContent()
             suppressesNavigatedGestureTail = false

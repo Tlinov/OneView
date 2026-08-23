@@ -2,12 +2,21 @@ import AppKit
 
 /// Keeps exactly one pending native presentation attached to the actual viewer
 /// window while the committed surface continues to cover it.
-final class PresentationPreparationHostView: NSView {
-    override func hitTest(_: NSPoint) -> NSView? {
+package final class PresentationPreparationHostView: NSView {
+    override package init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("init(coder:) is unavailable")
+    }
+
+    override package func hitTest(_: NSPoint) -> NSView? {
         nil
     }
 
-    func mount(_ presentation: PreparedPresentation?) {
+    package func mount(_ presentation: PreparedPresentation?) {
         let nextCanvas: NSView? = switch presentation {
         case let .svg(svg):
             svg.canvasView

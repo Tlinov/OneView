@@ -3,8 +3,10 @@ import WebKit
 /// Session owner for Markdown reading positions. It outlives the WKWebView
 /// branch, so md → media → md restores the same viewport.
 @MainActor
-final class TextDocumentViewportMemory {
+package final class TextDocumentViewportMemory {
     private var offsets: [URL: CGFloat] = [:]
+
+    package init() {}
 
     func offset(for documentURL: URL) -> CGFloat {
         offsets[documentURL.standardizedFileURL] ?? 0

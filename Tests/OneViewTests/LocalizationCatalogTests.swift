@@ -78,7 +78,7 @@ struct LocalizationCatalogTests {
         let catalog = try loadCatalog()
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let sourceURLs = [
-            "Sources/OneView/App/OneViewMenuController.swift",
+            "Sources/OneViewApplication/App/OneViewMenuController.swift",
             "Sources/OneView/App/OneViewSettingsWindowController.swift",
             "Sources/OneView/App/OneViewHelpWindowController.swift",
             "Sources/OneView/UI/OneViewSettingsView.swift",

@@ -1,13 +1,13 @@
 import Foundation
 
-struct RasterDecodeRequest {
-    let url: URL
-    let frameIndex: Int
-    let maxPixelSize: Int
-    let priority: TaskPriority
-    let expectedFingerprint: String
+package struct RasterDecodeRequest {
+    package let url: URL
+    package let frameIndex: Int
+    package let maxPixelSize: Int
+    package let priority: TaskPriority
+    package let expectedFingerprint: String
 
-    init(
+    package init(
         url: URL,
         frameIndex: Int,
         maxPixelSize: Int,
@@ -23,12 +23,12 @@ struct RasterDecodeRequest {
     }
 }
 
-protocol RasterDecoder: Sendable {
+package protocol RasterDecoder: Sendable {
     func decode(_ url: URL, frameIndex: Int, maxPixelSize: Int) async throws -> RasterDecode
     func decode(_ request: RasterDecodeRequest) async throws -> RasterDecode
 }
 
-extension RasterDecoder {
+package extension RasterDecoder {
     func decode(_ request: RasterDecodeRequest) async throws -> RasterDecode {
         try await decode(
             request.url,

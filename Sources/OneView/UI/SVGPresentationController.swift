@@ -4,12 +4,12 @@ import UniformTypeIdentifiers
 @preconcurrency import WebKit
 
 @MainActor
-final class SVGPresentationController: NSObject, ObservableObject {
+package final class SVGPresentationController: NSObject, ObservableObject {
     typealias SessionFailureHandler = @MainActor (Error) -> Void
 
-    let source: SVGPreparedSource
+    package let source: SVGPreparedSource
     @Published private(set) var fileURL: URL
-    @Published private(set) var isPlaying: Bool
+    @Published package private(set) var isPlaying: Bool
     @Published private(set) var hasAnimation: Bool
     @Published private(set) var hasInteractiveDocument: Bool
 
@@ -110,13 +110,13 @@ final class SVGPresentationController: NSObject, ObservableObject {
         }
     }
 
-    func togglePlayback() {
+    package func togglePlayback() {
         guard hasAnimation else { return }
         isPlaying.toggle()
         applyPlaybackState()
     }
 
-    func pause() {
+    package func pause() {
         guard isPlaying else { return }
         isPlaying = false
         applyPlaybackState()
@@ -129,14 +129,21 @@ final class SVGPresentationController: NSObject, ObservableObject {
         }
     }
 
-    func move(to url: URL) {
+    package func move(to url: URL) {
         fileURL = url.standardizedFileURL
         canvasView.inputSurface.assetURL = fileURL
     }
 
     @discardableResult
-    func copyContent(to pasteboard: NSPasteboard = .general) -> Bool {
+    package func copyContent(to pasteboard: NSPasteboard = .general) -> Bool {
         copyDocument(to: pasteboard)
+    }
+
+    package func ownsFocusedResponder(in window: NSWindow) -> Bool {
+        guard canvasView.window === window,
+              let responder = window.firstResponder as? NSView
+        else { return false }
+        return responder === canvasView || responder.isDescendant(of: canvasView)
     }
 
     func invalidate() {
@@ -458,7 +465,7 @@ private extension SVGPresentationController {
 }
 
 extension SVGPresentationController: WKNavigationDelegate {
-    func webView(
+    package func webView(
         _: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
         preferences: WKWebpagePreferences,
@@ -478,17 +485,17 @@ extension SVGPresentationController: WKNavigationDelegate {
         decisionHandler(allowed ? .allow : .cancel, preferences)
     }
 
-    func webView(_: WKWebView, didFinish navigation: WKNavigation!) {
+    package func webView(_: WKWebView, didFinish navigation: WKNavigation!) {
         guard let navigation else { return }
         navigationReceipt?.resolveSuccess(for: navigation)
     }
 
-    func webView(_: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    package func webView(_: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         guard let navigation else { return }
         navigationReceipt?.resolveFailure(error, for: navigation)
     }
 
-    func webView(
+    package func webView(
         _: WKWebView,
         didFailProvisionalNavigation navigation: WKNavigation!,
         withError error: Error
@@ -497,7 +504,7 @@ extension SVGPresentationController: WKNavigationDelegate {
         navigationReceipt?.resolveFailure(error, for: navigation)
     }
 
-    func webViewWebContentProcessDidTerminate(_: WKWebView) {
+    package func webViewWebContentProcessDidTerminate(_: WKWebView) {
         navigationReceipt?.failForWebContentTermination()
         guard isPrepared, !isInvalidated else { return }
         isPrepared = false
@@ -571,18 +578,9 @@ private enum SVGWebIsolation {
     ) async throws -> WKContentRuleList {
         let source = """
         [
-          {
-            "trigger": { "url-filter": "^http" },
-            "action": { "type": "block" }
-          },
-          {
-            "trigger": { "url-filter": "^ws" },
-            "action": { "type": "block" }
-          },
-          {
-            "trigger": { "url-filter": "^ftp" },
-            "action": { "type": "block" }
-          }
+          { "trigger": { "url-filter": "^http" }, "action": { "type": "block" } },
+          { "trigger": { "url-filter": "^ws" }, "action": { "type": "block" } },
+          { "trigger": { "url-filter": "^ftp" }, "action": { "type": "block" } }
         ]
         """
         return try await frameProbe.compileContentRuleList(

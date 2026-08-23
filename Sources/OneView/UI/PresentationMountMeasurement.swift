@@ -3,8 +3,8 @@ import Foundation
 /// Measures the first AppKit construction and update performed by one SwiftUI
 /// presentation identity. Later view refreshes belong to UpdatePresentation,
 /// not to the mount receipt that completes a file transition.
-enum PresentationMountMeasurement {
-    static func make<Value>(_ operation: () -> Value) -> Value {
+package enum PresentationMountMeasurement {
+    package static func make<Value>(_ operation: () -> Value) -> Value {
         PresentationInstrumentation.measure(
             "MakePresentationSurface",
             operation: operation
@@ -12,10 +12,12 @@ enum PresentationMountMeasurement {
     }
 }
 
-final class PresentationMountReceipt {
+package final class PresentationMountReceipt {
     private var measured = false
 
-    func update(
+    package init() {}
+
+    package func update(
         onFirstMount: () -> Void = {},
         operation: () -> Void
     ) {

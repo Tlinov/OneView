@@ -2,6 +2,7 @@ import AppKit
 import CoreText
 import Foundation
 @testable import OneView
+@testable import OneViewApplication
 import PDFKit
 import Testing
 

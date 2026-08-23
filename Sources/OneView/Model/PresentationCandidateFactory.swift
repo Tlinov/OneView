@@ -3,34 +3,36 @@ import Foundation
 /// The complete intent needed to prepare one interactive presentation.
 /// Format engines receive policy here instead of reading UI or preferences.
 @MainActor
-struct PresentationCandidateOptions {
-    typealias SessionFailure = @MainActor (PreparedPresentation, Error) -> Void
+package struct PresentationCandidateOptions {
+    package typealias SessionFailure = @MainActor (PreparedPresentation, Error) -> Void
 
-    enum RasterLoad {
+    package enum RasterLoad {
         case navigation
         case reload
     }
 
-    var itemIndex = 0
-    var rasterMaxPixelSize = ImageRenderPolicy.prefetchMaxPixelSize
-    var rasterLoad = RasterLoad.navigation
-    var rasterAllowsProgressivePreview = false
-    var rasterSourceGeometryOverride: ImageSourceGeometry?
-    var autoplayAnimations = true
-    var autoplayVideos = false
-    var svgScriptPolicy = SVGScriptPolicy.isolated
-    var textAllowsEditing = true
-    var textPresentation: TextPresentationController?
-    var textViewportMemory = TextDocumentViewportMemory()
-    var reuseMatchingTextDocument = false
-    var sessionFailure: SessionFailure?
+    package var itemIndex = 0
+    package var rasterMaxPixelSize = ImageRenderPolicy.prefetchMaxPixelSize
+    package var rasterLoad = RasterLoad.navigation
+    package var rasterAllowsProgressivePreview = false
+    package var rasterSourceGeometryOverride: ImageSourceGeometry?
+    package var autoplayAnimations = true
+    package var autoplayVideos = false
+    package var svgScriptPolicy = SVGScriptPolicy.isolated
+    package var textAllowsEditing = true
+    package var textPresentation: TextPresentationController?
+    package var textViewportMemory = TextDocumentViewportMemory()
+    package var reuseMatchingTextDocument = false
+    package var sessionFailure: SessionFailure?
+
+    package init() {}
 }
 
 /// The sole interactive family switch. It resolves the file, prepares the
 /// exact format-native source, creates its native engine, and returns one
 /// candidate whose first-frame proof and commit have bounded ownership.
 @MainActor
-final class PresentationCandidateFactory {
+package final class PresentationCandidateFactory {
     typealias BuildOverride = @MainActor (
         ImageAsset,
         PresentationCandidateOptions
@@ -40,6 +42,19 @@ final class PresentationCandidateFactory {
     private let sourceRepository: PresentationSourceRepository
     private let rasterPipeline: RasterPipeline
     private let buildOverride: BuildOverride?
+
+    package convenience init(
+        resolver: PresentationResolver,
+        sourceRepository: PresentationSourceRepository,
+        rasterPipeline: RasterPipeline
+    ) {
+        self.init(
+            resolver: resolver,
+            sourceRepository: sourceRepository,
+            rasterPipeline: rasterPipeline,
+            buildOverride: nil
+        )
+    }
 
     init(
         resolver: PresentationResolver = PresentationResolver(),
@@ -53,7 +68,7 @@ final class PresentationCandidateFactory {
         self.buildOverride = buildOverride
     }
 
-    func makeCandidate(
+    package func makeCandidate(
         for asset: ImageAsset,
         options: PresentationCandidateOptions
     ) async throws -> PresentationCandidate {

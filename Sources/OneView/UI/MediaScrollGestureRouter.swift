@@ -1,11 +1,11 @@
 import AppKit
 
-enum MediaScrollAxis: Equatable {
+package enum MediaScrollAxis: Equatable {
     case horizontal
     case vertical
 }
 
-enum MediaScrollRoute: Equatable {
+package enum MediaScrollRoute: Equatable {
     case viewport
     case navigate(NavigationSwipe)
     case suppress
@@ -14,7 +14,7 @@ enum MediaScrollRoute: Equatable {
 /// Waits for a stable gesture intent, then gives the stream to the viewport or
 /// one navigation transition. A viewport may hand the live finger gesture to
 /// navigation only after another full swipe threshold beyond its real edge.
-struct MediaScrollGestureRouter {
+package struct MediaScrollGestureRouter {
     private enum Owner {
         case viewport(MediaScrollAxis)
         case navigation
@@ -25,7 +25,9 @@ struct MediaScrollGestureRouter {
     private var viewportEdgeTracker = MediaGestureTracker()
     private var isTrackingViewportEdge = false
 
-    mutating func route(
+    package init() {}
+
+    package mutating func route(
         _ event: NSEvent,
         viewportCanConsume: (MediaGestureIntent) -> Bool,
         navigationIsAvailable: (NavigationSwipe) -> Bool
@@ -60,7 +62,7 @@ struct MediaScrollGestureRouter {
         return route
     }
 
-    mutating func reset() {
+    package mutating func reset() {
         owner = nil
         gestureTracker.reset()
         resetViewportEdge()

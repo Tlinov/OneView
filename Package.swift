@@ -20,10 +20,15 @@ let package = Package(
                 .process("Resources/Localizable.xcstrings"),
             ]
         ),
+        .target(
+            name: "OneViewApplication",
+            dependencies: ["OneView"],
+            path: "Sources/OneViewApplication"
+        ),
         .executableTarget(
             name: "OneViewApp",
             dependencies: [
-                "OneView",
+                "OneViewApplication",
                 "Sparkle",
             ],
             path: "Sources/OneViewApp"
@@ -34,7 +39,7 @@ let package = Package(
         ),
         .testTarget(
             name: "OneViewTests",
-            dependencies: ["OneView"],
+            dependencies: ["OneView", "OneViewApplication"],
             path: "Tests/OneViewTests",
             resources: [.copy("Fixtures")]
         ),

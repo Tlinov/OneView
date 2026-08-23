@@ -1,7 +1,7 @@
 import Foundation
 
-enum OneViewL10n {
-    static func string(
+package enum OneViewL10n {
+    package static func string(
         _ key: String,
         _ arguments: CVarArg...,
         locale: Locale = .current
@@ -15,7 +15,7 @@ enum OneViewL10n {
         return String(format: format, locale: locale, arguments: arguments)
     }
 
-    static func localizedFormat(
+    package static func localizedFormat(
         _ key: String,
         resourceBundle: Bundle,
         preferredLanguages: [String]
@@ -32,7 +32,7 @@ enum OneViewL10n {
         }
     }
 
-    static func sourceString(
+    package static func sourceString(
         _ key: String,
         preferredLanguages: [String]
     ) -> String? {

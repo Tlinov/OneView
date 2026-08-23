@@ -1,8 +1,8 @@
-enum SVGScriptPolicy: String, CaseIterable, Codable {
+package enum SVGScriptPolicy: String, CaseIterable, Codable {
     case isolated
     case disabled
 
-    var allowsJavaScript: Bool {
+    package var allowsJavaScript: Bool {
         self == .isolated
     }
 }

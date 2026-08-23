@@ -1,7 +1,7 @@
 import Foundation
 
 @MainActor
-final class EditableTextDocument: ObservableObject {
+package final class EditableTextDocument: ObservableObject {
     typealias AsyncWriter = @Sendable (_ snapshot: String, _ url: URL) async throws -> Void
     private typealias PersistenceWriter = @Sendable (
         _ source: String,
@@ -9,7 +9,7 @@ final class EditableTextDocument: ObservableObject {
         _ fileSnapshot: TextDocumentLoader.FileSnapshot?
     ) async throws -> TextDocumentLoader.FileSnapshot?
 
-    enum SaveState: Equatable {
+    package enum SaveState: Equatable {
         case saved
         case modified
         case saving
@@ -27,8 +27,8 @@ final class EditableTextDocument: ObservableObject {
         }
     }
 
-    private(set) var url: URL
-    let format: TextDocumentFormat
+    package private(set) var url: URL
+    package let format: TextDocumentFormat
 
     var encoding: TextDocumentLoader.TextEncoding? {
         fileSnapshot?.encoding
@@ -38,7 +38,7 @@ final class EditableTextDocument: ObservableObject {
         fileSnapshot?.fingerprint
     }
 
-    func acceptRenamedURL(_ renamedURL: URL) {
+    package func acceptRenamedURL(_ renamedURL: URL) {
         url = renamedURL
         if let fileSnapshot {
             self.fileSnapshot = TextDocumentLoader.FileSnapshot(
@@ -48,8 +48,8 @@ final class EditableTextDocument: ObservableObject {
         }
     }
 
-    @Published private(set) var source: String
-    @Published private(set) var saveState: SaveState = .saved
+    @Published package private(set) var source: String
+    @Published package private(set) var saveState: SaveState = .saved
     private let writer: PersistenceWriter
     private var fileSnapshot: TextDocumentLoader.FileSnapshot?
     private(set) var sourceRevision = 0
@@ -78,7 +78,7 @@ final class EditableTextDocument: ObservableObject {
         }
     }
 
-    var isModified: Bool {
+    package var isModified: Bool {
         if case .modified = saveState { return true }
         if case .failed = saveState { return true }
         return false
@@ -93,11 +93,11 @@ final class EditableTextDocument: ObservableObject {
         return true
     }
 
-    func save() {
+    package func save() {
         enqueueSave()
     }
 
-    func flush() async -> Bool {
+    package func flush() async -> Bool {
         let expectedRevision = sourceRevision
 
         while true {

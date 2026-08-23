@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-struct ZoomablePDFCanvas: NSViewRepresentable {
+package struct ZoomablePDFCanvas: NSViewRepresentable {
     @ObservedObject var presentation: PDFPresentationController
     let presentationID: MediaPresentationID
     let command: ViewerControls.Event?
@@ -17,17 +17,49 @@ struct ZoomablePDFCanvas: NSViewRepresentable {
     let accessibilityName: String
     var presentationDidMount: () -> Void = {}
 
-    func makeCoordinator() -> Coordinator {
+    package init(
+        presentation: PDFPresentationController,
+        presentationID: MediaPresentationID,
+        command: ViewerControls.Event?,
+        windowScaler: ViewerWindowScaler,
+        fitWindow: @escaping (MediaPresentationID, ImageSourceGeometry) -> CGSize?,
+        navigateHorizontally: @escaping (NavigationDirection) -> Void,
+        canNavigateHorizontally: @escaping (NavigationDirection) -> Bool,
+        navigatePagesVertically: @escaping (NavigationDirection) -> Void,
+        canNavigatePagesVertically: @escaping (NavigationDirection) -> Bool,
+        horizontalNavigationEnabled: Bool,
+        verticalPageNavigationEnabled: Bool,
+        singleClick: @escaping () -> Void,
+        accessibilityName: String,
+        presentationDidMount: @escaping () -> Void = {}
+    ) {
+        self.presentation = presentation
+        self.presentationID = presentationID
+        self.command = command
+        self.windowScaler = windowScaler
+        self.fitWindow = fitWindow
+        self.navigateHorizontally = navigateHorizontally
+        self.canNavigateHorizontally = canNavigateHorizontally
+        self.navigatePagesVertically = navigatePagesVertically
+        self.canNavigatePagesVertically = canNavigatePagesVertically
+        self.horizontalNavigationEnabled = horizontalNavigationEnabled
+        self.verticalPageNavigationEnabled = verticalPageNavigationEnabled
+        self.singleClick = singleClick
+        self.accessibilityName = accessibilityName
+        self.presentationDidMount = presentationDidMount
+    }
+
+    package func makeCoordinator() -> Coordinator {
         Coordinator(lastCommandID: command?.id)
     }
 
-    func makeNSView(context _: Context) -> ImageCanvasScrollView {
+    package func makeNSView(context _: Context) -> ImageCanvasScrollView {
         PresentationMountMeasurement.make {
             makeScrollView()
         }
     }
 
-    func updateNSView(_ scrollView: ImageCanvasScrollView, context: Context) {
+    package func updateNSView(_ scrollView: ImageCanvasScrollView, context: Context) {
         context.coordinator.mountReceipt.update(onFirstMount: presentationDidMount) {
             update(scrollView, coordinator: context.coordinator)
         }
@@ -100,7 +132,7 @@ struct ZoomablePDFCanvas: NSViewRepresentable {
         }
     }
 
-    final class Coordinator {
+    package final class Coordinator {
         var lastCommandID: UUID?
         var lastPresentationSessionID: UUID?
         let mountReceipt = PresentationMountReceipt()

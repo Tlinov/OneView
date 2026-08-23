@@ -1,14 +1,19 @@
 import Foundation
 
-struct FolderCatalog {
-    struct Candidate {
-        let url: URL
-        let category: FileCategory
+package struct FolderCatalog {
+    package struct Candidate {
+        package let url: URL
+        package let category: FileCategory
+
+        package init(url: URL, category: FileCategory) {
+            self.url = url
+            self.category = category
+        }
     }
 
-    let assets: [ImageAsset]
+    package let assets: [ImageAsset]
 
-    init(
+    package init(
         selectedURL: URL,
         candidates: [Candidate],
         mode: FolderNavigationMode,

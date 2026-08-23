@@ -28,7 +28,7 @@ enum NeighborPrefetchDemand: Equatable {
 }
 
 @MainActor
-final class NeighborPrefetchController {
+package final class NeighborPrefetchController {
     typealias ResolvePlan = @Sendable (ImageAsset) async throws -> PresentationPlan
     typealias PrefetchAsset = @Sendable (
         _ asset: ImageAsset,
@@ -86,6 +86,19 @@ final class NeighborPrefetchController {
         self.prefetchAsset = prefetchAsset
     }
 
+    package convenience init(
+        pipeline: RasterPipeline,
+        presentationResolver: PresentationResolver,
+        sourceRepository: PresentationSourceRepository
+    ) {
+        self.init(
+            pipeline: pipeline,
+            presentationResolver: presentationResolver,
+            sourceRepository: sourceRepository,
+            memoryBudget: .shared
+        )
+    }
+
     convenience init(
         pipeline: RasterPipeline,
         presentationResolver: PresentationResolver = PresentationResolver(),
@@ -138,7 +151,7 @@ final class NeighborPrefetchController {
         }
     }
 
-    func prefetch(catalog: [ImageAsset], selectedIndex: Int?, maxPixelSize: Int) {
+    package func prefetch(catalog: [ImageAsset], selectedIndex: Int?, maxPixelSize: Int) {
         let assets = neighboringAssets(in: catalog, selectedIndex: selectedIndex)
         let selectedID = selectedIndex.flatMap { catalog.indices.contains($0) ? catalog[$0].id : nil }
         reconcileTargets(Set(assets.map(\.id)), selectedID: selectedID)
@@ -236,7 +249,7 @@ final class NeighborPrefetchController {
     /// Selection promotion closes the scheduling race: resolution that has
     /// not produced a family owner is cancelled before the visible load; an
     /// admitted prefetch remains alive so its raster/source owner can coalesce.
-    func prepareVisibleLoad(of assetID: URL) {
+    package func prepareVisibleLoad(of assetID: URL) {
         guard let flight = flights[assetID], flight.phase == .resolving else { return }
         flight.task.cancel()
         flights[assetID] = nil

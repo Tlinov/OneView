@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Foundation
 @testable import OneView
+@testable import OneViewApplication
 
 @MainActor
 final class PresentationParityWindowHarness {

@@ -1,7 +1,7 @@
 import Foundation
 
 @MainActor
-final class DocumentPagePrefetchController {
+package final class DocumentPagePrefetchController {
     private struct Target: Equatable {
         let assetID: URL
         let frameIndex: Int
@@ -13,11 +13,11 @@ final class DocumentPagePrefetchController {
     private var target: Target?
     private var task: Task<Void, Never>?
 
-    init(pipeline: RasterPipeline) {
+    package init(pipeline: RasterPipeline) {
         self.pipeline = pipeline
     }
 
-    func prefetchNeighbors(
+    package func prefetchNeighbors(
         of asset: ImageAsset,
         visibleFrame: RasterDecode,
         maxPixelSize: Int = ImageRenderPolicy.prefetchMaxPixelSize
@@ -61,7 +61,7 @@ final class DocumentPagePrefetchController {
         }
     }
 
-    func cancel() {
+    package func cancel() {
         task?.cancel()
         task = nil
         target = nil

@@ -1,5 +1,6 @@
 import Foundation
 @testable import OneView
+@testable import OneViewApplication
 import Testing
 
 struct ViewerChromeTests {

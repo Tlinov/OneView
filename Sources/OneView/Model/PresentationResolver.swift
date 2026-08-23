@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-enum PresentationPlan: Equatable {
+package enum PresentationPlan: Equatable {
     case raster
     case pdf
     case svg
@@ -17,12 +17,16 @@ private struct PresentationFilePrefix {
     let isTruncated: Bool
 }
 
-actor PresentationResolver {
-    typealias ResolutionOverride = @Sendable (URL) async throws -> PresentationPlan
+package actor PresentationResolver {
+    package typealias ResolutionOverride = @Sendable (URL) async throws -> PresentationPlan
 
     private let resolutionOverride: ResolutionOverride?
 
-    init(resolutionOverride: ResolutionOverride? = nil) {
+    package init() {
+        resolutionOverride = nil
+    }
+
+    package init(resolutionOverride: ResolutionOverride?) {
         self.resolutionOverride = resolutionOverride
     }
 

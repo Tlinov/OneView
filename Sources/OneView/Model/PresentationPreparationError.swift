@@ -3,7 +3,7 @@ import Foundation
 /// User-facing failures shared by source preparation and native presentation
 /// engines. Family-specific owners choose the outcome; this type supplies one
 /// localized vocabulary to every surface.
-enum PresentationPreparationError: LocalizedError, Equatable {
+package enum PresentationPreparationError: LocalizedError, Equatable {
     case unreadable
     case unsupported
     case renderingFailed
@@ -12,7 +12,7 @@ enum PresentationPreparationError: LocalizedError, Equatable {
     case sourceChangedDuringPreparation
     case resourceLimitExceeded(actualBytes: Int, maximumBytes: Int)
 
-    var errorDescription: String? {
+    package var errorDescription: String? {
         switch self {
         case .unreadable:
             OneViewL10n.string("error.read_file")

@@ -2,6 +2,7 @@ import AppKit
 import Darwin
 import Foundation
 @testable import OneView
+@testable import OneViewApplication
 import SwiftUI
 import Testing
 import WebKit

@@ -9,10 +9,10 @@ import Foundation
 /// prove the same revision; cancellation rolls the visible editor back before
 /// the candidate is forgotten.
 @MainActor
-final class TextPresentationController: ObservableObject {
+package final class TextPresentationController: ObservableObject {
     typealias SessionFailureHandler = @MainActor (Error) -> Void
 
-    @Published private(set) var document: EditableTextDocument?
+    @Published package private(set) var document: EditableTextDocument?
     let surface: TextDocumentPresentationSurface
 
     var acceptsUserEdits: Bool {
@@ -244,7 +244,7 @@ final class TextPresentationController: ObservableObject {
         applyActiveDocumentUpdate()
     }
 
-    func beginEditTransition() {
+    package func beginEditTransition() {
         guard document != nil, !isInvalidated else { return }
         sourceSyncRevision &+= 1
         if sourceSyncTask != nil { rendererUpdateWasDeferred = true }
@@ -254,7 +254,7 @@ final class TextPresentationController: ObservableObject {
         applyActiveDocumentUpdate()
     }
 
-    func endEditTransition(allowsEditing: Bool) {
+    package func endEditTransition(allowsEditing: Bool) {
         requestedAllowsEditing = allowsEditing
         editTransitionIsActive = false
         applyActiveDocumentUpdate()

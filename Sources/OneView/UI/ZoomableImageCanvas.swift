@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-struct ZoomableImageCanvas: NSViewRepresentable {
+package struct ZoomableImageCanvas: NSViewRepresentable {
     let image: CGImage
     let presentationID: MediaPresentationID
     let sourceGeometry: ImageSourceGeometry
@@ -19,17 +19,53 @@ struct ZoomableImageCanvas: NSViewRepresentable {
     let accessibilityName: String
     var presentationDidMount: () -> Void = {}
 
-    func makeCoordinator() -> Coordinator {
+    package init(
+        image: CGImage,
+        presentationID: MediaPresentationID,
+        sourceGeometry: ImageSourceGeometry,
+        command: ViewerControls.Event?,
+        windowScaler: ViewerWindowScaler,
+        fitWindow: @escaping (MediaPresentationID, ImageSourceGeometry) -> CGSize?,
+        navigateHorizontally: @escaping (NavigationDirection) -> Void,
+        canNavigateHorizontally: @escaping (NavigationDirection) -> Bool = { _ in true },
+        navigatePagesVertically: ((NavigationDirection) -> Void)?,
+        canNavigatePagesVertically: @escaping (NavigationDirection) -> Bool = { _ in true },
+        horizontalNavigationEnabled: Bool,
+        verticalPageNavigationEnabled: Bool,
+        singleClick: @escaping () -> Void,
+        requestRender: @escaping (Int) -> Void,
+        accessibilityName: String,
+        presentationDidMount: @escaping () -> Void = {}
+    ) {
+        self.image = image
+        self.presentationID = presentationID
+        self.sourceGeometry = sourceGeometry
+        self.command = command
+        self.windowScaler = windowScaler
+        self.fitWindow = fitWindow
+        self.navigateHorizontally = navigateHorizontally
+        self.canNavigateHorizontally = canNavigateHorizontally
+        self.navigatePagesVertically = navigatePagesVertically
+        self.canNavigatePagesVertically = canNavigatePagesVertically
+        self.horizontalNavigationEnabled = horizontalNavigationEnabled
+        self.verticalPageNavigationEnabled = verticalPageNavigationEnabled
+        self.singleClick = singleClick
+        self.requestRender = requestRender
+        self.accessibilityName = accessibilityName
+        self.presentationDidMount = presentationDidMount
+    }
+
+    package func makeCoordinator() -> Coordinator {
         Coordinator(lastCommandID: command?.id)
     }
 
-    func makeNSView(context _: Context) -> ImageCanvasScrollView {
+    package func makeNSView(context _: Context) -> ImageCanvasScrollView {
         PresentationMountMeasurement.make {
             makeScrollView()
         }
     }
 
-    func updateNSView(_ scrollView: ImageCanvasScrollView, context: Context) {
+    package func updateNSView(_ scrollView: ImageCanvasScrollView, context: Context) {
         context.coordinator.mountReceipt.update(onFirstMount: presentationDidMount) {
             update(scrollView, coordinator: context.coordinator)
         }
@@ -117,7 +153,7 @@ struct ZoomableImageCanvas: NSViewRepresentable {
         }
     }
 
-    final class Coordinator {
+    package final class Coordinator {
         var lastCommandID: UUID?
         var lastPresentationSessionID: UUID?
         let mountReceipt = PresentationMountReceipt()

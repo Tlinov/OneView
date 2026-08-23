@@ -1,4 +1,4 @@
-import OneView
+import OneViewApplication
 
 @main
 enum OneViewLauncher {

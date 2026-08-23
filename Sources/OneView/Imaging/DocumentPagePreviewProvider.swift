@@ -1,11 +1,20 @@
 import CoreGraphics
 
-struct DocumentPagePreviewProvider {
+package struct DocumentPagePreviewProvider {
     typealias Thumbnailer = @Sendable (CGImage, Int) -> CGImage?
     typealias PageRenderer = @Sendable (ImageAsset, Int, Int) async -> CGImage?
 
     private let renderPage: PageRenderer
     private let thumbnailer: Thumbnailer
+
+    package init(pipeline: RasterPipeline) {
+        self.init(
+            pipeline: pipeline,
+            resolver: PresentationResolver(),
+            pdfRenderer: PDFPreviewRenderer(),
+            thumbnailer: Self.thumbnail
+        )
+    }
 
     init(
         pipeline: RasterPipeline,
@@ -45,7 +54,7 @@ struct DocumentPagePreviewProvider {
         self.thumbnailer = thumbnailer
     }
 
-    func image(
+    package func image(
         for asset: ImageAsset,
         at index: Int,
         maxPixelSize: Int

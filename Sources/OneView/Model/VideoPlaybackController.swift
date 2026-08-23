@@ -4,21 +4,21 @@ import CoreGraphics
 import Foundation
 
 @MainActor
-final class VideoPlaybackController: ObservableObject {
+package final class VideoPlaybackController: ObservableObject {
     typealias FirstFrameReadiness = @MainActor (
         VideoSurfaceView,
         Duration
     ) async throws -> Void
 
-    let player: AVPlayer
-    let canvasView: VideoSurfaceView
-    let pixelSize: CGSize
-    let duration: TimeInterval
+    package let player: AVPlayer
+    package let canvasView: VideoSurfaceView
+    package let pixelSize: CGSize
+    package let duration: TimeInterval
 
     private(set) var sourceURL: URL
     private let sourceFingerprint: String
-    @Published private(set) var currentTime: TimeInterval = 0
-    @Published private(set) var isPlaying = false
+    @Published package private(set) var currentTime: TimeInterval = 0
+    @Published package private(set) var isPlaying = false
 
     private var timeObserver: VideoObserverToken?
     private var endObserver: VideoObserverToken?
@@ -84,7 +84,7 @@ final class VideoPlaybackController: ObservableObject {
         }
     }
 
-    func invalidate() {
+    package func invalidate() {
         guard !isInvalidated else { return }
         isInvalidated = true
         preparationTask?.cancel()
@@ -110,12 +110,12 @@ final class VideoPlaybackController: ObservableObject {
         canvasView.invalidate()
     }
 
-    func move(to url: URL) {
+    package func move(to url: URL) {
         sourceURL = url.standardizedFileURL
         canvasView.representedURL = sourceURL
     }
 
-    func prepare() async throws {
+    package func prepare() async throws {
         if isPrepared { return }
         guard !isInvalidated else { throw CancellationError() }
         if let preparationTask {
@@ -136,7 +136,7 @@ final class VideoPlaybackController: ObservableObject {
         }
     }
 
-    func togglePlayback() {
+    package func togglePlayback() {
         if isPlaying {
             pause()
         } else {
@@ -144,25 +144,25 @@ final class VideoPlaybackController: ObservableObject {
         }
     }
 
-    func play() {
+    package func play() {
         if currentTime >= duration - 0.01 {
             seek(to: 0)
         }
         player.play()
     }
 
-    func pause() {
+    package func pause() {
         player.pause()
     }
 
-    func seek(to time: TimeInterval) {
+    package func seek(to time: TimeInterval) {
         previewSeekTask?.cancel()
         previewSeekTask = nil
         isScrubbing = false
         performSeek(to: constrainedTime(time), tolerance: .zero)
     }
 
-    func previewSeek(to time: TimeInterval) {
+    package func previewSeek(to time: TimeInterval) {
         let target = constrainedTime(time)
         isScrubbing = true
         currentTime = target
@@ -178,29 +178,29 @@ final class VideoPlaybackController: ObservableObject {
         }
     }
 
-    func commitPreviewSeek() {
+    package func commitPreviewSeek() {
         previewSeekTask?.cancel()
         previewSeekTask = nil
         performSeek(to: currentTime, tolerance: .zero)
         isScrubbing = false
     }
 
-    func acceptObservedTime(_ time: TimeInterval) {
+    package func acceptObservedTime(_ time: TimeInterval) {
         guard !isScrubbing, time.isFinite else { return }
         currentTime = constrainedTime(time)
     }
 
-    func acceptPlaybackEnded() {
+    package func acceptPlaybackEnded() {
         isPlaying = false
         guard !isScrubbing else { return }
         currentTime = duration
     }
 
-    func acceptPlaybackStatus(_ status: AVPlayer.TimeControlStatus) {
+    package func acceptPlaybackStatus(_ status: AVPlayer.TimeControlStatus) {
         isPlaying = status == .playing
     }
 
-    func acceptPlaybackInterruption() {
+    package func acceptPlaybackInterruption() {
         isPlaying = false
     }
 

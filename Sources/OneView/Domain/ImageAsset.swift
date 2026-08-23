@@ -1,27 +1,27 @@
 import Foundation
 
-struct ImageAsset: Identifiable, Equatable {
-    let url: URL
-    let presentationSessionID: UUID
+package struct ImageAsset: Identifiable, Equatable {
+    package let url: URL
+    package let presentationSessionID: UUID
 
-    init(url: URL, presentationSessionID: UUID = UUID()) {
+    package init(url: URL, presentationSessionID: UUID = UUID()) {
         self.url = url
         self.presentationSessionID = presentationSessionID
     }
 
-    var id: URL {
+    package var id: URL {
         url
     }
 
-    var name: String {
+    package var name: String {
         url.lastPathComponent
     }
 
-    func moved(to url: URL) -> ImageAsset {
+    package func moved(to url: URL) -> ImageAsset {
         ImageAsset(url: url, presentationSessionID: presentationSessionID)
     }
 
-    static func == (lhs: ImageAsset, rhs: ImageAsset) -> Bool {
+    package static func == (lhs: ImageAsset, rhs: ImageAsset) -> Bool {
         lhs.url == rhs.url
     }
 }

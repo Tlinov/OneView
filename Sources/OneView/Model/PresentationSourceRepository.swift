@@ -5,14 +5,18 @@ import Foundation
 /// prepared before a neighboring file becomes visible. Visible controllers create their
 /// native surfaces after take. Flights coalesce the same exact source only;
 /// `PresentationMemoryBudget` alone orders and admits their working sets.
-actor PresentationSourceRepository {
+package actor PresentationSourceRepository {
     typealias TextDocumentLoading = @Sendable (URL) async throws -> TextDocumentLoader.LoadedDocument
     typealias VideoSourceLoading = @Sendable (
         _ url: URL,
         _ priority: TaskPriority
     ) async throws -> VideoWarmSource
 
-    static let shared = PresentationSourceRepository()
+    package static let shared = PresentationSourceRepository()
+
+    package static func isolated() -> PresentationSourceRepository {
+        PresentationSourceRepository()
+    }
 
     struct SystemPreviewSource {
         let sourceGeometry: ImageSourceGeometry

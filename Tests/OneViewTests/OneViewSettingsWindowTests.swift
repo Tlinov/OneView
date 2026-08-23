@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 @testable import OneView
+@testable import OneViewApplication
 import Testing
 import UniformTypeIdentifiers
 

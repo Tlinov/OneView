@@ -1,11 +1,11 @@
 import Foundation
 
-struct MediaPresentationID: Equatable {
-    let assetID: URL
-    let presentationSessionID: UUID
-    let pageIndex: Int?
+package struct MediaPresentationID: Equatable {
+    package let assetID: URL
+    package let presentationSessionID: UUID
+    package let pageIndex: Int?
 
-    static func asset(_ assetID: URL) -> MediaPresentationID {
+    package static func asset(_ assetID: URL) -> MediaPresentationID {
         MediaPresentationID(
             assetID: assetID,
             presentationSessionID: UUID(),
@@ -19,13 +19,13 @@ struct MediaPresentationID: Equatable {
         self.pageIndex = pageIndex
     }
 
-    init(asset: ImageAsset) {
+    package init(asset: ImageAsset) {
         assetID = asset.id
         presentationSessionID = asset.presentationSessionID
         pageIndex = nil
     }
 
-    init(asset: ImageAsset, raster: RasterPresentation) {
+    package init(asset: ImageAsset, raster: RasterPresentation) {
         assetID = asset.id
         presentationSessionID = asset.presentationSessionID
         pageIndex = raster.container.isPaginated ? raster.frame.index : nil

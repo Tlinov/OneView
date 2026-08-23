@@ -1,6 +1,7 @@
 import AppKit
 @preconcurrency import AVFoundation
 @testable import OneView
+@testable import OneViewApplication
 import SwiftUI
 import Testing
 

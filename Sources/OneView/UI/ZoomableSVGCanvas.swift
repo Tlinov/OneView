@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Adapts the shared OneView window, zoom, and gesture decisions to the one
 /// WebKit surface owned by `SVGPresentationController`.
-struct ZoomableSVGCanvas: NSViewRepresentable {
+package struct ZoomableSVGCanvas: NSViewRepresentable {
     @ObservedObject var presentation: SVGPresentationController
     let presentationID: MediaPresentationID
     let command: ViewerControls.Event?
@@ -16,17 +16,43 @@ struct ZoomableSVGCanvas: NSViewRepresentable {
     let accessibilityName: String
     var presentationDidMount: () -> Void = {}
 
-    func makeCoordinator() -> Coordinator {
+    package init(
+        presentation: SVGPresentationController,
+        presentationID: MediaPresentationID,
+        command: ViewerControls.Event?,
+        windowScaler: ViewerWindowScaler,
+        fitWindow: @escaping (MediaPresentationID, ImageSourceGeometry) -> CGSize?,
+        navigateHorizontally: @escaping (NavigationDirection) -> Void,
+        canNavigateHorizontally: @escaping (NavigationDirection) -> Bool = { _ in true },
+        horizontalNavigationEnabled: Bool,
+        singleClick: @escaping () -> Void,
+        accessibilityName: String,
+        presentationDidMount: @escaping () -> Void = {}
+    ) {
+        self.presentation = presentation
+        self.presentationID = presentationID
+        self.command = command
+        self.windowScaler = windowScaler
+        self.fitWindow = fitWindow
+        self.navigateHorizontally = navigateHorizontally
+        self.canNavigateHorizontally = canNavigateHorizontally
+        self.horizontalNavigationEnabled = horizontalNavigationEnabled
+        self.singleClick = singleClick
+        self.accessibilityName = accessibilityName
+        self.presentationDidMount = presentationDidMount
+    }
+
+    package func makeCoordinator() -> Coordinator {
         Coordinator(lastCommandID: command?.id)
     }
 
-    func makeNSView(context _: Context) -> ImageCanvasScrollView {
+    package func makeNSView(context _: Context) -> ImageCanvasScrollView {
         PresentationMountMeasurement.make {
             makeScrollView()
         }
     }
 
-    func updateNSView(_ scrollView: ImageCanvasScrollView, context: Context) {
+    package func updateNSView(_ scrollView: ImageCanvasScrollView, context: Context) {
         context.coordinator.mountReceipt.update(onFirstMount: presentationDidMount) {
             update(scrollView, coordinator: context.coordinator)
         }
@@ -102,7 +128,7 @@ struct ZoomableSVGCanvas: NSViewRepresentable {
         }
     }
 
-    final class Coordinator {
+    package final class Coordinator {
         var lastCommandID: UUID?
         var lastPresentationSessionID: UUID?
         let mountReceipt = PresentationMountReceipt()

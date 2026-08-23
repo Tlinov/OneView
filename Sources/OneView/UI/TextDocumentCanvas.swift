@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct TextDocumentCanvas: View {
+package struct TextDocumentCanvas: View {
     @ObservedObject var presentation: TextPresentationController
     let allowsEditing: Bool
     let command: ViewerControls.Event?
@@ -10,7 +10,7 @@ struct TextDocumentCanvas: View {
     let navigateHorizontally: (NavigationDirection) -> Void
     let presentationDidMount: () -> Void
 
-    init(
+    package init(
         presentation: TextPresentationController,
         allowsEditing: Bool = true,
         command: ViewerControls.Event? = nil,
@@ -30,7 +30,7 @@ struct TextDocumentCanvas: View {
         self.presentationDidMount = presentationDidMount
     }
 
-    var body: some View {
+    package var body: some View {
         Group {
             if let document = presentation.document {
                 ActiveTextDocumentCanvas(
@@ -49,7 +49,7 @@ struct TextDocumentCanvas: View {
         .background(Color(nsColor: .textBackgroundColor))
     }
 
-    static func showsSaveControl(for state: EditableTextDocument.SaveState) -> Bool {
+    package static func showsSaveControl(for state: EditableTextDocument.SaveState) -> Bool {
         state != .saved
     }
 }

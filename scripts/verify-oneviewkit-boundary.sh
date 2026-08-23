@@ -121,14 +121,22 @@ if products.get("OneViewKit") != ["OneView"]:
     raise SystemExit("OneViewKit product must expose only the OneView target")
 if targets.get("OneView", {}).get("dependencies") != []:
     raise SystemExit("OneView library target must not depend on Sparkle or the app")
+application_dependencies = targets.get("OneViewApplication", {}).get("dependencies", [])
+application_dependency_names = {
+    dependency["byName"][0]
+    for dependency in application_dependencies
+    if "byName" in dependency
+}
+if application_dependency_names != {"OneView"}:
+    raise SystemExit("OneViewApplication must depend only on the shared OneView target")
 app_dependencies = targets.get("OneViewApp", {}).get("dependencies", [])
 dependency_names = {
     dependency["byName"][0]
     for dependency in app_dependencies
     if "byName" in dependency
 }
-if dependency_names != {"OneView", "Sparkle"}:
-    raise SystemExit("OneViewApp must be the sole owner that composes OneView with Sparkle")
+if dependency_names != {"OneViewApplication", "Sparkle"}:
+    raise SystemExit("OneViewApp must compose the app-only target with Sparkle")
 if targets.get("Sparkle", {}).get("type") != "binary":
     raise SystemExit("Sparkle must remain a binary target")
 PY
@@ -190,13 +198,16 @@ consumer="$consumer_bin_path/BoundaryConsumer"
 if /usr/bin/otool -L "$consumer" | /usr/bin/grep -Fq "Sparkle.framework"; then
     fail "external OneViewKit consumer links Sparkle"
 fi
-if /usr/bin/find "$work/.build" \( -name "Sparkle.framework" -o -name "Sparkle.build" \) -print -quit \
+if /usr/bin/find "$work/.build" \( \
+    -name "Sparkle.framework" -o -name "Sparkle.build" -o \
+    -name "OneViewApplication.build" \
+\) -print -quit \
     | /usr/bin/grep -q .; then
-    fail "external OneViewKit consumer materialized Sparkle"
+    fail "external OneViewKit consumer materialized app-only code"
 fi
 if /usr/bin/grep -Eq -- '(-framework[[:space:]]+Sparkle|-lSparkle|Sparkle\.framework/Versions/[A-Za-z]+/Sparkle)' \
     "$work/build.log"; then
-    fail "external OneViewKit consumer compiled or linked Sparkle"
+    fail "external OneViewKit consumer compiled or linked app-only code"
 fi
 
-print "OneViewKit app-only Sparkle boundary verified"
+print "OneViewKit application and Sparkle boundary verified"

@@ -4,14 +4,14 @@ import Foundation
 /// The source container owns meaning that is stable across decoded frames.
 /// A frame duration is therefore data for an animation frame, never the test
 /// that decides whether the whole file is an animation or a paged document.
-struct RasterContainer: Equatable {
-    let sourceGeometry: ImageSourceGeometry
-    let formatName: String
-    let frameCount: Int
-    let temporalModel: RasterTemporalModel
-    let colorMetadata: RasterColorMetadata
+package struct RasterContainer: Equatable {
+    package let sourceGeometry: ImageSourceGeometry
+    package let formatName: String
+    package let frameCount: Int
+    package let temporalModel: RasterTemporalModel
+    package let colorMetadata: RasterColorMetadata
 
-    init(
+    package init(
         sourceGeometry: ImageSourceGeometry,
         formatName: String,
         frameCount: Int,
@@ -25,17 +25,17 @@ struct RasterContainer: Equatable {
         self.colorMetadata = colorMetadata
     }
 
-    var isAnimated: Bool {
+    package var isAnimated: Bool {
         if case .animation = temporalModel { return true }
         return false
     }
 
-    var isPaginated: Bool {
+    package var isPaginated: Bool {
         if case .pages = temporalModel { return true }
         return false
     }
 
-    func replacingSourceGeometry(_ sourceGeometry: ImageSourceGeometry) -> RasterContainer {
+    package func replacingSourceGeometry(_ sourceGeometry: ImageSourceGeometry) -> RasterContainer {
         RasterContainer(
             sourceGeometry: sourceGeometry,
             formatName: formatName,
@@ -46,48 +46,48 @@ struct RasterContainer: Equatable {
     }
 }
 
-enum RasterTemporalModel: Equatable {
+package enum RasterTemporalModel: Equatable {
     case still
     case animation(RasterFrameTimeline)
     case pages(count: Int)
 }
 
-struct RasterFrameTimeline: Equatable {
-    let count: Int
+package struct RasterFrameTimeline: Equatable {
+    package let count: Int
 
-    init(count: Int) {
+    package init(count: Int) {
         self.count = max(count, 1)
     }
 }
 
-struct RasterColorMetadata: Equatable {
-    static let unknown = RasterColorMetadata(
+package struct RasterColorMetadata: Equatable {
+    package static let unknown = RasterColorMetadata(
         colorSpaceName: nil,
         bitsPerComponent: nil,
         usesExtendedRange: false
     )
 
-    let colorSpaceName: String?
-    let bitsPerComponent: Int?
-    let usesExtendedRange: Bool
+    package let colorSpaceName: String?
+    package let bitsPerComponent: Int?
+    package let usesExtendedRange: Bool
 }
 
 /// One concrete display-tier bitmap. It deliberately does not describe the
 /// source container, pagination, or playback by inference.
-struct RasterFrame: @unchecked Sendable {
-    let image: CGImage
-    let index: Int
-    let duration: TimeInterval?
+package struct RasterFrame: @unchecked Sendable {
+    package let image: CGImage
+    package let index: Int
+    package let duration: TimeInterval?
 }
 
 /// The decoder's atomic result keeps the independently owned container and
 /// frame together while they cross actor and cache boundaries.
-struct RasterDecode: @unchecked Sendable {
-    let container: RasterContainer
-    let frame: RasterFrame
-    let effectiveMaxPixelSize: Int
+package struct RasterDecode: @unchecked Sendable {
+    package let container: RasterContainer
+    package let frame: RasterFrame
+    package let effectiveMaxPixelSize: Int
 
-    init(
+    package init(
         container: RasterContainer,
         frame: RasterFrame,
         effectiveMaxPixelSize: Int? = nil
@@ -98,7 +98,7 @@ struct RasterDecode: @unchecked Sendable {
             ?? max(frame.image.width, frame.image.height)
     }
 
-    init(
+    package init(
         image: CGImage,
         sourceGeometry: ImageSourceGeometry,
         formatName: String,
@@ -123,39 +123,39 @@ struct RasterDecode: @unchecked Sendable {
         self.effectiveMaxPixelSize = effectiveMaxPixelSize ?? max(image.width, image.height)
     }
 
-    var image: CGImage {
+    package var image: CGImage {
         frame.image
     }
 
-    var sourceGeometry: ImageSourceGeometry {
+    package var sourceGeometry: ImageSourceGeometry {
         container.sourceGeometry
     }
 
-    var formatName: String {
+    package var formatName: String {
         container.formatName
     }
 
-    var frameIndex: Int {
+    package var frameIndex: Int {
         frame.index
     }
 
-    var frameCount: Int {
+    package var frameCount: Int {
         container.frameCount
     }
 
-    var frameDuration: TimeInterval? {
+    package var frameDuration: TimeInterval? {
         frame.duration
     }
 
-    var isAnimated: Bool {
+    package var isAnimated: Bool {
         container.isAnimated
     }
 
-    var isPaginated: Bool {
+    package var isPaginated: Bool {
         container.isPaginated
     }
 
-    func replacingSourceGeometry(_ sourceGeometry: ImageSourceGeometry) -> RasterDecode {
+    package func replacingSourceGeometry(_ sourceGeometry: ImageSourceGeometry) -> RasterDecode {
         RasterDecode(
             container: container.replacingSourceGeometry(sourceGeometry),
             frame: frame,

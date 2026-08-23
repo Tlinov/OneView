@@ -1,6 +1,6 @@
 import Foundation
 
-enum TextDocumentSyntax: String, CaseIterable, Equatable {
+package enum TextDocumentSyntax: String, CaseIterable, Equatable {
     case plain
     case cLanguage = "c"
     case cpp
@@ -31,7 +31,7 @@ enum TextDocumentSyntax: String, CaseIterable, Equatable {
     case xml
     case yaml
 
-    var displayName: String {
+    package var displayName: String {
         switch self {
         case .plain: OneViewL10n.string("format.text.plain")
         case .cLanguage: "C"
@@ -75,7 +75,7 @@ enum TextDocumentSyntax: String, CaseIterable, Equatable {
     }
 }
 
-enum TextDocumentFormat: Equatable {
+package enum TextDocumentFormat: Equatable {
     case markdown
     case mermaid
     case source(TextDocumentSyntax)
@@ -101,7 +101,7 @@ enum TextDocumentFormat: Equatable {
 
     static let explicitFilenameExtensions = SupportedFormatsCatalog.extensions(in: [.text])
 
-    var displayName: String {
+    package var displayName: String {
         switch self {
         case .markdown: "Markdown"
         case .mermaid: "Mermaid"

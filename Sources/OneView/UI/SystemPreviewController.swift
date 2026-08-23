@@ -3,7 +3,7 @@ import Foundation
 @preconcurrency import QuickLookUI
 
 @MainActor
-final class SystemPreviewController {
+package final class SystemPreviewController {
     typealias FirstFrameReadiness = @MainActor (
         SystemPreviewCanvasView,
         SystemPreviewLoadingReceipt,
@@ -11,7 +11,7 @@ final class SystemPreviewController {
     ) async throws -> Void
 
     private(set) var url: URL
-    let sourceGeometry: ImageSourceGeometry
+    package let sourceGeometry: ImageSourceGeometry
     let canvasView: SystemPreviewCanvasView
 
     private let sourceFingerprint: String
@@ -64,7 +64,7 @@ final class SystemPreviewController {
         isPrepared = true
     }
 
-    func move(to url: URL) {
+    package func move(to url: URL) {
         self.url = url.standardizedFileURL
         canvasView.assetURL = self.url
     }

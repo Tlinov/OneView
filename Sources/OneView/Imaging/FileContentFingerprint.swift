@@ -3,8 +3,8 @@ import Foundation
 
 /// One metadata identity for the exact filesystem object at a canonical path.
 /// Raster, PDF, and semantic source caches all use the same representation.
-enum FileContentFingerprint {
-    static func make(for url: URL) -> String {
+package enum FileContentFingerprint {
+    package static func make(for url: URL) -> String {
         let targetURL = url.standardizedFileURL.resolvingSymlinksInPath()
         guard let identity = FileStatIdentity.read(path: targetURL.path) else {
             return "missing|\(targetURL.path)"
@@ -13,12 +13,12 @@ enum FileContentFingerprint {
     }
 }
 
-struct StableFileContentSnapshot {
-    let data: Data
-    let fingerprint: String
+package struct StableFileContentSnapshot {
+    package let data: Data
+    package let fingerprint: String
 }
 
-enum StableFileContentRead {
+package enum StableFileContentRead {
     case snapshot(StableFileContentSnapshot)
     case changed
 }
@@ -26,8 +26,8 @@ enum StableFileContentRead {
 /// Reads bytes and their identity from the same open file. A replace or write
 /// observed during the read is reported to the preparation owner, which can
 /// re-admit the new source size before retrying.
-enum StableFileContentReader {
-    static func regularFileSize(_ url: URL) throws -> Int {
+package enum StableFileContentReader {
+    package static func regularFileSize(_ url: URL) throws -> Int {
         let targetURL = url.standardizedFileURL.resolvingSymlinksInPath()
         guard let identity = FileStatIdentity.read(path: targetURL.path),
               identity.isRegularFile,
@@ -38,7 +38,7 @@ enum StableFileContentReader {
         return identity.size
     }
 
-    static func readAttempt(
+    package static func readAttempt(
         _ url: URL,
         expectedBytes: Int,
         maximumBytes: Int

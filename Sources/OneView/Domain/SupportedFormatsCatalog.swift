@@ -1,6 +1,6 @@
 import Foundation
 
-enum SupportedRuntimeHint: String, Codable {
+package enum SupportedRuntimeHint: String, Codable {
     case raster
     case pdf
     case svg
@@ -8,41 +8,41 @@ enum SupportedRuntimeHint: String, Codable {
     case text
 }
 
-struct SupportedFormatDefinition: Codable, Equatable {
-    let `extension`: String
-    let category: FileCategory
-    let runtimeHint: SupportedRuntimeHint
-    let textSyntax: String?
-    let launchServicesRole: String
-    let contentType: String
-    let defaultAssociation: Bool
-    let systemDependent: Bool
+package struct SupportedFormatDefinition: Codable, Equatable {
+    package let `extension`: String
+    package let category: FileCategory
+    package let runtimeHint: SupportedRuntimeHint
+    package let textSyntax: String?
+    package let launchServicesRole: String
+    package let contentType: String
+    package let defaultAssociation: Bool
+    package let systemDependent: Bool
 }
 
-struct SupportedFormatCategoryDefinition: Codable, Equatable {
-    let category: FileCategory
-    let displayNameKey: String
+package struct SupportedFormatCategoryDefinition: Codable, Equatable {
+    package let category: FileCategory
+    package let displayNameKey: String
 }
 
-struct SupportedExportedTypeDefinition: Codable, Equatable {
-    let identifier: String
-    let descriptionKey: String
-    let conformsTo: [String]
-    let mimeType: String
-    let extensions: [String]
+package struct SupportedExportedTypeDefinition: Codable, Equatable {
+    package let identifier: String
+    package let descriptionKey: String
+    package let conformsTo: [String]
+    package let mimeType: String
+    package let extensions: [String]
 }
 
-struct SupportedFormatsManifest: Codable, Equatable {
-    let schemaVersion: Int
-    let categories: [SupportedFormatCategoryDefinition]
-    let exportedTypes: [SupportedExportedTypeDefinition]
-    let formats: [SupportedFormatDefinition]
+package struct SupportedFormatsManifest: Codable, Equatable {
+    package let schemaVersion: Int
+    package let categories: [SupportedFormatCategoryDefinition]
+    package let exportedTypes: [SupportedExportedTypeDefinition]
+    package let formats: [SupportedFormatDefinition]
 }
 
-enum SupportedFormatsCatalog {
-    static let currentSchemaVersion = 2
+package enum SupportedFormatsCatalog {
+    package static let currentSchemaVersion = 2
 
-    static let shared: SupportedFormatsManifest = {
+    package static let shared: SupportedFormatsManifest = {
         do {
             return try load(from: resourceURL())
         } catch {
@@ -50,40 +50,40 @@ enum SupportedFormatsCatalog {
         }
     }()
 
-    static func load(from url: URL) throws -> SupportedFormatsManifest {
+    package static func load(from url: URL) throws -> SupportedFormatsManifest {
         try decode(Data(contentsOf: url, options: .mappedIfSafe))
     }
 
-    static func decode(_ data: Data) throws -> SupportedFormatsManifest {
+    package static func decode(_ data: Data) throws -> SupportedFormatsManifest {
         let manifest = try JSONDecoder().decode(SupportedFormatsManifest.self, from: data)
         try validate(manifest)
         return manifest
     }
 
-    static func definition(for extensionName: String) -> SupportedFormatDefinition? {
+    package static func definition(for extensionName: String) -> SupportedFormatDefinition? {
         definitionsByExtension[extensionName.lowercased()]
     }
 
-    static func displayNameKey(for category: FileCategory) -> String {
+    package static func displayNameKey(for category: FileCategory) -> String {
         guard let definition = categoriesByIdentifier[category] else {
             preconditionFailure("Missing format category: \(category.rawValue)")
         }
         return definition.displayNameKey
     }
 
-    static var bundledResourceURL: URL {
+    package static var bundledResourceURL: URL {
         OneViewResourceBundle.resourceRootURL.appendingPathComponent("SupportedFormats.json")
     }
 
-    static var allExtensions: Set<String> {
+    package static var allExtensions: Set<String> {
         Set(shared.formats.map(\.extension))
     }
 
-    static var allContentTypeIdentifiers: Set<String> {
+    package static var allContentTypeIdentifiers: Set<String> {
         Set(shared.formats.map(\.contentType))
     }
 
-    static var defaultAssociationExtensions: Set<String> {
+    package static var defaultAssociationExtensions: Set<String> {
         Set(shared.formats.lazy
             .filter(\.defaultAssociation)
             .map(\.extension))
@@ -92,14 +92,14 @@ enum SupportedFormatsCatalog {
     /// A content type is safe to claim only when every manifest entry sharing
     /// it is a default association. This keeps broad `public.text` out because
     /// HTML is explicitly alternate, without teaching another owner about HTML.
-    static var defaultAssociationContentTypeIdentifiers: Set<String> {
+    package static var defaultAssociationContentTypeIdentifiers: Set<String> {
         let alternateContentTypes = Set(shared.formats.lazy
             .filter { !$0.defaultAssociation }
             .map(\.contentType))
         return allContentTypeIdentifiers.subtracting(alternateContentTypes)
     }
 
-    static func extensions(
+    package static func extensions(
         in categories: Set<FileCategory>
     ) -> Set<String> {
         Set(shared.formats.lazy
@@ -107,7 +107,7 @@ enum SupportedFormatsCatalog {
             .map(\.extension))
     }
 
-    static func contentTypeIdentifiers(
+    package static func contentTypeIdentifiers(
         in categories: Set<FileCategory>
     ) -> Set<String> {
         Set(shared.formats.lazy
@@ -241,7 +241,7 @@ enum SupportedFormatsCatalog {
     }
 }
 
-enum SupportedFormatsCatalogError: LocalizedError, Equatable {
+package enum SupportedFormatsCatalogError: LocalizedError, Equatable {
     case unsupportedSchema(Int)
     case emptyCatalog
     case invalidCategories
@@ -254,7 +254,7 @@ enum SupportedFormatsCatalogError: LocalizedError, Equatable {
     case invalidExportedType(String)
     case invalidHTMLAssociation
 
-    var errorDescription: String? {
+    package var errorDescription: String? {
         switch self {
         case let .unsupportedSchema(version):
             "Unsupported format catalog schema \(version)."

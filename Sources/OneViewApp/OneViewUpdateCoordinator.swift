@@ -1,5 +1,5 @@
 import Foundation
-import OneView
+import OneViewApplication
 import Sparkle
 
 @MainActor

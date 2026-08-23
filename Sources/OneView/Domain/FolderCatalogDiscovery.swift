@@ -1,15 +1,15 @@
 import Foundation
 
-protocol FolderCatalogDiscovering: Sendable {
+package protocol FolderCatalogDiscovering: Sendable {
     func discover(
         containing selectedURL: URL,
         behavior: ViewerBehaviorSnapshot
     ) async throws -> FolderCatalog
 }
 
-struct FolderCatalogDiscovery: FolderCatalogDiscovering {
-    typealias AssignmentResolver = @Sendable (_ representativeURLs: [URL]) async -> Set<String>
-    typealias CatalogBuilder = @Sendable (
+package struct FolderCatalogDiscovery: FolderCatalogDiscovering {
+    package typealias AssignmentResolver = @Sendable (_ representativeURLs: [URL]) async -> Set<String>
+    package typealias CatalogBuilder = @Sendable (
         _ selectedURL: URL,
         _ behavior: ViewerBehaviorSnapshot
     ) async throws -> FolderCatalog
@@ -17,7 +17,12 @@ struct FolderCatalogDiscovery: FolderCatalogDiscovering {
     private let resolveAssignments: AssignmentResolver
     private let buildCatalog: CatalogBuilder?
 
-    init(
+    package init() {
+        resolveAssignments = { _ in [] }
+        buildCatalog = nil
+    }
+
+    package init(
         resolveAssignments: @escaping AssignmentResolver = { _ in [] },
         buildCatalog: CatalogBuilder? = nil
     ) {
@@ -25,7 +30,7 @@ struct FolderCatalogDiscovery: FolderCatalogDiscovering {
         self.buildCatalog = buildCatalog
     }
 
-    func discover(
+    package func discover(
         containing selectedURL: URL,
         behavior: ViewerBehaviorSnapshot
     ) async throws -> FolderCatalog {

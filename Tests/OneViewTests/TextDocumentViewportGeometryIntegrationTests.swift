@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 @testable import OneView
+@testable import OneViewApplication
 import Testing
 import WebKit
 

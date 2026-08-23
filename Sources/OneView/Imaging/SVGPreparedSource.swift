@@ -21,13 +21,13 @@ enum SVGSourceSniffer {
     }
 }
 
-struct SVGPreparedSource: Equatable {
+package struct SVGPreparedSource: Equatable {
     let sourceURL: URL
     let resourceRoot: URL
     let sourceData: Data
     let sourceFingerprint: String
     let contentHash: String
-    let sourceGeometry: ImageSourceGeometry
+    package let sourceGeometry: ImageSourceGeometry
     let hasAuthoredScript: Bool
 
     init(

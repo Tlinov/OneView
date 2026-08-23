@@ -1,27 +1,27 @@
 import AppKit
 
-enum NavigationDirection: Equatable {
+package enum NavigationDirection: Equatable {
     case previous
     case next
 }
 
-enum NavigationSwipe: Equatable {
+package enum NavigationSwipe: Equatable {
     case horizontal(NavigationDirection)
     case vertical(NavigationDirection)
 }
 
-struct MediaGestureIntent: Equatable {
-    let swipe: NavigationSwipe
-    let isDirectionInvertedFromDevice: Bool
+package struct MediaGestureIntent: Equatable {
+    package let swipe: NavigationSwipe
+    package let isDirectionInvertedFromDevice: Bool
 
-    var axis: MediaScrollAxis {
+    package var axis: MediaScrollAxis {
         switch swipe {
         case .horizontal: .horizontal
         case .vertical: .vertical
         }
     }
 
-    var deviceDelta: CGFloat {
+    package var deviceDelta: CGFloat {
         let normalizedDelta: CGFloat = switch swipe {
         case .horizontal(.next), .vertical(.next): 1
         case .horizontal(.previous), .vertical(.previous): -1
@@ -30,24 +30,24 @@ struct MediaGestureIntent: Equatable {
     }
 }
 
-struct MediaGestureProgress {
+package struct MediaGestureProgress {
     private static let preciseNavigationThreshold: CGFloat = 48
     private static let preciseViewportOwnershipThreshold: CGFloat = 8
 
-    let horizontalDistance: CGFloat
-    let verticalDistance: CGFloat
-    let hasPreciseScrollingDeltas: Bool
-    let isDirectionInvertedFromDevice: Bool
+    package let horizontalDistance: CGFloat
+    package let verticalDistance: CGFloat
+    package let hasPreciseScrollingDeltas: Bool
+    package let isDirectionInvertedFromDevice: Bool
 
-    var navigationThreshold: CGFloat {
+    package var navigationThreshold: CGFloat {
         hasPreciseScrollingDeltas ? Self.preciseNavigationThreshold : 1
     }
 
-    var viewportOwnershipThreshold: CGFloat {
+    package var viewportOwnershipThreshold: CGFloat {
         hasPreciseScrollingDeltas ? Self.preciseViewportOwnershipThreshold : 1
     }
 
-    func intent(
+    package func intent(
         minimumDistance: CGFloat,
         minimumDominanceRatio: CGFloat = 1
     ) -> MediaGestureIntent? {
@@ -71,17 +71,17 @@ struct MediaGestureProgress {
     }
 }
 
-struct MediaGestureUpdate {
-    let progress: MediaGestureProgress
-    let beginsSequence: Bool
-    let endsSequence: Bool
+package struct MediaGestureUpdate {
+    package let progress: MediaGestureProgress
+    package let beginsSequence: Bool
+    package let endsSequence: Bool
 }
 
-struct MediaGestureTracker {
+package struct MediaGestureTracker {
     private var horizontalDistance: CGFloat = 0
     private var verticalDistance: CGFloat = 0
 
-    mutating func update(
+    package mutating func update(
         horizontalDelta: CGFloat,
         verticalDelta: CGFloat,
         hasPreciseScrollingDeltas: Bool = true,
@@ -97,7 +97,7 @@ struct MediaGestureTracker {
         )
     }
 
-    mutating func consume(_ event: NSEvent) -> MediaGestureUpdate? {
+    package mutating func consume(_ event: NSEvent) -> MediaGestureUpdate? {
         guard event.momentumPhase.isEmpty else { return nil }
         if event.phase.contains(.cancelled) {
             reset()
@@ -128,17 +128,17 @@ struct MediaGestureTracker {
         )
     }
 
-    mutating func reset() {
+    package mutating func reset() {
         horizontalDistance = 0
         verticalDistance = 0
     }
 }
 
-struct MediaNavigationGesture {
+package struct MediaNavigationGesture {
     private var tracker = MediaGestureTracker()
     private var didNavigate = false
 
-    mutating func update(
+    package mutating func update(
         horizontalDelta: CGFloat,
         verticalDelta: CGFloat,
         threshold: CGFloat
@@ -152,12 +152,12 @@ struct MediaNavigationGesture {
         )
     }
 
-    mutating func reset() {
+    package mutating func reset() {
         tracker.reset()
         didNavigate = false
     }
 
-    mutating func consume(_ event: NSEvent) -> NavigationSwipe? {
+    package mutating func consume(_ event: NSEvent) -> NavigationSwipe? {
         guard let update = tracker.consume(event) else { return nil }
         if update.beginsSequence {
             didNavigate = false

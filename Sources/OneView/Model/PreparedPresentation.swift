@@ -1,28 +1,28 @@
 import Foundation
 
 @MainActor
-struct RasterPresentation {
-    let container: RasterContainer
-    let frame: RasterFrame
-    let playbackSession: RasterPlaybackSession
+package struct RasterPresentation {
+    package let container: RasterContainer
+    package let frame: RasterFrame
+    package let playbackSession: RasterPlaybackSession
 
-    init(decode: RasterDecode, playbackSession: RasterPlaybackSession) {
+    package init(decode: RasterDecode, playbackSession: RasterPlaybackSession) {
         container = decode.container
         frame = decode.frame
         self.playbackSession = playbackSession
     }
 
-    var decode: RasterDecode {
+    package var decode: RasterDecode {
         RasterDecode(container: container, frame: frame)
     }
 
-    var playback: AnimationPlayback {
+    package var playback: AnimationPlayback {
         playbackSession.playback
     }
 }
 
 @MainActor
-enum PreparedPresentation {
+package enum PreparedPresentation {
     case raster(RasterPresentation)
     case pdf(PDFPresentationController)
     case svg(SVGPresentationController)
@@ -30,7 +30,7 @@ enum PreparedPresentation {
     case text(TextPresentationController)
     case systemPreview(SystemPreviewController)
 
-    var capabilities: PresentationCapabilities {
+    package var capabilities: PresentationCapabilities {
         switch self {
         case let .raster(presentation):
             let container = presentation.container
@@ -110,7 +110,7 @@ enum PreparedPresentation {
         }
     }
 
-    func invalidate() {
+    package func invalidate() {
         switch self {
         case let .raster(presentation):
             presentation.playbackSession.invalidate()
@@ -127,7 +127,7 @@ enum PreparedPresentation {
         }
     }
 
-    func sharesLifecycleOwner(with other: PreparedPresentation) -> Bool {
+    package func sharesLifecycleOwner(with other: PreparedPresentation) -> Bool {
         switch (self, other) {
         case let (.raster(lhs), .raster(rhs)):
             lhs.playbackSession === rhs.playbackSession
@@ -147,17 +147,17 @@ enum PreparedPresentation {
     }
 }
 
-struct PresentationCapabilities: Equatable {
-    let geometry: ImageSourceGeometry?
-    let zoom: PresentationZoomCapability
-    let pagination: PresentationPaginationCapability?
-    let playback: PresentationPlaybackCapability?
-    let editing: PresentationEditingCapability?
-    let interaction: PresentationInteractionCapability
-    let copyRepresentations: PresentationCopyRepresentations
+package struct PresentationCapabilities: Equatable {
+    package let geometry: ImageSourceGeometry?
+    package let zoom: PresentationZoomCapability
+    package let pagination: PresentationPaginationCapability?
+    package let playback: PresentationPlaybackCapability?
+    package let editing: PresentationEditingCapability?
+    package let interaction: PresentationInteractionCapability
+    package let copyRepresentations: PresentationCopyRepresentations
 }
 
-enum PresentationZoomCapability: Equatable {
+package enum PresentationZoomCapability: Equatable {
     case none
     case pixel
     case vector
@@ -165,21 +165,21 @@ enum PresentationZoomCapability: Equatable {
     case system
 }
 
-struct PresentationPaginationCapability: Equatable {
-    let count: Int
+package struct PresentationPaginationCapability: Equatable {
+    package let count: Int
 }
 
-enum PresentationPlaybackCapability: Equatable {
+package enum PresentationPlaybackCapability: Equatable {
     case discreteFrames(count: Int)
     case authored
     case continuous
 }
 
-enum PresentationEditingCapability: Equatable {
+package enum PresentationEditingCapability: Equatable {
     case source
 }
 
-enum PresentationInteractionCapability: Equatable {
+package enum PresentationInteractionCapability: Equatable {
     case media
     case interactiveDocument
     case selectableDocument
@@ -187,11 +187,15 @@ enum PresentationInteractionCapability: Equatable {
     case systemDocument
 }
 
-struct PresentationCopyRepresentations: OptionSet, Equatable {
-    let rawValue: Int
+package struct PresentationCopyRepresentations: OptionSet, Equatable {
+    package let rawValue: Int
 
-    static let bitmap = Self(rawValue: 1 << 0)
-    static let svgSource = Self(rawValue: 1 << 1)
-    static let text = Self(rawValue: 1 << 2)
-    static let file = Self(rawValue: 1 << 3)
+    package init(rawValue: Int) {
+        self.rawValue = rawValue
+    }
+
+    package static let bitmap = Self(rawValue: 1 << 0)
+    package static let svgSource = Self(rawValue: 1 << 1)
+    package static let text = Self(rawValue: 1 << 2)
+    package static let file = Self(rawValue: 1 << 3)
 }

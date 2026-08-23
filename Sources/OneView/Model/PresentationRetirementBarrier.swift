@@ -4,7 +4,7 @@ import Foundation
 /// task that requested it. A later request cannot create another pending
 /// engine until every earlier candidate has finished rollback and teardown.
 @MainActor
-final class PresentationRetirementBarrier {
+package final class PresentationRetirementBarrier {
     private struct Flight {
         let id: UUID
         let task: Task<Void, Never>
@@ -13,8 +13,10 @@ final class PresentationRetirementBarrier {
     private var tail: Flight?
     private var candidates: [ObjectIdentifier: Flight] = [:]
 
+    package init() {}
+
     @discardableResult
-    func retire(_ candidate: PresentationCandidate) -> Task<Void, Never> {
+    package func retire(_ candidate: PresentationCandidate) -> Task<Void, Never> {
         let key = ObjectIdentifier(candidate)
         if let flight = candidates[key] { return flight.task }
 
@@ -31,7 +33,7 @@ final class PresentationRetirementBarrier {
         return task
     }
 
-    func wait() async {
+    package func wait() async {
         guard let tail else { return }
         await tail.task.value
     }

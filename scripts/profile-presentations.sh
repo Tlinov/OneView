@@ -85,8 +85,8 @@ build_trace_client() {
     CLANG_MODULE_CACHE_PATH="$module_cache" \
     SWIFT_MODULE_CACHE_PATH="$module_cache" \
     swiftc \
-        "$ROOT/Sources/OneView/App/PresentationTraceWireProtocol.swift" \
-        "$ROOT/Sources/OneView/App/PresentationTraceNamedPipe.swift" \
+        "$ROOT/Sources/OneViewApplication/App/PresentationTraceWireProtocol.swift" \
+        "$ROOT/Sources/OneViewApplication/App/PresentationTraceNamedPipe.swift" \
         "$ROOT/scripts/oneview-presentation-trace-client.swift" \
         -o "$TRACE_CLIENT"
     "$TRACE_CLIENT" --self-test > "$OUTPUT_ROOT/trace-client-self-test.txt"

@@ -2,10 +2,12 @@ import AppKit
 import Foundation
 
 @MainActor
-final class TextDocumentTransitionGate {
+package final class TextDocumentTransitionGate {
     private var task: Task<Void, Never>?
 
-    func perform(
+    package init() {}
+
+    package func perform(
         afterSaving document: EditableTextDocument?,
         transition: @escaping @MainActor () -> Void
     ) {
@@ -31,7 +33,7 @@ final class TextDocumentTransitionGate {
         }
     }
 
-    func prepareForTermination(_ document: EditableTextDocument?) async -> Bool {
+    package func prepareForTermination(_ document: EditableTextDocument?) async -> Bool {
         task?.cancel()
         task = nil
         guard let document else { return true }

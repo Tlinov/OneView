@@ -1,13 +1,13 @@
 import OSLog
 
-enum PresentationInstrumentation {
+package enum PresentationInstrumentation {
     private static let logger = Logger(
         subsystem: OneViewApplicationIdentity.bundleIdentifier,
         category: "PointsOfInterest"
     )
-    static let signposter = OSSignposter(logger: logger)
+    package static let signposter = OSSignposter(logger: logger)
 
-    static func measure<Value>(
+    package static func measure<Value>(
         _ name: StaticString,
         operation: () throws -> Value
     ) rethrows -> Value {
@@ -16,7 +16,7 @@ enum PresentationInstrumentation {
         return try operation()
     }
 
-    static func measure<Value>(
+    package static func measure<Value>(
         _ name: StaticString,
         isolation _: isolated (any Actor)? = #isolation,
         operation: () async throws -> Value

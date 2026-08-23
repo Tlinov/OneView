@@ -1,27 +1,49 @@
-enum WindowBrowsingBehavior: String, CaseIterable, Codable {
+package enum WindowBrowsingBehavior: String, CaseIterable, Codable {
     case keepSize
     case fitEachFile
 }
 
-enum ViewerZoomBehavior: String, CaseIterable, Codable {
+package enum ViewerZoomBehavior: String, CaseIterable, Codable {
     case windowThenCanvas
     case canvasOnly
 }
 
 /// Immutable input captured at the start of asynchronous viewer work.
 /// Live behavior remains owned by `OneViewPreferences`.
-struct ViewerBehaviorSnapshot: Equatable {
-    let folderNavigationMode: FolderNavigationMode
-    let windowBrowsingBehavior: WindowBrowsingBehavior
-    let zoomBehavior: ViewerZoomBehavior
-    let autoplayAnimations: Bool
-    let autoplayVideos: Bool
-    let svgScriptPolicy: SVGScriptPolicy
-    let singleClickTogglesChrome: Bool
-    let horizontalSwipeNavigation: Bool
-    let verticalPageSwipeNavigation: Bool
+package struct ViewerBehaviorSnapshot: Equatable {
+    package let folderNavigationMode: FolderNavigationMode
+    package let windowBrowsingBehavior: WindowBrowsingBehavior
+    package let zoomBehavior: ViewerZoomBehavior
+    package let autoplayAnimations: Bool
+    package let autoplayVideos: Bool
+    package let svgScriptPolicy: SVGScriptPolicy
+    package let singleClickTogglesChrome: Bool
+    package let horizontalSwipeNavigation: Bool
+    package let verticalPageSwipeNavigation: Bool
 
-    static let defaults = Self(
+    package init(
+        folderNavigationMode: FolderNavigationMode,
+        windowBrowsingBehavior: WindowBrowsingBehavior,
+        zoomBehavior: ViewerZoomBehavior,
+        autoplayAnimations: Bool,
+        autoplayVideos: Bool,
+        svgScriptPolicy: SVGScriptPolicy,
+        singleClickTogglesChrome: Bool,
+        horizontalSwipeNavigation: Bool,
+        verticalPageSwipeNavigation: Bool
+    ) {
+        self.folderNavigationMode = folderNavigationMode
+        self.windowBrowsingBehavior = windowBrowsingBehavior
+        self.zoomBehavior = zoomBehavior
+        self.autoplayAnimations = autoplayAnimations
+        self.autoplayVideos = autoplayVideos
+        self.svgScriptPolicy = svgScriptPolicy
+        self.singleClickTogglesChrome = singleClickTogglesChrome
+        self.horizontalSwipeNavigation = horizontalSwipeNavigation
+        self.verticalPageSwipeNavigation = verticalPageSwipeNavigation
+    }
+
+    package static let defaults = Self(
         folderNavigationMode: .systemAssignments,
         windowBrowsingBehavior: .fitEachFile,
         zoomBehavior: .windowThenCanvas,
@@ -32,10 +54,4 @@ struct ViewerBehaviorSnapshot: Equatable {
         horizontalSwipeNavigation: true,
         verticalPageSwipeNavigation: true
     )
-}
-
-extension ViewerModel {
-    var behavior: ViewerBehaviorSnapshot {
-        preferences.snapshot
-    }
 }

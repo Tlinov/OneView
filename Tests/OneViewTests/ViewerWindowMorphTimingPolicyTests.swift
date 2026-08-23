@@ -1,5 +1,6 @@
 import CoreGraphics
 @testable import OneView
+@testable import OneViewApplication
 import Testing
 
 struct ViewerWindowMorphTimingPolicyTests {

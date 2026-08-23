@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-struct ZoomableSystemPreviewCanvas: NSViewRepresentable {
+package struct ZoomableSystemPreviewCanvas: NSViewRepresentable {
     let presentation: SystemPreviewController
     let presentationID: MediaPresentationID
     let command: ViewerControls.Event?
@@ -13,17 +13,41 @@ struct ZoomableSystemPreviewCanvas: NSViewRepresentable {
     let accessibilityName: String
     var presentationDidMount: () -> Void = {}
 
-    func makeCoordinator() -> Coordinator {
+    package init(
+        presentation: SystemPreviewController,
+        presentationID: MediaPresentationID,
+        command: ViewerControls.Event?,
+        windowScaler: ViewerWindowScaler,
+        fitWindow: @escaping (MediaPresentationID, ImageSourceGeometry) -> CGSize?,
+        navigateHorizontally: @escaping (NavigationDirection) -> Void,
+        canNavigateHorizontally: @escaping (NavigationDirection) -> Bool,
+        horizontalNavigationEnabled: Bool,
+        accessibilityName: String,
+        presentationDidMount: @escaping () -> Void = {}
+    ) {
+        self.presentation = presentation
+        self.presentationID = presentationID
+        self.command = command
+        self.windowScaler = windowScaler
+        self.fitWindow = fitWindow
+        self.navigateHorizontally = navigateHorizontally
+        self.canNavigateHorizontally = canNavigateHorizontally
+        self.horizontalNavigationEnabled = horizontalNavigationEnabled
+        self.accessibilityName = accessibilityName
+        self.presentationDidMount = presentationDidMount
+    }
+
+    package func makeCoordinator() -> Coordinator {
         Coordinator(lastCommandID: command?.id)
     }
 
-    func makeNSView(context _: Context) -> ImageCanvasScrollView {
+    package func makeNSView(context _: Context) -> ImageCanvasScrollView {
         PresentationMountMeasurement.make {
             makeScrollView()
         }
     }
 
-    func updateNSView(_ scrollView: ImageCanvasScrollView, context: Context) {
+    package func updateNSView(_ scrollView: ImageCanvasScrollView, context: Context) {
         context.coordinator.mountReceipt.update(onFirstMount: presentationDidMount) {
             update(scrollView, coordinator: context.coordinator)
         }
@@ -94,7 +118,7 @@ struct ZoomableSystemPreviewCanvas: NSViewRepresentable {
         }
     }
 
-    final class Coordinator {
+    package final class Coordinator {
         var lastCommandID: UUID?
         var lastPresentationSessionID: UUID?
         let mountReceipt = PresentationMountReceipt()

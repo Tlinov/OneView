@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 @testable import OneView
+@testable import OneViewApplication
 import SwiftUI
 import Testing
 

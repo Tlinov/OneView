@@ -1,24 +1,24 @@
 import Foundation
 
-enum FileCategory: String, CaseIterable, Codable {
+package enum FileCategory: String, CaseIterable, Codable {
     case images
     case pdf
     case video
     case text
 }
 
-enum FolderNavigationMode: String, CaseIterable, Codable {
+package enum FolderNavigationMode: String, CaseIterable, Codable {
     case systemAssignments
     case sameCategory
     case allSupported
 }
 
-struct FolderNavigationPolicy {
-    let mode: FolderNavigationMode
-    let selectedCategory: FileCategory?
-    let assignedExtensions: Set<String>
+package struct FolderNavigationPolicy {
+    package let mode: FolderNavigationMode
+    package let selectedCategory: FileCategory?
+    package let assignedExtensions: Set<String>
 
-    func includes(_ url: URL, category: FileCategory) -> Bool {
+    package func includes(_ url: URL, category: FileCategory) -> Bool {
         guard category != selectedCategory else { return true }
 
         switch mode {

@@ -1,6 +1,6 @@
 import Foundation
 
-actor RasterPipeline {
+package actor RasterPipeline {
     private struct SourceFrameKey: Hashable {
         let sourcePath: String
         let sourceFingerprint: String
@@ -55,6 +55,18 @@ actor RasterPipeline {
     private var cachedTiers: [SourceFrameKey: Set<Int>] = [:]
     private var inFlight: [DecodeKey: InFlightDecode] = [:]
 
+    package init() {
+        decoder = ImageIORasterDecoder(memoryBudget: .shared)
+        resourceBudget = .shared
+        cacheRetention = .neighbor
+    }
+
+    package init(decoder: any RasterDecoder) {
+        self.decoder = decoder
+        resourceBudget = .shared
+        cacheRetention = .neighbor
+    }
+
     init(
         decoder: (any RasterDecoder)? = nil,
         resourceBudget: PresentationMemoryBudget = .shared,
@@ -71,7 +83,7 @@ actor RasterPipeline {
         Task { await resourceBudget.retireOwner(resourceOwnerID) }
     }
 
-    func decode(
+    package func decode(
         _ asset: ImageAsset,
         frameIndex: Int,
         maxPixelSize: Int,
@@ -93,7 +105,7 @@ actor RasterPipeline {
         )
     }
 
-    func reload(
+    package func reload(
         _ asset: ImageAsset,
         frameIndex: Int,
         maxPixelSize: Int,

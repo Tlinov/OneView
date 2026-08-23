@@ -1,5 +1,6 @@
 import AppKit
 @testable import OneView
+@testable import OneViewApplication
 import Testing
 
 struct ViewerGeometryControllerTests {

@@ -1,0 +1,158 @@
+import AppKit
+import OneView
+
+extension ViewerModel {
+    var selectedAsset: ImageAsset? {
+        guard let selectedIndex, catalog.indices.contains(selectedIndex) else { return nil }
+        return catalog[selectedIndex]
+    }
+
+    var navigableFrameCount: Int {
+        guard case let .presented(asset, presentation) = state,
+              selectedAsset?.id == asset.id
+        else { return 1 }
+        if let pagination = presentation.capabilities.pagination {
+            return pagination.count
+        }
+        if case let .discreteFrames(count)? = presentation.capabilities.playback {
+            return count
+        }
+        return 1
+    }
+
+    var frameIndex: Int {
+        if case let .presented(_, .pdf(pdf)) = state { return pdf.pageIndex }
+        guard case let .presented(_, .raster(presentation)) = state else { return 0 }
+        if case .animation = presentation.container.temporalModel {
+            return presentation.playbackSession.frameIndex
+        }
+        return presentation.frame.index
+    }
+
+    var frameCount: Int {
+        navigableFrameCount
+    }
+
+    func presentOpenPanel() {
+        let panel = NSOpenPanel()
+        panel.title = OneViewL10n.string("viewer.open.title")
+        panel.prompt = OneViewL10n.string("viewer.open.prompt")
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = true
+        if panel.runModal() == .OK {
+            open(panel.urls)
+        }
+    }
+
+    func showPrevious() {
+        guard let selectedIndex, selectedIndex > 0 else { return }
+        selectAssetAfterSaving(at: selectedIndex - 1)
+    }
+
+    func showNext() {
+        guard let selectedIndex, selectedIndex + 1 < catalog.count else { return }
+        selectAssetAfterSaving(at: selectedIndex + 1)
+    }
+
+    func showPreviousFrame() {
+        guard canShowPreviousFrame else { return }
+        selectFrame(rasterTargetFrameIndex - 1, pausesAnimation: true)
+    }
+
+    func showNextFrame() {
+        guard canShowNextFrame else { return }
+        selectFrame(rasterTargetFrameIndex + 1, pausesAnimation: true)
+    }
+
+    func showFrame(at index: Int) {
+        selectFrame(index, pausesAnimation: true)
+    }
+
+    func saveTextDocument() {
+        guard case let .presented(_, .text(presentation)) = state else { return }
+        presentation.document?.save()
+    }
+
+    var canShowPrevious: Bool {
+        guard let selectedIndex else { return false }
+        return selectedIndex > 0
+    }
+
+    var canShowNext: Bool {
+        guard let selectedIndex else { return false }
+        return selectedIndex + 1 < catalog.count
+    }
+
+    var allowsMediaArrowShortcuts: Bool {
+        committedPresentation?.capabilities.interaction != .editableDocument
+    }
+
+    var canShowPreviousFrame: Bool {
+        rasterTargetFrameIndex > 0
+    }
+
+    var canShowNextFrame: Bool {
+        rasterTargetFrameIndex + 1 < navigableFrameCount
+    }
+
+    var canTogglePlayback: Bool {
+        committedPresentation?.capabilities.playback != nil
+    }
+
+    var canSaveTextDocument: Bool {
+        guard case let .presented(_, .text(presentation)) = state else { return false }
+        return presentation.document?.isModified == true
+    }
+
+    var committedPresentation: PreparedPresentation? {
+        guard case let .presented(_, presentation) = state else { return nil }
+        return presentation
+    }
+
+    func toggleChrome() {
+        showsChrome.toggle()
+    }
+
+    func handlePrimaryMediaClick() {
+        guard preferences.singleClickTogglesChrome else { return }
+        toggleChrome()
+    }
+
+    func selectAssetAfterSaving(at index: Int) {
+        guard catalog.indices.contains(index) else { return }
+        let targetID = catalog[index].id
+        transitionAfterSavingCurrentDocument { [weak self] in
+            guard let self,
+                  let targetIndex = catalog.firstIndex(where: { $0.id == targetID })
+            else { return }
+            rememberCurrentPage()
+            activateSelection(at: targetIndex)
+        }
+    }
+
+    func activateSelection(
+        at index: Int,
+        presentation: LoadPresentation = .navigation
+    ) {
+        guard catalog.indices.contains(index) else { return }
+        selectedIndex = index
+        neighborPrefetch.prepareVisibleLoad(of: catalog[index].id)
+        resetFrames()
+        restoreRememberedPage(for: catalog[index].id)
+        loadSelected(presentation: presentation)
+    }
+
+    func rememberCurrentPage() {
+        guard case let .presented(asset, presentation) = state,
+              presentation.capabilities.pagination != nil
+        else { return }
+        pageMemory.remember(frameTargetIndex, for: asset.id)
+    }
+
+    func restoreRememberedPage(for assetID: URL) {
+        guard let page = pageMemory.page(for: assetID), page > 0 else { return }
+        frameTargetIndex = page
+        pageTargetIndex = page
+    }
+}

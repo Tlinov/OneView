@@ -15,7 +15,7 @@ enum CanvasContentScalingMode {
     case documentResize
 }
 
-final class ImageCanvasScrollView: NSScrollView {
+package final class ImageCanvasScrollView: NSScrollView {
     private enum MagnificationMode {
         case fitted
         case custom
@@ -72,11 +72,11 @@ final class ImageCanvasScrollView: NSScrollView {
         windowTarget?.viewport
     }
 
-    override var mouseDownCanMoveWindow: Bool {
+    override package var mouseDownCanMoveWindow: Bool {
         true
     }
 
-    override func layout() {
+    override package func layout() {
         super.layout()
         synchronizeDeferredLayoutOwner()
         reconcileWindowTargetViewport()
@@ -86,13 +86,13 @@ final class ImageCanvasScrollView: NSScrollView {
         updateDocumentFrameForWindowTransition()
     }
 
-    override func viewDidChangeBackingProperties() {
+    override package func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         backingScaleChanged(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1)
         magnificationChanged(presentationMagnification)
     }
 
-    override func magnify(with event: NSEvent) {
+    override package func magnify(with event: NSEvent) {
         let center = documentView?.convert(event.locationInWindow, from: nil)
         handleMagnificationGesture(
             phase: event.phase,
@@ -121,7 +121,7 @@ final class ImageCanvasScrollView: NSScrollView {
         }
     }
 
-    override func scrollWheel(with event: NSEvent) {
+    override package func scrollWheel(with event: NSEvent) {
         switch routeScrollGesture(event) {
         case .viewport:
             super.scrollWheel(with: event)

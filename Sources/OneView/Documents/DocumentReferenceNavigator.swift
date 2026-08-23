@@ -3,7 +3,7 @@ import Foundation
 import WebKit
 
 @MainActor
-protocol ExternalReferenceWorkspace {
+package protocol ExternalReferenceWorkspace {
     func defaultApplicationURL(for referenceURL: URL) -> URL?
     func applicationURLs(for referenceURL: URL) -> [URL]
     func openReference(_ referenceURL: URL)
@@ -12,19 +12,19 @@ protocol ExternalReferenceWorkspace {
 }
 
 extension NSWorkspace: ExternalReferenceWorkspace {
-    func defaultApplicationURL(for referenceURL: URL) -> URL? {
+    package func defaultApplicationURL(for referenceURL: URL) -> URL? {
         urlForApplication(toOpen: referenceURL)
     }
 
-    func applicationURLs(for referenceURL: URL) -> [URL] {
+    package func applicationURLs(for referenceURL: URL) -> [URL] {
         urlsForApplications(toOpen: referenceURL)
     }
 
-    func openReference(_ referenceURL: URL) {
+    package func openReference(_ referenceURL: URL) {
         open(referenceURL)
     }
 
-    func openReference(_ referenceURL: URL, withApplicationAt applicationURL: URL) {
+    package func openReference(_ referenceURL: URL, withApplicationAt applicationURL: URL) {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         open(
@@ -35,7 +35,7 @@ extension NSWorkspace: ExternalReferenceWorkspace {
         )
     }
 
-    func revealReference(_ referenceURL: URL) {
+    package func revealReference(_ referenceURL: URL) {
         activateFileViewerSelecting([referenceURL])
     }
 }

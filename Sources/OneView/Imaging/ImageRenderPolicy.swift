@@ -1,18 +1,18 @@
 import CoreGraphics
 
-enum ImageRenderPolicy {
-    static let prefetchMaxPixelSize = 2048
+package enum ImageRenderPolicy {
+    package static let prefetchMaxPixelSize = 2048
     /// A visible decode may grow past legacy fixed dimensions, but never past
     /// this decoded-pixel budget. The longest edge is derived from aspect ratio.
     static let maximumVisibleRasterBytes = 256 * 1024 * 1024
     /// Neighbor prefetch deliberately stays at the preview tier so one warm
     /// frame remains a modest participant in the process retained-byte budget.
-    static let maximumCacheablePrefetchPixelSize = prefetchMaxPixelSize
+    package static let maximumCacheablePrefetchPixelSize = prefetchMaxPixelSize
 
     private static let decodeSteps = [1024, 1536, 2048, 3072, 4096, 6144, 8192]
     private static let decodedBytesPerPixel = 4
 
-    static func decodeBudget(viewport: CGSize, backingScale: CGFloat) -> Int {
+    package static func decodeBudget(viewport: CGSize, backingScale: CGFloat) -> Int {
         let required = Int(ceil(max(viewport.width, viewport.height) * max(backingScale, 1)))
         let maximum = maximumLongEdge(
             for: viewport,
@@ -21,7 +21,7 @@ enum ImageRenderPolicy {
         return steppedBudget(required, maximum: maximum)
     }
 
-    static func decodeBudget(
+    package static func decodeBudget(
         sourceGeometry: ImageSourceGeometry,
         magnification: CGFloat,
         backingScale: CGFloat = 1

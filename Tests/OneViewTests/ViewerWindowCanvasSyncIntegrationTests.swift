@@ -3,6 +3,7 @@ import Combine
 import CoreGraphics
 import Foundation
 @testable import OneView
+@testable import OneViewApplication
 import Testing
 
 @Suite(.serialized)

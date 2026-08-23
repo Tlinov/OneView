@@ -3,18 +3,18 @@ import Foundation
 @preconcurrency import PDFKit
 
 @MainActor
-final class PDFPresentationController: ObservableObject {
+package final class PDFPresentationController: ObservableObject {
     typealias FirstFrameReadiness = @MainActor (
         PDFCanvasView,
         PDFLoadingReceipt,
         Duration
     ) async throws -> Void
 
-    @Published private(set) var pageIndex: Int
-    @Published private(set) var sourceGeometry: ImageSourceGeometry
+    @Published package private(set) var pageIndex: Int
+    @Published package private(set) var sourceGeometry: ImageSourceGeometry
 
-    private(set) var url: URL
-    let pageCount: Int
+    package private(set) var url: URL
+    package let pageCount: Int
     let canvasView: PDFCanvasView
 
     private var ownedDocument: PDFDocument?
@@ -122,7 +122,7 @@ final class PDFPresentationController: ObservableObject {
     }
 
     @discardableResult
-    func selectPage(at index: Int) -> Bool {
+    package func selectPage(at index: Int) -> Bool {
         guard !isInvalidated, let document = ownedDocument,
               index >= 0, index < document.pageCount,
               index != pageIndex,
@@ -134,7 +134,7 @@ final class PDFPresentationController: ObservableObject {
         return true
     }
 
-    func move(to url: URL) {
+    package func move(to url: URL) {
         self.url = url.standardizedFileURL
         canvasView.assetURL = self.url
     }

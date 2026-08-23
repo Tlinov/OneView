@@ -4,13 +4,13 @@ import Foundation
 /// transfer to a session. The session sees the mountable surface while it is
 /// pending, then either takes the prepared presentation or retires it once.
 @MainActor
-final class PresentationCandidate {
+package final class PresentationCandidate {
     typealias Preparation = @MainActor () async throws -> Void
     typealias CommitPreparation = @MainActor () async throws -> Void
     typealias Commit = @MainActor () throws -> Void
     typealias Discard = @MainActor () async -> Void
 
-    enum State: Equatable {
+    package enum State: Equatable {
         case pending
         case preparing
         case prepared
@@ -20,15 +20,15 @@ final class PresentationCandidate {
         case discarded
     }
 
-    let asset: ImageAsset
+    package let asset: ImageAsset
     /// A newly created native surface can be mounted behind the committed
     /// presentation while it proves its first exact frame. A replacement that
     /// reuses the committed text engine stays in place and prepares under its
     /// own exact-frame cover instead.
-    let mountsPendingSurface: Bool
-    private(set) var state = State.pending
+    package let mountsPendingSurface: Bool
+    package private(set) var state = State.pending
 
-    var presentation: PreparedPresentation? {
+    package var presentation: PreparedPresentation? {
         ownedPresentation
     }
 
@@ -114,7 +114,7 @@ final class PresentationCandidate {
         )
     }
 
-    func prepare() async throws {
+    package func prepare() async throws {
         switch state {
         case .prepared:
             return
@@ -149,7 +149,7 @@ final class PresentationCandidate {
         }
     }
 
-    func commit() async throws -> PreparedPresentation {
+    package func commit() async throws -> PreparedPresentation {
         guard state == .prepared, let presentation = ownedPresentation else {
             throw PresentationCandidateError.notPrepared
         }
@@ -177,7 +177,7 @@ final class PresentationCandidate {
         }
     }
 
-    func discard() async {
+    package func discard() async {
         if let discardFlight {
             await discardFlight.value
             return

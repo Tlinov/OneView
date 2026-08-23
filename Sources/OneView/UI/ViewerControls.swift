@@ -1,14 +1,14 @@
 import Foundation
 
 @MainActor
-final class ViewerControls: ObservableObject {
-    enum Command {
+package final class ViewerControls: ObservableObject {
+    package enum Command {
         case fit
         case actualSize
         case zoomIn
         case zoomOut
 
-        var zoomFactor: CGFloat? {
+        package var zoomFactor: CGFloat? {
             switch self {
             case .zoomIn: 1.25
             case .zoomOut: 0.8
@@ -17,14 +17,20 @@ final class ViewerControls: ObservableObject {
         }
     }
 
-    struct Event {
-        let id = UUID()
-        let command: Command
+    package struct Event {
+        package let id = UUID()
+        package let command: Command
+
+        package init(command: Command) {
+            self.command = command
+        }
     }
 
-    @Published private(set) var command: Event?
+    @Published package private(set) var command: Event?
 
-    func perform(_ command: Command) {
+    package init() {}
+
+    package func perform(_ command: Command) {
         self.command = Event(command: command)
     }
 }

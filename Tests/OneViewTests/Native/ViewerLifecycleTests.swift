@@ -1,10 +1,10 @@
+import AppKit
 import CoreGraphics
 import Foundation
 @testable import OneView
 @testable import OneViewApplication
 import OneViewTestSupport
 import Testing
-import WebKit
 
 struct ViewerLifecycleTests {
     @MainActor
@@ -43,15 +43,18 @@ struct ViewerLifecycleTests {
         viewer.open(url)
         try await waitUntil { viewer.visibleTextDocument != nil }
         let presentation = try #require(viewer.currentTextPresentation)
-        _ = try await presentation.surface.webView.callAsyncJavaScript(
-            """
-            window.OneViewDocumentBridge.selectAll();
-            document.execCommand('insertText', false, replacement);
-            return window.OneViewDocumentBridge.inspect().source;
-            """,
-            arguments: ["replacement": "# Saved on quit"],
-            in: nil,
-            contentWorld: .page
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        defer { window.orderOut(nil) }
+        window.contentView = presentation.surface.canvasView
+        window.orderFrontRegardless()
+        try await replaceAllText(
+            in: presentation.surface.webView,
+            with: "# Saved on quit"
         )
 
         #expect(viewer.requiresTerminationPreparation)

@@ -291,6 +291,10 @@ private final class HostedZoomRetinaWindow: NSWindow {
     override var backingScaleFactor: CGFloat {
         2
     }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to _: NSScreen?) -> NSRect {
+        frameRect
+    }
 }
 
 private struct HostedZoomDecoder: RasterDecoder {

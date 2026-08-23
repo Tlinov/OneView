@@ -322,6 +322,19 @@ extension ViewerGeometryControllerTests {
         #expect(detailed.windowMagnification < detailed.documentMagnification)
         #expect(window.frame.height == display.visibleFrame.height)
 
+        let reducedPlan = try #require(sizer.planTextDocumentScale(
+            window: window,
+            magnification: 0.25,
+            display: display
+        ))
+        let reduced = try #require(sizer.commitTextDocumentScale(
+            window: window,
+            plan: reducedPlan,
+            display: display
+        ))
+        #expect(reduced.documentMagnification == 0.25)
+        #expect(reduced.windowMagnification > reduced.documentMagnification)
+
         let restoredPlan = try #require(sizer.planTextDocumentScale(
             window: window,
             magnification: 1,

@@ -94,8 +94,11 @@ extension ViewerPresentationGeometryController {
         else { return nil }
 
         let bounds = zoomBounds(window: window, display: display)
-        let documentMagnification = max(requestedMagnification, bounds.minimumMagnification)
-        let windowMagnification = min(documentMagnification, bounds.maximumMagnification)
+        let documentMagnification = requestedMagnification
+        let windowMagnification = min(
+            max(documentMagnification, bounds.minimumMagnification),
+            bounds.maximumMagnification
+        )
         let pixelTolerance = 0.5 / max(display.backingScale, 1)
         let currentFrame = window.frame
         let trackedState = trackedZoomState(frame: currentFrame, pixelTolerance: pixelTolerance)

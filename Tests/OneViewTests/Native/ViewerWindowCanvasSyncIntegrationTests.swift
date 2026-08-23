@@ -48,6 +48,10 @@ struct ViewerWindowCanvasSyncIntegrationTests {
         }
         defer { observation.cancel() }
 
+        let coverage = WindowTargetCoverageProbe(window: window)
+        coverage.start()
+        defer { coverage.cancel() }
+        await Task.yield()
         viewer.showNext()
         try await waitUntil {
             viewer.readyAssetID == fixture.secondURL
@@ -55,8 +59,8 @@ struct ViewerWindowCanvasSyncIntegrationTests {
         }
 
         #expect(!fittedAroundOutgoingCanvas)
-        try await Task.sleep(for: .milliseconds(45))
-        #expect(canvasFillsWindow(window))
+        try await waitUntil { coverage.sawCoveredTarget }
+        #expect(coverage.sawActiveTarget)
         try await waitUntil { canvasMatchesWindow(window) }
         try expectCanvasMatchesWindow(window)
     }
@@ -90,14 +94,18 @@ struct ViewerWindowCanvasSyncIntegrationTests {
                 && findImageViews(in: window.contentView).count == 1
         }
 
+        let coverage = WindowTargetCoverageProbe(window: window)
+        coverage.start()
+        defer { coverage.cancel() }
+        await Task.yield()
         viewer.showNext()
         try await waitUntil {
             viewer.readyAssetID == fixture.secondURL
                 && findImageView(in: window.contentView)?.assetURL == fixture.secondURL
                 && findImageViews(in: window.contentView).count == 1
         }
-        try await Task.sleep(for: .milliseconds(45))
-        #expect(canvasFillsWindow(window))
+        try await waitUntil { coverage.sawCoveredTarget }
+        #expect(coverage.sawActiveTarget)
         viewer.showNext()
         try await waitUntil {
             viewer.readyAssetID == fixture.thirdURL
@@ -146,21 +154,6 @@ struct ViewerWindowCanvasSyncIntegrationTests {
     }
 
     @MainActor
-    private func canvasFillsWindow(_ window: NSWindow) -> Bool {
-        window.contentView?.layoutSubtreeIfNeeded()
-        guard let imageView = findImageView(in: window.contentView),
-              imageView.layer?.contentsGravity == .resize,
-              let canvas = imageView.enclosingScrollView as? ImageCanvasScrollView
-        else { return false }
-        let renderedSize = CGSize(
-            width: imageView.frame.width * canvas.magnification,
-            height: imageView.frame.height * canvas.magnification
-        )
-        return abs(renderedSize.width - canvas.contentSize.width) < 1
-            && abs(renderedSize.height - canvas.contentSize.height) < 1
-    }
-
-    @MainActor
     private func waitUntil(
         timeout: Duration = .seconds(5),
         _ condition: @escaping @MainActor () -> Bool
@@ -171,6 +164,53 @@ struct ViewerWindowCanvasSyncIntegrationTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(condition())
+    }
+}
+
+@MainActor
+private final class WindowTargetCoverageProbe {
+    private let window: NSWindow
+    private var task: Task<Void, Never>?
+
+    private(set) var sawActiveTarget = false
+    private(set) var sawCoveredTarget = false
+
+    init(window: NSWindow) {
+        self.window = window
+    }
+
+    func start() {
+        precondition(task == nil)
+        task = Task { @MainActor [weak self] in
+            while !Task.isCancelled, let self {
+                sample()
+                try? await Task.sleep(for: .milliseconds(1))
+            }
+        }
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+    }
+
+    private func sample() {
+        window.contentView?.layoutSubtreeIfNeeded()
+        guard let imageView = findImageView(in: window.contentView),
+              let canvas = imageView.enclosingScrollView as? ImageCanvasScrollView,
+              canvas.windowTarget != nil
+        else { return }
+        sawActiveTarget = true
+        guard imageView.layer?.contentsGravity == .resize else { return }
+        let renderedSize = CGSize(
+            width: imageView.frame.width * canvas.magnification,
+            height: imageView.frame.height * canvas.magnification
+        )
+        let fillsViewport = abs(renderedSize.width - canvas.contentSize.width) < 1
+            && abs(renderedSize.height - canvas.contentSize.height) < 1
+        if fillsViewport {
+            sawCoveredTarget = true
+        }
     }
 }
 

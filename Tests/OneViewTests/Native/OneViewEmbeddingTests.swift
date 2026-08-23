@@ -1,6 +1,7 @@
 import AppKit
 import ImageIO
 import OneView
+import OneViewTestSupport
 import Testing
 import UniformTypeIdentifiers
 import WebKit
@@ -45,16 +46,7 @@ struct OneViewEmbeddingTests {
         let webView = try #require(findWebView(in: controller.view))
         _ = try await waitForTextRuntime(in: webView)
 
-        _ = try await webView.callAsyncJavaScript(
-            """
-            window.OneViewDocumentBridge.selectAll();
-            document.execCommand('insertText', false, replacement);
-            return window.OneViewDocumentBridge.inspect().source;
-            """,
-            arguments: ["replacement": "after"],
-            in: nil,
-            contentWorld: .page
-        )
+        try await replaceAllText(in: webView, with: "after")
         controller.setMode(.preview)
         try await waitUntil("saved passive preview") {
             controller.state == .ready(url) && controller.mode == .preview
@@ -89,16 +81,8 @@ struct OneViewEmbeddingTests {
             controller.state == .ready(url) && findWebView(in: controller.view) != nil
         }
         let webView = try #require(findWebView(in: controller.view))
-        _ = try await webView.callAsyncJavaScript(
-            """
-            window.OneViewDocumentBridge.selectAll();
-            document.execCommand('insertText', false, replacement);
-            return window.OneViewDocumentBridge.inspect().source;
-            """,
-            arguments: ["replacement": "saved exactly"],
-            in: nil,
-            contentWorld: .page
-        )
+        _ = try await waitForTextRuntime(in: webView)
+        try await replaceAllText(in: webView, with: "saved exactly")
 
         #expect(await controller.save())
         #expect(try String(contentsOf: url, encoding: .utf8) == "saved exactly")

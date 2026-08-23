@@ -47,10 +47,38 @@ struct SupportedFormatsCatalogTests {
     @Test func packageCatalogUsesTheExactResourceRoot() throws {
         let exactURL = SupportedFormatsCatalog.bundledResourceURL
         #expect(FileManager.default.fileExists(atPath: exactURL.path))
+        #expect(exactURL.deletingLastPathComponent() == OneViewResourceBundle.resourceRootURL)
         #expect(
             try SupportedFormatsCatalog.load(from: exactURL)
                 == SupportedFormatsCatalog.shared
         )
+    }
+
+    @Test func nestedSwiftPMBundleUsesItsContentsResourcesDirectory() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "OneView-Resource-Root-\(UUID().uuidString).bundle",
+            isDirectory: true
+        )
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let resources = directory.appendingPathComponent("Contents/Resources", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: resources.appendingPathComponent("DocumentRenderer", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        try Data().write(to: resources.appendingPathComponent("SupportedFormats.json"))
+        try Data().write(to: resources.appendingPathComponent("ReleasePerformanceBudgets.json"))
+        let info: [String: Any] = [
+            "CFBundleIdentifier": "com.oneview.resource-root.\(UUID().uuidString)",
+            "CFBundlePackageType": "BNDL",
+        ]
+        try PropertyListSerialization.data(
+            fromPropertyList: info,
+            format: .xml,
+            options: 0
+        ).write(to: directory.appendingPathComponent("Contents/Info.plist"))
+        let bundle = try #require(Bundle(url: directory))
+
+        #expect(OneViewResourceBundle.resourceRoot(in: bundle) == resources)
     }
 
     @Test func htmlRemainsOpenableWithoutClaimingTheBrowserRole() throws {

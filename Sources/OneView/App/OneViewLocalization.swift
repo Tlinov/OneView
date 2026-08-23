@@ -51,7 +51,7 @@ enum OneViewL10n {
     /// `.lproj` strings, while this fallback keeps `swift run` and hostless
     /// tests on the same catalog instead of introducing generated duplicates.
     private static let sourceCatalog: [String: [String: String]] = {
-        let url = OneViewResourceBundle.shared.bundleURL
+        let url = OneViewResourceBundle.resourceRootURL
             .appendingPathComponent("Localizable.xcstrings")
         guard let data = try? Data(contentsOf: url),
               let catalog = try? JSONDecoder().decode(SourceCatalog.self, from: data)

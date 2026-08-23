@@ -94,7 +94,7 @@ enum ReleasePerformanceBudgets {
     }
 
     private static func resourceURL() throws -> URL {
-        let package = OneViewResourceBundle.shared.bundleURL.appendingPathComponent(
+        let package = OneViewResourceBundle.resourceRootURL.appendingPathComponent(
             "ReleasePerformanceBudgets.json"
         )
         if FileManager.default.fileExists(atPath: package.path) {

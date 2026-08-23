@@ -59,7 +59,7 @@ enum SupportedFormatsCatalog {
     }
 
     static var bundledResourceURL: URL {
-        OneViewResourceBundle.shared.bundleURL.appendingPathComponent("SupportedFormats.json")
+        OneViewResourceBundle.resourceRootURL.appendingPathComponent("SupportedFormats.json")
     }
 
     static var allExtensions: Set<String> {

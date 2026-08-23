@@ -46,7 +46,7 @@ struct MarkdownShellFailureIntegrationTests {
         fixture.presentation.onSessionFailure { failures.append($0.localizedDescription) }
 
         try await fixture.presentation.prepareReplacement(fixture.document)
-        try fixture.presentation.commitPreparedReplacement(fixture.document)
+        try await fixture.presentation.commitPreparedReplacement(fixture.document)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             fixture.webView,
             description: "initial renderer shell"

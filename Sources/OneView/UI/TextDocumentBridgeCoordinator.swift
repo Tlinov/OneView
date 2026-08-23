@@ -140,6 +140,22 @@ final class TextDocumentBridgeCoordinator: NSObject {
         else { throw TextDocumentBridgeError.failed(code: "acknowledge_\(receipt.status)") }
     }
 
+    func finalizeInstalled(
+        _ candidate: TextDocumentBridgeCandidate,
+        in webView: TextDocumentWebView,
+        timeout: Duration
+    ) async throws {
+        let receipt = try await invoke(
+            "finalizeCommit",
+            candidate: candidate,
+            in: webView,
+            timeout: timeout
+        )
+        guard receipt.status == "finalized",
+              receipt.visibleDocumentID == candidate.document.documentID
+        else { throw TextDocumentBridgeError.failed(code: "finalize_\(receipt.status)") }
+    }
+
     func activate(
         _ candidate: TextDocumentBridgeCandidate,
         behavior: TextDocumentSurfaceBehavior,

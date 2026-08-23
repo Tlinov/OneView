@@ -48,7 +48,7 @@ struct TextPresentationStagingTests {
         #expect(presentation.hasPrepared(document))
         #expect(presentation.surface.hasTransitionCover == false)
 
-        try presentation.commitPreparedReplacement(document)
+        try await presentation.commitPreparedReplacement(document)
         #expect(presentation.document === document)
         #expect(host.subviews.first === presentation.canvasView)
         #expect(proof.requestCount == 1)
@@ -112,7 +112,7 @@ struct TextPresentationStagingTests {
         let latest = makeDocument(name: "C.md", source: "# C")
 
         try await presentation.prepareReplacement(first)
-        try presentation.commitPreparedReplacement(first)
+        try await presentation.commitPreparedReplacement(first)
         let middleTask = Task { try await presentation.prepareReplacement(middle) }
         await proof.waitUntilSecondProofBegins()
         #expect(presentation.document === first)
@@ -129,12 +129,12 @@ struct TextPresentationStagingTests {
         #expect(presentation.document === first)
         #expect(presentation.hasPrepared(latest))
         #expect(presentation.surface.hasTransitionCover)
-        try presentation.commitPreparedReplacement(latest)
+        try await presentation.commitPreparedReplacement(latest)
 
         let state = try await MermaidDiagramIntegrationHarness.waitForState(
             presentation.surface.renderingView,
             description: "the latest committed document"
-        ) { $0.source == "# C" && !$0.pending }
+        ) { $0.source == "# C" && !$0.pending && $0.installedDocumentID.isEmpty }
         #expect(presentation.document === latest)
         #expect(state.source == "# C")
         #expect(proof.seenSources == ["# A", "# B", "# C"])
@@ -156,7 +156,7 @@ struct TextPresentationStagingTests {
         let rejected = makeDocument(name: "rollback-B.md", source: "# Rejected B")
 
         try await presentation.prepareReplacement(first)
-        try presentation.commitPreparedReplacement(first)
+        try await presentation.commitPreparedReplacement(first)
         do {
             try await presentation.prepareReplacement(rejected)
             Issue.record("A replacement with no exact frame unexpectedly prepared")

@@ -21,8 +21,9 @@ extension ViewerModel {
         _ transition: @escaping @MainActor () -> Void
     ) {
         let document = currentTextDocument
+        let presentation = currentTextPresentation
         textDocumentTransitions.perform(afterSaving: document) {
-            document?.freezeForTransition()
+            presentation?.beginEditTransition()
             transition()
         }
     }

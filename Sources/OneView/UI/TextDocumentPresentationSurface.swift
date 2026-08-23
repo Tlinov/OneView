@@ -37,7 +37,7 @@ struct TextDocumentSurfaceUpdate {
         sourceRevision = document.sourceRevision
         presentationProfile = document.format.presentationProfile
         documentURL = document.url
-        isEditable = allowsEditing && document.acceptsEdits
+        isEditable = allowsEditing
         replaceSource = { source in
             guard replaceSourceOverride?(source) ?? true else { return false }
             return document.replaceSource(source)
@@ -66,7 +66,6 @@ struct TextPresentationReadinessPolicy {
 @MainActor
 final class TextDocumentPresentationSurface {
     typealias FirstFrameProof = @MainActor (TextDocumentWebView) async throws -> Void
-    typealias CommitFailure = @MainActor (Error) -> Void
 
     let finder = TextDocumentFinder()
     let canvasView: NSView
@@ -77,6 +76,7 @@ final class TextDocumentPresentationSurface {
     private let readinessPolicy: TextPresentationReadinessPolicy
     private let injectedFirstFrameProof: FirstFrameProof?
     private var coverView: NSImageView?
+    private var commitFinalizationTask: Task<Void, Never>?
     private var seededZoomInput = false
     private var isInvalidated = false
 
@@ -154,6 +154,8 @@ final class TextDocumentPresentationSurface {
         defer { signposter.endInterval("PrepareSurface", interval) }
         try Task.checkCancellation()
         guard !isInvalidated else { throw CancellationError() }
+        await finishCommitFinalization()
+        try Task.checkCancellation()
         ensureRenderableBounds()
         let candidate = coordinator.makeCandidate(update, in: webView)
         var installed = false
@@ -187,27 +189,48 @@ final class TextDocumentPresentationSurface {
         }
     }
 
-    /// Transfers the already exact installed revision synchronously. WebKit's
-    /// acknowledgement is a bounded post-commit receipt owned by this surface;
-    /// failure is terminal because the native model has already advanced.
-    func commitCandidate(
+    /// Produces the bridge's bounded commit receipt while the exact A cover and
+    /// the native A document still own what the user sees. A missing receipt is
+    /// resolved by a proved rollback before this method returns an error.
+    func acknowledgeCandidate(_ candidate: TextDocumentBridgeCandidate) async throws {
+        do {
+            try await coordinator.acknowledgeInstalled(
+                candidate,
+                in: webView,
+                timeout: readinessPolicy.rollbackTimeout
+            )
+            try Task.checkCancellation()
+        } catch {
+            let commitError = error
+            do {
+                try await rollbackCandidate(candidate)
+            } catch {
+                throw TextDocumentBridgeError.failed(code: "rollback_failed")
+            }
+            throw commitError
+        }
+    }
+
+    /// The controller invokes this synchronously after the matching candidate
+    /// owns the native model. The cover then leaves in the same MainActor turn.
+    func completeCandidate(
         _ candidate: TextDocumentBridgeCandidate,
-        behavior: TextDocumentSurfaceBehavior,
-        onFailure: @escaping CommitFailure
+        behavior: TextDocumentSurfaceBehavior
     ) {
         coordinator.activate(candidate, behavior: behavior, in: webView)
         retireCover()
-        Task { @MainActor [weak self] in
-            guard let self, !isInvalidated else { return }
-            do {
-                try await coordinator.acknowledgeInstalled(
-                    candidate,
-                    in: webView,
-                    timeout: readinessPolicy.rollbackTimeout
-                )
-            } catch {
-                onFailure(error)
-            }
+        let coordinator = coordinator
+        let webView = webView
+        let timeout = readinessPolicy.rollbackTimeout
+        commitFinalizationTask?.cancel()
+        commitFinalizationTask = Task { @MainActor [weak self] in
+            _ = try? await coordinator.finalizeInstalled(
+                candidate,
+                in: webView,
+                timeout: timeout
+            )
+            guard let self, !Task.isCancelled else { return }
+            commitFinalizationTask = nil
         }
     }
 
@@ -254,6 +277,8 @@ final class TextDocumentPresentationSurface {
     func invalidate() {
         guard !isInvalidated else { return }
         isInvalidated = true
+        commitFinalizationTask?.cancel()
+        commitFinalizationTask = nil
         retireCover()
         finder.detach(from: webView)
         webView.textFinder = nil
@@ -279,6 +304,12 @@ final class TextDocumentPresentationSurface {
 }
 
 private extension TextDocumentPresentationSurface {
+    func finishCommitFinalization() async {
+        guard let commitFinalizationTask else { return }
+        _ = await commitFinalizationTask.result
+        self.commitFinalizationTask = nil
+    }
+
     func restoreAfterFailedPreparation(
         _ candidate: TextDocumentBridgeCandidate,
         installed: Bool

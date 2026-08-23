@@ -277,6 +277,9 @@ private extension PresentationCandidateFactory {
             presentation: .text(controller),
             mountsPendingSurface: false,
             commit: {
+                controller.endEditTransition(
+                    allowsEditing: options.textAllowsEditing
+                )
                 controller.update(
                     allowsEditing: options.textAllowsEditing,
                     behavior: .staging
@@ -312,8 +315,11 @@ private extension PresentationCandidateFactory {
                     allowsEditing: options.textAllowsEditing
                 )
             },
+            commitPreparation: {
+                try await controller.acknowledgePreparedReplacement(document)
+            },
             commit: {
-                try controller.commitPreparedReplacement(document)
+                try controller.completePreparedReplacement(document)
                 controller.update(
                     allowsEditing: options.textAllowsEditing,
                     behavior: .staging

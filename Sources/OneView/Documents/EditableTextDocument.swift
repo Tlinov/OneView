@@ -50,7 +50,6 @@ final class EditableTextDocument: ObservableObject {
 
     @Published private(set) var source: String
     @Published private(set) var saveState: SaveState = .saved
-    @Published private(set) var acceptsEdits = true
     private let writer: PersistenceWriter
     private var fileSnapshot: TextDocumentLoader.FileSnapshot?
     private(set) var sourceRevision = 0
@@ -87,7 +86,6 @@ final class EditableTextDocument: ObservableObject {
 
     @discardableResult
     func replaceSource(_ source: String) -> Bool {
-        guard acceptsEdits else { return false }
         guard self.source != source else { return true }
         self.source = source
         sourceRevision += 1
@@ -96,19 +94,7 @@ final class EditableTextDocument: ObservableObject {
     }
 
     func save() {
-        guard acceptsEdits else { return }
         enqueueSave()
-    }
-
-    @discardableResult
-    func freezeForTransition() -> Bool {
-        guard saveState == .saved else { return false }
-        acceptsEdits = false
-        return true
-    }
-
-    func resumeEditingAfterTransition() {
-        acceptsEdits = true
     }
 
     func flush() async -> Bool {

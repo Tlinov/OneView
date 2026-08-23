@@ -93,7 +93,7 @@ private struct ActiveTextDocumentCanvas: View {
         ZStack(alignment: .topTrailing) {
             TextPresentationView(
                 presentation: presentation,
-                allowsEditing: allowsEditing && document.acceptsEdits,
+                allowsEditing: allowsEditing,
                 behavior: TextDocumentSurfaceBehavior(
                     command: command,
                     windowScaler: windowScaler,

@@ -45,14 +45,9 @@ final class EmbeddedPresentationSession {
         )
     }
 
-    var currentTextDocument: EditableTextDocument? {
+    var currentTextPresentation: TextPresentationController? {
         guard case let .text(controller) = committed?.presentation else { return nil }
-        return controller.document
-    }
-
-    func updateCurrentTextPresentation(allowsEditing: Bool) {
-        guard case let .text(controller) = committed?.presentation else { return }
-        controller.update(allowsEditing: allowsEditing, behavior: .staging)
+        return controller
     }
 
     func replace(
@@ -89,7 +84,7 @@ final class EmbeddedPresentationSession {
                 throw CancellationError()
             }
 
-            let presentation = try candidate.commit()
+            let presentation = try await candidate.commit()
             let previous = committed?.presentation
             committed = (asset, presentation)
             didCommit(asset, presentation)

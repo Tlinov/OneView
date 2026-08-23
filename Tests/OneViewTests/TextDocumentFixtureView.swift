@@ -129,7 +129,7 @@ extension TextDocumentFixtureView {
                         await presentation.discardPreparedReplacement()
                         return
                     }
-                    try presentation.commitPreparedReplacement(document)
+                    try await presentation.commitPreparedReplacement(document)
                     presentation.update(
                         allowsEditing: signature.isEditable,
                         behavior: behavior

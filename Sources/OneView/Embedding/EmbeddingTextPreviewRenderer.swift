@@ -55,7 +55,7 @@ enum EmbeddingTextPreviewRenderer {
 
         try await presentation.prepareReplacement(document, allowsEditing: false)
         try Task.checkCancellation()
-        try presentation.commitPreparedReplacement(document)
+        try await presentation.commitPreparedReplacement(document)
 
         let configuration = WKSnapshotConfiguration()
         configuration.rect = presentation.surface.renderingView.bounds

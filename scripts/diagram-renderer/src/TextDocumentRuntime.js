@@ -115,6 +115,7 @@ const bridge = Object.freeze({
   prepareDocument,
   installPreparedDocument: (revision) => editor.installPreparedDocument(revision),
   acknowledgeCommit: (revision) => editor.acknowledgeCommit(revision),
+  finalizeCommit: (revision) => editor.finalizeCommit(revision),
   rollbackCommit: (revision) => editor.rollbackCommit(revision),
   discardPreparedDocument: (revision) => editor.discardPreparedDocument(revision),
   inspect,

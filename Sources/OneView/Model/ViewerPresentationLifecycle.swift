@@ -147,7 +147,7 @@ extension ViewerModel {
                 return
             }
 
-            let prepared = try built.commit()
+            let prepared = try await built.commit()
             acceptInitialPresentation(
                 prepared,
                 asset: asset,
@@ -452,6 +452,7 @@ extension ViewerModel {
         epoch: UInt64
     ) {
         guard isCurrent(asset: asset, epoch: epoch) else { return }
+        currentTextPresentation?.endEditTransition(allowsEditing: true)
         if case .presented = state {
             publishPendingCandidate(nil)
             publishReplacementFailure(ReplacementFailure(asset: asset, message: message))

@@ -15,9 +15,17 @@ final class TextPresentationController: ObservableObject {
     @Published private(set) var document: EditableTextDocument?
     let surface: TextDocumentPresentationSurface
 
+    var acceptsUserEdits: Bool {
+        document != nil
+            && !isInvalidated
+            && requestedAllowsEditing
+            && !editTransitionIsActive
+    }
+
     private struct PreparedReplacement {
         let document: EditableTextDocument
         let candidate: TextDocumentBridgeCandidate
+        let allowsEditing: Bool
         let replaceSourceOverride: (@MainActor (String) -> Bool)?
     }
 
@@ -31,6 +39,9 @@ final class TextPresentationController: ObservableObject {
     private var sessionFailureHandler: SessionFailureHandler?
     private var terminalSessionFailure: Error?
     private var currentBehavior = TextDocumentSurfaceBehavior.staging
+    private var requestedAllowsEditing = true
+    private var editTransitionIsActive = false
+    private var rendererUpdateWasDeferred = false
     private var activeReplaceSourceOverride: (@MainActor (String) -> Bool)?
     private var sourceSyncTask: Task<Void, Never>?
     private var sourceSyncRevision: UInt64 = 0
@@ -130,6 +141,7 @@ final class TextPresentationController: ObservableObject {
             preparedReplacement = PreparedReplacement(
                 document: nextDocument,
                 candidate: candidate,
+                allowsEditing: allowsEditing,
                 replaceSourceOverride: replaceSourceOverride
             )
         } catch {
@@ -141,9 +153,9 @@ final class TextPresentationController: ObservableObject {
         }
     }
 
-    /// Synchronously transfers the exact installed replacement into the model.
-    /// This is the commit hook used by `PresentationCandidate`.
-    func commitPreparedReplacement(_ nextDocument: EditableTextDocument) throws {
+    /// Obtains the bounded bridge receipt without advancing the native model.
+    /// The exact A cover and `document` remain owned until completion.
+    func acknowledgePreparedReplacement(_ nextDocument: EditableTextDocument) async throws {
         if let terminalSessionFailure { throw terminalSessionFailure }
         guard let replacement = preparedReplacement,
               replacement.document === nextDocument,
@@ -151,14 +163,52 @@ final class TextPresentationController: ObservableObject {
         else {
             throw TextDocumentBridgeError.failed(code: "commit_candidate_mismatch")
         }
+        do {
+            try await surface.acknowledgeCandidate(replacement.candidate)
+        } catch {
+            if preparedReplacement?.document === nextDocument {
+                preparedReplacement = nil
+            }
+            if case TextDocumentBridgeError.failed(code: "rollback_failed") = error {
+                reportTerminalFailure(error)
+            }
+            throw error
+        }
+    }
+
+    /// Publishes the exact document and removes its cover without suspension.
+    /// `PresentationCandidate` calls this only after acknowledgement and its
+    /// final cancellation check have both succeeded.
+    func completePreparedReplacement(_ nextDocument: EditableTextDocument) throws {
+        if let terminalSessionFailure { throw terminalSessionFailure }
+        guard let replacement = preparedReplacement,
+              replacement.document === nextDocument,
+              !isInvalidated
+        else {
+            throw TextDocumentBridgeError.failed(code: "commit_candidate_mismatch")
+        }
+        requestedAllowsEditing = replacement.allowsEditing
+        editTransitionIsActive = false
+        rendererUpdateWasDeferred = false
         document = nextDocument
         activeReplaceSourceOverride = replacement.replaceSourceOverride
         preparedReplacement = nil
-        surface.commitCandidate(
+        surface.completeCandidate(
             replacement.candidate,
             behavior: currentBehavior
-        ) { [weak self] error in
-            self?.reportTerminalFailure(error)
+        )
+    }
+
+    func commitPreparedReplacement(_ nextDocument: EditableTextDocument) async throws {
+        do {
+            try await acknowledgePreparedReplacement(nextDocument)
+            try Task.checkCancellation()
+            try completePreparedReplacement(nextDocument)
+        } catch {
+            if preparedReplacement?.document === nextDocument {
+                await discardPreparedReplacement()
+            }
+            throw error
         }
     }
 
@@ -187,8 +237,31 @@ final class TextPresentationController: ObservableObject {
     }
 
     func update(allowsEditing: Bool, behavior: TextDocumentSurfaceBehavior) {
-        guard let document, !isInvalidated else { return }
+        requestedAllowsEditing = allowsEditing
         currentBehavior = behavior
+        applyActiveDocumentUpdate()
+    }
+
+    func beginEditTransition() {
+        guard document != nil, !isInvalidated else { return }
+        sourceSyncRevision &+= 1
+        if sourceSyncTask != nil { rendererUpdateWasDeferred = true }
+        sourceSyncTask?.cancel()
+        sourceSyncTask = nil
+        editTransitionIsActive = true
+        applyActiveDocumentUpdate()
+    }
+
+    func endEditTransition(allowsEditing: Bool) {
+        requestedAllowsEditing = allowsEditing
+        editTransitionIsActive = false
+        applyActiveDocumentUpdate()
+    }
+
+    private func applyActiveDocumentUpdate() {
+        guard let document, !isInvalidated else { return }
+        let allowsEditing = requestedAllowsEditing && !editTransitionIsActive
+        let behavior = currentBehavior
         let update = TextDocumentSurfaceUpdate(
             document,
             allowsEditing: allowsEditing,
@@ -198,12 +271,20 @@ final class TextPresentationController: ObservableObject {
             update,
             behavior: behavior
         )
-        guard requiresRendererUpdate else { return }
+        if editTransitionIsActive {
+            rendererUpdateWasDeferred = rendererUpdateWasDeferred || requiresRendererUpdate
+            return
+        }
+        guard requiresRendererUpdate || rendererUpdateWasDeferred else { return }
+        rendererUpdateWasDeferred = false
         sourceSyncRevision &+= 1
         let revision = sourceSyncRevision
         sourceSyncTask?.cancel()
         sourceSyncTask = Task { @MainActor [weak self, weak document] in
             guard let self, let document else { return }
+            defer {
+                if sourceSyncRevision == revision { sourceSyncTask = nil }
+            }
             do {
                 try await prepareReplacement(
                     document,
@@ -215,7 +296,7 @@ final class TextPresentationController: ObservableObject {
                     await discardPreparedReplacement()
                     return
                 }
-                try commitPreparedReplacement(document)
+                try await commitPreparedReplacement(document)
                 _ = surface.updateActive(
                     TextDocumentSurfaceUpdate(
                         document,

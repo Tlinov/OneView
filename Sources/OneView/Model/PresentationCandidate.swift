@@ -6,6 +6,7 @@ import Foundation
 @MainActor
 final class PresentationCandidate {
     typealias Preparation = @MainActor () async throws -> Void
+    typealias CommitPreparation = @MainActor () async throws -> Void
     typealias Commit = @MainActor () throws -> Void
     typealias Discard = @MainActor () async -> Void
 
@@ -13,6 +14,7 @@ final class PresentationCandidate {
         case pending
         case preparing
         case prepared
+        case committing
         case committed
         case failed
         case discarded
@@ -32,16 +34,20 @@ final class PresentationCandidate {
 
     private var ownedPresentation: PreparedPresentation?
     private let preparation: Preparation
+    private let commitPreparation: CommitPreparation
     private let commitOperation: Commit
     private let discardOperation: Discard
     private var preparationFlight: (id: UUID, task: Task<Void, Error>)?
     private var discardFlight: Task<Void, Never>?
+    private var commitDiscardRequested = false
+    private var commitDiscardWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(
         asset: ImageAsset,
         presentation: PreparedPresentation,
         mountsPendingSurface: Bool = true,
         preparation: @escaping Preparation,
+        commitPreparation: @escaping CommitPreparation = {},
         commit: @escaping Commit = {},
         discard: @escaping Discard
     ) {
@@ -49,6 +55,7 @@ final class PresentationCandidate {
         self.mountsPendingSurface = mountsPendingSurface
         ownedPresentation = presentation
         self.preparation = preparation
+        self.commitPreparation = commitPreparation
         commitOperation = commit
         discardOperation = discard
     }
@@ -58,6 +65,7 @@ final class PresentationCandidate {
         presentation: PreparedPresentation,
         mountsPendingSurface: Bool = true,
         preparation: @escaping Preparation,
+        commitPreparation: @escaping CommitPreparation = {},
         commit: @escaping Commit = {}
     ) {
         self.init(
@@ -65,6 +73,7 @@ final class PresentationCandidate {
             presentation: presentation,
             mountsPendingSurface: mountsPendingSurface,
             preparation: preparation,
+            commitPreparation: commitPreparation,
             commit: commit,
             discard: { presentation.invalidate() }
         )
@@ -74,6 +83,7 @@ final class PresentationCandidate {
         prepared asset: ImageAsset,
         presentation: PreparedPresentation,
         mountsPendingSurface: Bool = false,
+        commitPreparation: @escaping CommitPreparation = {},
         commit: @escaping Commit = {},
         discard: @escaping Discard
     ) {
@@ -81,6 +91,7 @@ final class PresentationCandidate {
         self.mountsPendingSurface = mountsPendingSurface
         ownedPresentation = presentation
         preparation = {}
+        self.commitPreparation = commitPreparation
         commitOperation = commit
         discardOperation = discard
         state = .prepared
@@ -90,12 +101,14 @@ final class PresentationCandidate {
         prepared asset: ImageAsset,
         presentation: PreparedPresentation,
         mountsPendingSurface: Bool = false,
+        commitPreparation: @escaping CommitPreparation = {},
         commit: @escaping Commit = {}
     ) {
         self.init(
             prepared: asset,
             presentation: presentation,
             mountsPendingSurface: mountsPendingSurface,
+            commitPreparation: commitPreparation,
             commit: commit,
             discard: { presentation.invalidate() }
         )
@@ -117,7 +130,7 @@ final class PresentationCandidate {
             return
         case .pending:
             break
-        case .committed, .failed, .discarded:
+        case .committing, .committed, .failed, .discarded:
             throw CancellationError()
         }
 
@@ -136,14 +149,32 @@ final class PresentationCandidate {
         }
     }
 
-    func commit() throws -> PreparedPresentation {
+    func commit() async throws -> PreparedPresentation {
         guard state == .prepared, let presentation = ownedPresentation else {
             throw PresentationCandidateError.notPrepared
         }
-        try commitOperation()
-        ownedPresentation = nil
-        state = .committed
-        return presentation
+        state = .committing
+        do {
+            try await commitPreparation()
+            try Task.checkCancellation()
+            if commitDiscardRequested {
+                await finishDiscardDuringCommit()
+                throw CancellationError()
+            }
+            try commitOperation()
+            ownedPresentation = nil
+            state = .committed
+            resumeCommitDiscardWaiters()
+            return presentation
+        } catch {
+            if commitDiscardRequested {
+                await finishDiscardDuringCommit()
+            } else if state == .committing {
+                state = .failed
+                resumeCommitDiscardWaiters()
+            }
+            throw error
+        }
     }
 
     func discard() async {
@@ -152,6 +183,13 @@ final class PresentationCandidate {
             return
         }
         guard state != .committed, state != .discarded else { return }
+        if state == .committing {
+            commitDiscardRequested = true
+            await withCheckedContinuation { continuation in
+                commitDiscardWaiters.append(continuation)
+            }
+            return
+        }
         let preparationTask = preparationFlight?.task
         preparationFlight = nil
         state = .discarded
@@ -180,6 +218,20 @@ final class PresentationCandidate {
         guard state == .preparing, preparationFlight?.id == id else { return }
         preparationFlight = nil
         state = .failed
+    }
+
+    private func finishDiscardDuringCommit() async {
+        guard state == .committing else { return }
+        state = .discarded
+        await discardOperation()
+        ownedPresentation = nil
+        resumeCommitDiscardWaiters()
+    }
+
+    private func resumeCommitDiscardWaiters() {
+        let waiters = commitDiscardWaiters
+        commitDiscardWaiters.removeAll(keepingCapacity: false)
+        waiters.forEach { $0.resume() }
     }
 }
 

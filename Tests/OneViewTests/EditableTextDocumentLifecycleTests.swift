@@ -4,33 +4,6 @@ import Testing
 
 struct EditableTextDocumentLifecycleTests {
     @MainActor
-    @Test func frozenTransitionDocumentRejectsLateEditorCallbacks() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("oneview-text-freeze-\(UUID().uuidString).md")
-        defer { try? FileManager.default.removeItem(at: url) }
-        try Data("# Before".utf8).write(to: url)
-        let loaded = try await TextDocumentLoader.loadDocument(url)
-        let document = EditableTextDocument(
-            url: url,
-            format: loaded.format,
-            source: loaded.source,
-            fileSnapshot: loaded.fileSnapshot
-        )
-        document.replaceSource("# Flushed")
-        #expect(await document.flush())
-        #expect(document.freezeForTransition())
-
-        document.replaceSource("# Late NSText callback")
-        document.replaceSource("# Late WebKit callback")
-        document.save()
-
-        #expect(document.source == "# Flushed")
-        #expect(document.saveState == .saved)
-        #expect(!document.acceptsEdits)
-        #expect(try String(contentsOf: url, encoding: .utf8) == "# Flushed")
-    }
-
-    @MainActor
     @Test func saveWritesAreSerializedAndOnlyLatestCompletionOwnsState() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-text-ordered-\(UUID().uuidString).md")

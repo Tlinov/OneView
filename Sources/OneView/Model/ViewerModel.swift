@@ -210,7 +210,7 @@ final class ViewerModel: ObservableObject {
     @discardableResult
     func acceptRemovedFile(_ asset: ImageAsset) -> Bool {
         guard canManageFile(asset), let removedIndex = selectedIndex else { return false }
-        currentTextDocument?.freezeForTransition()
+        currentTextPresentation?.beginEditTransition()
         rememberCurrentPage()
         catalogTask?.cancel()
         catalog.remove(at: removedIndex)

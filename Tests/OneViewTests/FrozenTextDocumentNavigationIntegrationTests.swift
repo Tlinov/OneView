@@ -26,6 +26,7 @@ struct FrozenTextNavigationTests {
             viewer.currentFrozenTextDocument?.url == fixture.firstURL && viewer.catalog.count == 2
         }
         let firstDocument = try #require(viewer.currentFrozenTextDocument)
+        let firstPresentation = try #require(viewer.currentFrozenTextPresentation)
         let window = makeWindow(viewer: viewer)
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }
@@ -39,7 +40,7 @@ struct FrozenTextNavigationTests {
         try await waitUntil("outgoing editor freeze") {
             let isBlocked = await loader.isBlocked
             let editorIsFrozen = await editorIsFrozen(in: webView)
-            return !firstDocument.acceptsEdits && isBlocked && editorIsFrozen
+            return !firstPresentation.acceptsUserEdits && isBlocked && editorIsFrozen
         }
         let rejectedInput = try await MermaidDiagramIntegrationHarness.callAsync(
             webView,
@@ -177,8 +178,12 @@ private final class FrozenTextNavigationFixture {
 }
 
 private extension ViewerModel {
-    var currentFrozenTextDocument: EditableTextDocument? {
+    var currentFrozenTextPresentation: TextPresentationController? {
         guard case let .presented(_, .text(presentation)) = state else { return nil }
-        return presentation.document
+        return presentation
+    }
+
+    var currentFrozenTextDocument: EditableTextDocument? {
+        currentFrozenTextPresentation?.document
     }
 }

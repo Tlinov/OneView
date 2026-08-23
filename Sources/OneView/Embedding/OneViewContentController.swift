@@ -20,7 +20,7 @@ public final class OneViewContentController: NSViewController {
     private var requestID = UUID()
     private var loadTask: Task<Void, Never>?
     private var pendingIntent: ContentIntent?
-    private let textTransitionLease = EmbeddedTextTransitionLease()
+    private weak var textTransitionController: TextPresentationController?
 
     private lazy var renderer = EmbeddedPresentationRenderer(parentController: self)
     private lazy var presentationSession = EmbeddedPresentationSession(
@@ -121,7 +121,9 @@ public final class OneViewContentController: NSViewController {
 
     @discardableResult
     public func save() async -> Bool {
-        guard let document = presentationSession.currentTextDocument else { return true }
+        guard let controller = presentationSession.currentTextPresentation,
+              let document = controller.document
+        else { return true }
         return await document.flush()
     }
 
@@ -133,7 +135,7 @@ public final class OneViewContentController: NSViewController {
         Task { [weak self] in
             guard let self else { return }
             await presentationSession.suspend()
-            resumeFrozenTextDocumentIfVisible(allowsEditing: allowsEditing)
+            endTextTransitionIfVisible(allowsEditing: allowsEditing)
         }
     }
 }
@@ -187,21 +189,21 @@ private extension OneViewContentController {
                 guard requestID == self.requestID, !Task.isCancelled else { return }
                 renderer.clear()
                 accept(target)
-                finishTextTransition(allowsEditing: target.mode == .edit)
+                endTextTransitionIfVisible(allowsEditing: target.mode == .edit)
                 state = .empty
                 return
             }
             try await load(targetURL, mode: target.mode, requestID: requestID)
             guard requestID == self.requestID, !Task.isCancelled else { return }
             accept(target)
-            finishTextTransition(allowsEditing: target.mode == .edit)
+            endTextTransitionIfVisible(allowsEditing: target.mode == .edit)
             state = .ready(targetURL)
         } catch is CancellationError {
             return
         } catch {
             guard requestID == self.requestID else { return }
             pendingIntent = nil
-            resumeFrozenTextDocumentIfVisible(allowsEditing: mode == .edit)
+            endTextTransitionIfVisible(allowsEditing: mode == .edit)
             guard let targetURL = target.fileURL else { return }
             presentFailure(for: targetURL, message: error.localizedDescription)
         }
@@ -211,7 +213,9 @@ private extension OneViewContentController {
         for target: ContentIntent,
         requestID: UUID
     ) async -> Bool {
-        guard let document = presentationSession.currentTextDocument else { return true }
+        guard let controller = presentationSession.currentTextPresentation,
+              let document = controller.document
+        else { return true }
         if document.isModified {
             let saved = await document.flush()
             guard requestID == self.requestID else { return false }
@@ -225,11 +229,11 @@ private extension OneViewContentController {
                 return false
             }
         }
-        if textTransitionLease.document == nil {
-            guard textTransitionLease.acquire(document) else { return false }
-            presentationSession.updateCurrentTextPresentation(allowsEditing: false)
+        if textTransitionController == nil {
+            textTransitionController = controller
+            controller.beginEditTransition()
         }
-        guard textTransitionLease.document === document else { return false }
+        guard textTransitionController === controller else { return false }
         return requestID == self.requestID && !Task.isCancelled
     }
 
@@ -272,18 +276,11 @@ private extension OneViewContentController {
         pendingIntent = nil
     }
 
-    func finishTextTransition(allowsEditing: Bool) {
-        guard textTransitionLease.release(
-            visibleDocument: presentationSession.currentTextDocument
-        ) != nil else { return }
-        presentationSession.updateCurrentTextPresentation(allowsEditing: allowsEditing)
-    }
-
-    func resumeFrozenTextDocumentIfVisible(allowsEditing: Bool) {
-        guard textTransitionLease.release(
-            visibleDocument: presentationSession.currentTextDocument
-        ) != nil else { return }
-        presentationSession.updateCurrentTextPresentation(allowsEditing: allowsEditing)
+    func endTextTransitionIfVisible(allowsEditing: Bool) {
+        guard let controller = textTransitionController else { return }
+        textTransitionController = nil
+        guard presentationSession.currentTextPresentation === controller else { return }
+        controller.endEditTransition(allowsEditing: allowsEditing)
     }
 
     func presentFailure(for fileURL: URL, message: String) {

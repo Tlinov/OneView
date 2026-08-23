@@ -19,7 +19,7 @@ enum MermaidDiagramIntegrationHarness {
         window.contentView = presentation.canvasView
         window.orderFrontRegardless()
         try await presentation.prepareReplacement(document)
-        try presentation.commitPreparedReplacement(document)
+        try await presentation.commitPreparedReplacement(document)
         let controller = NSHostingController(
             rootView: TextDocumentCanvas(presentation: presentation)
         )

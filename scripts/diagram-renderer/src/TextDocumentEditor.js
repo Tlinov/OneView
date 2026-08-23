@@ -70,6 +70,7 @@ export class TextDocumentEditor {
   }
 
   async prepareDocument(payload) {
+    this.finalizeAcknowledgedCommit();
     if (payload.revision < this.preparationRevision) {
       return this.result("stale");
     }
@@ -111,6 +112,7 @@ export class TextDocumentEditor {
     this.installedDocument = {
       candidate,
       previous: this.capturePresentation(),
+      acknowledged: false,
     };
     this.preparedDocument = null;
     this.applyCandidate(candidate);
@@ -120,13 +122,23 @@ export class TextDocumentEditor {
 
   acknowledgeCommit(revision) {
     const installed = this.requireInstalled(revision);
+    if (installed.acknowledged) return this.result("committed");
     this.committedRevision = Math.max(this.committedRevision, revision);
     this.pendingRevision = this.committedRevision;
     this.commitCount += 1;
-    this.installedDocument = null;
+    installed.acknowledged = true;
     this.setEditingEnabled(installed.candidate.payload.isEditable === true);
     this.postVisibleDocument();
     return this.result("committed");
+  }
+
+  finalizeCommit(revision) {
+    const installed = this.requireInstalled(revision);
+    if (!installed.acknowledged) {
+      throw bridgeError("commit_unacknowledged", "Installed document has no commit receipt");
+    }
+    this.installedDocument = null;
+    return this.result("finalized");
   }
 
   async rollbackCommit(revision) {
@@ -205,6 +217,9 @@ export class TextDocumentEditor {
       isEditable: this.isEditable,
       standaloneMermaidSourceRevealed: this.standaloneMermaidSourceRevealed,
       visibleGeneration: this.visibleGeneration,
+      pendingRevision: this.pendingRevision,
+      committedRevision: this.committedRevision,
+      commitCount: this.commitCount,
     };
   }
 
@@ -233,11 +248,18 @@ export class TextDocumentEditor {
     this.isEditable = previous.isEditable;
     this.standaloneMermaidSourceRevealed = previous.standaloneMermaidSourceRevealed;
     this.visibleGeneration = previous.visibleGeneration;
+    this.pendingRevision = previous.pendingRevision;
+    this.committedRevision = previous.committedRevision;
+    this.commitCount = previous.commitCount;
     this.applyingNativeState = true;
     this.suppressedNativeSource = previous.context?.source || "";
     this.view.setState(previous.state);
     this.applyingNativeState = false;
     this.refreshPreview();
+  }
+
+  finalizeAcknowledgedCommit() {
+    if (this.installedDocument?.acknowledged) this.installedDocument = null;
   }
 
   createState(source, profile, languageExtension, editable) {

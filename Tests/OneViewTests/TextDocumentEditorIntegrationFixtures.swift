@@ -99,7 +99,7 @@ final class TextCoordinatorFixture {
                     replaceSourceOverride: { _ in true }
                 )
                 try Task.checkCancellation()
-                try presentation.commitPreparedReplacement(document)
+                try await presentation.commitPreparedReplacement(document)
                 presentation.update(behavior: .staging)
             } catch is CancellationError {
                 // Fixture teardown owns cancellation.

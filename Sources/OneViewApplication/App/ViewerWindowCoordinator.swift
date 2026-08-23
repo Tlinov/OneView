@@ -189,9 +189,23 @@ final class ViewerWindowCoordinator {
         else { return }
         if pendingCandidate?.state == .committed {
             refreshHiddenViewerHost()
+            scheduleCommittedPresentation(
+                of: pendingPresentationAssetID,
+                in: window
+            )
             return
         }
         guard pendingCandidate == nil else { return }
+        scheduleCommittedPresentation(
+            of: pendingPresentationAssetID,
+            in: window
+        )
+    }
+
+    private func scheduleCommittedPresentation(
+        of pendingPresentationAssetID: URL,
+        in window: NSWindow
+    ) {
         presentationTask?.cancel()
         presentationTask = Task { [weak self, weak window] in
             await Task.yield()

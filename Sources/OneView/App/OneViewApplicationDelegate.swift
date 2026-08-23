@@ -79,6 +79,10 @@ extension OneViewApplicationDelegate {
         let window = viewerWindow()
         let openedAssetID = openPendingFile()
         requestPresentation(of: window, awaiting: openedAssetID)
+        OneViewRuntimeVerification.writeIfRequested(
+            viewerWindow: window,
+            settingsController: settingsWindowController
+        )
     }
 
     func application(_: NSApplication, open urls: [URL]) {

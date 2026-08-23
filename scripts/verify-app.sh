@@ -4,6 +4,175 @@ set -euo pipefail
 ROOT="${0:A:h:h}"
 source "$ROOT/scripts/release-common.sh"
 
+verify_version_contract() {
+    local plist="$1"
+    local receipt="$2"
+    local expected_marketing expected_build
+    expected_marketing="$(manifest_value marketingVersion string)"
+    expected_build="$(manifest_value buildNumber integer)"
+    [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" == \
+        "$expected_marketing" ]] || {
+        print -u2 "app has the wrong marketing version"
+        return 1
+    }
+    [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" == \
+        "$expected_build" ]] || {
+        print -u2 "app has the wrong build version"
+        return 1
+    }
+    [[ "$(/usr/bin/plutil -extract marketingVersion raw "$receipt")" == \
+        "$expected_marketing" ]] || {
+        print -u2 "BuildReceipt has the wrong marketing version"
+        return 1
+    }
+    [[ "$(/usr/bin/plutil -extract buildNumber raw "$receipt")" == \
+        "$expected_build" ]] || {
+        print -u2 "BuildReceipt has the wrong build version"
+        return 1
+    }
+}
+
+verify_architecture_contract() {
+    local executable="$1"
+    local receipt="$2"
+    local expected actual
+    expected="$(manifest_value architecture string)"
+    actual="$(/usr/bin/lipo -archs "$executable")" || {
+        print -u2 "unable to inspect OneView architecture"
+        return 1
+    }
+    [[ "$actual" == "$expected" ]] || {
+        print -u2 "unexpected OneView architecture: $actual"
+        return 1
+    }
+    [[ "$(/usr/bin/plutil -extract architectures raw "$receipt")" == 1 && \
+        "$(/usr/bin/plutil -extract architectures.0 raw "$receipt")" == "$expected" ]] || {
+        print -u2 "BuildReceipt has the wrong architecture"
+        return 1
+    }
+}
+
+verify_stapled_ticket() {
+    local app="$1"
+    /usr/bin/xcrun stapler validate "$app" || {
+        print -u2 "notarized app is missing a valid stapled ticket"
+        return 1
+    }
+}
+
+expect_failure() {
+    local message="$1"
+    shift
+    if "$@" >/dev/null 2>&1; then
+        print -u2 "AppBundleVerifier self-test failed: $message"
+        return 1
+    fi
+}
+
+self_test() {
+    validate_release_manifest
+    local directory plist receipt app executable architecture_source expected_executable
+    local wrong_executable wrong_arch candidate
+    directory="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/oneview-verifier.XXXXXX")"
+    plist="$directory/Info.plist"
+    receipt="$directory/BuildReceipt.plist"
+    app="$directory/AdHoc.app"
+    executable="$app/Contents/MacOS/OneView"
+    architecture_source="$directory/architecture.c"
+    expected_executable="$directory/ExpectedArchitecture"
+    wrong_executable="$directory/WrongArchitecture"
+    trap '/bin/rm -rf "$directory"' EXIT
+
+    /usr/bin/plutil -create xml1 "$plist"
+    /usr/bin/plutil -insert CFBundleShortVersionString -string \
+        "$(manifest_value marketingVersion string)" "$plist"
+    /usr/bin/plutil -insert CFBundleVersion -string \
+        "$(manifest_value buildNumber integer)" "$plist"
+    /usr/bin/plutil -create xml1 "$receipt"
+    /usr/bin/plutil -insert marketingVersion -string \
+        "$(manifest_value marketingVersion string)" "$receipt"
+    /usr/bin/plutil -insert buildNumber -integer \
+        "$(manifest_value buildNumber integer)" "$receipt"
+    /usr/bin/plutil -insert architectures -array "$receipt"
+    /usr/bin/plutil -insert architectures.0 -string \
+        "$(manifest_value architecture string)" "$receipt"
+    verify_version_contract "$plist" "$receipt"
+
+    /usr/bin/plutil -replace CFBundleShortVersionString -string 9.9.9 "$plist"
+    expect_failure "wrong marketing version was accepted" \
+        verify_version_contract "$plist" "$receipt"
+    /usr/bin/plutil -replace CFBundleShortVersionString -string \
+        "$(manifest_value marketingVersion string)" "$plist"
+    /usr/bin/plutil -replace buildNumber -integer 999 "$receipt"
+    expect_failure "wrong build version was accepted" \
+        verify_version_contract "$plist" "$receipt"
+    /usr/bin/plutil -replace buildNumber -integer \
+        "$(manifest_value buildNumber integer)" "$receipt"
+
+    print 'int main(void) { return 0; }' > "$architecture_source"
+    /usr/bin/xcrun clang -arch "$(manifest_value architecture string)" \
+        "$architecture_source" -o "$expected_executable"
+    verify_architecture_contract "$expected_executable" "$receipt"
+    /usr/bin/plutil -replace architectures.0 -string x86_64 "$receipt"
+    expect_failure "wrong BuildReceipt architecture was accepted" \
+        verify_architecture_contract "$expected_executable" "$receipt"
+    /usr/bin/plutil -replace architectures.0 -string \
+        "$(manifest_value architecture string)" "$receipt"
+
+    wrong_arch=""
+    for candidate in $(/usr/bin/lipo -archs /usr/bin/true); do
+        if [[ "$candidate" != "$(manifest_value architecture string)" ]]; then
+            wrong_arch="$candidate"
+            break
+        fi
+    done
+    [[ -n "$wrong_arch" ]] || {
+        print -u2 "AppBundleVerifier self-test needs a non-release system architecture"
+        return 1
+    }
+    /usr/bin/lipo /usr/bin/true -thin "$wrong_arch" -output "$wrong_executable"
+    expect_failure "wrong executable architecture was accepted" \
+        verify_architecture_contract "$wrong_executable" "$receipt"
+
+    /bin/mkdir -p "$app/Contents/MacOS"
+    /bin/cp /usr/bin/true "$executable"
+    /bin/chmod +x "$executable"
+    /usr/bin/plutil -create xml1 "$app/Contents/Info.plist"
+    /usr/bin/plutil -insert CFBundleIdentifier -string com.oneview.verifier-self-test \
+        "$app/Contents/Info.plist"
+    /usr/bin/plutil -insert CFBundleExecutable -string OneView "$app/Contents/Info.plist"
+    /usr/bin/plutil -insert CFBundlePackageType -string APPL "$app/Contents/Info.plist"
+    /usr/bin/plutil -insert CFBundleVersion -string 1 "$app/Contents/Info.plist"
+    /usr/bin/codesign --force --sign - "$app" >/dev/null 2>&1
+    /usr/bin/codesign --verify --deep --strict "$app"
+    expect_failure "distribution accepted an ad-hoc app" \
+        verify_distribution_signature "$app"
+
+    local valid_signature wrong_team_signature
+    valid_signature="Authority=$ONEVIEW_DISTRIBUTION_IDENTITY
+TeamIdentifier=$(manifest_value signingTeamIdentifier string)
+flags=0x10000(runtime)
+Timestamp=Aug 23, 2026 at 00:00:00"
+    validate_distribution_signature_output "$valid_signature"
+    wrong_team_signature="Authority=$ONEVIEW_DISTRIBUTION_IDENTITY
+TeamIdentifier=WRONGTEAM1
+flags=0x10000(runtime)
+Timestamp=Aug 23, 2026 at 00:00:00"
+    expect_failure "distribution accepted the wrong Team ID" \
+        validate_distribution_signature_output "$wrong_team_signature"
+    expect_failure "notarized policy accepted an app without a stapled ticket" \
+        verify_stapled_ticket "$app"
+
+    trap - EXIT
+    /bin/rm -rf "$directory"
+    print "AppBundleVerifier self-test passed"
+}
+
+if [[ "${1:-}" == --self-test ]]; then
+    self_test
+    exit 0
+fi
+
 POLICY="development"
 if [[ "${1:-}" == --policy=* ]]; then
     POLICY="${1#--policy=}"
@@ -28,11 +197,8 @@ MODULE_RESOURCES="$APP/Contents/Resources/OneView_OneView.bundle"
 /usr/bin/plutil -p "$RECEIPT" >/dev/null
 [[ "$(/usr/bin/plutil -extract schemaVersion raw "$RECEIPT")" == 2 ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")" == "$(manifest_value bundleIdentifier string)" ]]
-[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")" == "$(manifest_value marketingVersion string)" ]]
-[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")" == "$(manifest_value buildNumber integer)" ]]
+verify_version_contract "$PLIST" "$RECEIPT"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$PLIST")" == "$(manifest_value minimumSystemVersion string)" ]]
-[[ "$(/usr/bin/plutil -extract marketingVersion raw "$RECEIPT")" == "$(manifest_value marketingVersion string)" ]]
-[[ "$(/usr/bin/plutil -extract buildNumber raw "$RECEIPT")" == "$(manifest_value buildNumber integer)" ]]
 [[ "$(/usr/bin/plutil -extract releaseTag raw "$RECEIPT")" == "$(release_tag)" ]]
 [[ "$(/usr/bin/plutil -extract releaseRole raw "$RECEIPT")" == "$(release_role)" ]]
 [[ "$(/usr/bin/plutil -extract productName raw "$RECEIPT")" == "$(manifest_value productName string)" ]]
@@ -51,8 +217,6 @@ MODULE_RESOURCES="$APP/Contents/Resources/OneView_OneView.bundle"
     "$(/usr/bin/shasum -a 256 "$ONEVIEW_RELEASE_MANIFEST" | /usr/bin/awk '{print $1}')" ]]
 [[ "$(/usr/bin/plutil -extract rendererSHA256 raw "$RECEIPT")" == \
     "$(directory_tree_sha256 "$MODULE_RESOURCES/DocumentRenderer")" ]]
-[[ "$(/usr/bin/plutil -extract architectures.0 raw "$RECEIPT")" == "$(manifest_value architecture string)" ]]
-[[ "$(/usr/bin/plutil -extract architectures raw "$RECEIPT")" == 1 ]]
 [[ -n "$(/usr/bin/plutil -extract toolchain.swift raw "$RECEIPT")" ]]
 [[ -n "$(/usr/bin/plutil -extract toolchain.xcode raw "$RECEIPT")" ]]
 [[ -n "$(/usr/bin/plutil -extract toolchain.sdk raw "$RECEIPT")" ]]
@@ -96,10 +260,7 @@ if /usr/bin/plutil -extract CFBundleDocumentTypes.4.LSItemContentTypes raw "$PLI
     print -u2 "packaged HTML declaration claims a broad content type"
     exit 1
 fi
-[[ "$(/usr/bin/lipo -archs "$EXECUTABLE")" == "$(manifest_value architecture string)" ]] || {
-    print -u2 "unexpected OneView architecture: $(/usr/bin/lipo -archs "$EXECUTABLE")"
-    exit 1
-}
+verify_architecture_contract "$EXECUTABLE" "$RECEIPT"
 /usr/bin/otool -L "$EXECUTABLE" | /usr/bin/grep -Fq '@rpath/Sparkle.framework/Versions/B/Sparkle'
 /usr/bin/otool -l "$EXECUTABLE" | /usr/bin/grep -Fq '@executable_path/../Frameworks'
 [[ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw \
@@ -120,12 +281,7 @@ else
     [[ "$(/usr/bin/plutil -extract signingPolicy raw "$RECEIPT")" == distribution ]]
     [[ "$(/usr/bin/plutil -extract sourceDirty raw "$RECEIPT")" == false ]]
     [[ "$(/usr/bin/plutil -extract sourceCommit raw "$RECEIPT")" != unknown ]]
-    TEAM_ID="$(manifest_value signingTeamIdentifier string)"
-    SIGNATURE="$(/usr/bin/codesign -d --verbose=4 "$APP" 2>&1)"
-    print -r -- "$SIGNATURE" | /usr/bin/grep -Fq "Authority=Developer ID Application: FINLEY KIWM Q (M94V58FCVP)"
-    print -r -- "$SIGNATURE" | /usr/bin/grep -Fq "TeamIdentifier=$TEAM_ID"
-    print -r -- "$SIGNATURE" | /usr/bin/grep -Eq 'flags=.*runtime'
-    print -r -- "$SIGNATURE" | /usr/bin/grep -Fq 'Timestamp='
+    verify_distribution_signature "$APP"
 
     [[ "$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$PLIST")" == "$(manifest_value sparkleFeedURL string)" ]]
     [[ "$(/usr/libexec/PlistBuddy -c 'Print :SURequireSignedFeed' "$PLIST")" == true ]]
@@ -147,13 +303,7 @@ else
         "$SPARKLE/Versions/B/Autoupdate" \
         "$SPARKLE"; do
         [[ -e "$component" ]] || { print -u2 "missing signed component: $component"; exit 1; }
-        /usr/bin/codesign --verify --strict --verbose=2 "$component"
-        COMPONENT_SIGNATURE="$(/usr/bin/codesign -d --verbose=4 "$component" 2>&1)"
-        print -r -- "$COMPONENT_SIGNATURE" | /usr/bin/grep -Fq \
-            "Authority=Developer ID Application: FINLEY KIWM Q (M94V58FCVP)"
-        print -r -- "$COMPONENT_SIGNATURE" | /usr/bin/grep -Fq "TeamIdentifier=$TEAM_ID"
-        print -r -- "$COMPONENT_SIGNATURE" | /usr/bin/grep -Eq 'flags=.*runtime'
-        print -r -- "$COMPONENT_SIGNATURE" | /usr/bin/grep -Fq 'Timestamp='
+        verify_distribution_signature "$component"
     done
 
     ENTITLEMENTS="$(/usr/bin/codesign -d --entitlements :- "$APP" 2>/dev/null || true)"
@@ -164,7 +314,7 @@ else
 fi
 
 if [[ "$POLICY" == notarized ]]; then
-    /usr/bin/xcrun stapler validate "$APP"
+    verify_stapled_ticket "$APP"
 fi
 
 echo "Verified $POLICY app: $APP"

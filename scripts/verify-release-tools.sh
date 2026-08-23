@@ -81,6 +81,8 @@ PUBLISH_LINE="$(/usr/bin/grep -n 'draft=false' scripts/publish-release.sh | \
 /usr/bin/swiftc -typecheck scripts/verify-localizations.swift
 scripts/app-bundle-builder.sh --self-test
 scripts/app-bundle-signer.sh --self-test
+scripts/verify-app.sh --self-test
+/usr/bin/python3 scripts/verify-runtime-interface-receipt.py --self-test
 /usr/bin/swift scripts/atomic-app-replacer.swift --self-test
 /usr/bin/env \
     CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$ROOT/.build/module-cache}" \

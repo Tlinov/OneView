@@ -4,7 +4,6 @@ set -euo pipefail
 ROOT="${0:A:h:h}"
 readonly SCRIPT_PATH="${0:A}"
 source "$ROOT/scripts/release-common.sh"
-readonly DISTRIBUTION_IDENTITY="Developer ID Application: FINLEY KIWM Q (M94V58FCVP)"
 
 validate_policy() {
     local policy="$1"
@@ -23,7 +22,7 @@ validate_policy() {
         distribution)
             : "${ONEVIEW_CODESIGN_IDENTITY:?distribution signing requires ONEVIEW_CODESIGN_IDENTITY}"
             : "${ONEVIEW_SPARKLE_PUBLIC_KEY:?distribution signing requires ONEVIEW_SPARKLE_PUBLIC_KEY}"
-            [[ "$ONEVIEW_CODESIGN_IDENTITY" == "$DISTRIBUTION_IDENTITY" ]] || {
+            [[ "$ONEVIEW_CODESIGN_IDENTITY" == "$ONEVIEW_DISTRIBUTION_IDENTITY" ]] || {
                 print -u2 "distribution signing requires the exact OneView Developer ID identity"
                 return 2
             }
@@ -120,26 +119,7 @@ sign_bundle() {
     /usr/bin/codesign "${app_options[@]}" "$app"
 
     if [[ "$policy" == distribution ]]; then
-        local signature
-        signature="$(/usr/bin/codesign -d --verbose=4 "$app" 2>&1)"
-        print -r -- "$signature" | /usr/bin/grep -Fq \
-            "Authority=$DISTRIBUTION_IDENTITY" || {
-            print -u2 "signed app has the wrong Developer ID authority"
-            return 1
-        }
-        print -r -- "$signature" | /usr/bin/grep -Fq \
-            "TeamIdentifier=$(manifest_value signingTeamIdentifier string)" || {
-            print -u2 "signed app has the wrong team identifier"
-            return 1
-        }
-        print -r -- "$signature" | /usr/bin/grep -Eq 'flags=.*runtime' || {
-            print -u2 "signed app is missing hardened runtime"
-            return 1
-        }
-        print -r -- "$signature" | /usr/bin/grep -Fq 'Timestamp=' || {
-            print -u2 "signed app is missing a trusted timestamp"
-            return 1
-        }
+        verify_distribution_signature "$app"
     fi
 }
 
@@ -163,6 +143,21 @@ self_test() {
         /usr/bin/env ONEVIEW_CODESIGN_IDENTITY=unexpected \
         ONEVIEW_SPARKLE_PUBLIC_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         "$SCRIPT_PATH" preflight distribution
+    local valid_signature ad_hoc_signature wrong_team_signature
+    valid_signature="Authority=$ONEVIEW_DISTRIBUTION_IDENTITY
+TeamIdentifier=$(manifest_value signingTeamIdentifier string)
+flags=0x10000(runtime)
+Timestamp=Aug 23, 2026 at 00:00:00"
+    validate_distribution_signature_output "$valid_signature"
+    ad_hoc_signature=$'Executable=/tmp/OneView\nSignature=adhoc\nTeamIdentifier=not set\nflags=0x10000(runtime)'
+    expect_failure "distribution accepted an ad-hoc signature" \
+        validate_distribution_signature_output "$ad_hoc_signature"
+    wrong_team_signature="Authority=$ONEVIEW_DISTRIBUTION_IDENTITY
+TeamIdentifier=WRONGTEAM1
+flags=0x10000(runtime)
+Timestamp=Aug 23, 2026 at 00:00:00"
+    expect_failure "distribution accepted the wrong Team ID" \
+        validate_distribution_signature_output "$wrong_team_signature"
 
     local directory framework version
     directory="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/oneview-signer.XXXXXX")"

@@ -83,6 +83,8 @@ verify_isolated_launch() {
     local language="$1"
     local locale="$2"
     local temporary_home="$TEMPORARY_ROOT/Home-$language"
+    local receipt="$TEMPORARY_ROOT/RuntimeReceipt-$language.json"
+    local failure="$receipt.error"
     /bin/mkdir -p "$temporary_home/Library/Preferences" \
         "$temporary_home/Library/Application Support" \
         "$temporary_home/Library/Saved Application State"
@@ -92,6 +94,7 @@ verify_isolated_launch() {
         --env "HOME=$temporary_home" \
         --env "CFFIXED_USER_HOME=$temporary_home" \
         --env "ONEVIEW_RUNTIME_VERIFICATION=1" \
+        --env "ONEVIEW_RUNTIME_VERIFICATION_OUTPUT=$receipt" \
         "$APP" --args -AppleLanguages "($language)" -AppleLocale "$locale"
 
     local pid=""
@@ -111,7 +114,19 @@ verify_isolated_launch() {
         print -u2 "the exact OneView app did not launch for AppleLanguages=$language: $EXPECTED"
         return 1
     }
-    /bin/sleep 1
+    for _ in {1..100}; do
+        [[ ! -f "$receipt" && ! -f "$failure" ]] || break
+        /bin/kill -0 "$pid"
+        /bin/sleep 0.1
+    done
+    if [[ -f "$failure" ]]; then
+        print -u2 "runtime interface verification failed for $language: $(<"$failure")"
+        return 1
+    fi
+    [[ -f "$receipt" ]] || {
+        print -u2 "runtime interface receipt was not produced for $language"
+        return 1
+    }
     /bin/kill -0 "$pid"
     local environment
     environment="$(/bin/ps eww -p "$pid" -o command=)"
@@ -131,9 +146,11 @@ verify_isolated_launch() {
         print -u2 "runtime verification did not launch with AppleLocale=$locale"
         return 1
     }
+    /usr/bin/python3 "$ROOT/scripts/verify-runtime-interface-receipt.py" \
+        "$receipt" "$ROOT/Sources/OneView/Resources/Localizable.xcstrings" "$language"
     terminate_candidate
     verify_production_state
-    print "Runtime launch verified for AppleLanguages=$language in isolated state"
+    print "Runtime interface verified for AppleLanguages=$language in isolated state"
 }
 
 verify_isolated_launch en en_US

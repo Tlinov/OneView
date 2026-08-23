@@ -2,6 +2,7 @@
 
 ONEVIEW_ROOT="${0:A:h:h}"
 ONEVIEW_RELEASE_MANIFEST="${ONEVIEW_RELEASE_MANIFEST:-$ONEVIEW_ROOT/Resources/ReleaseManifest.json}"
+readonly ONEVIEW_DISTRIBUTION_IDENTITY="Developer ID Application: FINLEY KIWM Q (M94V58FCVP)"
 
 manifest_value() {
     /usr/bin/plutil -extract "$1" raw -expect "$2" "$ONEVIEW_RELEASE_MANIFEST"
@@ -156,6 +157,41 @@ assert_release_tag() {
         print -u2 "release commit must carry exact tag $(release_tag), got ${actual:-none}"
         return 1
     }
+}
+
+validate_distribution_signature_output() {
+    local signature="$1"
+    local team_id
+    team_id="$(manifest_value signingTeamIdentifier string)"
+    if print -r -- "$signature" | /usr/bin/grep -Fq 'Signature=adhoc'; then
+        print -u2 "distribution signature is ad-hoc"
+        return 1
+    fi
+    print -r -- "$signature" | /usr/bin/grep -Fq \
+        "Authority=$ONEVIEW_DISTRIBUTION_IDENTITY" || {
+        print -u2 "distribution signature has the wrong Developer ID authority"
+        return 1
+    }
+    print -r -- "$signature" | /usr/bin/grep -Fq "TeamIdentifier=$team_id" || {
+        print -u2 "distribution signature has the wrong team identifier"
+        return 1
+    }
+    print -r -- "$signature" | /usr/bin/grep -Eq 'flags=.*runtime' || {
+        print -u2 "distribution signature is missing hardened runtime"
+        return 1
+    }
+    print -r -- "$signature" | /usr/bin/grep -Fq 'Timestamp=' || {
+        print -u2 "distribution signature is missing a trusted timestamp"
+        return 1
+    }
+}
+
+verify_distribution_signature() {
+    local bundle="$1"
+    /usr/bin/codesign --verify --deep --strict --verbose=2 "$bundle"
+    local signature
+    signature="$(/usr/bin/codesign -d --verbose=4 "$bundle" 2>&1)"
+    validate_distribution_signature_output "$signature"
 }
 
 plist_set_string() {

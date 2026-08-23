@@ -199,13 +199,14 @@ if /usr/bin/otool -L "$consumer" | /usr/bin/grep -Fq "Sparkle.framework"; then
     fail "external OneViewKit consumer links Sparkle"
 fi
 if /usr/bin/find "$work/.build" \( \
-    -name "Sparkle.framework" -o -name "Sparkle.build" -o \
-    -name "OneViewApplication.build" \
+    -name "Sparkle.framework" -o \
+    -name "OneViewApplication.swiftmodule" -o \
+    -path "*/OneViewApplication.build/*.o" \
 \) -print -quit \
     | /usr/bin/grep -q .; then
-    fail "external OneViewKit consumer materialized app-only code"
+    fail "external OneViewKit consumer compiled app-only code"
 fi
-if /usr/bin/grep -Eq -- '(-framework[[:space:]]+Sparkle|-lSparkle|Sparkle\.framework/Versions/[A-Za-z]+/Sparkle)' \
+if /usr/bin/grep -Eq -- '(-framework[[:space:]]+Sparkle|-lSparkle|Sparkle\.framework/Versions/[A-Za-z]+/Sparkle|-module-name[[:space:]]+OneViewApplication)' \
     "$work/build.log"; then
     fail "external OneViewKit consumer compiled or linked app-only code"
 fi

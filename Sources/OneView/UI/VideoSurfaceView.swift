@@ -29,7 +29,9 @@ package final class VideoSurfaceView: NSView {
                 continuation.yield(layer.isReadyForDisplay)
             }
             let owner = VideoLayerObservationOwner(observation)
-            continuation.onTermination = { _ in owner.invalidate() }
+            continuation.onTermination = { _ in
+                Task { @MainActor in owner.invalidate() }
+            }
         }
     }
 
@@ -91,7 +93,8 @@ package final class VideoSurfaceView: NSView {
     }
 }
 
-private final class VideoLayerObservationOwner: @unchecked Sendable {
+@MainActor
+private final class VideoLayerObservationOwner {
     private let observation: NSKeyValueObservation
 
     init(_ observation: NSKeyValueObservation) {

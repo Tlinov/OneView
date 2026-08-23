@@ -2,7 +2,7 @@
 import Foundation
 @preconcurrency import PDFKit
 
-final class PDFKitRenderingExecutor: @unchecked Sendable {
+final class PDFKitRenderingExecutor: Sendable {
     private let queue: DispatchQueue
     private let identityKey = DispatchSpecificKey<UUID>()
     private let identity = UUID()

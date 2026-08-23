@@ -81,7 +81,7 @@ final class NamedPipePresentationTraceTransport: PresentationTraceTransport {
     }
 }
 
-private final class PresentationTraceReceiveBox: @unchecked Sendable {
+private final class PresentationTraceReceiveBox: Sendable {
     private let receive: @MainActor (String, PresentationTraceResponseSink) -> Void
 
     init(receive: @escaping @MainActor (String, PresentationTraceResponseSink) -> Void) {

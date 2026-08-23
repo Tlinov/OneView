@@ -70,7 +70,7 @@ package final class VideoPlaybackController: ObservableObject {
         observePlayback()
     }
 
-    deinit {
+    isolated deinit {
         previewSeekTask?.cancel()
         player.pause()
         if let timeObserver {
@@ -324,7 +324,7 @@ private enum VideoFirstFrameProbe {
     }
 }
 
-private final class VideoObserverToken: @unchecked Sendable {
+private final class VideoObserverToken {
     let value: Any
 
     init(_ value: Any) {

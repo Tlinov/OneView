@@ -4,7 +4,7 @@ import Foundation
 /// A retained directory descriptor and its capability boundary. Resource
 /// lookup walks from this descriptor with `openat`; authorization and opening
 /// therefore name the same filesystem object even while paths are renamed.
-final class EmbeddedDocumentResourceRoot: @unchecked Sendable {
+final class EmbeddedDocumentResourceRoot: Sendable {
     private let descriptor: Int32
     private let authorizedRootPrefixes: [[String]]
 

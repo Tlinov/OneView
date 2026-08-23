@@ -29,17 +29,17 @@ struct QuickLookPreviewRenderer: PassivePreviewRendering {
             do {
                 try await race.resolve(.success(generate(request.url, size)))
             } catch is CancellationError {
-                race.resolve(.failure(CancellationError()))
+                await race.resolve(.failure(CancellationError()))
             } catch let error as PresentationPreparationError {
-                race.resolve(.failure(error))
+                await race.resolve(.failure(error))
             } catch {
-                race.resolve(.failure(PresentationPreparationError.renderingFailed))
+                await race.resolve(.failure(PresentationPreparationError.renderingFailed))
             }
         }
         let deadline = Task {
             do {
                 try await Task.sleep(for: responseTimeout)
-                race.resolve(.failure(PresentationPreparationError.timedOut))
+                await race.resolve(.failure(PresentationPreparationError.timedOut))
             } catch {
                 return
             }
@@ -54,7 +54,7 @@ struct QuickLookPreviewRenderer: PassivePreviewRendering {
         } onCancel: {
             decoding.cancel()
             deadline.cancel()
-            race.resolve(.failure(CancellationError()))
+            Task { await race.resolve(.failure(CancellationError())) }
         }
         return PassivePreviewArtifact(
             image: image,
@@ -66,54 +66,55 @@ struct QuickLookPreviewRenderer: PassivePreviewRendering {
     }
 
     private static func generateThumbnail(url: URL, size: CGSize) async throws -> CGImage {
-        let request = QuickLookRequestBox(QLThumbnailGenerator.Request(
+        let request = QuickLookRequestOwner(QLThumbnailGenerator.Request(
             fileAt: url,
             size: size,
             scale: 1,
             representationTypes: .thumbnail
         ))
-        let representation = try await withTaskCancellationHandler {
-            try await QLThumbnailGenerator.shared.generateBestRepresentation(for: request.value)
+        return try await withTaskCancellationHandler {
+            try await request.generate()
         } onCancel: {
-            QLThumbnailGenerator.shared.cancel(request.value)
+            Task { await request.cancel() }
         }
-        return representation.cgImage
     }
 }
 
-private final class QuickLookDecodeRace: @unchecked Sendable {
-    private let lock = NSLock()
+private actor QuickLookDecodeRace {
     private var continuation: CheckedContinuation<CGImage, Error>?
     private var result: Result<CGImage, Error>?
 
     func wait() async throws -> CGImage {
         try await withCheckedThrowingContinuation { continuation in
-            let resolved: Result<CGImage, Error>? = lock.withLock {
-                if let result = self.result { return result }
-                self.continuation = continuation
-                return nil
+            if let result {
+                continuation.resume(with: result)
+                return
             }
-            if let resolved {
-                continuation.resume(with: resolved)
-            }
+            self.continuation = continuation
         }
     }
 
     func resolve(_ result: Result<CGImage, Error>) {
-        let continuation = lock.withLock {
-            guard self.result == nil else { return nil as CheckedContinuation<CGImage, Error>? }
-            self.result = result
-            defer { self.continuation = nil }
-            return self.continuation
-        }
+        guard self.result == nil else { return }
+        self.result = result
+        let continuation = continuation
+        self.continuation = nil
         continuation?.resume(with: result)
     }
 }
 
-private final class QuickLookRequestBox: @unchecked Sendable {
-    let value: QLThumbnailGenerator.Request
+private actor QuickLookRequestOwner {
+    private let request: QLThumbnailGenerator.Request
 
-    init(_ value: QLThumbnailGenerator.Request) {
-        self.value = value
+    init(_ request: QLThumbnailGenerator.Request) {
+        self.request = request
+    }
+
+    func generate() async throws -> CGImage {
+        try await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).cgImage
+    }
+
+    func cancel() {
+        QLThumbnailGenerator.shared.cancel(request)
     }
 }

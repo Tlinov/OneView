@@ -1,6 +1,6 @@
 import Foundation
 
-final class PDFDocumentSession: @unchecked Sendable {
+final class PDFDocumentSession: Sendable {
     let id = UUID()
     let pendingLoad = PDFPendingLoad()
 }

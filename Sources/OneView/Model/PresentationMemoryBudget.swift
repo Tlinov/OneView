@@ -60,9 +60,9 @@ actor PresentationMemoryBudget {
     /// The epoch makes a pressure event a hard boundary: work that began
     /// before that boundary cannot publish a retained artifact afterwards.
     struct WorkToken: Hashable {
-        fileprivate let id: UUID
-        fileprivate let pressureEpoch: UInt64
-        fileprivate let priority: WorkPriority
+        let id: UUID
+        let pressureEpoch: UInt64
+        let priority: WorkPriority
     }
 
     struct Snapshot: Equatable {
@@ -85,14 +85,14 @@ actor PresentationMemoryBudget {
         return budget
     }()
 
-    private struct ArtifactEntry {
+    struct ArtifactEntry {
         let cost: Int
         let retention: ArtifactRetention
         var accessSequence: UInt64
         let evict: Eviction
     }
 
-    private struct ReservationWaiter {
+    struct ReservationWaiter {
         let id: UUID
         let cost: Int
         let priority: WorkPriority
@@ -100,31 +100,31 @@ actor PresentationMemoryBudget {
         let continuation: CheckedContinuation<UUID, Error>
     }
 
-    private struct ReservationEntry {
+    struct ReservationEntry {
         let cost: Int
         let priority: WorkPriority
         var cancellation: (@Sendable () -> Void)?
         var cancellationRequested = false
     }
 
-    private struct ManagedWorkEntry {
+    struct ManagedWorkEntry {
         let pressureEpoch: UInt64
         let priority: WorkPriority
         let cancel: @Sendable () -> Void
     }
 
-    private let limits: Limits
-    private var entries: [ArtifactID: ArtifactEntry] = [:]
-    private var retainedBytes = 0
-    private var reservations: [UUID: ReservationEntry] = [:]
-    private var reservedBytes = 0
-    private var waiters: [UUID: ReservationWaiter] = [:]
-    private var accessSequence: UInt64 = 0
-    private var reservationSequence: UInt64 = 0
-    private var pressureEpoch: UInt64 = 0
-    private var managedWork: [UUID: ManagedWorkEntry] = [:]
-    private var pressureReleases: [UUID: PressureRelease] = [:]
-    private var memoryPressureMonitor: PresentationMemoryPressureMonitor?
+    let limits: Limits
+    var entries: [ArtifactID: ArtifactEntry] = [:]
+    var retainedBytes = 0
+    var reservations: [UUID: ReservationEntry] = [:]
+    var reservedBytes = 0
+    var waiters: [UUID: ReservationWaiter] = [:]
+    var accessSequence: UInt64 = 0
+    var reservationSequence: UInt64 = 0
+    var pressureEpoch: UInt64 = 0
+    var managedWork: [UUID: ManagedWorkEntry] = [:]
+    var pressureReleases: [UUID: PressureRelease] = [:]
+    var memoryPressureMonitor: PresentationMemoryPressureMonitor?
 
     init(limits: Limits) {
         self.limits = limits
@@ -328,206 +328,5 @@ actor PresentationMemoryBudget {
         memoryPressureMonitor = PresentationMemoryPressureMonitor { [weak self] in
             Task { await self?.handleMemoryPressure() }
         }
-    }
-}
-
-private extension PresentationMemoryBudget {
-    func allowsArtifactAdmission(for token: WorkToken) -> Bool {
-        guard let entry = managedWork[token.id],
-              entry.pressureEpoch == token.pressureEpoch,
-              entry.priority == token.priority
-        else { return false }
-        return token.priority == .visible || token.pressureEpoch == pressureEpoch
-    }
-
-    func cancelManagedWork(_ id: UUID) {
-        guard let entry = managedWork.removeValue(forKey: id) else { return }
-        entry.cancel()
-    }
-
-    func cancelNonVisibleManagedWork() -> [@Sendable () -> Void] {
-        var cancellations: [@Sendable () -> Void] = []
-        for id in Array(managedWork.keys) {
-            guard let entry = managedWork[id], entry.priority != .visible else {
-                continue
-            }
-            managedWork[id] = nil
-            cancellations.append(entry.cancel)
-        }
-        return cancellations
-    }
-
-    func acquireReservation(cost: Int, priority: WorkPriority) async throws -> UUID {
-        try Task.checkCancellation()
-        let cost = max(cost, 0)
-        guard cost <= limits.maximumTransientBytes else {
-            throw PresentationMemoryError.transientLimitExceeded(
-                requestedBytes: cost,
-                maximumBytes: limits.maximumTransientBytes
-            )
-        }
-
-        if waiters.isEmpty, reservedBytes + cost <= limits.maximumTransientBytes {
-            return installReservation(cost: cost, priority: priority)
-        }
-
-        let waiterID = UUID()
-        reservationSequence &+= 1
-        let sequence = reservationSequence
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                waiters[waiterID] = ReservationWaiter(
-                    id: waiterID,
-                    cost: cost,
-                    priority: priority,
-                    sequence: sequence,
-                    continuation: continuation
-                )
-                grantWaitingReservations()
-            }
-        } onCancel: {
-            Task { await self.cancelWaiter(waiterID) }
-        }
-    }
-
-    func installReservation(cost: Int, priority: WorkPriority) -> UUID {
-        let id = UUID()
-        reservations[id] = ReservationEntry(
-            cost: cost,
-            priority: priority
-        )
-        reservedBytes += cost
-        return id
-    }
-
-    func registerCancellation(
-        for id: UUID,
-        cancellation: @escaping @Sendable () -> Void
-    ) {
-        guard var reservation = reservations[id] else {
-            cancellation()
-            return
-        }
-        reservation.cancellation = cancellation
-        let cancellationRequested = reservation.cancellationRequested
-        reservations[id] = reservation
-        if cancellationRequested {
-            cancellation()
-        }
-    }
-
-    func releaseReservation(_ id: UUID) {
-        guard let reservation = reservations.removeValue(forKey: id) else { return }
-        reservedBytes -= reservation.cost
-        grantWaitingReservations()
-    }
-
-    func cancelWaiter(_ id: UUID) {
-        guard let waiter = waiters.removeValue(forKey: id) else { return }
-        waiter.continuation.resume(throwing: CancellationError())
-        grantWaitingReservations()
-    }
-
-    func grantWaitingReservations() {
-        while let waiter = nextWaiter() {
-            guard reservedBytes + waiter.cost <= limits.maximumTransientBytes else { return }
-            waiters[waiter.id] = nil
-            waiter.continuation.resume(returning: installReservation(
-                cost: waiter.cost,
-                priority: waiter.priority
-            ))
-        }
-    }
-
-    func requestNonVisibleReservationCancellation() -> [@Sendable () -> Void] {
-        var cancellations: [@Sendable () -> Void] = []
-        for id in reservations.keys {
-            guard var reservation = reservations[id], reservation.priority != .visible else {
-                continue
-            }
-            reservation.cancellationRequested = true
-            if let cancellation = reservation.cancellation {
-                cancellations.append(cancellation)
-            }
-            reservations[id] = reservation
-        }
-        return cancellations
-    }
-
-    private func nextWaiter() -> ReservationWaiter? {
-        waiters.values.sorted { lhs, rhs in
-            if lhs.priority.rawValue != rhs.priority.rawValue {
-                return lhs.priority.rawValue > rhs.priority.rawValue
-            }
-            return lhs.sequence < rhs.sequence
-        }.first
-    }
-
-    func trimRetainedArtifactsToBudget() -> (actions: [Eviction], removedIDs: Set<ArtifactID>) {
-        guard retainedBytes > limits.maximumRetainedBytes else { return ([], []) }
-        var removedIDs: Set<ArtifactID> = []
-        var actions: [Eviction] = []
-        let candidates = entries.sorted(by: artifactEvictionOrder)
-        for candidate in candidates where retainedBytes > limits.maximumRetainedBytes {
-            removedIDs.insert(candidate.key)
-            actions.append(candidate.value.evict)
-            retainedBytes -= candidate.value.cost
-            entries[candidate.key] = nil
-        }
-        return (actions, removedIDs)
-    }
-
-    func removeEntries(_ ids: [ArtifactID]) -> [Eviction] {
-        ids.compactMap { id in
-            guard let entry = entries.removeValue(forKey: id) else { return nil }
-            retainedBytes -= entry.cost
-            return entry.evict
-        }
-    }
-
-    private func artifactEvictionOrder(
-        _ lhs: Dictionary<ArtifactID, ArtifactEntry>.Element,
-        _ rhs: Dictionary<ArtifactID, ArtifactEntry>.Element
-    ) -> Bool {
-        if lhs.value.retention.rawValue != rhs.value.retention.rawValue {
-            return lhs.value.retention.rawValue < rhs.value.retention.rawValue
-        }
-        return lhs.value.accessSequence < rhs.value.accessSequence
-    }
-
-    func count(_ retention: ArtifactRetention) -> Int {
-        entries.values.count(where: { $0.retention == retention })
-    }
-}
-
-enum PresentationMemoryError: LocalizedError, Equatable {
-    case transientLimitExceeded(requestedBytes: Int, maximumBytes: Int)
-
-    var errorDescription: String? {
-        switch self {
-        case let .transientLimitExceeded(requestedBytes, maximumBytes):
-            OneViewL10n.string(
-                "error.memory_reservation",
-                Int64(requestedBytes),
-                Int64(maximumBytes)
-            )
-        }
-    }
-}
-
-private final class PresentationMemoryPressureMonitor: @unchecked Sendable {
-    private let source: DispatchSourceMemoryPressure
-
-    init(handler: @escaping @Sendable () -> Void) {
-        source = DispatchSource.makeMemoryPressureSource(
-            eventMask: [.warning, .critical],
-            queue: .global(qos: .utility)
-        )
-        source.setEventHandler(handler: handler)
-        source.resume()
-    }
-
-    deinit {
-        source.cancel()
     }
 }

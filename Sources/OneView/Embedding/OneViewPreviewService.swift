@@ -9,7 +9,7 @@ private struct PreviewRequestKey: Hashable {
     }
 }
 
-private struct CachedPreviewFrame: @unchecked Sendable {
+private struct CachedPreviewFrame {
     let admissionID: UUID
     let artifactID: PresentationMemoryBudget.ArtifactID
     let frame: OneViewPreviewFrame

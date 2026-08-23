@@ -4,11 +4,10 @@ import Foundation
 final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     nonisolated static let scheme = "oneview-document"
 
-    private let lock = NSLock()
     private let activeLoads = URLSchemeLoadRegistry()
+    private let roots = DocumentResourceRootRegistry()
     private let queue: DispatchQueue
     private let streamer: URLSchemeResourceStreamer
-    private nonisolated(unsafe) var roots: [String: EmbeddedDocumentResourceRoot] = [:]
 
     init(
         chunkSize: Int = 256 * 1024,
@@ -24,16 +23,12 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
 
     func register(documentID: String, root: URL) -> URL {
         let openedRoot = try? EmbeddedDocumentResourceRoot(root)
-        lock.lock()
-        roots[documentID] = openedRoot
-        lock.unlock()
+        roots.register(openedRoot, for: documentID)
         return URL(string: "\(Self.scheme)://resource/\(documentID)/")!
     }
 
     func retain(documentIDs: Set<String>) {
-        lock.lock()
-        roots = roots.filter { documentIDs.contains($0.key) }
-        lock.unlock()
+        roots.retain(documentIDs: documentIDs)
     }
 
     func webView(_: WKWebView, start task: WKURLSchemeTask) {
@@ -120,8 +115,6 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     private nonisolated func registeredRoot(
         for documentID: String
     ) -> EmbeddedDocumentResourceRoot? {
-        lock.lock()
-        defer { lock.unlock() }
-        return roots[documentID]
+        roots.root(for: documentID)
     }
 }

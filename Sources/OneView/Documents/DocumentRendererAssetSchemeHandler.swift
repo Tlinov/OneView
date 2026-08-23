@@ -1,7 +1,7 @@
 import Foundation
 @preconcurrency import WebKit
 
-final class DocumentRendererAssetSchemeHandler: NSObject, WKURLSchemeHandler, @unchecked Sendable {
+final class DocumentRendererAssetSchemeHandler: NSObject, WKURLSchemeHandler, Sendable {
     typealias DataLoader = @Sendable (URL) throws -> Data
 
     nonisolated static let scheme = "oneview-renderer"

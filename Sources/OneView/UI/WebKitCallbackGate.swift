@@ -1,5 +1,10 @@
-struct WebKitCallbackValue<Value>: @unchecked Sendable {
+@MainActor
+final class WebKitCallbackValue<Value> {
     let value: Value
+
+    init(_ value: Value) {
+        self.value = value
+    }
 }
 
 @MainActor

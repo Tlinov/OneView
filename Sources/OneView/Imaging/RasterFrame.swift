@@ -82,7 +82,7 @@ package struct RasterFrame: @unchecked Sendable {
 
 /// The decoder's atomic result keeps the independently owned container and
 /// frame together while they cross actor and cache boundaries.
-package struct RasterDecode: @unchecked Sendable {
+package struct RasterDecode {
     package let container: RasterContainer
     package let frame: RasterFrame
     package let effectiveMaxPixelSize: Int

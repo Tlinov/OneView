@@ -7,7 +7,7 @@ struct OneViewPassivePreviewRequest {
     let priority: TaskPriority
 }
 
-struct OneViewPassivePreviewResult: @unchecked Sendable {
+struct OneViewPassivePreviewResult {
     let frame: OneViewPreviewFrame
     let needsFrameCache: Bool
 }

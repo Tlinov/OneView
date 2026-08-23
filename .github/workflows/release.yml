@@ -22,7 +22,8 @@ jobs:
           source scripts/release-common.sh
           validate_release_publication_contract
           assert_release_tag "$GITHUB_REF_NAME"
-      - run: brew install swiftformat swiftlint
+      - name: Install source check tools
+        run: echo "$(./scripts/install-source-check-tools.sh)" >> "$GITHUB_PATH"
       - run: make test-tsan
       - run: make release-verify
       - name: Preserve exact performance evidence

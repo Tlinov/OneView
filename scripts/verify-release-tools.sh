@@ -54,10 +54,15 @@ fi
 /usr/bin/grep -Fq \
     "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz" \
     .github/workflows/release.yml
+/usr/bin/grep -Fq 'SWIFTFORMAT_VERSION="0.60.1"' scripts/install-source-check-tools.sh
+/usr/bin/grep -Fq 'SWIFTLINT_VERSION="0.63.2"' scripts/install-source-check-tools.sh
+[[ "$(/usr/bin/grep -Rh -c './scripts/install-source-check-tools.sh' \
+    .github/workflows/ci.yml .github/workflows/release.yml | \
+    /usr/bin/awk -F: '{ total += $NF } END { print total }')" == 2 ]]
 zsh -n scripts/release-common.sh scripts/package-app.sh scripts/app-bundle-builder.sh \
     scripts/app-bundle-signer.sh scripts/verify-app.sh \
     scripts/install-app.sh scripts/notarize-app.sh scripts/release-app.sh scripts/publish-release.sh \
-    scripts/verify-app-runtime.sh scripts/verify-build-host.sh \
+    scripts/verify-app-runtime.sh scripts/verify-build-host.sh scripts/install-source-check-tools.sh \
     scripts/verify-oneviewkit-boundary.sh scripts/verify-sparkle-update-integration.sh \
     scripts/package-release-evidence.sh scripts/generate-presentation-fidelity-fixtures.sh \
     scripts/run-presentation-fidelity-corpus.sh

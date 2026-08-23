@@ -16,7 +16,7 @@ jobs:
       - name: Verify macOS 26 arm64 host
         run: ./scripts/verify-build-host.sh
       - name: Install source check tools
-        run: brew install swiftformat swiftlint
+        run: echo "$(./scripts/install-source-check-tools.sh)" >> "$GITHUB_PATH"
       - name: Verify source and packaged development app
         run: make verify
 

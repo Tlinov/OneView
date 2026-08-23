@@ -97,6 +97,7 @@ struct PDFPresentationIntegrationTests {
         gate.release()
         try await preparation.value
         #expect(gate.hasCompleted)
+        #expect(gate.receivedTimeout == .seconds(2))
     }
 
     @MainActor
@@ -318,14 +319,16 @@ private final class PDFPresentationTestWindow {
 private final class PDFPreparationGate {
     private(set) var hasStarted = false
     private(set) var hasCompleted = false
+    private(set) var receivedTimeout: Duration?
     private var continuation: CheckedContinuation<Void, Never>?
 
     func wait(
         _: PDFCanvasView,
         _: PDFLoadingReceipt,
-        _: Duration
+        timeout: Duration
     ) async throws {
         hasStarted = true
+        receivedTimeout = timeout
         await withCheckedContinuation { continuation in
             self.continuation = continuation
         }

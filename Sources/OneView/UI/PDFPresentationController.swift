@@ -215,6 +215,85 @@ struct PDFLoadingReceipt {
     let page: PDFPage
 }
 
+/// Owns the one-shot deadline of PDFKit's first visible display cycle. PDFKit
+/// only announces a draw; this gate turns that announcement, cancellation, or
+/// timeout into one terminal result for each waiter.
+@MainActor
+final class PDFDisplayReadinessGate {
+    private struct Waiter {
+        let revision: UInt64
+        let continuation: CheckedContinuation<Void, Error>
+        let timeoutTask: Task<Void, Never>
+    }
+
+    private var displayedRevision: UInt64 = 0
+    private var waiters: [UUID: Waiter] = [:]
+
+    func wait(for revision: UInt64, timeout: Duration) async throws {
+        try Task.checkCancellation()
+        if displayedRevision >= revision { return }
+
+        let waiterID = UUID()
+        do {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    guard !Task.isCancelled else {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    if displayedRevision >= revision {
+                        continuation.resume()
+                        return
+                    }
+                    let timeoutTask = Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: max(timeout, .zero))
+                        guard !Task.isCancelled else { return }
+                        self?.resolve(
+                            waiterID,
+                            with: .failure(PresentationPreparationError.timedOut)
+                        )
+                    }
+                    waiters[waiterID] = Waiter(
+                        revision: revision,
+                        continuation: continuation,
+                        timeoutTask: timeoutTask
+                    )
+                }
+            } onCancel: {
+                Task { @MainActor [weak self] in
+                    self?.resolve(waiterID, with: .failure(CancellationError()))
+                }
+            }
+        } catch {
+            try Task.checkCancellation()
+            throw error
+        }
+        try Task.checkCancellation()
+    }
+
+    func acceptDisplay(revision: UInt64) {
+        displayedRevision = max(displayedRevision, revision)
+        let completed = waiters.compactMap { id, waiter in
+            waiter.revision <= displayedRevision ? id : nil
+        }
+        for id in completed {
+            resolve(id, with: .success(()))
+        }
+    }
+
+    func cancelAll() {
+        for id in Array(waiters.keys) {
+            resolve(id, with: .failure(CancellationError()))
+        }
+    }
+
+    private func resolve(_ id: UUID, with result: Result<Void, Error>) {
+        guard let waiter = waiters.removeValue(forKey: id) else { return }
+        waiter.timeoutTask.cancel()
+        waiter.continuation.resume(with: result)
+    }
+}
+
 @MainActor
 final class PDFCanvasView: NSView {
     let pdfView: OneViewPDFView
@@ -223,8 +302,7 @@ final class PDFCanvasView: NSView {
 
     private var renderingScale: CGFloat = 1
     private var loadingRevision: UInt64 = 0
-    private var displayedRevision: UInt64 = 0
-    private var displayWaiters: [UUID: PDFDisplayWaiter] = [:]
+    private let displayReadiness = PDFDisplayReadinessGate()
     private lazy var clickRecognizer: NSClickGestureRecognizer = {
         let recognizer = NSClickGestureRecognizer(target: self, action: #selector(primaryClick))
         recognizer.numberOfClicksRequired = 1
@@ -315,47 +393,13 @@ final class PDFCanvasView: NSView {
     ) async throws {
         try Task.checkCancellation()
         guard matches(receipt) else { throw CancellationError() }
-        if displayedRevision >= receipt.revision { return }
-
-        let waiterID = UUID()
-        let timeoutTask = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: timeout)
-                self?.failDisplayWaiter(
-                    id: waiterID,
-                    error: PresentationPreparationError.timedOut
-                )
-            } catch {}
-        }
-        do {
-            try await withTaskCancellationHandler {
-                try await withCheckedThrowingContinuation { continuation in
-                    if displayedRevision >= receipt.revision {
-                        continuation.resume()
-                        return
-                    }
-                    displayWaiters[waiterID] = PDFDisplayWaiter(
-                        revision: receipt.revision,
-                        continuation: continuation,
-                        timeoutTask: timeoutTask
-                    )
-                }
-            } onCancel: {
-                Task { @MainActor [weak self] in
-                    self?.failDisplayWaiter(id: waiterID, error: CancellationError())
-                }
-            }
-        } catch {
-            timeoutTask.cancel()
-            throw error
-        }
-        timeoutTask.cancel()
+        try await displayReadiness.wait(for: receipt.revision, timeout: timeout)
         guard matches(receipt) else { throw CancellationError() }
     }
 
     func invalidate() {
         loadingRevision &+= 1
-        failAllDisplayWaiters(with: CancellationError())
+        displayReadiness.cancelAll()
         pdfView.onDisplayCycle = nil
         pdfView.document = nil
         removeFromSuperview()
@@ -375,35 +419,8 @@ final class PDFCanvasView: NSView {
               pdfView.document != nil,
               pdfView.currentPage != nil
         else { return }
-        displayedRevision = max(displayedRevision, revision)
-        let completed = displayWaiters.filter { $0.value.revision <= displayedRevision }
-        for (id, waiter) in completed {
-            displayWaiters[id] = nil
-            waiter.timeoutTask.cancel()
-            waiter.continuation.resume()
-        }
+        displayReadiness.acceptDisplay(revision: revision)
     }
-
-    private func failDisplayWaiter(id: UUID, error: Error) {
-        guard let waiter = displayWaiters.removeValue(forKey: id) else { return }
-        waiter.timeoutTask.cancel()
-        waiter.continuation.resume(throwing: error)
-    }
-
-    private func failAllDisplayWaiters(with error: Error) {
-        let waiters = displayWaiters.values
-        displayWaiters.removeAll(keepingCapacity: false)
-        for waiter in waiters {
-            waiter.timeoutTask.cancel()
-            waiter.continuation.resume(throwing: error)
-        }
-    }
-}
-
-private struct PDFDisplayWaiter {
-    let revision: UInt64
-    let continuation: CheckedContinuation<Void, Error>
-    let timeoutTask: Task<Void, Never>
 }
 
 extension PDFCanvasView: NSGestureRecognizerDelegate {

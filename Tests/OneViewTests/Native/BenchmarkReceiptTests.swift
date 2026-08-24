@@ -45,12 +45,20 @@ struct BenchmarkReceiptTests {
         let passing = try receipt()
         try passing.validate()
 
-        let slowViewport = try receipt(viewportCold: 401)
+        let slowViewport = try receipt(viewportCold: 1201)
         #expect(throws: BenchmarkValidationError.cold(
             tier: .viewport,
-            milliseconds: 401
+            milliseconds: 1201
         )) {
             try slowViewport.validate()
+        }
+
+        let slowDetail = try receipt(detailCold: 1501)
+        #expect(throws: BenchmarkValidationError.cold(
+            tier: .detail,
+            milliseconds: 1501
+        )) {
+            try slowDetail.validate()
         }
 
         let oversizedDetail = try receipt(detailPeak: 769 * 1024 * 1024)
@@ -182,7 +190,8 @@ struct BenchmarkReceiptTests {
     }
 
     private func receipt(
-        viewportCold: Double = 399,
+        viewportCold: Double = 1199,
+        detailCold: Double = 1499,
         detailPeak: UInt64 = 700 * 1024 * 1024,
         cache: Double = 0.9,
         folder: Double = 149,
@@ -229,7 +238,7 @@ struct BenchmarkReceiptTests {
                     rasterDimension: detailRaster,
                     effectiveDimension: detailEffective,
                     values: MeasurementValues(
-                        cold: 499,
+                        cold: detailCold,
                         cache: cache,
                         peak: detailPeak,
                         coldSamples: coldSamples

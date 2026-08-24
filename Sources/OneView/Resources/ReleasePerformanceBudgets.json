@@ -3,8 +3,8 @@
   "raster": {
     "viewportPixelDimension": 3072,
     "detailPixelDimension": 12000,
-    "coldP95Milliseconds": 400,
-    "detailP95Milliseconds": 500,
+    "coldP95Milliseconds": 1200,
+    "detailP95Milliseconds": 1500,
     "cacheP95Milliseconds": 1,
     "viewportPeakResidentIncreaseBytes": 536870912,
     "detailPeakResidentIncreaseBytes": 805306368

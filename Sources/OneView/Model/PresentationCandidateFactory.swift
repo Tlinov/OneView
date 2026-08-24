@@ -41,6 +41,7 @@ package final class PresentationCandidateFactory {
     private let resolver: PresentationResolver
     private let sourceRepository: PresentationSourceRepository
     private let rasterPipeline: RasterPipeline
+    private let svgWebEnvironment: SVGWebEnvironment
     private let textWebEnvironment: TextDocumentWebEnvironment
     private let buildOverride: BuildOverride?
 
@@ -53,6 +54,7 @@ package final class PresentationCandidateFactory {
             resolver: resolver,
             sourceRepository: sourceRepository,
             rasterPipeline: rasterPipeline,
+            svgWebEnvironment: SVGWebEnvironment(),
             textWebEnvironment: TextDocumentWebEnvironment(),
             buildOverride: nil
         )
@@ -62,12 +64,14 @@ package final class PresentationCandidateFactory {
         resolver: PresentationResolver = PresentationResolver(),
         sourceRepository: PresentationSourceRepository = .shared,
         rasterPipeline: RasterPipeline = RasterPipeline(),
+        svgWebEnvironment: SVGWebEnvironment = SVGWebEnvironment(),
         textWebEnvironment: TextDocumentWebEnvironment = TextDocumentWebEnvironment(),
         buildOverride: BuildOverride? = nil
     ) {
         self.resolver = resolver
         self.sourceRepository = sourceRepository
         self.rasterPipeline = rasterPipeline
+        self.svgWebEnvironment = svgWebEnvironment
         self.textWebEnvironment = textWebEnvironment
         self.buildOverride = buildOverride
     }
@@ -130,7 +134,8 @@ private extension PresentationCandidateFactory {
         let controller = SVGPresentationController(
             source: source,
             autoplay: options.autoplayAnimations,
-            scriptPolicy: options.svgScriptPolicy
+            scriptPolicy: options.svgScriptPolicy,
+            webEnvironment: svgWebEnvironment
         )
         let sessionFailure = options.sessionFailure
         controller.onSessionFailure { [weak controller] error in

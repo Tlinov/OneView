@@ -17,6 +17,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
 
     private let webView: WKWebView
     private let resourceHandler: SVGResourceSchemeHandler
+    private let webEnvironment: SVGWebEnvironment
     private let scriptPolicy: SVGScriptPolicy
     private let frameProbe: WebKitFrameProbe
     private let readinessPolicy: SVGReadinessPolicy
@@ -47,6 +48,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         source: SVGPreparedSource,
         autoplay: Bool,
         scriptPolicy: SVGScriptPolicy = .isolated,
+        webEnvironment: SVGWebEnvironment = SVGWebEnvironment(),
         frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
         readinessPolicy: SVGReadinessPolicy = .production,
         readinessClock: PresentationReadinessClock = .continuous
@@ -54,6 +56,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         self.source = source
         fileURL = source.sourceURL
         self.scriptPolicy = scriptPolicy
+        self.webEnvironment = webEnvironment
         self.frameProbe = frameProbe
         self.readinessPolicy = readinessPolicy
         self.readinessClock = readinessClock
@@ -62,14 +65,11 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         hasInteractiveDocument = false
         let resourceHandler = SVGResourceSchemeHandler(source: source)
         self.resourceHandler = resourceHandler
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = scriptPolicy.allowsJavaScript
-        configuration.setURLSchemeHandler(
-            resourceHandler,
-            forURLScheme: SVGResourceSchemeHandler.scheme
+        let webView = webEnvironment.makeWebView(
+            frame: .zero,
+            resourceHandler: resourceHandler,
+            scriptPolicy: scriptPolicy
         )
-        let webView = WKWebView(frame: .zero, configuration: configuration)
         self.webView = webView
         runtimeBridge = SVGRuntimeBridge(
             webView: webView,
@@ -170,6 +170,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         canvasView.invalidateInteractionRouting()
         webView.stopLoading()
         webView.navigationDelegate = nil
+        webEnvironment.retire(resourceHandler)
     }
 
     func runtimeState() async throws -> SVGRuntimeState {
@@ -195,6 +196,9 @@ private extension SVGPresentationController {
         )
         defer { signposter.endInterval("PrepareSurface", interval) }
 
+        try Task.checkCancellation()
+        guard !isInvalidated else { throw CancellationError() }
+        await webEnvironment.prepareForUse()
         try Task.checkCancellation()
         guard !isInvalidated else { throw CancellationError() }
         let navigationDeadline = readinessPolicy.navigationDeadline(using: readinessClock)

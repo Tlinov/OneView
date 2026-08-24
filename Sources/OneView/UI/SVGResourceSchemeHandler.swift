@@ -18,6 +18,7 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
 
     init(
         source: SVGPreparedSource,
+        presentationID: UUID = UUID(),
         chunkSize: Int = 256 * 1024,
         queue: DispatchQueue = DispatchQueue(
             label: "oneview.svg-resource-loader",
@@ -27,7 +28,10 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     ) {
         sourceData = source.sourceData
         resourceRoot = try? EmbeddedDocumentResourceRoot(source.resourceRoot)
-        presentationURL = Self.makePresentationURL(filename: source.sourceURL.lastPathComponent)
+        presentationURL = Self.makePresentationURL(
+            presentationID: presentationID,
+            filename: source.sourceURL.lastPathComponent
+        )
         documentPath = presentationURL.path
         streamer = URLSchemeResourceStreamer(chunkSize: chunkSize)
         self.queue = queue
@@ -58,6 +62,10 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
 
     func webView(_: WKWebView, stop task: WKURLSchemeTask) {
         activeLoads.cancel(taskID: ObjectIdentifier(task as AnyObject))
+    }
+
+    func cancelAll() {
+        activeLoads.cancelAll()
     }
 
     private nonisolated func enqueue(_ load: URLSchemeLoad, taskID: ObjectIdentifier?) {
@@ -116,10 +124,13 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         }
     }
 
-    private nonisolated static func makePresentationURL(filename: String) -> URL {
+    private nonisolated static func makePresentationURL(
+        presentationID: UUID,
+        filename: String
+    ) -> URL {
         var components = URLComponents()
         components.scheme = scheme
-        components.host = "document"
+        components.host = "document-\(presentationID.uuidString.lowercased())"
         components.path = "/\(filename.isEmpty ? "source.svg" : filename)"
         return components.url!
     }

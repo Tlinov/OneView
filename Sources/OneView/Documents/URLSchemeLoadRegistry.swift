@@ -12,6 +12,17 @@ final class URLSchemeLoadRegistry: @unchecked Sendable {
         lock.withLock { loads.removeValue(forKey: taskID) }?.cancel()
     }
 
+    func cancelAll() {
+        let registered = lock.withLock {
+            let registered = Array(loads.values)
+            loads.removeAll()
+            return registered
+        }
+        for load in registered {
+            load.cancel()
+        }
+    }
+
     func contains(_ load: URLSchemeLoad, for taskID: ObjectIdentifier) -> Bool {
         lock.withLock { loads[taskID] === load }
     }

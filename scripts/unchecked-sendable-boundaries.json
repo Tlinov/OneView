@@ -93,6 +93,13 @@
       "evidence": "Tests/OneViewTests/Native/PresentationSourceRepositoryVideoTests.swift"
     },
     {
+      "path": "Sources/OneView/UI/SVGResourceSchemeRouter.swift",
+      "declaration": "SVGResourceSchemeRouter",
+      "category": "lockProtectedRegistry",
+      "contract": "Every mutable route is read and written under the type-owned lock.",
+      "evidence": "Tests/OneViewTests/Core/SVGResourceSchemeRouterTests.swift"
+    },
+    {
       "path": "Sources/OneViewApplication/App/PresentationTraceTransport.swift",
       "declaration": "PresentationTraceResponseWriter",
       "category": "lockProtectedRegistry",

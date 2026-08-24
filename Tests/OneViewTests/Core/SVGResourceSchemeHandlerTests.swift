@@ -65,7 +65,7 @@ struct SVGResourceSchemeHandlerTests {
 
         for spelling in spellings {
             let url = try #require(
-                URL(string: "\(SVGResourceSchemeHandler.scheme)://document/\(spelling)")
+                URL(string: spelling, relativeTo: handler.presentationURL)?.absoluteURL
             )
             let consumer = SVGResourceConsumer()
             handler.startLoad(request: URLRequest(url: url), consumer: consumer)
@@ -226,7 +226,7 @@ private struct SVGResourceFixture {
     }
 }
 
-private final class SVGResourceConsumer: URLSchemeLoadConsumer, @unchecked Sendable {
+final class SVGResourceConsumer: URLSchemeLoadConsumer, @unchecked Sendable {
     var onResponse: ((URLResponse) -> Void)?
 
     private let lock = NSLock()

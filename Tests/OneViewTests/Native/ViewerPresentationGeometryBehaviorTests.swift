@@ -19,9 +19,18 @@ extension ViewerGeometryControllerTests {
             sourceGeometry: .pixels(CGSize(width: 1200, height: 800)),
             display: fittedDisplay
         )
+        sizer.attach(to: window)
+
+        let replacementSize = sizer.fitPresentedImage(
+            .asset(URL(fileURLWithPath: "/tmp/display-owned-replacement.png")),
+            sourceGeometry: .pixels(CGSize(width: 1200, height: 800)),
+            browsingSessionID: UUID()
+        )
 
         let plan = try #require(sizer.windowScaler(for: window).plan(4))
 
+        #expect(replacementSize == CGSize(width: 600, height: 400))
+        #expect(sizer.fittedRequest?.backingScale == fittedDisplay.backingScale)
         #expect(plan.magnification == 4)
         #expect(plan.backingScale == fittedDisplay.backingScale)
         #expect(fittedDisplay.visibleFrame.contains(plan.targetFrame))

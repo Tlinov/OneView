@@ -49,7 +49,7 @@ final class ViewerPresentationGeometryController {
                 presentationSessionID: presentationID.presentationSessionID,
                 browsingSessionID: browsingSessionID,
                 sourceGeometry: sourceGeometry,
-                display: nil,
+                display: fittedDisplayContext,
                 force: false,
                 intent: .visibleImageChange
             )

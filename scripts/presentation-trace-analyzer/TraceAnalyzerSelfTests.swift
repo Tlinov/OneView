@@ -38,8 +38,10 @@ func runSelfTest() throws {
     )
     guard receipt.committedTransitions == 20,
           receipt.intervals["CommitPresentation"]?.maximumMilliseconds == 0.5,
-          receipt.intervals["MakePresentationSurface"]?.samplesMilliseconds.count == 20,
+          receipt.intervals["MakePresentationSurface"]?.samplesMilliseconds.count == 22,
           receipt.intervals["MakePresentationSurface"]?.maximumMilliseconds == 0.3,
+          receipt.intervals["UpdatePresentationSurface"]?.samplesMilliseconds.count == 22,
+          receipt.intervals["UpdatePresentationSurface"]?.maximumMilliseconds == 0.35,
           receipt.intervals["MountPresentation"]?.samplesMilliseconds.count == 20,
           receipt.intervals["MountPresentation"]?.maximumMilliseconds == 0.4,
           receipt.intervals["StateToDisplayPresentation"]?.samplesMilliseconds.count == 20,

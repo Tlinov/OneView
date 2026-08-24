@@ -16,6 +16,7 @@ CONTINUOUS_RSS="$OUTPUT_ROOT/rss-continuous.jsonl"
 PROCESS_BASELINE="$OUTPUT_ROOT/prelaunch-engine-pids.txt"
 PROCESS_COHORT="$OUTPUT_ROOT/presentation-process-cohort.json"
 FAMILY_ACKNOWLEDGEMENTS="$OUTPUT_ROOT/navigation-acknowledgements.txt"
+MEASUREMENT_ACKNOWLEDGEMENTS="$OUTPUT_ROOT/measurement-acknowledgements.txt"
 SVG_CPU_RECEIPT="$OUTPUT_ROOT/paused-svg-core-percent.json"
 VIDEO_CPU_RECEIPT="$OUTPUT_ROOT/paused-video-core-percent.json"
 RECEIPT="$OUTPUT_ROOT/receipt.json"
@@ -35,7 +36,7 @@ pid=""
 trace_channel=""
 
 cleanup_trace_endpoints() {
-    [[ -n "$trace_channel" ]] || return
+    [[ -n "$trace_channel" ]] || return 0
     local endpoint
     for endpoint in \
         "/tmp/oneview-presentation-trace-$trace_channel.commands" \
@@ -59,7 +60,7 @@ trap cleanup_background_jobs EXIT HUP INT TERM
 
 stop_oneview() {
     local target_pid="$pid"
-    [[ -n "$target_pid" ]] || return
+    [[ -n "$target_pid" ]] || return 0
     if kill -0 "$target_pid" >/dev/null 2>&1; then
         kill -TERM "$target_pid" >/dev/null 2>&1 || true
     fi
@@ -92,6 +93,11 @@ build_trace_client() {
     "$TRACE_CLIENT" --self-test > "$OUTPUT_ROOT/trace-client-self-test.txt"
     "$ROOT/scripts/build-idle-cpu-sampler.sh" "$PROCESS_SAMPLER"
     "$PROCESS_SAMPLER" --self-test > "$OUTPUT_ROOT/process-sampler-self-test.txt"
+}
+
+terminate_installer_launch() {
+    /usr/bin/swift "$ROOT/scripts/atomic-app-replacer.swift" \
+        terminate com.oneview.viewer
 }
 
 launch_oneview() {
@@ -181,7 +187,7 @@ start_continuous_rss_sampler() {
 }
 
 stop_continuous_rss_sampler() {
-    [[ -n "$continuous_sampler_pid" ]] || return
+    [[ -n "$continuous_sampler_pid" ]] || return 0
     : > "$CONTINUOUS_SAMPLER_STOP"
     wait "$continuous_sampler_pid"
     continuous_sampler_pid=""
@@ -224,6 +230,7 @@ swift "$ROOT/scripts/generate-presentation-trace-corpus.swift" "$CORPUS"
     "$CORPUS/04-video.mov"
 /usr/bin/ditto "$CORPUS/04-video.mov" "$IDLE_VIDEO"
 
+terminate_installer_launch
 "$PROCESS_SAMPLER" --write-baseline "$PROCESS_BASELINE"
 
 launch_oneview transitions \
@@ -295,6 +302,7 @@ wait "$notify_pid"
 notify_pid=""
 : > "$BOUNDARY_RSS"
 : > "$FAMILY_ACKNOWLEDGEMENTS"
+trace_control_command beginMeasurement 10 "$MEASUREMENT_ACKNOWLEDGEMENTS"
 : > "$CONTINUOUS_SAMPLER_START"
 record_boundary_rss
 position=0
@@ -310,6 +318,7 @@ for (( index = 1; index <= TRANSITIONS; index++ )); do
     sleep 0.1
 done
 sleep 1
+trace_control_command endMeasurement 10 "$MEASUREMENT_ACKNOWLEDGEMENTS"
 stop_continuous_rss_sampler
 wait "$trace_pid"
 trace_pid=""

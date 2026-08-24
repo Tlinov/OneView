@@ -42,7 +42,7 @@ final class EmbeddedPresentationRenderer {
         asset: ImageAsset,
         allowsEditing: Bool
     ) {
-        PresentationInstrumentation.measure("MountPresentation") {
+        PresentationInstrumentation.measure("MountEmbeddedPresentation") {
             mountCommittedSurface(
                 presentation,
                 asset: asset,

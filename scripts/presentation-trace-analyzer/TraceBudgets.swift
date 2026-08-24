@@ -140,6 +140,7 @@ struct PresentationTraceReceipt: Codable, Equatable {
             "CommitPresentation",
             "MakePresentationSurface",
             "UpdatePresentation",
+            "UpdatePresentationSurface",
             "MountPresentation",
         ] {
             guard let metric = intervals[name] else {
@@ -155,10 +156,21 @@ struct PresentationTraceReceipt: Codable, Equatable {
                 )
             }
         }
-        for name in ["MakePresentationSurface", "MountPresentation"] {
+        for name in ["CommitPresentation", "MountPresentation"] {
             guard intervals[name]?.samplesMilliseconds.count == requestedTransitions else {
                 throw TraceAnalysisError.commitCount(
                     expected: requestedTransitions,
+                    actual: intervals[name]?.samplesMilliseconds.count ?? 0
+                )
+            }
+        }
+        for name in ["MakePresentationSurface", "UpdatePresentationSurface"] {
+            guard let count = intervals[name]?.samplesMilliseconds.count,
+                  count >= requestedTransitions
+            else {
+                throw TraceAnalysisError.surfaceCount(
+                    name: name,
+                    minimum: requestedTransitions,
                     actual: intervals[name]?.samplesMilliseconds.count ?? 0
                 )
             }
@@ -212,12 +224,14 @@ enum TraceAnalysisError: LocalizedError {
     case commitMismatch(expected: String, actual: String)
     case missingRows
     case missingInterval(String)
+    case measurementScope(Int)
     case invalidMetric
     case invalidMemoryEvidence
     case invalidProcessCohort
     case invalidFamilyCoverage
     case invalidIdleCPUEvidence
     case commitCount(expected: Int, actual: Int)
+    case surfaceCount(name: String, minimum: Int, actual: Int)
     case memorySampleCount(expected: Int, actual: Int)
     case hitches(Int)
     case potentialHangs(Int)
@@ -246,6 +260,8 @@ enum TraceAnalysisError: LocalizedError {
             "The trace contains no presentation intervals or RSS samples."
         case let .missingInterval(name):
             "The trace contains no \(name) interval."
+        case let .measurementScope(count):
+            "The trace contains \(count) measured-transition scopes; expected one."
         case .invalidMetric:
             "A trace interval metric is empty or inconsistent with its samples."
         case .invalidMemoryEvidence:
@@ -258,6 +274,8 @@ enum TraceAnalysisError: LocalizedError {
             "Paused presentation CPU evidence is empty or inconsistent."
         case let .commitCount(expected, actual):
             "The trace contains \(actual) commits for \(expected) requested transitions."
+        case let .surfaceCount(name, minimum, actual):
+            "The trace contains \(actual) \(name) samples; expected at least \(minimum)."
         case let .memorySampleCount(expected, actual):
             "The trace contains \(actual) RSS samples; expected \(expected)."
         case let .hitches(count):

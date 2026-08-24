@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 @testable import OneView
 @testable import OneViewApplication
@@ -37,6 +38,70 @@ struct PresentationTraceNavigationChannelTests {
                 "/tmp/first.png",
             ])
         }
+    }
+
+    @MainActor
+    @Test func namedPipeTransportDeliversARealCrossQueueResponse() async throws {
+        let namespace = UUID().uuidString.lowercased()
+        let transport = NamedPipePresentationTraceTransport()
+        var deliveredRequests = 0
+        try transport.start(namespace: namespace) { payload, responseSink in
+            guard let request = PresentationTraceWireProtocol.decodeRequest(payload) else { return }
+            deliveredRequests += 1
+            responseSink.send(PresentationTraceWireProtocol.encode(.init(
+                requestID: request.id,
+                acknowledgement: .applied
+            )))
+        }
+        defer { transport.stop() }
+        let request = PresentationTraceWireProtocol.Request(id: UUID(), command: .pause)
+        let requestPayload = PresentationTraceWireProtocol.encode(request)
+
+        let responsePayload = try await Task.detached {
+            let endpoints = try PresentationTraceNamedPipe.openClient(namespace: namespace)
+            defer {
+                Darwin.close(endpoints.commands)
+                Darwin.close(endpoints.acknowledgements)
+            }
+            try PresentationTraceNamedPipe.writeLine(requestPayload, to: endpoints.commands)
+            guard try PresentationTraceNamedPipe.waitUntilReadable(
+                endpoints.acknowledgements,
+                timeoutMilliseconds: 5000
+            ) else {
+                throw PresentationPreparationError.timedOut
+            }
+            return try PresentationTraceNamedPipe.readLine(from: endpoints.acknowledgements)
+        }.value
+        let response = try #require(PresentationTraceWireProtocol.decodeResponse(responsePayload))
+
+        #expect(response.requestID == request.id)
+        #expect(response.acknowledgement == .applied)
+        #expect(deliveredRequests == 1)
+    }
+
+    @MainActor
+    @Test func measurementCommandsOwnOneExactProfilingScope() throws {
+        let transport = TraceTestTransport()
+        let channel = try #require(PresentationTraceNavigationChannel(
+            namespace: UUID().uuidString.lowercased(),
+            transport: transport
+        ))
+        let viewer = ViewerModel()
+        try channel.start(viewer: viewer)
+        defer { channel.stop() }
+
+        #expect(transport.send(command: .beginMeasurement).responses.map(\.acknowledgement) == [
+            .applied,
+        ])
+        #expect(transport.send(command: .beginMeasurement).responses.map(\.acknowledgement) == [
+            .busy,
+        ])
+        #expect(transport.send(command: .endMeasurement).responses.map(\.acknowledgement) == [
+            .applied,
+        ])
+        #expect(transport.send(command: .endMeasurement).responses.map(\.acknowledgement) == [
+            .unavailable,
+        ])
     }
 
     @MainActor

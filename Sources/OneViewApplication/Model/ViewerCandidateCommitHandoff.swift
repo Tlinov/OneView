@@ -86,11 +86,11 @@ extension ViewerModel {
               visiblePresentation.sharesLifecycleOwner(with: presentation)
         else { return false }
 
-        PresentationInstrumentation.signposter.endInterval(
-            "StateToDisplayPresentation",
-            handoff.stateToDisplayInterval
-        )
-        PresentationInstrumentation.measure("AcknowledgePresentationMount") {
+        PresentationInstrumentation.measure("MountPresentation") {
+            PresentationInstrumentation.signposter.endInterval(
+                "StateToDisplayPresentation",
+                handoff.stateToDisplayInterval
+            )
             presentationHandoff = nil
             publishPendingCandidate(nil)
             if case let .presented(_, retiringPresentation) = handoff.previousState {

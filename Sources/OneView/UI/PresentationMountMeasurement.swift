@@ -1,8 +1,9 @@
 import Foundation
 
-/// Measures the first AppKit construction and update performed by one SwiftUI
-/// presentation identity. Later view refreshes belong to UpdatePresentation,
-/// not to the mount receipt that completes a file transition.
+/// Measures the AppKit construction and first update performed by one SwiftUI
+/// presentation identity. An identity may be rebuilt while SwiftUI reconciles
+/// the hierarchy, so these intervals measure surface work rather than accepted
+/// file transitions.
 package enum PresentationMountMeasurement {
     package static func make<Value>(_ operation: () -> Value) -> Value {
         PresentationInstrumentation.measure(
@@ -27,7 +28,7 @@ package final class PresentationMountReceipt {
         }
         measured = true
         PresentationInstrumentation.measure(
-            "MountPresentation",
+            "UpdatePresentationSurface",
             operation: operation
         )
         onFirstMount()

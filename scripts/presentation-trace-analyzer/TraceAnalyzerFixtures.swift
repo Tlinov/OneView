@@ -18,76 +18,97 @@ struct SelfTestFixtures {
 func makeSelfTestFixtures(in directory: URL) throws -> SelfTestFixtures {
     var rows = ""
     var nanoseconds: UInt64 = 1_000_000
+
+    func appendInterval(name: String, identifier: String, duration: UInt64) {
+        rows += traceRow(
+            time: nanoseconds,
+            event: "Begin",
+            identifier: identifier,
+            name: name
+        )
+        nanoseconds += duration
+        rows += traceRow(
+            time: nanoseconds,
+            event: "End",
+            identifier: identifier,
+            name: name
+        )
+    }
+
+    appendInterval(
+        name: "MakePresentationSurface",
+        identifier: "prehistory-make",
+        duration: 7_000_000
+    )
+    appendInterval(
+        name: "UpdatePresentationSurface",
+        identifier: "prehistory-update",
+        duration: 7_000_000
+    )
+    appendInterval(
+        name: "MountPresentation",
+        identifier: "prehistory-mount",
+        duration: 7_000_000
+    )
+    rows += traceRow(
+        time: nanoseconds,
+        event: "Begin",
+        identifier: "measurement-scope",
+        name: "ProfilePresentationTransitions"
+    )
     for index in 0 ..< 20 {
-        rows += traceRow(
-            time: nanoseconds,
-            event: "Begin",
+        appendInterval(
+            name: "CommitPresentation",
             identifier: "commit-\(index)",
-            name: "CommitPresentation"
+            duration: 500_000
         )
-        nanoseconds += 500_000
-        rows += traceRow(
-            time: nanoseconds,
-            event: "End",
-            identifier: "commit-\(index)",
-            name: "CommitPresentation"
-        )
-        rows += traceRow(
-            time: nanoseconds,
-            event: "Begin",
+        appendInterval(
+            name: "StateToDisplayPresentation",
             identifier: "display-\(index)",
-            name: "StateToDisplayPresentation"
+            duration: 1_000_000
         )
-        nanoseconds += 1_000_000
-        rows += traceRow(
-            time: nanoseconds,
-            event: "End",
-            identifier: "display-\(index)",
-            name: "StateToDisplayPresentation"
-        )
-        rows += traceRow(
-            time: nanoseconds,
-            event: "Begin",
+        appendInterval(
+            name: "MakePresentationSurface",
             identifier: "make-surface-\(index)",
-            name: "MakePresentationSurface"
+            duration: 300_000
         )
-        nanoseconds += 300_000
-        rows += traceRow(
-            time: nanoseconds,
-            event: "End",
-            identifier: "make-surface-\(index)",
-            name: "MakePresentationSurface"
+        appendInterval(
+            name: "UpdatePresentationSurface",
+            identifier: "update-surface-\(index)",
+            duration: 350_000
         )
-        rows += traceRow(
-            time: nanoseconds,
-            event: "Begin",
+        appendInterval(
+            name: "MountPresentation",
             identifier: "mount-\(index)",
-            name: "MountPresentation"
-        )
-        nanoseconds += 400_000
-        rows += traceRow(
-            time: nanoseconds,
-            event: "End",
-            identifier: "mount-\(index)",
-            name: "MountPresentation"
+            duration: 400_000
         )
         nanoseconds += 1_000_000
     }
     for index in 0 ..< 2 {
-        rows += traceRow(
-            time: nanoseconds,
-            event: "Begin",
-            identifier: "update-\(index)",
-            name: "UpdatePresentation"
+        appendInterval(
+            name: "MakePresentationSurface",
+            identifier: "reconciled-make-\(index)",
+            duration: 200_000
         )
-        nanoseconds += 250_000
-        rows += traceRow(
-            time: nanoseconds,
-            event: "End",
-            identifier: "update-\(index)",
-            name: "UpdatePresentation"
+        appendInterval(
+            name: "UpdatePresentationSurface",
+            identifier: "reconciled-update-\(index)",
+            duration: 250_000
         )
     }
+    for index in 0 ..< 2 {
+        appendInterval(
+            name: "UpdatePresentation",
+            identifier: "update-\(index)",
+            duration: 250_000
+        )
+    }
+    rows += traceRow(
+        time: nanoseconds,
+        event: "End",
+        identifier: "measurement-scope",
+        name: "ProfilePresentationTransitions"
+    )
     let points = directory.appendingPathComponent("points.xml")
     let hitches = directory.appendingPathComponent("hitches.xml")
     let hangs = directory.appendingPathComponent("hangs.xml")
@@ -100,8 +121,11 @@ func makeSelfTestFixtures(in directory: URL) throws -> SelfTestFixtures {
     let corpus = directory.appendingPathComponent("Corpus", isDirectory: true)
     try FileManager.default.createDirectory(at: corpus, withIntermediateDirectories: true)
     try Data("fixture".utf8).write(to: corpus.appendingPathComponent("fixture.txt"))
-    try Data("<trace-query-result><node>\(rows)</node></trace-query-result>".utf8)
-        .write(to: points)
+    let duplicatedInstrumentRows = rows + rows
+    try Data(
+        "<trace-query-result><node>\(duplicatedInstrumentRows)</node></trace-query-result>".utf8
+    )
+    .write(to: points)
     try Data("<trace-query-result><node/></trace-query-result>".utf8).write(to: hitches)
     try Data("<trace-query-result><node/></trace-query-result>".utf8).write(to: hangs)
     let continuousSamples = (0 ... 60).map { index in

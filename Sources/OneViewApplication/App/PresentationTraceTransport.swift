@@ -42,29 +42,17 @@ final class NamedPipePresentationTraceTransport: PresentationTraceTransport {
         let responseWriter = PresentationTraceResponseWriter(
             fileDescriptor: endpoints.acknowledgements
         )
+        let endpointOwner = PresentationTraceEndpointOwner(
+            commands: endpoints.commands,
+            receiveBox: receiveBox,
+            responseWriter: responseWriter
+        )
         let source = DispatchSource.makeReadSource(
             fileDescriptor: endpoints.commands,
             queue: DispatchQueue.global(qos: .userInitiated)
         )
-        source.setEventHandler {
-            while (try? PresentationTraceNamedPipe.waitUntilReadable(
-                endpoints.commands,
-                timeoutMilliseconds: 0
-            )) == true {
-                do {
-                    let payload = try PresentationTraceNamedPipe.readLine(
-                        from: endpoints.commands
-                    )
-                    receiveBox.deliver(payload: payload, responseWriter: responseWriter)
-                } catch {
-                    break
-                }
-            }
-        }
-        source.setCancelHandler {
-            Darwin.close(endpoints.commands)
-            responseWriter.close()
-        }
+        source.setEventHandler(handler: endpointOwner.readAvailableCommands)
+        source.setCancelHandler(handler: endpointOwner.close)
         self.source = source
         endpointPaths = endpoints.paths
         source.resume()
@@ -78,6 +66,41 @@ final class NamedPipePresentationTraceTransport: PresentationTraceTransport {
             unlink(endpointPaths.acknowledgements)
         }
         endpointPaths = nil
+    }
+}
+
+private final class PresentationTraceEndpointOwner: Sendable {
+    private let commands: Int32
+    private let receiveBox: PresentationTraceReceiveBox
+    private let responseWriter: PresentationTraceResponseWriter
+
+    init(
+        commands: Int32,
+        receiveBox: PresentationTraceReceiveBox,
+        responseWriter: PresentationTraceResponseWriter
+    ) {
+        self.commands = commands
+        self.receiveBox = receiveBox
+        self.responseWriter = responseWriter
+    }
+
+    func readAvailableCommands() {
+        while (try? PresentationTraceNamedPipe.waitUntilReadable(
+            commands,
+            timeoutMilliseconds: 0
+        )) == true {
+            do {
+                let payload = try PresentationTraceNamedPipe.readLine(from: commands)
+                receiveBox.deliver(payload: payload, responseWriter: responseWriter)
+            } catch {
+                break
+            }
+        }
+    }
+
+    func close() {
+        Darwin.close(commands)
+        responseWriter.close()
     }
 }
 

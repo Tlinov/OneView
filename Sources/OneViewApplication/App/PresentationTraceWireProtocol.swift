@@ -12,6 +12,8 @@ enum PresentationTraceWireProtocol {
         case next
         case previous
         case pause
+        case beginMeasurement
+        case endMeasurement
     }
 
     enum Acknowledgement: String, Equatable {

@@ -13,6 +13,24 @@ struct PresentationTraceAnalyzer {
         let nanoseconds: UInt64
     }
 
+    private struct CompletedInterval {
+        let name: String
+        let beginNanoseconds: UInt64
+        let endNanoseconds: UInt64
+
+        var milliseconds: Double {
+            Double(endNanoseconds - beginNanoseconds) / 1_000_000
+        }
+    }
+
+    private struct TraceEvent: Hashable {
+        let process: String
+        let eventType: String
+        let identifier: String
+        let name: String
+        let nanoseconds: UInt64
+    }
+
     func analyze(
         pointsOfInterestURL: URL,
         hitchesURL: URL,
@@ -36,7 +54,8 @@ struct PresentationTraceAnalyzer {
         let references = try referenceValues(in: pointsDocument)
         let rows = try pointsDocument.nodes(forXPath: "//row").compactMap { $0 as? XMLElement }
         var beginnings: [String: BeginInterval] = [:]
-        var intervals: [String: [Double]] = [:]
+        var completedIntervals: [CompletedInterval] = []
+        var seenEvents: Set<TraceEvent> = []
 
         for row in rows {
             guard let eventType = value(named: "event-type", in: row, references: references)?.formatted,
@@ -49,6 +68,14 @@ struct PresentationTraceAnalyzer {
                   let time = value(named: "event-time", in: row, references: references)?.raw,
                   let nanoseconds = UInt64(time)
             else { continue }
+            let event = TraceEvent(
+                process: value(named: "process", in: row, references: references)?.formatted ?? "",
+                eventType: eventType,
+                identifier: identifier,
+                name: name,
+                nanoseconds: nanoseconds
+            )
+            guard seenEvents.insert(event).inserted else { continue }
 
             switch eventType {
             case "Begin":
@@ -58,13 +85,29 @@ struct PresentationTraceAnalyzer {
                       beginning.name == name,
                       nanoseconds >= beginning.nanoseconds
                 else { continue }
-                intervals[name, default: []].append(
-                    Double(nanoseconds - beginning.nanoseconds) / 1_000_000
-                )
+                completedIntervals.append(CompletedInterval(
+                    name: name,
+                    beginNanoseconds: beginning.nanoseconds,
+                    endNanoseconds: nanoseconds
+                ))
             default:
                 continue
             }
         }
+
+        let measurementScopes = completedIntervals.filter {
+            $0.name == "ProfilePresentationTransitions"
+        }
+        guard measurementScopes.count == 1, let measurementScope = measurementScopes.first else {
+            throw TraceAnalysisError.measurementScope(measurementScopes.count)
+        }
+        let measuredIntervals = completedIntervals.filter {
+            $0.name != measurementScope.name
+                && $0.beginNanoseconds >= measurementScope.beginNanoseconds
+                && $0.endNanoseconds <= measurementScope.endNanoseconds
+        }
+        let intervals = Dictionary(grouping: measuredIntervals, by: \.name)
+            .mapValues { $0.map(\.milliseconds) }
 
         let boundarySamples = try residentSamples(at: boundaryRSSURL)
         let continuousSamples = try residentSamples(at: continuousRSSURL)
@@ -107,8 +150,8 @@ struct PresentationTraceAnalyzer {
             requestedTransitions: requestedTransitions,
             committedTransitions: metrics["MountPresentation"]?.samplesMilliseconds.count ?? 0,
             familyCoverage: familyCoverage,
-            hitchCount: rowCount(in: hitchesURL),
-            potentialHangCount: rowCount(in: hangsURL),
+            hitchCount: rowCount(in: hitchesURL, within: measurementScope),
+            potentialHangCount: rowCount(in: hangsURL, within: measurementScope),
             intervals: metrics,
             memory: PresentationTraceMemory(
                 exactMountBoundarySamples: boundarySamples,
@@ -168,8 +211,21 @@ struct PresentationTraceAnalyzer {
         )
     }
 
-    private func rowCount(in url: URL) throws -> Int {
-        try XMLDocument(contentsOf: url).nodes(forXPath: "//row").count
+    private func rowCount(in url: URL, within scope: CompletedInterval) throws -> Int {
+        let document = try XMLDocument(contentsOf: url)
+        let references = try referenceValues(in: document)
+        let rows = try document.nodes(forXPath: "//row").compactMap { $0 as? XMLElement }
+        var uniqueRows: Set<String> = []
+        return rows.count { row in
+            guard uniqueRows.insert(row.xmlString).inserted else { return false }
+            guard let startValue = value(
+                named: "start-time",
+                in: row,
+                references: references
+            ), let start = UInt64(startValue.raw)
+            else { return true }
+            return start >= scope.beginNanoseconds && start <= scope.endNanoseconds
+        }
     }
 
     private func idleCPUReceipt(at url: URL) throws -> IdleCPUProcessReceipt {

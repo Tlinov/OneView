@@ -38,7 +38,7 @@ struct OneViewPresentationTraceClient {
         }
         let expectation: MountedPresentationExpectation?
         switch command {
-        case .ready, .pause:
+        case .ready, .pause, .beginMeasurement, .endMeasurement:
             guard (2 ... 3).contains(arguments.count) else { usage() }
             expectation = nil
         case .next, .previous:
@@ -255,7 +255,8 @@ struct OneViewPresentationTraceClient {
     private static func usage() -> Never {
         fail(
             "usage: oneview-presentation-trace-client "
-                + "NAMESPACE {ready|pause} [TIMEOUT_SECONDS] | "
+                + "NAMESPACE {ready|pause|beginMeasurement|endMeasurement} "
+                + "[TIMEOUT_SECONDS] | "
                 + "NAMESPACE {next|previous} TIMEOUT_SECONDS "
                 + "TARGET_ORDINAL",
             code: 64

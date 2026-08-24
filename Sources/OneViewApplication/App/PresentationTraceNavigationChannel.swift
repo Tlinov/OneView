@@ -1,5 +1,6 @@
 import Foundation
 import OneView
+import OSLog
 
 /// A release-profile capability that translates trace commands into the
 /// existing `ViewerModel` navigation owner. A navigation response originates
@@ -20,6 +21,7 @@ final class PresentationTraceNavigationChannel {
     private var lastMountedFamily: PresentationTraceWireProtocol.Family?
     private var completedResponses: [UUID: PresentationTraceWireProtocol.Response] = [:]
     private var completedRequestOrder: [UUID] = []
+    private var measurementInterval: OSSignpostIntervalState?
 
     init?(
         namespace: String,
@@ -40,6 +42,7 @@ final class PresentationTraceNavigationChannel {
     }
 
     func stop() {
+        endMeasurementIfNeeded()
         transport.stop()
         viewer = nil
         pendingRequest = nil
@@ -95,34 +98,98 @@ final class PresentationTraceNavigationChannel {
             return
         }
 
+        handle(request, viewer: viewer, responseSink: responseSink)
+    }
+
+    private func handle(
+        _ request: PresentationTraceWireProtocol.Request,
+        viewer: ViewerModel,
+        responseSink: PresentationTraceResponseSink
+    ) {
         switch request.command {
         case .ready:
-            if currentPresentationMatchesLastMount(in: viewer) {
-                respond(
-                    to: request,
-                    acknowledgement: .mounted,
-                    family: lastMountedFamily,
-                    responseSinks: [responseSink]
-                )
-            } else {
-                pendingRequest = PendingRequest(
-                    request: request,
-                    expectedAsset: nil,
-                    responseSinks: [responseSink]
-                )
-            }
+            receiveReady(request, viewer: viewer, responseSink: responseSink)
         case .next:
             navigate(request, direction: 1, viewer: viewer, responseSink: responseSink)
         case .previous:
             navigate(request, direction: -1, viewer: viewer, responseSink: responseSink)
         case .pause:
-            viewer.suspendPlayback()
+            receivePause(request, viewer: viewer, responseSink: responseSink)
+        case .beginMeasurement:
+            receiveMeasurementStart(request, responseSink: responseSink)
+        case .endMeasurement:
+            receiveMeasurementEnd(request, responseSink: responseSink)
+        }
+    }
+
+    private func receiveReady(
+        _ request: PresentationTraceWireProtocol.Request,
+        viewer: ViewerModel,
+        responseSink: PresentationTraceResponseSink
+    ) {
+        if currentPresentationMatchesLastMount(in: viewer) {
             respond(
                 to: request,
-                acknowledgement: .applied,
+                acknowledgement: .mounted,
+                family: lastMountedFamily,
+                responseSinks: [responseSink]
+            )
+        } else {
+            pendingRequest = PendingRequest(
+                request: request,
+                expectedAsset: nil,
                 responseSinks: [responseSink]
             )
         }
+    }
+
+    private func receivePause(
+        _ request: PresentationTraceWireProtocol.Request,
+        viewer: ViewerModel,
+        responseSink: PresentationTraceResponseSink
+    ) {
+        viewer.suspendPlayback()
+        respond(
+            to: request,
+            acknowledgement: .applied,
+            responseSinks: [responseSink]
+        )
+    }
+
+    private func receiveMeasurementStart(
+        _ request: PresentationTraceWireProtocol.Request,
+        responseSink: PresentationTraceResponseSink
+    ) {
+        guard measurementInterval == nil else {
+            respond(to: request, acknowledgement: .busy, responseSinks: [responseSink])
+            return
+        }
+        measurementInterval = PresentationInstrumentation.signposter.beginInterval(
+            "ProfilePresentationTransitions",
+            id: PresentationInstrumentation.signposter.makeSignpostID()
+        )
+        respond(to: request, acknowledgement: .applied, responseSinks: [responseSink])
+    }
+
+    private func receiveMeasurementEnd(
+        _ request: PresentationTraceWireProtocol.Request,
+        responseSink: PresentationTraceResponseSink
+    ) {
+        guard measurementInterval != nil else {
+            respond(to: request, acknowledgement: .unavailable, responseSinks: [responseSink])
+            return
+        }
+        endMeasurementIfNeeded()
+        respond(to: request, acknowledgement: .applied, responseSinks: [responseSink])
+    }
+
+    private func endMeasurementIfNeeded() {
+        guard let measurementInterval else { return }
+        PresentationInstrumentation.signposter.endInterval(
+            "ProfilePresentationTransitions",
+            measurementInterval
+        )
+        self.measurementInterval = nil
     }
 
     private func navigate(

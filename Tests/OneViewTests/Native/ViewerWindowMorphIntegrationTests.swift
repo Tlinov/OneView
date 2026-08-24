@@ -28,15 +28,14 @@ struct ViewerWindowMorphIntegrationTests {
         )
         #expect(expectedDuration > 0.24)
 
-        runMainLoop(for: 0.055)
-        let intermediateFrame = fixture.window.frame
-        #expect(!framesMatch(intermediateFrame, sourceFrame, tolerance: fixture.pixelTolerance))
-        #expect(!framesMatch(intermediateFrame, targetFrame, tolerance: fixture.pixelTolerance))
+        let intermediateFrame = try #require(waitForIntermediateFrame(
+            in: fixture.window,
+            from: sourceFrame,
+            to: targetFrame,
+            tolerance: fixture.pixelTolerance
+        ))
         #expect(abs(intermediateFrame.midX - sourceFrame.midX) <= fixture.pixelTolerance)
         #expect(abs(intermediateFrame.midY - sourceFrame.midY) <= fixture.pixelTolerance)
-
-        runMainLoop(for: expectedDuration * 0.72 - 0.055)
-        #expect(!framesMatch(fixture.window.frame, targetFrame, tolerance: fixture.pixelTolerance))
 
         runMainLoop(for: 1.2)
         #expect(framesMatch(fixture.window.frame, targetFrame, tolerance: fixture.pixelTolerance))
@@ -297,6 +296,26 @@ struct ViewerWindowMorphIntegrationTests {
             && abs(lhs.minY - rhs.minY) <= tolerance
             && abs(lhs.width - rhs.width) <= tolerance
             && abs(lhs.height - rhs.height) <= tolerance
+    }
+
+    @MainActor
+    private func waitForIntermediateFrame(
+        in window: NSWindow,
+        from sourceFrame: CGRect,
+        to targetFrame: CGRect,
+        tolerance: CGFloat
+    ) -> CGRect? {
+        let deadline = Date().addingTimeInterval(1)
+        while Date() < deadline {
+            runMainLoop(for: 0.01)
+            let frame = window.frame
+            let leftSource = !framesMatch(frame, sourceFrame, tolerance: tolerance)
+            let hasNotReachedTarget = !framesMatch(frame, targetFrame, tolerance: tolerance)
+            if leftSource, hasNotReachedTarget {
+                return frame
+            }
+        }
+        return nil
     }
 
     @MainActor

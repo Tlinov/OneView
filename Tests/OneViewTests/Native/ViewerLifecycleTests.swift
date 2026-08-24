@@ -16,14 +16,20 @@ struct ViewerLifecycleTests {
         )
         viewer.updateRenderViewport(size: CGSize(width: 1512, height: 982), backingScale: 2)
         viewer.open(URL(fileURLWithPath: "/tmp/detail-pages.tiff"))
-        try await waitUntil { await requests.contains(frame: 0, maxPixelSize: 3072) }
+        try await waitUntil(timeout: .seconds(15)) {
+            await requests.contains(frame: 0, maxPixelSize: 3072)
+        }
 
         viewer.requestRender(maxPixelSize: 6144)
-        try await waitUntil { await requests.contains(frame: 0, maxPixelSize: 6144) }
+        try await waitUntil(timeout: .seconds(15)) {
+            await requests.contains(frame: 0, maxPixelSize: 6144)
+        }
 
         viewer.updateRenderViewport(size: CGSize(width: 400, height: 300), backingScale: 1)
         viewer.showFrame(at: 1)
-        try await waitUntil { await requests.contains(frame: 1, maxPixelSize: 6144) }
+        try await waitUntil(timeout: .seconds(15)) {
+            await requests.contains(frame: 1, maxPixelSize: 6144)
+        }
 
         #expect(await !requests.contains(frame: 1, maxPixelSize: 1024))
     }

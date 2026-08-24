@@ -68,12 +68,10 @@ struct PresentationParityCorpus {
         try Data("# Every format. One view.\n\nExact source remains text.\n".utf8)
             .write(to: text, options: .atomic)
         let systemPreview = directory.appendingPathComponent("system-document.webloc")
-        let propertyList = try PropertyListSerialization.data(
-            fromPropertyList: ["URL": "https://example.com/oneview-parity"],
-            format: .xml,
-            options: 0
+        try SyntheticBenchmarkCorpus.writeWebLocation(
+            to: systemPreview,
+            destination: "https://example.com/oneview-parity"
         )
-        try propertyList.write(to: systemPreview, options: .atomic)
 
         return [
             PresentationParityFixture(family: .raster, url: raster),

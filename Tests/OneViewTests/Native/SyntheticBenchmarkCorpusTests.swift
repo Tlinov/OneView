@@ -8,7 +8,7 @@ struct SyntheticBenchmarkCorpusTests {
         let first = try generatedDigests()
         let second = try generatedDigests()
         #expect(first == second)
-        #expect(first.count == 3)
+        #expect(first.count == 4)
     }
 
     @Test func generatedContentCarriesRealEntropy() throws {
@@ -56,10 +56,12 @@ struct SyntheticBenchmarkCorpusTests {
         let tiff = directory.appendingPathComponent("sample.tiff")
         let gif = directory.appendingPathComponent("sample.gif")
         let psd = directory.appendingPathComponent("sample.psd")
+        let webLocation = directory.appendingPathComponent("sample.webloc")
         try SyntheticBenchmarkCorpus.writeTIFF(to: tiff, width: 320, height: 200)
         try SyntheticBenchmarkCorpus.writeGIF(to: gif, width: 200, height: 120)
         try SyntheticBenchmarkCorpus.writePSD(to: psd, width: 240, height: 160)
-        return try [tiff, gif, psd].map { url in
+        try SyntheticBenchmarkCorpus.writeWebLocation(to: webLocation)
+        return try [tiff, gif, psd, webLocation].map { url in
             let digest = try SHA256.hash(data: Data(contentsOf: url))
             return digest.map { String(format: "%02x", $0) }.joined()
         }

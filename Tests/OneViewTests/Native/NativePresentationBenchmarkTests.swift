@@ -65,10 +65,6 @@ struct NativePresentationBenchmarkTests {
         )
         try receipt.write(to: output)
 
-        for family in NativePresentationFamily.allCases {
-            let p95 = try #require(measurements[family]?.p95Milliseconds)
-            print("  \(family.rawValue) warm first frame p95: \(p95) ms")
-        }
         print("Receipt: \(output.path)")
     }
 
@@ -97,7 +93,9 @@ struct NativePresentationBenchmarkTests {
                         host: host
                     ))
                 }
-                measurements[family] = NativePresentationBenchmarkMetric(samples)
+                let metric = NativePresentationBenchmarkMetric(samples)
+                measurements[family] = metric
+                print("  \(family.rawValue) warm first frame p95: \(metric.p95Milliseconds) ms")
             } catch {
                 throw NativePresentationBenchmarkError.preparation(
                     family: family,
@@ -248,10 +246,8 @@ private struct NativePresentationBenchmarkCorpus {
             subdirectory: "Fixtures"
         ))
 
-        systemPreview = directory.appendingPathComponent("system-document.rtf")
-        try Data(
-            #"{\rtf1\ansi\deff0{\fonttbl{\f0 Helvetica;}}\fs48 OneView native system preview}"#.utf8
-        ).write(to: systemPreview)
+        systemPreview = directory.appendingPathComponent("system-document.webloc")
+        try SyntheticBenchmarkCorpus.writeWebLocation(to: systemPreview)
     }
 
     func remove() {

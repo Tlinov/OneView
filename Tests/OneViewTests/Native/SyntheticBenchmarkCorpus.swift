@@ -104,6 +104,18 @@ enum SyntheticBenchmarkCorpus {
         context.closePDF()
     }
 
+    static func writeWebLocation(
+        to url: URL,
+        destination: String = "https://example.com/oneview-benchmark"
+    ) throws {
+        let data = try PropertyListSerialization.data(
+            fromPropertyList: ["URL": destination],
+            format: .xml,
+            options: 0
+        )
+        try data.write(to: url, options: .atomic)
+    }
+
     static func writePSD(to url: URL, width: Int = 10000, height: Int = 7000) throws {
         var data = Data("8BPS".utf8)
         data.appendBigEndian(UInt16(1))

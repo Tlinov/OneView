@@ -48,6 +48,7 @@ struct PerformanceBenchmarkTests {
             ))
         }
         let folder = try await measureFolder(corpus)
+        report(decodes)
         let corpusComponents = corpus.media.map { media in
             let manifest = media.manifest
             return "\(manifest.name)|\(manifest.origin)|\(manifest.bytes)|\(manifest.sha256)"
@@ -66,6 +67,16 @@ struct PerformanceBenchmarkTests {
         print("OneView benchmark: \(decodes.count) decode paths, \(folder.discoveredFiles) folder files")
         print("Receipt: \(output.path)")
         #expect(folder.discoveredFiles == corpus.folderFileCount)
+    }
+
+    private func report(_ decodes: [DecodeBenchmarkMeasurement]) {
+        for decode in decodes {
+            print(
+                "\(decode.tier.rawValue) \(decode.file)#\(decode.frameIndex): " +
+                    "cold p95 \(decode.pipelineCold.p95) ms, " +
+                    "cache p95 \(decode.cacheHit.p95) ms"
+            )
+        }
     }
 
     private func measureFrame(
@@ -113,32 +124,24 @@ struct PerformanceBenchmarkTests {
         var memorySamples: [BenchmarkResidentMemory] = []
         var representative: RasterDecode?
         for _ in 0 ..< 7 {
-            representative = nil
-            let pipeline = RasterPipeline()
-            let measured: (
-                value: (value: RasterDecode, milliseconds: Double),
-                memory: BenchmarkResidentMemory
-            )
-            do {
-                measured = try await BenchmarkProcessMemory.measurePeak {
-                    try await measure {
-                        try await pipeline.decode(
-                            ImageAsset(url: media.url),
-                            frameIndex: frameIndex,
-                            maxPixelSize: maxPixelSize
-                        )
-                    }
-                }
-            } catch {
-                throw BenchmarkError.decodeFailed(
-                    file: media.url.lastPathComponent,
+            let measured = try await measure {
+                try await decodeColdSample(
+                    media,
                     frameIndex: frameIndex,
-                    maxPixelSize: maxPixelSize,
-                    cause: String(describing: error)
+                    maxPixelSize: maxPixelSize
                 )
             }
-            representative = measured.value.value
-            coldSamples.append(measured.value.milliseconds)
+            representative = measured.value
+            coldSamples.append(measured.milliseconds)
+        }
+        for _ in 0 ..< 3 {
+            let measured = try await BenchmarkProcessMemory.measurePeak {
+                try await decodeColdSample(
+                    media,
+                    frameIndex: frameIndex,
+                    maxPixelSize: maxPixelSize
+                )
+            }
             memorySamples.append(measured.memory)
         }
         guard let decoded = representative,
@@ -151,6 +154,27 @@ struct PerformanceBenchmarkTests {
             metric: BenchmarkMillisecondsMetric(coldSamples),
             memory: memory
         )
+    }
+
+    private func decodeColdSample(
+        _ media: BenchmarkMedia,
+        frameIndex: Int,
+        maxPixelSize: Int
+    ) async throws -> RasterDecode {
+        do {
+            return try await RasterPipeline().decode(
+                ImageAsset(url: media.url),
+                frameIndex: frameIndex,
+                maxPixelSize: maxPixelSize
+            )
+        } catch {
+            throw BenchmarkError.decodeFailed(
+                file: media.url.lastPathComponent,
+                frameIndex: frameIndex,
+                maxPixelSize: maxPixelSize,
+                cause: String(describing: error)
+            )
+        }
     }
 
     private func measureCacheHits(

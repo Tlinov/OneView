@@ -16,6 +16,7 @@ struct ImageIORasterDecoder: RasterDecoder {
         let geometry: ImageSourceGeometry
         let frameProperties: [CFString: Any]?
         let targetMaxPixelSize: Int
+        let decodesToHDR: Bool
     }
 
     private struct AnimationTimingKeys {
@@ -104,13 +105,15 @@ struct ImageIORasterDecoder: RasterDecoder {
             )
         }
         try requireFingerprint(expectedFingerprint, at: url)
-        let options: [CFString: Any] = [
+        var options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: prepared.description.targetMaxPixelSize,
             kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceDecodeRequest: kCGImageSourceDecodeToHDR,
         ]
+        if prepared.description.decodesToHDR {
+            options[kCGImageSourceDecodeRequest] = kCGImageSourceDecodeToHDR
+        }
 
         let image = try PresentationInstrumentation.measure("FirstExactFrame") {
             guard let image = CGImageSourceCreateThumbnailAtIndex(
@@ -252,12 +255,14 @@ struct ImageIORasterDecoder: RasterDecoder {
             ? CGSize(width: height, height: width)
             : CGSize(width: width, height: height)
         let sourceMaxPixelSize = Int(max(width, height))
+        let contentHeadroom = number(frameProperties?["Headroom" as CFString])
         return SourceDescription(
             geometry: .pixels(size),
             frameProperties: frameProperties,
             targetMaxPixelSize: sourceMaxPixelSize > 0
                 ? min(maxPixelSize, sourceMaxPixelSize)
-                : maxPixelSize
+                : maxPixelSize,
+            decodesToHDR: contentHeadroom > 1
         )
     }
 

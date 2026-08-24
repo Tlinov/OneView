@@ -300,6 +300,10 @@ done
 [[ "$trace_ready" == true ]] || { print -u2 "Instruments did not start tracing"; exit 70; }
 wait "$notify_pid"
 notify_pid=""
+# xctrace posts its start notification before the Points of Interest stream has
+# always attached to the target on a loaded hosted runner. Let one settled run
+# loop turn pass so the measurement begin receipt cannot fall through that gap.
+sleep 1
 : > "$BOUNDARY_RSS"
 : > "$FAMILY_ACKNOWLEDGEMENTS"
 trace_control_command beginMeasurement 10 "$MEASUREMENT_ACKNOWLEDGEMENTS"

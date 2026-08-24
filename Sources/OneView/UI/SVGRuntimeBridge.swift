@@ -126,6 +126,20 @@ final class SVGRuntimeBridge {
         try deadline.check()
     }
 
+    func synchronizeInitialState(
+        hasAnimation: Bool,
+        isPlaying: Bool,
+        isWindowMorphing: Bool,
+        deadline: PresentationReadinessDeadline
+    ) async throws {
+        if hasAnimation {
+            try await synchronizePlayback(isPlaying: isPlaying, deadline: deadline)
+        }
+        if isWindowMorphing {
+            try await synchronizeMorph(isWindowMorphing: true, deadline: deadline)
+        }
+    }
+
     func synchronizeMorph(
         isWindowMorphing: Bool,
         deadline: PresentationReadinessDeadline

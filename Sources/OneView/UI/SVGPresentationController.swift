@@ -222,11 +222,9 @@ private extension SVGPresentationController {
         hasInteractiveDocument = state.hasInteraction
         canvasView.setDocumentInteraction(state.hasInteraction)
         if !hasAnimation { isPlaying = false }
-        try await runtimeBridge.synchronizePlayback(
+        try await runtimeBridge.synchronizeInitialState(
+            hasAnimation: hasAnimation,
             isPlaying: isPlaying,
-            deadline: firstFrameDeadline
-        )
-        try await runtimeBridge.synchronizeMorph(
             isWindowMorphing: isWindowMorphing,
             deadline: firstFrameDeadline
         )

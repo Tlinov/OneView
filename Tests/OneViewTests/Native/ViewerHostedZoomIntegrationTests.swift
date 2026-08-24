@@ -114,7 +114,7 @@ private final class ViewerHostedZoomHarness {
                 height: canvas.imagePointSize.height * canvas.magnification
             )
             return canvas.imagePointSize == self.expectedPointSize
-                && zoomSizesAreClose(self.window.frame.size, canvas.contentSize)
+                && zoomSizesAreClose(self.hostedContentSize, canvas.contentSize)
                 && zoomSizesAreClose(renderedSize, canvas.contentSize)
         }
         let canvas = currentCanvas
@@ -142,7 +142,7 @@ private final class ViewerHostedZoomHarness {
             return self.window.frame.width > fitted.windowSize.width
                 && self.window.frame.height > fitted.windowSize.height
                 && self.currentCanvas.magnification > fitted.magnification
-                && zoomSizesAreClose(self.window.frame.size, self.currentCanvas.contentSize)
+                && zoomSizesAreClose(self.hostedContentSize, self.currentCanvas.contentSize)
         }
     }
 
@@ -167,6 +167,10 @@ private final class ViewerHostedZoomHarness {
             width: pixelSize.width / display.backingScale,
             height: pixelSize.height / display.backingScale
         )
+    }
+
+    private var hostedContentSize: CGSize {
+        window.contentView?.bounds.size ?? .zero
     }
 
     private func layoutHostedView() {

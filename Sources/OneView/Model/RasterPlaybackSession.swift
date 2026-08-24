@@ -53,11 +53,6 @@ package final class RasterPlaybackSession {
         playback.retarget(index)
     }
 
-    package func toggle() {
-        guard !isInvalidated else { return }
-        setPlaying(!isPlaying)
-    }
-
     package func setPlaying(_ isPlaying: Bool) {
         guard !isInvalidated else { return }
         playback.setPlaying(isPlaying)

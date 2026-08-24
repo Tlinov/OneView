@@ -240,7 +240,11 @@ final class ViewerModel: ObservableObject {
         guard case let .presented(asset, .raster(presentation)) = state,
               presentation.container.isAnimated
         else { return }
-        presentation.playbackSession.toggle()
+        if presentation.playbackSession.isPlaying {
+            pauseRasterPlayback(presentation)
+            return
+        }
+        presentation.playbackSession.setPlaying(true)
         guard presentation.playbackSession.isPlaying else { return }
         let frame = presentation.playbackSession.visibleFrame ?? presentation.frame
         schedulePlayback(
@@ -260,7 +264,7 @@ final class ViewerModel: ObservableObject {
         guard case let .presented(_, .raster(presentation)) = state,
               presentation.container.isAnimated
         else { return }
-        presentation.playbackSession.setPlaying(false)
+        pauseRasterPlayback(presentation)
     }
 }
 

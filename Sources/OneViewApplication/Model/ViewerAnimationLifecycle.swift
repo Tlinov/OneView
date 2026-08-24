@@ -55,6 +55,16 @@ extension ViewerModel {
         }
     }
 
+    func pauseRasterPlayback(_ presentation: RasterPresentation) {
+        let visibleFrameIndex = visibleFrameIndex(in: presentation)
+        let interruptsAutomaticTransition =
+            presentation.playbackSession.targetFrameIndex != visibleFrameIndex
+        presentation.playbackSession.setPlaying(false)
+        guard interruptsAutomaticTransition else { return }
+        loadingTask?.cancel()
+        presentation.playbackSession.retarget(visibleFrameIndex)
+    }
+
     func resetFrames() {
         if case let .presented(_, .raster(presentation)) = state {
             presentation.playbackSession.pauseForTransition()
@@ -82,11 +92,12 @@ extension ViewerModel {
         }
         if let presentation = currentAnimatedRasterPresentation {
             if pausesAnimation {
-                presentation.playbackSession.setPlaying(false)
+                pauseRasterPlayback(presentation)
             } else {
+                guard presentation.playbackSession.isPlaying else { return }
                 presentation.playbackSession.beginAutomaticFrameTransition()
             }
-            advanceAnimationFrame(to: index)
+            advanceAnimationFrame(to: index, requiresPlayback: !pausesAnimation)
             return
         }
         frameTargetIndex = index
@@ -99,7 +110,7 @@ extension ViewerModel {
 
     /// Короткий путь кадра анимации: без конвейера навигации, ревизий и заявок —
     /// кадр обычно уже в кэше, и его нужно только показать и запланировать следующий.
-    private func advanceAnimationFrame(to index: Int) {
+    private func advanceAnimationFrame(to index: Int, requiresPlayback: Bool) {
         guard case let .presented(asset, .raster(presentation)) = state else { return }
         let epoch = operationEpoch
         presentation.playbackSession.retarget(index)
@@ -112,7 +123,8 @@ extension ViewerModel {
                 )
                 guard let self, !Task.isCancelled,
                       selectedAsset?.id == asset.id,
-                      presentation.playbackSession.targetFrameIndex == index
+                      presentation.playbackSession.targetFrameIndex == index,
+                      !requiresPlayback || presentation.playbackSession.isPlaying
                 else { return }
                 if acceptDecoded(decoded, asset: asset, epoch: epoch) {
                     completedImageDemand = CompletedImageDemand(
@@ -122,7 +134,9 @@ extension ViewerModel {
                     )
                 }
             } catch {
-                guard let self, !Task.isCancelled, selectedAsset?.id == asset.id else { return }
+                guard let self, !Task.isCancelled, selectedAsset?.id == asset.id,
+                      !requiresPlayback || presentation.playbackSession.isPlaying
+                else { return }
                 _ = recoverFromFailedImageLoad(
                     asset: asset,
                     request: ImageRequest(

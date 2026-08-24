@@ -18,7 +18,7 @@ struct SVGWebEnvironmentTests {
             first.cleanUp()
             second.cleanUp()
         }
-        let seed = environment.configurationSeedIdentity
+        let seed = try #require(environment.processSeedIdentity)
         let firstView = environment.makeWebView(
             frame: .zero,
             resourceHandler: first.handler,
@@ -30,7 +30,7 @@ struct SVGWebEnvironmentTests {
             scriptPolicy: .disabled
         )
 
-        #expect(environment.configurationSeedIdentity == seed)
+        #expect(environment.processSeedIdentity == seed)
         #expect(firstView.configuration.websiteDataStore !== secondView.configuration.websiteDataStore)
         #expect(firstView.configuration.userContentController !== secondView.configuration.userContentController)
         #expect(firstView.configuration.defaultWebpagePreferences.allowsContentJavaScript)
@@ -43,19 +43,31 @@ struct SVGWebEnvironmentTests {
         #expect(environment.containsRoute(for: second.handler))
     }
 
-    @Test func memoryPressureReplacesTheDormantProcessSeed() async {
+    @Test func memoryPressureReplacesTheDormantProcessSeed() async throws {
         let memoryBudget = PresentationMemoryBudget(
             maximumRetainedBytes: 1024,
             maximumTransientBytes: 1024
         )
         let environment = SVGWebEnvironment(memoryBudget: memoryBudget)
         await environment.prepareForUse()
-        let seed = environment.configurationSeedIdentity
+        let seed = try #require(environment.processSeedIdentity)
 
         await memoryBudget.handleMemoryPressure()
 
         #expect(environment.configurationGeneration == 1)
-        #expect(environment.configurationSeedIdentity != seed)
+        #expect(environment.processSeedIdentity == nil)
+
+        let fixture = try fixture(marker: "replacement")
+        defer {
+            environment.retire(fixture.handler)
+            fixture.cleanUp()
+        }
+        _ = environment.makeWebView(
+            frame: .zero,
+            resourceHandler: fixture.handler,
+            scriptPolicy: .isolated
+        )
+        #expect(environment.processSeedIdentity != seed)
     }
 
     private func fixture(marker: String) throws -> SVGEnvironmentFixture {

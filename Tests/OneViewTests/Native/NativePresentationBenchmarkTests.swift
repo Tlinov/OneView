@@ -248,13 +248,10 @@ private struct NativePresentationBenchmarkCorpus {
             subdirectory: "Fixtures"
         ))
 
-        systemPreview = directory.appendingPathComponent("location.webloc")
-        let propertyList = try PropertyListSerialization.data(
-            fromPropertyList: ["URL": "https://example.com"],
-            format: .xml,
-            options: 0
-        )
-        try propertyList.write(to: systemPreview)
+        systemPreview = directory.appendingPathComponent("system-document.rtf")
+        try Data(
+            #"{\rtf1\ansi\deff0{\fonttbl{\f0 Helvetica;}}\fs48 OneView native system preview}"#.utf8
+        ).write(to: systemPreview)
     }
 
     func remove() {

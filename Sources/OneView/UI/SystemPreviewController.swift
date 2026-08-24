@@ -22,7 +22,8 @@ package final class SystemPreviewController {
     init(
         url: URL,
         autoplay: Bool,
-        sourceGeometry: ImageSourceGeometry = .inferredPoints(CGSize(width: 900, height: 600)),
+        sourceGeometry: ImageSourceGeometry = PresentationSourceRepository.SystemPreviewSource
+            .defaultGeometry,
         sourceFingerprint: String? = nil,
         firstFrameReadiness: @escaping FirstFrameReadiness = QuickLookFirstFrameProbe.wait
     ) {

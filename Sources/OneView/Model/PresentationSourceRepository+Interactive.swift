@@ -162,7 +162,6 @@ extension PresentationSourceRepository {
         let dependencies = PreparationDependencies(
             textDocumentLoader: textDocumentLoader,
             videoSourceLoader: videoSourceLoader,
-            systemPreviewRenderer: systemPreviewRenderer,
             resourceBudget: resourceBudget
         )
         let task = Task(priority: priority) { [self] in

@@ -19,6 +19,10 @@ package actor PresentationSourceRepository {
     }
 
     struct SystemPreviewSource {
+        static let defaultGeometry = ImageSourceGeometry.inferredPoints(
+            CGSize(width: 900, height: 600)
+        )
+
         let sourceGeometry: ImageSourceGeometry
         let sourceFingerprint: String
     }
@@ -124,15 +128,11 @@ package actor PresentationSourceRepository {
     struct PreparationDependencies {
         let textDocumentLoader: TextDocumentLoading
         let videoSourceLoader: VideoSourceLoading
-        let systemPreviewRenderer: QuickLookPreviewRenderer
         let resourceBudget: PresentationMemoryBudget
     }
 
-    static let systemPreviewPixelSize = 512
-
     let textDocumentLoader: TextDocumentLoading
     let videoSourceLoader: VideoSourceLoading
-    let systemPreviewRenderer: QuickLookPreviewRenderer
     let resourceBudget: PresentationMemoryBudget
     let resourceOwnerID = UUID()
     var cache: [SourceKey: CachedSource] = [:]
@@ -143,7 +143,6 @@ package actor PresentationSourceRepository {
     init(
         textDocumentLoader: TextDocumentLoading? = nil,
         videoSourceLoader: VideoSourceLoading? = nil,
-        systemPreviewRenderer: QuickLookPreviewRenderer = QuickLookPreviewRenderer(),
         resourceBudget: PresentationMemoryBudget = .shared
     ) {
         self.textDocumentLoader = textDocumentLoader ?? { url in
@@ -156,7 +155,6 @@ package actor PresentationSourceRepository {
                 memoryBudget: resourceBudget
             )
         }
-        self.systemPreviewRenderer = systemPreviewRenderer
         self.resourceBudget = resourceBudget
     }
 

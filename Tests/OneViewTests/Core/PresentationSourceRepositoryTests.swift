@@ -167,22 +167,16 @@ struct PresentationSourceRepositoryTests {
         await loader.release()
     }
 
-    @Test func systemPreviewWarmSourceProvidesGeometryWithoutCreatingASurface() async throws {
+    @Test func systemPreviewWarmSourceCarriesOnlyIdentityAndDefaultGeometry() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-system-source-\(UUID().uuidString).unknown")
         try Data("fixture".utf8).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
-        let generator = QuickLookSourceGenerator()
         let budget = PresentationMemoryBudget(
             maximumRetainedBytes: 1024,
             maximumTransientBytes: 1024 * 1024
         )
-        let repository = PresentationSourceRepository(
-            systemPreviewRenderer: QuickLookPreviewRenderer { url, size in
-                try await generator.generate(url, size)
-            },
-            resourceBudget: budget
-        )
+        let repository = PresentationSourceRepository(resourceBudget: budget)
 
         await repository.prefetch(
             ImageAsset(url: url),
@@ -192,8 +186,8 @@ struct PresentationSourceRepositoryTests {
         #expect(await budget.snapshot().retainedBytes < 1024)
         let source = try await repository.takeSystemPreview(url)
 
-        #expect(source.sourceGeometry == .inferredPoints(CGSize(width: 320, height: 180)))
-        #expect(await generator.count == 1)
+        #expect(source.sourceGeometry == .inferredPoints(CGSize(width: 900, height: 600)))
+        #expect(source.sourceFingerprint == FileContentFingerprint.make(for: url))
         #expect(await budget.snapshot().retainedBytes == 0)
     }
 
@@ -354,24 +348,6 @@ private actor PressureBoundTextSourceLoader {
     func releaseFirstLoad() {
         firstLoadRelease?.resume()
         firstLoadRelease = nil
-    }
-}
-
-private actor QuickLookSourceGenerator {
-    private(set) var count = 0
-
-    func generate(_: URL, _: CGSize) throws -> CGImage {
-        count += 1
-        let context = CGContext(
-            data: nil,
-            width: 320,
-            height: 180,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )
-        return try #require(context?.makeImage())
     }
 }
 

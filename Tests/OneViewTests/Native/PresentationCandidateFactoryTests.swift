@@ -28,11 +28,7 @@ struct PresentationCandidateFactoryTests {
         let systemURL = directory.appendingPathComponent("fixture.unknown")
         try Data("opaque".utf8).write(to: systemURL)
 
-        let sourceRepository = PresentationSourceRepository(
-            systemPreviewRenderer: QuickLookPreviewRenderer { _, _ in
-                try #require(onePixelImage())
-            }
-        )
+        let sourceRepository = PresentationSourceRepository()
         let requests = [
             CandidateRequest(plan: .raster, url: rasterURL, family: .raster),
             CandidateRequest(plan: .pdf, url: pdfURL, family: .pdf),
@@ -74,11 +70,7 @@ struct PresentationCandidateFactoryTests {
         data.append(contentsOf: [0x00, 0x01, 0x80])
         try data.write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
-        let sourceRepository = PresentationSourceRepository(
-            systemPreviewRenderer: QuickLookPreviewRenderer { _, _ in
-                try #require(onePixelImage())
-            }
-        )
+        let sourceRepository = PresentationSourceRepository()
         let factory = PresentationCandidateFactory(sourceRepository: sourceRepository)
 
         let candidate = try await factory.makeCandidate(

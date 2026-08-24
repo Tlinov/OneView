@@ -27,25 +27,12 @@ extension PresentationSourceRepository {
         case .text:
             return try await .text(dependencies.textDocumentLoader(url))
         case .systemPreview:
-            return try await dependencies.resourceBudget.withReservation(
-                cost: systemPreviewPixelSize * systemPreviewPixelSize * 4,
-                priority: .init(taskPriority: priority)
-            ) {
-                let sourceFingerprint = FileContentFingerprint.make(for: url)
-                let preview = try await dependencies.systemPreviewRenderer.render(
-                    url,
-                    itemIndex: 0,
-                    maxPixelSize: systemPreviewPixelSize,
-                    priority: priority
-                )
-                guard sourceFingerprint == FileContentFingerprint.make(for: url) else {
-                    throw PresentationPreparationError.sourceChangedDuringPreparation
-                }
-                return .systemPreview(SystemPreviewSource(
-                    sourceGeometry: preview.sourceGeometry,
-                    sourceFingerprint: sourceFingerprint
-                ))
-            }
+            try Task.checkCancellation()
+            _ = try StableFileContentReader.regularFileSize(url)
+            return .systemPreview(SystemPreviewSource(
+                sourceGeometry: SystemPreviewSource.defaultGeometry,
+                sourceFingerprint: FileContentFingerprint.make(for: url)
+            ))
         }
     }
 }

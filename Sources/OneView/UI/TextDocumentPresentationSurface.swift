@@ -328,12 +328,12 @@ final class TextDocumentPresentationSurface {
     func invalidate() {
         guard !isInvalidated else { return }
         isInvalidated = true
+        webView.invalidateDocumentViewport()
         commitFinalizationTask?.cancel()
         commitFinalizationTask = nil
         retireCover()
         finder.detach(from: webView)
         webView.textFinder = nil
-        coordinator.captureViewport(in: webView)
         webView.configuration.userContentController.removeScriptMessageHandler(
             forName: TextDocumentBridgeCoordinator.messageHandlerName
         )

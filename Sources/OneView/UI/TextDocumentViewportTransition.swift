@@ -26,6 +26,9 @@ final class TextDocumentViewportTransition {
     private var pendingDocumentID: String?
     private var pendingRestoreOffset: CGFloat = 0
     private weak var webView: WKWebView?
+    private var captureRevision: UInt64 = 0
+    private var captureTask: Task<Void, Never>?
+    private var isInvalidated = false
 
     init(memory: TextDocumentViewportMemory) {
         self.memory = memory
@@ -37,6 +40,7 @@ final class TextDocumentViewportTransition {
         leaving previousURL: URL?,
         in webView: WKWebView
     ) {
+        guard !isInvalidated else { return }
         pendingDocumentID = documentID
         pendingRestoreOffset = memory.offset(for: documentURL)
         self.webView = webView
@@ -45,15 +49,28 @@ final class TextDocumentViewportTransition {
     }
 
     func capture(documentURL: URL, in webView: WKWebView) {
+        guard !isInvalidated else { return }
+        captureRevision &+= 1
+        let revision = captureRevision
+        captureTask?.cancel()
         let memory = memory
         guard let webView = webView as? TextDocumentWebView else { return }
-        Task { @MainActor [weak webView] in
-            guard let offset = await webView?.captureViewport()?.scrollOffset.y else { return }
+        captureTask = Task { @MainActor [weak self, weak webView] in
+            guard let self else { return }
+            defer {
+                if captureRevision == revision { captureTask = nil }
+            }
+            guard let offset = await webView?.captureViewport()?.scrollOffset.y,
+                  !Task.isCancelled,
+                  !isInvalidated,
+                  captureRevision == revision
+            else { return }
             memory.remember(offset, for: documentURL)
         }
     }
 
     func acceptCommit(documentID: String) {
+        guard !isInvalidated else { return }
         guard pendingDocumentID == documentID else { return }
         pendingDocumentID = nil
         let offset = pendingRestoreOffset
@@ -66,7 +83,19 @@ final class TextDocumentViewportTransition {
     }
 
     func discard(documentID: String) {
+        guard !isInvalidated else { return }
         guard pendingDocumentID == documentID else { return }
+        pendingDocumentID = nil
+        pendingRestoreOffset = 0
+        webView = nil
+    }
+
+    func invalidate() {
+        guard !isInvalidated else { return }
+        isInvalidated = true
+        captureRevision &+= 1
+        captureTask?.cancel()
+        captureTask = nil
         pendingDocumentID = nil
         pendingRestoreOffset = 0
         webView = nil

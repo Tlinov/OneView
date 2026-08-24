@@ -31,6 +31,10 @@ package final class TextDocumentWebView: WKWebView {
         viewportController.seedCommandID(commandID)
     }
 
+    func invalidateDocumentViewport() {
+        viewportController.invalidate()
+    }
+
     override package func setFrameSize(_ newSize: NSSize) {
         let previousSize = frame.size
         super.setFrameSize(newSize)
@@ -308,12 +312,14 @@ package final class TextDocumentWebView: WKWebView {
 extension TextDocumentWebView {
     func prepareViewport(_ update: TextDocumentViewportUpdate) async -> Bool {
         do {
+            try Task.checkCancellation()
             let value = try await callAsyncJavaScript(
                 TextDocumentViewportUpdate.prepareScript,
                 arguments: ["payload": update.bridgePayload],
                 in: nil,
                 contentWorld: .page
             )
+            try Task.checkCancellation()
             guard let result = value as? [String: Any],
                   let status = result["status"] as? String
             else { return false }
@@ -325,12 +331,14 @@ extension TextDocumentWebView {
 
     func commitViewport(revision: Int) async -> TextDocumentViewportSnapshot? {
         do {
+            try Task.checkCancellation()
             let value = try await callAsyncJavaScript(
                 TextDocumentViewportUpdate.commitScript,
                 arguments: ["revision": revision],
                 in: nil,
                 contentWorld: .page
             )
+            try Task.checkCancellation()
             guard (value as? [String: Any])?["status"] as? String == "applied" else {
                 return nil
             }
@@ -342,12 +350,14 @@ extension TextDocumentWebView {
 
     func captureViewport() async -> TextDocumentViewportSnapshot? {
         do {
+            try Task.checkCancellation()
             let value = try await callAsyncJavaScript(
                 TextDocumentViewportUpdate.stateScript,
                 arguments: [:],
                 in: nil,
                 contentWorld: .page
             )
+            try Task.checkCancellation()
             return TextDocumentViewportSnapshot(bridgeValue: value)
         } catch {
             return nil

@@ -237,6 +237,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
     }
 
     func releaseDocumentResources() {
+        viewportTransition.invalidate()
         retainedCandidateIDs.removeAll()
         activeDocumentID = ""
         resourceSchemeHandler.retain(documentIDs: [])

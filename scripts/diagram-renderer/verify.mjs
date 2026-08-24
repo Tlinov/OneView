@@ -90,6 +90,7 @@ await verifyLicenses()
 await verifyRemovedPath()
 await verifyVocabularyBoundary()
 await verifyEditorModuleBindings()
+await verifyViewportSchedulingBoundary()
 verifyReferenceLabels()
 
 const rendererText = await readFile(resolve(outDir, 'mermaid-diagram-renderer.min.js'), 'utf8')
@@ -296,6 +297,16 @@ async function verifyEditorModuleBindings() {
     /import\s*\{[^}]*\bEditorState\b[^}]*\}\s*from\s*["']@codemirror\/state["']/u.test(editing),
     'editing lifecycle uses EditorState without owning its module binding',
   )
+}
+
+async function verifyViewportSchedulingBoundary() {
+  const viewport = await readFile(resolve(here, 'src/TextDocumentViewportLifecycle.js'), 'utf8')
+  requireValue(!viewport.includes('queueMicrotask'),
+    'viewport measurement retries still expire before a display turn')
+  requireValue(viewport.includes('measureRetryTimer = setTimeout'),
+    'viewport measurement has no bounded display-turn retry')
+  requireValue(viewport.includes('clearViewportMeasureRetry(prepared)'),
+    'viewport measurement retry is not retired with its transaction')
 }
 
 function verifyReferenceLabels() {

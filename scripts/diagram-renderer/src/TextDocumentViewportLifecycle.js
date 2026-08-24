@@ -1,5 +1,8 @@
 import { clamp, validateViewportPayload } from "./TextDocumentEditorSupport.js";
 
+const VIEWPORT_MEASURE_RETRY_INTERVAL_MS = 16;
+const VIEWPORT_MEASURE_RETRY_LIMIT = 119;
+
 class TextDocumentViewportMethods {
   prepareViewport(rawPayload) {
     const payload = validateViewportPayload(rawPayload);
@@ -26,6 +29,7 @@ class TextDocumentViewportMethods {
       contentY: scroller.scrollTop + payload.anchorY * viewportHeight - contentTop,
       started: false,
       measureCompleted: false,
+      measureRetryTimer: null,
       resolve: null,
       promise: null,
     };
@@ -128,6 +132,7 @@ class TextDocumentViewportMethods {
       write: ({ left, top }) => {
         if (this.preparedViewport !== prepared) return;
         prepared.measureCompleted = true;
+        this.clearViewportMeasureRetry(prepared);
         const scroller = this.view.scrollDOM;
         scroller.scrollLeft = clamp(left, 0, Math.max(0, scroller.scrollWidth - scroller.clientWidth));
         scroller.scrollTop = clamp(top, 0, Math.max(0, scroller.scrollHeight - scroller.clientHeight));
@@ -152,15 +157,23 @@ class TextDocumentViewportMethods {
     if (this.preparedViewport !== prepared) return;
     this.view.requestMeasure(measureRequest);
     this.view.elementAtHeight(0);
-    queueMicrotask(() => {
+    this.clearViewportMeasureRetry(prepared);
+    prepared.measureRetryTimer = setTimeout(() => {
+      prepared.measureRetryTimer = null;
       if (this.preparedViewport !== prepared || prepared.measureCompleted) return;
-      if (attempt < 7) {
+      if (attempt < VIEWPORT_MEASURE_RETRY_LIMIT) {
         this.scheduleViewportMeasure(prepared, measureRequest, attempt + 1);
         return;
       }
       this.preparedViewport = null;
       prepared.resolve({ status: "failed", ...this.viewportState() });
-    });
+    }, VIEWPORT_MEASURE_RETRY_INTERVAL_MS);
+  }
+
+  clearViewportMeasureRetry(prepared) {
+    if (prepared.measureRetryTimer === null) return;
+    clearTimeout(prepared.measureRetryTimer);
+    prepared.measureRetryTimer = null;
   }
 
   correctViewportCamera(prepared) {
@@ -221,6 +234,7 @@ class TextDocumentViewportMethods {
   discardPreparedViewport() {
     const prepared = this.preparedViewport;
     if (!prepared) return;
+    this.clearViewportMeasureRetry(prepared);
     this.preparedViewport = null;
     prepared.resolve({ status: "stale", ...this.viewportState() });
   }

@@ -22,21 +22,45 @@ struct AppBundleMetadataTests {
         #expect(plist["LSMinimumSystemVersion"] == nil)
         #expect(plist["CFBundleDocumentTypes"] == nil)
         #expect(plist["UTExportedTypeDeclarations"] == nil)
-        #expect(release["marketingVersion"] as? String == "1.0.0")
-        #expect(release["buildNumber"] as? Int == 2)
         #expect(release["schemaVersion"] as? Int == 2)
-        #expect(release["releaseTag"] as? String == "v1.0.0")
-        #expect(release["releaseRole"] as? String == "stable")
-        let predecessor = try #require(release["requiredPredecessor"] as? [String: Any])
-        #expect(predecessor["tag"] as? String == "v0.9.0-bootstrap.1")
-        #expect(predecessor["releaseRole"] as? String == "bootstrapPredecessor")
-        #expect(predecessor["marketingVersion"] as? String == "0.9.0")
-        #expect(predecessor["buildNumber"] as? Int == 1)
-        if let archiveSHA256 = predecessor["archiveSHA256"] as? String {
-            #expect(archiveSHA256.count == 64)
-            #expect(archiveSHA256.allSatisfy { $0.isHexDigit && !$0.isUppercase })
-        }
+        try verifyReleaseIdentity(release)
         #expect(release["minimumSystemVersion"] as? String == "26.0")
+    }
+
+    private func verifyReleaseIdentity(_ release: [String: Any]) throws {
+        switch release["releaseRole"] as? String {
+        case "bootstrapPredecessor":
+            #expect(release["marketingVersion"] as? String == "0.9.0")
+            #expect(release["buildNumber"] as? Int == 1)
+            #expect(release["releaseTag"] as? String == "v0.9.0-bootstrap.1")
+            #expect(release["requiredPredecessor"] == nil)
+        case "stable":
+            #expect(release["marketingVersion"] as? String == "1.0.0")
+            #expect(release["buildNumber"] as? Int == 2)
+            #expect(release["releaseTag"] as? String == "v1.0.0")
+            let predecessor = try #require(
+                release["requiredPredecessor"] as? [String: Any]
+            )
+            #expect(predecessor["tag"] as? String == "v0.9.0-bootstrap.1")
+            #expect(predecessor["releaseRole"] as? String == "bootstrapPredecessor")
+            #expect(predecessor["marketingVersion"] as? String == "0.9.0")
+            #expect(predecessor["buildNumber"] as? Int == 1)
+            if let archiveSHA256 = predecessor["archiveSHA256"] as? String {
+                #expect(archiveSHA256.count == 64)
+                #expect(archiveSHA256.allSatisfy { $0.isHexDigit && !$0.isUppercase })
+            }
+        default:
+            Issue.record("Release manifest has an unsupported release identity")
+        }
+    }
+
+    @Test func bootstrapPredecessorIsAnExplicitSupportedReleaseIdentity() throws {
+        try verifyReleaseIdentity([
+            "releaseRole": "bootstrapPredecessor",
+            "marketingVersion": "0.9.0",
+            "buildNumber": 1,
+            "releaseTag": "v0.9.0-bootstrap.1",
+        ])
     }
 
     @Test func launchServicesContractMatchesRuntimeFormatPolicy() {

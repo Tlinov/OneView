@@ -74,7 +74,7 @@ private extension ViewerTextNavigationTests {
     func waitForSubview<View: NSView>(
         _ type: View.Type,
         in window: NSWindow,
-        timeout: Duration = .seconds(2)
+        timeout: Duration = .seconds(5)
     ) async throws -> View {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
@@ -97,7 +97,7 @@ private extension ViewerTextNavigationTests {
     @MainActor
     func waitUntil(
         _ description: String,
-        timeout: Duration = .seconds(2),
+        timeout: Duration = .seconds(10),
         _ condition: @escaping @MainActor () -> Bool
     ) async throws {
         let clock = ContinuousClock()

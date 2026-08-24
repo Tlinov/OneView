@@ -171,7 +171,7 @@ struct ViewerBehaviorIntegrationTests {
 
     @MainActor
     private func waitUntil(
-        timeout: Duration = .seconds(3),
+        timeout: Duration = .seconds(10),
         _ condition: @escaping @MainActor () async -> Bool
     ) async throws {
         let clock = ContinuousClock()

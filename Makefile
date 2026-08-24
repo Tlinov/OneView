@@ -138,6 +138,7 @@ release-evidence-gates:
 	fi
 
 trace-tools-verify:
+	@grep -qx 'setopt NO_BG_NICE' scripts/profile-presentations.sh
 	mkdir -p .build/ModuleCache .build/TraceToolsHome
 	zsh -o NO_BG_NICE -n scripts/profile-presentations.sh
 	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" swiftc -typecheck scripts/generate-presentation-trace-corpus.swift

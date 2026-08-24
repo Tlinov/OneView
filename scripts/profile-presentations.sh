@@ -1,5 +1,6 @@
 #!/bin/zsh
 set -euo pipefail
+setopt NO_BG_NICE
 
 ROOT="${0:A:h:h}"
 APP="${ONEVIEW_PRESENTATION_PROFILE_APP:-/Applications/OneView.app}"

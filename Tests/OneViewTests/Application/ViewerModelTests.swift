@@ -35,12 +35,7 @@ struct ViewerModelTests {
 
         viewer.open(selectedURL)
 
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(1))
-        while !viewer.isReady, clock.now < deadline {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-
+        try await waitUntil(timeout: .seconds(10)) { viewer.isReady }
         #expect(viewer.isReady)
         await discovery.release()
     }

@@ -30,10 +30,11 @@ package actor PresentationSourceRepository {
 
         let sourceGeometry: ImageSourceGeometry
         let sourceFingerprint: String
-        let warmFrame: PassivePreviewArtifact
+        let warmFrame: PassivePreviewArtifact?
 
         var measuredByteCost: Int {
-            max(warmFrame.image.bytesPerRow * warmFrame.image.height, 1)
+            guard let warmFrame else { return 0 }
+            return max(warmFrame.image.bytesPerRow * warmFrame.image.height, 1)
         }
     }
 

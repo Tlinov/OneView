@@ -22,8 +22,31 @@ struct SystemPreviewSourcePreparationTests {
             memoryBudget: budget
         )
 
-        #expect(source.warmFrame.image === artifact.image)
+        #expect(source.warmFrame?.image === artifact.image)
         #expect(source.sourceGeometry == artifact.sourceGeometry)
+        #expect(source.sourceFingerprint == FileContentFingerprint.make(for: fixture.url))
+        #expect(await budget.snapshot().reservedBytes == 0)
+    }
+
+    @Test func thumbnailFailureKeepsTheBoundedLiveQuickLookFallback() async throws {
+        let fixture = try SystemPreviewSourceFixture()
+        defer { fixture.remove() }
+        let budget = PresentationMemoryBudget(
+            maximumRetainedBytes: 1024 * 1024,
+            maximumTransientBytes: 8 * 1024 * 1024
+        )
+        let loader = SystemPreviewSourceLoader(renderer: SystemPreviewRendererStub { _ in
+            throw PresentationPreparationError.timedOut
+        })
+
+        let source = try await loader.load(
+            fixture.url,
+            priority: .userInitiated,
+            memoryBudget: budget
+        )
+
+        #expect(source.warmFrame == nil)
+        #expect(source.sourceGeometry == PresentationSourceRepository.SystemPreviewSource.defaultGeometry)
         #expect(source.sourceFingerprint == FileContentFingerprint.make(for: fixture.url))
         #expect(await budget.snapshot().reservedBytes == 0)
     }

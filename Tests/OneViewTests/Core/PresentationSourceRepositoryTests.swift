@@ -198,7 +198,7 @@ struct PresentationSourceRepositoryTests {
 
         #expect(source.sourceGeometry == warmFrame.sourceGeometry)
         #expect(source.sourceFingerprint == FileContentFingerprint.make(for: url))
-        #expect(source.warmFrame.image === warmFrame.image)
+        #expect(source.warmFrame?.image === warmFrame.image)
         #expect(await budget.snapshot().retainedBytes == 0)
     }
 

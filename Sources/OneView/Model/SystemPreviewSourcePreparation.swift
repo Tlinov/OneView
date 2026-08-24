@@ -24,23 +24,35 @@ struct SystemPreviewSourceLoader {
         let workingBytes = PassivePreviewOutputMemoryPolicy().workingBytes(
             maximumPixelDimension: pixelDimension
         )
-        let warmFrame = try await memoryBudget.withReservation(
-            cost: workingBytes,
-            priority: .init(taskPriority: priority)
-        ) {
-            try await renderer.render(
-                url,
-                itemIndex: 0,
-                maxPixelSize: pixelDimension,
-                priority: priority
-            )
+        let warmFrame: PassivePreviewArtifact?
+        do {
+            warmFrame = try await memoryBudget.withReservation(
+                cost: workingBytes,
+                priority: .init(taskPriority: priority)
+            ) {
+                try await renderer.render(
+                    url,
+                    itemIndex: 0,
+                    maxPixelSize: pixelDimension,
+                    priority: priority
+                )
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch PresentationPreparationError.sourceChangedDuringPreparation {
+            throw PresentationPreparationError.sourceChangedDuringPreparation
+        } catch {
+            // A thumbnail is an exact-frame accelerator, not the authority on
+            // whether QLPreviewView can present this system-owned format.
+            warmFrame = nil
         }
         try Task.checkCancellation()
         guard expectedFingerprint == FileContentFingerprint.make(for: url) else {
             throw PresentationPreparationError.sourceChangedDuringPreparation
         }
         return PresentationSourceRepository.SystemPreviewSource(
-            sourceGeometry: warmFrame.sourceGeometry,
+            sourceGeometry: warmFrame?.sourceGeometry
+                ?? PresentationSourceRepository.SystemPreviewSource.defaultGeometry,
             sourceFingerprint: expectedFingerprint,
             warmFrame: warmFrame
         )

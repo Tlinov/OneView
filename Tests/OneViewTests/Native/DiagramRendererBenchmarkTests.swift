@@ -76,6 +76,28 @@ struct DiagramRendererBenchmarkTests {
     ) async throws -> DiagramRendererLaneBenchmark {
         var measurement = DiagramBenchmarkMeasurement()
 
+        do {
+            let host = WebViewBenchmarkHost()
+            defer { host.close() }
+            _ = try await host.loadShellAndRender(lane.source(10000), revision: 1)
+            for sample in 0 ..< sampleCounts.warm {
+                let state = try await host.render(lane.source(20000 + sample), revision: 2 + sample)
+                try Self.requireEngines(state.engines, expected: lane.expectedEngine, lane: lane.name)
+                measurement.recordWarm(state, residentBytes: host.residentBytes)
+            }
+
+            let cacheSource = lane.source(30000)
+            _ = try await host.render(cacheSource, revision: 100_000)
+            for sample in 0 ..< sampleCounts.cacheHit {
+                let state = try await host.render(cacheSource, revision: 100_001 + sample)
+                try Self.requireEngines(state.engines, expected: lane.expectedEngine, lane: lane.name)
+                measurement.recordCacheHit(state, residentBytes: host.residentBytes)
+            }
+
+            let finalState = try await host.inspect()
+            measurement.recordFinal(finalState, residentBytes: host.residentBytes)
+        }
+
         for sample in 0 ..< sampleCounts.cold {
             let host = WebViewBenchmarkHost()
             defer { host.close() }
@@ -85,25 +107,6 @@ struct DiagramRendererBenchmarkTests {
             measurement.recordCold(elapsed, state: state, residentBytes: host.residentBytes)
         }
 
-        let host = WebViewBenchmarkHost()
-        defer { host.close() }
-        _ = try await host.loadShellAndRender(lane.source(10000), revision: 1)
-        for sample in 0 ..< sampleCounts.warm {
-            let state = try await host.render(lane.source(20000 + sample), revision: 2 + sample)
-            try Self.requireEngines(state.engines, expected: lane.expectedEngine, lane: lane.name)
-            measurement.recordWarm(state, residentBytes: host.residentBytes)
-        }
-
-        let cacheSource = lane.source(30000)
-        _ = try await host.render(cacheSource, revision: 100_000)
-        for sample in 0 ..< sampleCounts.cacheHit {
-            let state = try await host.render(cacheSource, revision: 100_001 + sample)
-            try Self.requireEngines(state.engines, expected: lane.expectedEngine, lane: lane.name)
-            measurement.recordCacheHit(state, residentBytes: host.residentBytes)
-        }
-
-        let finalState = try await host.inspect()
-        measurement.recordFinal(finalState, residentBytes: host.residentBytes)
         return measurement.benchmark(for: lane)
     }
 

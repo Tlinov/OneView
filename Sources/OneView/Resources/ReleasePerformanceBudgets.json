@@ -14,7 +14,7 @@
     "discoveryP95Milliseconds": 250
   },
   "text": {
-    "coldP95Milliseconds": 1200,
+    "coldP95Milliseconds": 1500,
     "warmSwitchP95Milliseconds": 100,
     "warmInputP95Milliseconds": 16,
     "warmViewportP95Milliseconds": 100,

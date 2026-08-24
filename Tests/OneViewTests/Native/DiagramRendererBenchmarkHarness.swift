@@ -71,6 +71,7 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
     }
 
     func close() {
+        webView.stopLoading()
         webView.windowScaler = .inert
         webView.navigationDelegate = nil
         webView.configuration.userContentController.removeScriptMessageHandler(

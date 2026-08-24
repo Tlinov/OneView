@@ -16,12 +16,12 @@ struct TextDocumentBenchmarkTests {
         let corpus = Self.corpus()
         let baselineResidentBytes = try await Self.measureBaselineResidentBytes()
         var samples = TextBenchmarkSamples()
-        try await measureCold(counts.coldRuntime, corpus: corpus, samples: &samples)
-        try await measureWarm(counts.warmSwitch, corpus: corpus, samples: &samples)
-        try await measureLanguageCold(counts.languageCold, corpus: corpus, samples: &samples)
-        try await measureLanguageWarm(counts.languageWarm, corpus: corpus, samples: &samples)
-        try await measureInput(counts.input, corpus: corpus, samples: &samples)
         try await measureViewport(counts.viewport, corpus: corpus, samples: &samples)
+        try await measureInput(counts.input, corpus: corpus, samples: &samples)
+        try await measureWarm(counts.warmSwitch, corpus: corpus, samples: &samples)
+        try await measureLanguageWarm(counts.languageWarm, corpus: corpus, samples: &samples)
+        try await measureLanguageCold(counts.languageCold, corpus: corpus, samples: &samples)
+        try await measureCold(counts.coldRuntime, corpus: corpus, samples: &samples)
         let bundleAnalysis = try Self.bundleAnalysis(root: root)
         let receipt = try Self.makeReceipt(
             counts: counts,

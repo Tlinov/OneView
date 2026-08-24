@@ -57,6 +57,51 @@ struct SystemPreviewIntegrationTests {
         }
     }
 
+    @MainActor
+    @Test func warmSystemFrameCommitsBeforeTheLiveQuickLookReveal() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-system-warm-\(UUID().uuidString).rtf")
+        try Data("{\\rtf1 exact warm frame}".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var readinessCalls = 0
+        let warmFrame = try makeWarmFrame()
+        let presentation = SystemPreviewController(
+            url: url,
+            autoplay: false,
+            sourceGeometry: warmFrame.sourceGeometry,
+            warmFrame: warmFrame,
+            firstFrameReadiness: { _, _, timeout in
+                readinessCalls += 1
+                #expect(timeout == .seconds(2))
+            }
+        )
+        let host = PresentationPreparationHostView(
+            frame: CGRect(x: 0, y: 0, width: 640, height: 420)
+        )
+        let window = NSWindow(
+            contentRect: host.bounds,
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = host
+        window.orderFrontRegardless()
+        host.mount(.systemPreview(presentation))
+        defer {
+            presentation.invalidate()
+            window.orderOut(nil)
+        }
+
+        try await presentation.prepare()
+        #expect(presentation.canvasView.hasWarmFrame)
+        #expect(readinessCalls == 0)
+
+        presentation.commit()
+        try await waitUntil {
+            readinessCalls == 1 && !presentation.canvasView.hasWarmFrame
+        }
+    }
+
     @Test func readinessRequiresTwoStableNonBaselineFrames() {
         let baseline = sample(fill: 0)
         let contentA = sample(fill: 80)
@@ -143,6 +188,38 @@ struct SystemPreviewIntegrationTests {
             pixelsHigh: 2,
             bytes: Data(repeating: fill, count: 16)
         )
+    }
+
+    private func makeWarmFrame() throws -> PassivePreviewArtifact {
+        let context = try #require(CGContext(
+            data: nil,
+            width: 16,
+            height: 10,
+            bitsPerComponent: 8,
+            bytesPerRow: 64,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(NSColor.systemTeal.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: 16, height: 10))
+        let image = try #require(context.makeImage())
+        return PassivePreviewArtifact(
+            image: image,
+            sourceGeometry: .inferredPoints(CGSize(width: 16, height: 10)),
+            formatName: "RTF",
+            itemIndex: 0,
+            itemCount: 1
+        )
+    }
+
+    @MainActor
+    private func waitUntil(_ condition: @escaping @MainActor () -> Bool) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(1))
+        while !condition(), clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(condition())
     }
 }
 

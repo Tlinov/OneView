@@ -27,11 +27,9 @@ extension PresentationSourceRepository {
         case .text:
             return try await .text(dependencies.textDocumentLoader(url))
         case .systemPreview:
-            try Task.checkCancellation()
-            _ = try StableFileContentReader.regularFileSize(url)
-            return .systemPreview(SystemPreviewSource(
-                sourceGeometry: SystemPreviewSource.defaultGeometry,
-                sourceFingerprint: FileContentFingerprint.make(for: url)
+            return try await .systemPreview(dependencies.systemPreviewSourceLoader(
+                url,
+                priority
             ))
         }
     }

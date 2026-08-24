@@ -11,6 +11,10 @@ package actor PresentationSourceRepository {
         _ url: URL,
         _ priority: TaskPriority
     ) async throws -> VideoWarmSource
+    typealias SystemPreviewSourceLoading = @Sendable (
+        _ url: URL,
+        _ priority: TaskPriority
+    ) async throws -> SystemPreviewSource
 
     package static let shared = PresentationSourceRepository()
 
@@ -22,9 +26,15 @@ package actor PresentationSourceRepository {
         static let defaultGeometry = ImageSourceGeometry.inferredPoints(
             CGSize(width: 900, height: 600)
         )
+        static let warmFramePixelDimension = 1024
 
         let sourceGeometry: ImageSourceGeometry
         let sourceFingerprint: String
+        let warmFrame: PassivePreviewArtifact
+
+        var measuredByteCost: Int {
+            max(warmFrame.image.bytesPerRow * warmFrame.image.height, 1)
+        }
     }
 
     enum Family: String, Hashable {
@@ -79,7 +89,8 @@ package actor PresentationSourceRepository {
                     1
                 )
             case let .systemPreview(source):
-                MemoryLayout<SystemPreviewSource>.stride
+                source.measuredByteCost
+                    + MemoryLayout<SystemPreviewSource>.stride
                     + source.sourceFingerprint.utf8.count
             }
         }
@@ -128,11 +139,13 @@ package actor PresentationSourceRepository {
     struct PreparationDependencies {
         let textDocumentLoader: TextDocumentLoading
         let videoSourceLoader: VideoSourceLoading
+        let systemPreviewSourceLoader: SystemPreviewSourceLoading
         let resourceBudget: PresentationMemoryBudget
     }
 
     let textDocumentLoader: TextDocumentLoading
     let videoSourceLoader: VideoSourceLoading
+    let systemPreviewSourceLoader: SystemPreviewSourceLoading
     let resourceBudget: PresentationMemoryBudget
     let resourceOwnerID = UUID()
     var cache: [SourceKey: CachedSource] = [:]
@@ -143,6 +156,7 @@ package actor PresentationSourceRepository {
     init(
         textDocumentLoader: TextDocumentLoading? = nil,
         videoSourceLoader: VideoSourceLoading? = nil,
+        systemPreviewSourceLoader: SystemPreviewSourceLoading? = nil,
         resourceBudget: PresentationMemoryBudget = .shared
     ) {
         self.textDocumentLoader = textDocumentLoader ?? { url in
@@ -150,6 +164,13 @@ package actor PresentationSourceRepository {
         }
         self.videoSourceLoader = videoSourceLoader ?? { url, priority in
             try await VideoWarmSource.load(
+                url,
+                priority: priority,
+                memoryBudget: resourceBudget
+            )
+        }
+        self.systemPreviewSourceLoader = systemPreviewSourceLoader ?? { url, priority in
+            try await SystemPreviewSourceLoader().load(
                 url,
                 priority: priority,
                 memoryBudget: resourceBudget

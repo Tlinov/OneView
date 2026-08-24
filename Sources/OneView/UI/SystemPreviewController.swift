@@ -17,6 +17,8 @@ package final class SystemPreviewController {
     private let sourceFingerprint: String
     private var isPrepared = false
     private var isInvalidated = false
+    private var loadingReceipt: SystemPreviewLoadingReceipt?
+    private var liveRevealTask: Task<Void, Never>?
     private let firstFrameReadiness: FirstFrameReadiness
 
     init(
@@ -25,6 +27,7 @@ package final class SystemPreviewController {
         sourceGeometry: ImageSourceGeometry = PresentationSourceRepository.SystemPreviewSource
             .defaultGeometry,
         sourceFingerprint: String? = nil,
+        warmFrame: PassivePreviewArtifact? = nil,
         firstFrameReadiness: @escaping FirstFrameReadiness = QuickLookFirstFrameProbe.wait
     ) {
         self.url = url.standardizedFileURL
@@ -33,7 +36,8 @@ package final class SystemPreviewController {
             ?? FileContentFingerprint.make(for: self.url)
         canvasView = SystemPreviewCanvasView(
             url: self.url,
-            autostarts: autoplay
+            autostarts: autoplay,
+            warmFrame: warmFrame
         )
         self.firstFrameReadiness = firstFrameReadiness
         canvasView.frame.size = sourceGeometry.size
@@ -55,14 +59,41 @@ package final class SystemPreviewController {
             id: signposter.makeSignpostID()
         )
         defer { signposter.endInterval("FirstExactFrame", frameInterval) }
+        if canvasView.hasWarmFrame {
+            await Task.yield()
+            try canvasView.proveWarmFrame()
+            try acceptPreparedSource(loadingReceipt)
+            self.loadingReceipt = loadingReceipt
+            return
+        }
         try await firstFrameReadiness(canvasView, loadingReceipt, .seconds(2))
         try Task.checkCancellation()
         guard !isInvalidated else { throw CancellationError() }
         try canvasView.completeLoading(loadingReceipt)
-        guard sourceFingerprint == FileContentFingerprint.make(for: url) else {
-            throw PresentationPreparationError.sourceChangedDuringPreparation
+        try acceptPreparedSource(loadingReceipt)
+    }
+
+    func commit() {
+        guard isPrepared,
+              let loadingReceipt,
+              liveRevealTask == nil,
+              canvasView.hasWarmFrame
+        else { return }
+        liveRevealTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { liveRevealTask = nil }
+            do {
+                try await firstFrameReadiness(canvasView, loadingReceipt, .seconds(2))
+                try Task.checkCancellation()
+                guard !isInvalidated else { throw CancellationError() }
+                try canvasView.completeLoading(loadingReceipt)
+                canvasView.revealLivePreview()
+                self.loadingReceipt = nil
+            } catch {
+                // The system thumbnail continues as the exact surface when
+                // live Quick Look misses its bounded reveal.
+            }
         }
-        isPrepared = true
     }
 
     package func move(to url: URL) {
@@ -73,7 +104,19 @@ package final class SystemPreviewController {
     func invalidate() {
         guard !isInvalidated else { return }
         isInvalidated = true
+        liveRevealTask?.cancel()
+        liveRevealTask = nil
+        loadingReceipt = nil
         canvasView.invalidate()
+    }
+
+    private func acceptPreparedSource(_ receipt: SystemPreviewLoadingReceipt) throws {
+        try Task.checkCancellation()
+        guard !isInvalidated, canvasView.matches(receipt) else { throw CancellationError() }
+        guard sourceFingerprint == FileContentFingerprint.make(for: url) else {
+            throw PresentationPreparationError.sourceChangedDuringPreparation
+        }
+        isPrepared = true
     }
 }
 
@@ -117,10 +160,11 @@ final class SystemPreviewCanvasView: NSView {
     var assetURL: URL
 
     private let autostarts: Bool
+    private var warmFrameView: SystemPreviewWarmFrameView?
     private var hasStartedLoading = false
     private var loadingRevision: UInt64 = 0
 
-    init(url: URL, autostarts: Bool) {
+    init(url: URL, autostarts: Bool, warmFrame: PassivePreviewArtifact?) {
         assetURL = url
         self.autostarts = autostarts
         previewView = OneViewQuickLookView(frame: .zero, style: .normal)
@@ -132,6 +176,17 @@ final class SystemPreviewCanvasView: NSView {
         previewView.frame = bounds
         previewView.autoresizingMask = [.width, .height]
         addSubview(previewView)
+        if let warmFrame {
+            let view = SystemPreviewWarmFrameView(frame: bounds)
+            view.image = NSImage(
+                cgImage: warmFrame.image,
+                size: warmFrame.sourceGeometry.size
+            )
+            view.imageScaling = .scaleProportionallyUpOrDown
+            view.autoresizingMask = [.width, .height]
+            addSubview(view)
+            warmFrameView = view
+        }
     }
 
     @available(*, unavailable)
@@ -146,6 +201,22 @@ final class SystemPreviewCanvasView: NSView {
     override func layout() {
         super.layout()
         previewView.frame = bounds
+        warmFrameView?.frame = bounds
+    }
+
+    var hasWarmFrame: Bool {
+        warmFrameView?.superview === self && warmFrameView?.image != nil
+    }
+
+    func proveWarmFrame() throws {
+        layoutSubtreeIfNeeded()
+        guard bounds.width > 0,
+              bounds.height > 0,
+              let warmFrameView,
+              warmFrameView.superview === self,
+              warmFrameView.image != nil,
+              NativeViewFrameSampler.sample(warmFrameView) != nil
+        else { throw PresentationPreparationError.renderingFailed }
     }
 
     func beginLoading() throws -> SystemPreviewLoadingReceipt {
@@ -181,6 +252,10 @@ final class SystemPreviewCanvasView: NSView {
         previewView.autostarts = autostarts
     }
 
+    func revealLivePreview() {
+        warmFrameView?.removeFromSuperview()
+    }
+
     func frameSample() -> NativeFrameSample? {
         guard hasStartedLoading, bounds.width > 0, bounds.height > 0 else { return nil }
         return sampledPreviewFrame()
@@ -195,6 +270,12 @@ final class SystemPreviewCanvasView: NSView {
         hasStartedLoading = false
         previewView.close()
         removeFromSuperview()
+    }
+}
+
+private final class SystemPreviewWarmFrameView: NSImageView {
+    override func hitTest(_: NSPoint) -> NSView? {
+        nil
     }
 }
 

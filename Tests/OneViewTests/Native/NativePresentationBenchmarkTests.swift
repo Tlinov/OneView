@@ -227,7 +227,8 @@ struct NativePresentationBenchmarkTests {
             url: url,
             autoplay: false,
             sourceGeometry: source.sourceGeometry,
-            sourceFingerprint: source.sourceFingerprint
+            sourceFingerprint: source.sourceFingerprint,
+            warmFrame: source.warmFrame
         )
         host.mount(.systemPreview(presentation))
         defer { presentation.invalidate() }

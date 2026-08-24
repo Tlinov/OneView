@@ -167,12 +167,14 @@ private extension PresentationCandidateFactory {
             url: asset.url,
             autoplay: options.autoplayVideos,
             sourceGeometry: source.sourceGeometry,
-            sourceFingerprint: source.sourceFingerprint
+            sourceFingerprint: source.sourceFingerprint,
+            warmFrame: source.warmFrame
         )
         return PresentationCandidate(
             asset: asset,
             presentation: .systemPreview(controller),
-            preparation: { try await controller.prepare() }
+            preparation: { try await controller.prepare() },
+            commit: { controller.commit() }
         )
     }
 

@@ -167,7 +167,7 @@ struct PresentationSourceRepositoryTests {
         await loader.release()
     }
 
-    @Test func systemPreviewWarmSourceCarriesOnlyIdentityAndDefaultGeometry() async throws {
+    @Test func systemPreviewWarmSourceCarriesOneBoundedExactFrameAndIdentity() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-system-source-\(UUID().uuidString).unknown")
         try Data("fixture".utf8).write(to: url)
@@ -176,18 +176,29 @@ struct PresentationSourceRepositoryTests {
             maximumRetainedBytes: 1024,
             maximumTransientBytes: 1024 * 1024
         )
-        let repository = PresentationSourceRepository(resourceBudget: budget)
+        let warmFrame = try systemPreviewWarmFrame()
+        let repository = PresentationSourceRepository(
+            systemPreviewSourceLoader: { url, _ in
+                PresentationSourceRepository.SystemPreviewSource(
+                    sourceGeometry: warmFrame.sourceGeometry,
+                    sourceFingerprint: FileContentFingerprint.make(for: url),
+                    warmFrame: warmFrame
+                )
+            },
+            resourceBudget: budget
+        )
 
         await repository.prefetch(
             ImageAsset(url: url),
             plan: .systemPreview
         )
         #expect(await budget.snapshot().neighborArtifacts == 1)
-        #expect(await budget.snapshot().retainedBytes < 1024)
+        #expect(await budget.snapshot().retainedBytes >= warmFrame.image.bytesPerRow)
         let source = try await repository.takeSystemPreview(url)
 
-        #expect(source.sourceGeometry == .inferredPoints(CGSize(width: 900, height: 600)))
+        #expect(source.sourceGeometry == warmFrame.sourceGeometry)
         #expect(source.sourceFingerprint == FileContentFingerprint.make(for: url))
+        #expect(source.warmFrame.image === warmFrame.image)
         #expect(await budget.snapshot().retainedBytes == 0)
     }
 
@@ -257,6 +268,26 @@ struct PresentationSourceRepositoryTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(await condition())
+    }
+
+    private func systemPreviewWarmFrame() throws -> PassivePreviewArtifact {
+        let context = try #require(CGContext(
+            data: nil,
+            width: 2,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 8,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let image = try #require(context.makeImage())
+        return PassivePreviewArtifact(
+            image: image,
+            sourceGeometry: .inferredPoints(CGSize(width: 2, height: 1)),
+            formatName: "TEST",
+            itemIndex: 0,
+            itemCount: 1
+        )
     }
 }
 

@@ -28,7 +28,9 @@ struct PresentationCandidateFactoryTests {
         let systemURL = directory.appendingPathComponent("fixture.unknown")
         try Data("opaque".utf8).write(to: systemURL)
 
-        let sourceRepository = PresentationSourceRepository()
+        let sourceRepository = PresentationSourceRepository(
+            systemPreviewSourceLoader: candidateSystemPreviewSource
+        )
         let requests = [
             CandidateRequest(plan: .raster, url: rasterURL, family: .raster),
             CandidateRequest(plan: .pdf, url: pdfURL, family: .pdf),
@@ -70,7 +72,9 @@ struct PresentationCandidateFactoryTests {
         data.append(contentsOf: [0x00, 0x01, 0x80])
         try data.write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
-        let sourceRepository = PresentationSourceRepository()
+        let sourceRepository = PresentationSourceRepository(
+            systemPreviewSourceLoader: candidateSystemPreviewSource
+        )
         let factory = PresentationCandidateFactory(sourceRepository: sourceRepository)
 
         let candidate = try await factory.makeCandidate(
@@ -150,4 +154,22 @@ private func onePixelImage() -> CGImage? {
     context?.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
     context?.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
     return context?.makeImage()
+}
+
+private func candidateSystemPreviewSource(
+    _ url: URL,
+    _: TaskPriority
+) throws -> PresentationSourceRepository.SystemPreviewSource {
+    let image = try #require(onePixelImage())
+    return PresentationSourceRepository.SystemPreviewSource(
+        sourceGeometry: .inferredPoints(CGSize(width: 1, height: 1)),
+        sourceFingerprint: FileContentFingerprint.make(for: url),
+        warmFrame: PassivePreviewArtifact(
+            image: image,
+            sourceGeometry: .inferredPoints(CGSize(width: 1, height: 1)),
+            formatName: "TEST",
+            itemIndex: 0,
+            itemCount: 1
+        )
+    )
 }

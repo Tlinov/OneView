@@ -12,11 +12,11 @@ jobs:
   source-gate:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Verify macOS 26 arm64 host
         run: ./scripts/verify-build-host.sh
       - name: Install source check tools
-        run: echo "$(./scripts/install-source-check-tools.sh)" >> "$GITHUB_PATH"
+        run: ./scripts/install-source-check-tools.sh >> "$GITHUB_PATH"
       - name: Verify source and packaged development app
         run: make verify
 
@@ -24,7 +24,7 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Verify macOS 26 arm64 host
         run: ./scripts/verify-build-host.sh
       - name: Run concurrency gate

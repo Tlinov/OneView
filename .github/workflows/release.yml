@@ -11,7 +11,7 @@ jobs:
   gate:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Verify macOS 26 arm64 host
@@ -23,11 +23,11 @@ jobs:
           validate_release_publication_contract
           assert_release_tag "$GITHUB_REF_NAME"
       - name: Install source check tools
-        run: echo "$(./scripts/install-source-check-tools.sh)" >> "$GITHUB_PATH"
+        run: ./scripts/install-source-check-tools.sh >> "$GITHUB_PATH"
       - run: make test-tsan
       - run: make release-verify
       - name: Preserve exact performance evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: OneView-${{ github.sha }}-release-evidence
           path: Build/ReleaseEvidence
@@ -44,13 +44,13 @@ jobs:
       tag: ${{ steps.release-metadata.outputs.tag }}
       role: ${{ steps.release-metadata.outputs.role }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Verify macOS 26 arm64 host
         run: ./scripts/verify-build-host.sh
       - name: Restore exact performance evidence
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: OneView-${{ github.sha }}-release-evidence
           path: Build/ReleaseEvidence
@@ -114,7 +114,7 @@ jobs:
             Build/Releases/ReleaseReceipt.json \
             --repo "$GITHUB_REPOSITORY" --title "OneView ${{ steps.release-metadata.outputs.version }} internal receipts" \
             --notes "Private symbols and notarization evidence for the exact ${{ steps.release-metadata.outputs.role }} candidate."
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: OneView-${{ steps.release-metadata.outputs.tag }}-distribution
           path: Build/Releases
@@ -124,16 +124,16 @@ jobs:
     needs: sign-notarize
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Verify macOS 26 arm64 host
         run: ./scripts/verify-build-host.sh
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: OneView-${{ needs.sign-notarize.outputs.tag }}-distribution
           path: Build/Releases
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: AmirTlinov/OneView-Releases
           token: ${{ secrets.ONEVIEW_RELEASE_REPOSITORY_TOKEN }}

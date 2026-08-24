@@ -6,7 +6,7 @@ struct DiagramBenchmarkReceiptTests {
         let identity = try ReleasePerformanceReceiptIdentity.current(
             corpusHash: BenchmarkCorpusIdentity.hash(["diagram"])
         )
-        let passing = lane(cold: 249, warm: 15, cache: 3)
+        let passing = lane(cold: 1199, warm: 99, cache: 99)
         let receipt = DiagramBenchmarkReceipt(
             identity: identity,
             environment: .current(sampleCounts: .init(cold: 1, warm: 1, cacheHit: 1)),
@@ -20,12 +20,12 @@ struct DiagramBenchmarkReceiptTests {
                 hybridShellBytes: 1
             ),
             officialBaseline: passing,
-            hybrid: lane(cold: 251, warm: 15, cache: 3)
+            hybrid: lane(cold: 1201, warm: 99, cache: 99)
         )
 
         #expect(throws: DiagramBenchmarkValidationError.cold(
             lane: "fixture",
-            milliseconds: 251
+            milliseconds: 1201
         )) {
             try receipt.validate()
         }

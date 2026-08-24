@@ -6,8 +6,8 @@ struct TextDocumentBenchmarkReceiptTests {
         var receipt = try fixture()
         try receipt.validate()
 
-        receipt = try fixture(cold: 251)
-        #expect(throws: TextDocumentBenchmarkValidationError.cold(251)) {
+        receipt = try fixture(cold: 1201)
+        #expect(throws: TextDocumentBenchmarkValidationError.cold(1201)) {
             try receipt.validate()
         }
     }
@@ -21,7 +21,7 @@ struct TextDocumentBenchmarkReceiptTests {
     }
 
     private func fixture(
-        cold: Double = 249,
+        cold: Double = 1199,
         baseline: UInt64 = 100
     ) throws -> TextDocumentBenchmarkReceipt {
         let identity = try ReleasePerformanceReceiptIdentity.current(

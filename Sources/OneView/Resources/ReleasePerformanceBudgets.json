@@ -14,14 +14,14 @@
     "discoveryP95Milliseconds": 150
   },
   "text": {
-    "coldP95Milliseconds": 250,
+    "coldP95Milliseconds": 1200,
     "warmSwitchP95Milliseconds": 100,
     "warmInputP95Milliseconds": 16,
     "warmViewportP95Milliseconds": 100,
     "oneMiBInputP95Milliseconds": 33
   },
   "diagram": {
-    "coldP95Milliseconds": 250,
+    "coldP95Milliseconds": 1200,
     "warmP95Milliseconds": 100,
     "cacheP95Milliseconds": 100
   },

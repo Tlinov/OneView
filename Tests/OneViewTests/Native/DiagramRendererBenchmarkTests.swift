@@ -51,6 +51,9 @@ struct DiagramRendererBenchmarkTests {
                 Self.officialFlowchart(0),
                 Self.hybridFlowchart(0),
             ])
+            print("OneView diagram benchmark:")
+            print(Self.summary(name: "official", benchmark: official))
+            print(Self.summary(name: "hybrid", benchmark: hybrid))
             let receipt = try DiagramBenchmarkReceipt(
                 identity: .current(corpusHash: corpusHash),
                 environment: .current(sampleCounts: sampleCounts),
@@ -62,9 +65,6 @@ struct DiagramRendererBenchmarkTests {
             try receipt.write(to: output)
             try Self.expectBenchmark(official, engine: "official")
             try Self.expectBenchmark(hybrid, engine: "beautiful")
-            print("OneView diagram benchmark:")
-            print(Self.summary(name: "official", benchmark: official))
-            print(Self.summary(name: "hybrid", benchmark: hybrid))
             print("Receipt: \(output.path)")
         }
     }

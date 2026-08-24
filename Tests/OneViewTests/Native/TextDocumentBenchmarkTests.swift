@@ -30,10 +30,26 @@ struct TextDocumentBenchmarkTests {
             bundleAnalysis: bundleAnalysis,
             baselineResidentBytes: baselineResidentBytes
         )
+        Self.report(receipt)
         let output = URL(fileURLWithPath: environment["ONEVIEW_TEXT_BENCHMARK_OUTPUT"]
             ?? root.appendingPathComponent("Build/Benchmarks/text-document-latest.json").path)
         try receipt.write(to: output)
         print("OneView text benchmark receipt: \(output.path)")
+    }
+
+    private static func report(_ receipt: TextDocumentBenchmarkReceipt) {
+        print("OneView text benchmark:")
+        for (name, metric) in [
+            ("cold", receipt.coldRuntime),
+            ("warm", receipt.warmSwitch),
+            ("language-cold", receipt.languageCold),
+            ("language-warm", receipt.languageWarm),
+            ("input-100KB", receipt.input100KB),
+            ("input-1MB", receipt.input1MB),
+            ("viewport", receipt.warmViewport),
+        ] {
+            print("  \(name) p95: \(metric.p95Milliseconds) ms")
+        }
     }
 
     private static func sampleCounts() -> TextDocumentBenchmarkSampleCounts {

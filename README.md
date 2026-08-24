@@ -34,7 +34,7 @@ OneView — нативный универсальный просмотрщик �
 - raster декодируется ступенчато под viewport, Retina scale и текущий zoom, а не под одно фиксированное разрешение; защитный предел одного raster — 8192 px;
 - одинаковые параллельные load/prefetch-запросы разделяют одну decode-задачу;
 - ограниченный memory-cache и мгновенный первый кадр для подготовленных соседних файлов;
-- системный Quick Look fallback отменяется через 4 секунды, поэтому редкий формат не может бессрочно заморозить загрузку.
+- пассивная Quick Look-миниатюра имеет дедлайн 4 секунды; интерактивный system preview сначала показывает заранее подготовленный точный кадр, а живой `QLPreviewView` открывает только после двух стабильных отрисованных кадров.
 
 > «Любые форматы» означает всё, что способен декодировать установленный macOS ImageIO или Quick Look. Незнакомый проприетарный формат требует отдельного decoder plug-in; архитектура для этого уже выделена.
 
@@ -65,13 +65,15 @@ make benchmark
 make diagram-benchmark
 ```
 
-Benchmark работает в release-конфигурации и не замедляет обычный `swift test`. Он воспроизводимо создаёт 96 МП TIFF, 70 МП PSD, GIF, двухстраничный PDF с векторным содержимым и папку из 5000 изображений, а также загружает checksum-зафиксированный CC0 RAW. Синтетика — не однотонная заливка, а детерминированный фотоподобный паттерн из градиентов, синусоид и зерна: decode-стоимость соответствует реальным файлам, а не нижней границе. Для экранного и detail-разрешений измеряются median cold pipeline decode, exact cache hit и размер raster. Память измеряется только внутри cold decode по текущему RSS: из трёх прогонов receipt сохраняет scope с наибольшим приростом, его baseline, наблюдавшийся peak и разницу между ними, а не накопленный за всю жизнь test-процесса `ru_maxrss`. Отдельно измеряется настоящий `FolderCatalogDiscovery`. Полный corpus manifest, среда и результаты сохраняются в `Build/Benchmarks/latest.json`.
+Benchmark работает в release-конфигурации и не замедляет обычный `swift test`. Он воспроизводимо создаёт 96 МП TIFF, 70 МП PSD, GIF, двухстраничный PDF с векторным содержимым и папку из 5000 изображений, а также загружает checksum-зафиксированный CC0 RAW. Синтетика — не однотонная заливка, а детерминированный фотоподобный паттерн из градиентов, синусоид и зерна: decode-стоимость соответствует реальным файлам, а не нижней границе. Для каждого экранного и detail-tier выполняется не меньше двадцати cold decode; receipt хранит p95, exact cache hit и фактическую длинную сторону полученного raster, поэтому рабочий memory-предел не выдаётся за запрошенное разрешение. Память каждого cold decode измеряется по текущему RSS внутри самой операции: receipt сохраняет baseline, наблюдавшийся peak и прирост, а не накопленный за жизнь test-процесса `ru_maxrss`. Отдельно измеряется настоящий `FolderCatalogDiscovery`. Полный corpus manifest, среда и результаты сохраняются в `Build/Benchmarks/latest.json`.
 
 `make diagram-benchmark` отдельно сравнивает официальный Mermaid fallback и
 hybrid-путь Beautiful Mermaid в настоящем `WKWebView`: cold render, warm
 render, cache hit, p95, peak RSS и размеры всех renderer bundles. Полные
 samples, среда, фактически выбранные engines и локальные resource URLs
 сохраняются атомарно в `Build/Benchmarks/diagram-renderer-latest.json`.
+
+`make release-verify` связывает доказательство с одним source commit. Он собирает по двадцать warm first-frame samples для PDF, SVG, video и system preview, исполняет 48 осей fidelity corpus и одинаковый six-family путь main/embedding. Финальный Instruments-сценарий делает двадцать подтверждённых переходов по всем шести семействам и непрерывно измеряет RSS всего process cohort каждые 15 мс; receipt принимает только ноль hitches/hangs и совпадающие commit, budget и corpus hashes.
 
 Дополнительный личный корпус можно измерить без изменения кода:
 
@@ -87,6 +89,8 @@ swift test -c release --filter PerformanceBenchmarkTests
 `PresentationCandidateFactory` — единственный интерактивный путь от файла к естественной сцене. Он один раз вызывает `PresentationResolver`, готовит точный source, создаёт семейный controller и возвращает `PresentationCandidate`, который можно ровно один раз опубликовать либо уничтожить. `PreparedPresentation` остаётся закрытым набором: raster, PDF, SVG, video, text или system preview. `ViewerModel.State` владеет одной видимой presentation, а `EmbeddedPresentationSession` повторяет тот же контракт без окна: одна committed и максимум одна pending. Предыдущее точное содержимое остаётся видимым, пока новый движок не докажет первый кадр и не смонтирует свою нативную поверхность. `OneViewPreviewService` отдельно владеет только пассивными still-preview.
 
 `RasterPipeline` владеет пикселями, дискретными кадрами, downsampling, decode coalescing и byte-bound cache. `PDFPresentationController`, `SVGPresentationController`, `VideoPlaybackController`, `TextPresentationController` и `SystemPreviewController` сохраняют документную, векторную, временную, редактируемую или системную природу содержимого. `SVGPreparedSource` даёт WebKit одни неизменяемые байты и один безопасный корень относительных ресурсов. `EditableTextDocument` владеет source, кодировкой и сохранением, а `TextPresentationController` — единственным WebKit/CodeMirror surface и атомарной заменой документа через Bridge v6.
+
+`SVGWebEnvironment` сохраняет один неперсистентный WebKit process seed, но выдаёт каждому SVG уникальный origin и свежий user-content controller. `TextDocumentWebEnvironment` сохраняет только bootstrap-конфигурацию процесса, а каждый текстовый surface получает отдельный неперсистентный data store и Bridge coordinator. Memory pressure освобождает оба seed; следующая presentation строит их заново.
 
 `PresentationMemoryBudget` считает только то, чем OneView действительно может управлять: сохранённые passive/neighbor artifacts и временные working-set reservations. Видимая работа получает приоритет над prefetch и passive, отмена освобождает reservation, а memory pressure очищает retained artifacts и фоновые подготовки. Активный и готовящийся нативные движки ограничены lifecycle-контрактом «одна committed + одна pending», потому что их внутреннюю память честно посчитать нельзя.
 

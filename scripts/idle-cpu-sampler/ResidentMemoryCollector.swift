@@ -7,6 +7,7 @@ func runContinuousResidentMeasurement(arguments: [String]) throws {
           let intervalMilliseconds = UInt32(arguments[6]),
           (10 ... 20).contains(intervalMilliseconds)
     else { throw PresentationProcessSamplerError.invalidArguments }
+    try establishContinuousSamplingPriority()
     let baseline = try baselineProcessIDs(at: arguments[3])
     let initialCohort = try JSONDecoder().decode(
         PresentationProcessCohortReceipt.self,
@@ -23,11 +24,7 @@ func runContinuousResidentMeasurement(arguments: [String]) throws {
         to: URL(fileURLWithPath: arguments[9]),
         options: .atomic
     )
-    while !FileManager.default.fileExists(atPath: arguments[7]),
-          !FileManager.default.fileExists(atPath: arguments[8])
-    {
-        usleep(1000)
-    }
+    waitForSamplingStartOrStop(startPath: arguments[7], stopPath: arguments[8])
     let intervalNanoseconds = UInt64(intervalMilliseconds) * 1_000_000
     var nextSample = DispatchTime.now().uptimeNanoseconds
     let sampleBuffer = ResidentSampleBuffer()
@@ -57,6 +54,25 @@ func runContinuousResidentMeasurement(arguments: [String]) throws {
     try sampleBuffer.checkWriteFailure()
     try sampler.checkDiscoveryFailure()
     try writeJSON(sampler.cohort, to: arguments[4])
+}
+
+func establishContinuousSamplingPriority() throws {
+    guard setpriority(PRIO_DARWIN_PROCESS, 0, 0) == 0,
+          setpriority(PRIO_DARWIN_THREAD, 0, 0) == 0,
+          getpriority(PRIO_DARWIN_PROCESS, 0) == 0,
+          getpriority(PRIO_DARWIN_THREAD, 0) == 0
+    else { throw PresentationProcessSamplerError.schedulingPolicy }
+}
+
+private func waitForSamplingStartOrStop(startPath: String, stopPath: String) {
+    while true {
+        let didStart = FileManager.default.fileExists(atPath: startPath)
+        let didStop = FileManager.default.fileExists(atPath: stopPath)
+        if didStart || didStop {
+            return
+        }
+        usleep(1000)
+    }
 }
 
 private func startProcessDiscovery(

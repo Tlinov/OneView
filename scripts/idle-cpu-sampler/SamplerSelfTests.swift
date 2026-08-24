@@ -27,6 +27,7 @@ func runIdleMeasurement(arguments: [String]) throws {
 }
 
 func runSelfTest() throws {
+    try verifyContinuousSamplingOwnsItsSchedulingPolicy()
     precondition(PresentationProcessTable.isPresentationEngine("com.apple.WebKit.WebContent"))
     precondition(PresentationProcessTable.isPresentationEngine("QuickLookUIService"))
     precondition(!PresentationProcessTable.isPresentationEngine("OneView"))
@@ -73,6 +74,16 @@ func runSelfTest() throws {
     try verifyDiscoveryCannotDelayResidentSampling()
     verifyBlockedWriterCannotDelayResidentSampling(sample: sample)
     print("Presentation process sampler self-test passed")
+}
+
+private func verifyContinuousSamplingOwnsItsSchedulingPolicy() throws {
+    guard setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG) == 0 else {
+        throw PresentationProcessSamplerError.schedulingPolicy
+    }
+    precondition(getpriority(PRIO_DARWIN_PROCESS, 0) == 1)
+    try establishContinuousSamplingPriority()
+    precondition(getpriority(PRIO_DARWIN_PROCESS, 0) == 0)
+    precondition(getpriority(PRIO_DARWIN_THREAD, 0) == 0)
 }
 
 private func verifyDiscoveryCannotDelayResidentSampling() throws {

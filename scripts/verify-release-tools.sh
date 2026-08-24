@@ -39,7 +39,7 @@ if /usr/bin/grep -Fq 'branches: [main]' .github/workflows/ci.yml; then
     exit 1
 fi
 /usr/bin/grep -Fq \
-    "if: github.event_name == 'push' && github.ref == 'refs/heads/main'" \
+    "(github.event_name == 'push' && github.ref == 'refs/heads/main') ||" \
     .github/workflows/ci.yml
 /usr/bin/grep -Fq "tags: ['v*.*.*']" .github/workflows/release.yml
 /usr/bin/grep -Fq 'assert_release_tag "$GITHUB_REF_NAME"' .github/workflows/release.yml
@@ -80,7 +80,7 @@ PUBLISH_LINE="$(/usr/bin/grep -n 'draft=false' scripts/publish-release.sh | \
     exit 1
 }
 [[ "$(/usr/bin/grep -c './scripts/verify-build-host.sh' .github/workflows/ci.yml)" == 3 ]]
-[[ "$(/usr/bin/grep -c './scripts/verify-build-host.sh' .github/workflows/release.yml)" == 3 ]]
+[[ "$(/usr/bin/grep -c './scripts/verify-build-host.sh' .github/workflows/release.yml)" == 4 ]]
 /usr/bin/swiftc -typecheck scripts/generate-info-plist.swift
 /usr/bin/swiftc -typecheck scripts/atomic-app-replacer.swift
 /usr/bin/swiftc -typecheck scripts/verify-update-feed.swift

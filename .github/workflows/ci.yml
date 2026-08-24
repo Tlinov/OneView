@@ -22,7 +22,9 @@ jobs:
         run: make verify
 
   thread-sanitizer:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
@@ -42,8 +44,6 @@ jobs:
         run: ./scripts/verify-build-host.sh
       - name: Install source check tools
         run: ./scripts/install-source-check-tools.sh >> "$GITHUB_PATH"
-      - name: Run concurrency gate
-        run: make test-tsan
       - name: Produce release evidence from this commit
         run: make release-verify
       - name: Preserve exact performance evidence

@@ -146,6 +146,11 @@ struct TextPresentationStagingTests {
     @Test func failedReplacementRestoresThePreviousExactEditorState() async throws {
         let proof = TextFailingSecondProof()
         let presentation = TextPresentationController(
+            readinessPolicy: TextPresentationReadinessPolicy(
+                preparationTimeout: .seconds(8),
+                firstExactFrameTimeout: .seconds(2),
+                rollbackTimeout: .seconds(2)
+            ),
             firstFrameProof: { webView in try await proof.prove(webView) }
         )
         let window = mount(presentation)

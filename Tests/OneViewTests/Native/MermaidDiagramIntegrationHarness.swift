@@ -6,9 +6,17 @@ import Testing
 import WebKit
 
 enum MermaidDiagramIntegrationHarness {
+    private static let rendererTestReadinessPolicy = TextPresentationReadinessPolicy(
+        preparationTimeout: .seconds(10),
+        firstExactFrameTimeout: .seconds(10),
+        rollbackTimeout: .seconds(2)
+    )
+
     @MainActor
     static func hostedWindow(for document: EditableTextDocument) async throws -> (NSWindow, WKWebView) {
-        let presentation = TextPresentationController()
+        let presentation = TextPresentationController(
+            readinessPolicy: rendererTestReadinessPolicy
+        )
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 860, height: 620),
             styleMask: [.titled, .resizable, .fullSizeContentView],

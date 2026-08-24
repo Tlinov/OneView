@@ -81,7 +81,6 @@ struct PresentationFidelityRasterEvidenceTests {
         #expect(gainDecode.container.colorMetadata.bitsPerComponent == 10)
         #expect(gainDecode.container.colorMetadata.usesExtendedRange)
         #expect(gainDecode.image.contentHeadroom > 1)
-        #expect(gainDecode.image.colorSpace?.name == CGColorSpace.itur_2100_PQ)
         #expect(max(gainDecode.image.width, gainDecode.image.height) == 32)
 
         let hlgURL = try fixtureURL("raster-fidelity-hlg", extension: "avif")

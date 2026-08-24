@@ -19,7 +19,11 @@ import tempfile
 import time
 from pathlib import Path
 
-TEST_TARGET = "OneViewNativePresentationTests"
+TEST_TARGETS = (
+    "OneViewCoreTests",
+    "OneViewApplicationTests",
+    "OneViewNativePresentationTests",
+)
 
 
 def sha256(data: bytes) -> str:
@@ -29,10 +33,13 @@ def sha256(data: bytes) -> str:
 def canonical_test_count(selector: str, discovered: list[str]) -> int:
     if "." in selector:
         suite, test = selector.split(".", 1)
-        expected = f"{TEST_TARGET}.{suite}/{test}()"
-        return sum(line == expected for line in discovered)
-    prefix = f"{TEST_TARGET}.{selector}/"
-    return sum(line.startswith(prefix) for line in discovered)
+        expected = {
+            f"{target}.{suite}/{test}()"
+            for target in TEST_TARGETS
+        }
+        return sum(line in expected for line in discovered)
+    prefixes = tuple(f"{target}.{selector}/" for target in TEST_TARGETS)
+    return sum(line.startswith(prefixes) for line in discovered)
 
 
 def executed_test_count(output: str) -> int:
@@ -115,7 +122,7 @@ def run(
     discovered = [
         line.strip()
         for line in discovered_output.splitlines()
-        if line.startswith(f"{TEST_TARGET}.")
+        if line.startswith(tuple(f"{target}." for target in TEST_TARGETS))
     ]
 
     executions = []
@@ -182,9 +189,9 @@ def run(
 
 def self_test() -> None:
     discovered = [
-        f"{TEST_TARGET}.AlphaTests/first()",
-        f"{TEST_TARGET}.AlphaTests/second()",
-        f"{TEST_TARGET}.BetaTests/only()",
+        f"{TEST_TARGETS[0]}.AlphaTests/first()",
+        f"{TEST_TARGETS[2]}.AlphaTests/second()",
+        f"{TEST_TARGETS[1]}.BetaTests/only()",
     ]
     assert canonical_test_count("AlphaTests", discovered) == 2
     assert canonical_test_count("BetaTests.only", discovered) == 1

@@ -49,6 +49,17 @@ struct SyntheticBenchmarkCorpusTests {
         #expect(decoded.isAnimated)
     }
 
+    @Test func sharedQuickLookFixtureResolvesToTheSystemPresentation() async throws {
+        let fixture = try #require(Bundle.module.url(
+            forResource: "system-preview",
+            withExtension: "rtf",
+            subdirectory: "Fixtures"
+        ))
+
+        #expect(try await PresentationResolver().resolve(fixture) == .systemPreview)
+        #expect(try Data(contentsOf: fixture).starts(with: Data(#"{\rtf1"#.utf8)))
+    }
+
     private func generatedDigests() throws -> [String] {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

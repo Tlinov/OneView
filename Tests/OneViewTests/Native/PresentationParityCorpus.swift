@@ -67,11 +67,13 @@ struct PresentationParityCorpus {
         let text = directory.appendingPathComponent("editable-source.md")
         try Data("# Every format. One view.\n\nExact source remains text.\n".utf8)
             .write(to: text, options: .atomic)
-        let systemPreview = directory.appendingPathComponent("system-document.webloc")
-        try SyntheticBenchmarkCorpus.writeWebLocation(
-            to: systemPreview,
-            destination: "https://example.com/oneview-parity"
-        )
+        let systemPreview = directory.appendingPathComponent("system-document.rtf")
+        let systemPreviewFixture = try #require(Bundle.module.url(
+            forResource: "system-preview",
+            withExtension: "rtf",
+            subdirectory: "Fixtures"
+        ))
+        try FileManager.default.copyItem(at: systemPreviewFixture, to: systemPreview)
 
         return [
             PresentationParityFixture(family: .raster, url: raster),

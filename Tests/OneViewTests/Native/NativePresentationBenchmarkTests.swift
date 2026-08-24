@@ -33,8 +33,7 @@ struct NativePresentationBenchmarkTests {
             defer: false
         )
         window.contentView = host
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        NativeEvidenceApplication.present(window)
         defer {
             host.mount(nil)
             window.orderOut(nil)
@@ -97,6 +96,7 @@ struct NativePresentationBenchmarkTests {
                 let metric = NativePresentationBenchmarkMetric(samples)
                 measurements[family] = metric
                 print("  \(family.rawValue) warm first frame p95: \(metric.p95Milliseconds) ms")
+                print("    samples: \(metric.samplesMilliseconds)")
             } catch {
                 throw NativePresentationBenchmarkError.preparation(
                     family: family,
@@ -247,8 +247,13 @@ private struct NativePresentationBenchmarkCorpus {
             subdirectory: "Fixtures"
         ))
 
-        systemPreview = directory.appendingPathComponent("system-document.webloc")
-        try SyntheticBenchmarkCorpus.writeWebLocation(to: systemPreview)
+        systemPreview = directory.appendingPathComponent("system-document.rtf")
+        let systemPreviewFixture = try #require(Bundle.module.url(
+            forResource: "system-preview",
+            withExtension: "rtf",
+            subdirectory: "Fixtures"
+        ))
+        try FileManager.default.copyItem(at: systemPreviewFixture, to: systemPreview)
     }
 
     func remove() {

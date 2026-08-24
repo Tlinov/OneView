@@ -228,6 +228,9 @@ swift "$ROOT/scripts/generate-presentation-trace-corpus.swift" "$CORPUS"
 /usr/bin/ditto \
     "$ROOT/Tests/OneViewTests/Fixtures/video-playback.mov" \
     "$CORPUS/04-video.mov"
+/usr/bin/ditto \
+    "$ROOT/Tests/OneViewTests/Fixtures/system-preview.rtf" \
+    "$CORPUS/06-system-preview.rtf"
 /usr/bin/ditto "$CORPUS/04-video.mov" "$IDLE_VIDEO"
 
 terminate_installer_launch
@@ -239,7 +242,7 @@ launch_oneview transitions \
     "$CORPUS/03-svg.svg" \
     "$CORPUS/04-video.mov" \
     "$CORPUS/05-text.md" \
-    "$CORPUS/06-system-preview.webloc"
+    "$CORPUS/06-system-preview.rtf"
 
 warmup_receipt="$OUTPUT_ROOT/warmup-navigation-acknowledgements.txt"
 : > "$warmup_receipt"

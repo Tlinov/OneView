@@ -54,8 +54,15 @@ def require_no_skipped_tests(output: str) -> None:
         raise ValueError("fidelity evidence contains a skipped test")
 
 
-def swift_command(root: Path, *arguments: str) -> list[str]:
-    command = ["swift", "test"]
+def swift_command(root: Path, label: str, *arguments: str) -> list[str]:
+    command = [
+        str(root / "scripts/run-isolated-swift-test.py"),
+        "--label",
+        label,
+        "--",
+        "swift",
+        "test",
+    ]
     if os.environ.get("ONEVIEW_SWIFTPM_DISABLE_SANDBOX") == "1":
         command.append("--disable-sandbox")
     command.extend(arguments)
@@ -110,12 +117,19 @@ def run(
         environment=environment,
     )
     run_checked(
-        swift_command(root, "-c", "release", "--filter", "PresentationFidelityManifestTests"),
+        swift_command(
+            root,
+            "fidelity-manifest",
+            "-c",
+            "release",
+            "--filter",
+            "PresentationFidelityManifestTests",
+        ),
         cwd=root,
         environment=environment,
     )
     discovered_output = run_checked(
-        swift_command(root, "-c", "release", "list"),
+        swift_command(root, "fidelity-list", "-c", "release", "list"),
         cwd=root,
         environment=environment,
     )
@@ -132,7 +146,7 @@ def run(
             raise ValueError(f"fidelity selector discovers no tests: {selector}")
         started = time.monotonic_ns()
         test_output = run_checked(
-            swift_command(root, "-c", "release", "--filter", selector),
+            swift_command(root, f"fidelity-{selector}", "-c", "release", "--filter", selector),
             cwd=root,
             environment=environment,
         )
@@ -171,7 +185,14 @@ def run(
     }
     try:
         run_checked(
-            swift_command(root, "-c", "release", "--filter", "PresentationFidelityReleaseTests"),
+            swift_command(
+                root,
+                "fidelity-receipt",
+                "-c",
+                "release",
+                "--filter",
+                "PresentationFidelityReleaseTests",
+            ),
             cwd=root,
             environment=receipt_environment,
         )

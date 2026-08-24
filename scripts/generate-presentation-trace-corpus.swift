@@ -43,15 +43,6 @@ try Data(
 try Data(
     "# Every format. One view.\n\nThis exact source remains editable text.\n".utf8
 ).write(to: outputDirectory.appendingPathComponent("05-text.md"), options: .atomic)
-let systemPreview = try PropertyListSerialization.data(
-    fromPropertyList: ["URL": "https://example.com/oneview-trace"],
-    format: .xml,
-    options: 0
-)
-try systemPreview.write(
-    to: outputDirectory.appendingPathComponent("06-system-preview.webloc"),
-    options: .atomic
-)
 let idleDirectory = outputDirectory.appendingPathComponent("Idle", isDirectory: true)
 try FileManager.default.createDirectory(at: idleDirectory, withIntermediateDirectories: true)
 try Data(

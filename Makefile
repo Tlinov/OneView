@@ -20,6 +20,7 @@ lint:
 architecture-verify:
 	/usr/bin/python3 scripts/verify-architecture-boundaries.py --self-test
 	/usr/bin/python3 scripts/verify-architecture-boundaries.py
+	/usr/bin/python3 scripts/run-isolated-swift-test.py --self-test
 	zsh -n scripts/publish-release.sh scripts/release-publisher/*.sh
 
 concurrency-verify:
@@ -53,7 +54,8 @@ benchmark:
 	ONEVIEW_BENCHMARK_CORPUS="$(CURDIR)/Build/Benchmarks/ExternalCorpus" \
 	ONEVIEW_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/latest.json" \
 	ONEVIEW_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
-	swift test -c release --filter PerformanceBenchmarkTests
+	./scripts/run-isolated-swift-test.py --label performance-benchmark -- \
+		swift test -c release --filter PerformanceBenchmarkTests
 
 
 diagram-benchmark:
@@ -64,31 +66,36 @@ diagram-benchmark:
 	ONEVIEW_DIAGRAM_BENCHMARK_LANE=official \
 	ONEVIEW_DIAGRAM_BENCHMARK_LANE_OUTPUT="$$partial" \
 	ONEVIEW_DIAGRAM_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
-	swift test -c release --filter DiagramRendererBenchmarkTests; \
+		./scripts/run-isolated-swift-test.py --label diagram-official -- \
+			swift test -c release --filter DiagramRendererBenchmarkTests; \
 	ONEVIEW_DIAGRAM_BENCHMARK=1 \
 	ONEVIEW_DIAGRAM_BENCHMARK_LANE=hybrid \
 	ONEVIEW_DIAGRAM_BENCHMARK_OFFICIAL_INPUT="$$partial" \
 	ONEVIEW_DIAGRAM_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/diagram-renderer-latest.json" \
 	ONEVIEW_DIAGRAM_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
-	swift test -c release --filter DiagramRendererBenchmarkTests
+		./scripts/run-isolated-swift-test.py --label diagram-hybrid -- \
+			swift test -c release --filter DiagramRendererBenchmarkTests
 
 text-benchmark:
 	ONEVIEW_TEXT_BENCHMARK=1 \
 	ONEVIEW_TEXT_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/text-document-latest.json" \
 	ONEVIEW_TEXT_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
-	swift test -c release --filter TextDocumentBenchmarkTests
+	./scripts/run-isolated-swift-test.py --label text-benchmark -- \
+		swift test -c release --filter TextDocumentBenchmarkTests
 
 native-presentation-benchmark:
 	ONEVIEW_NATIVE_PRESENTATION_BENCHMARK=1 \
 	ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/native-presentations-latest.json" \
 	ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
-	swift test -c release --filter NativePresentationBenchmarkTests
+	./scripts/run-isolated-swift-test.py --label native-presentation-benchmark -- \
+		swift test -c release --filter NativePresentationBenchmarkTests
 
 presentation-parity:
 	ONEVIEW_PRESENTATION_PARITY=1 \
 	ONEVIEW_PRESENTATION_PARITY_OUTPUT="$(CURDIR)/Build/Benchmarks/presentation-parity-latest.json" \
 	ONEVIEW_PRESENTATION_PARITY_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
-	swift test -c release --filter PresentationParityReleaseTests
+	./scripts/run-isolated-swift-test.py --label presentation-parity -- \
+		swift test -c release --filter PresentationParityReleaseTests
 
 presentation-fidelity:
 	ONEVIEW_FIDELITY_CORPUS="$(CURDIR)/Benchmarks/PresentationFidelityCorpus.json" \

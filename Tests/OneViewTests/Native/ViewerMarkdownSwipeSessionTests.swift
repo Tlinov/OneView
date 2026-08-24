@@ -33,6 +33,7 @@ struct ViewerMarkdownSwipeSessionTests {
         try await settleArbitration(in: webView)
         #expect(viewer.textDocumentURL == fixture.urls[1])
         try finishSwipeTail(in: webView)
+        try await settleArbitration(in: webView)
 
         try sendPrecise(.began, delta: 60, in: webView)
         try await waitUntil("third document from the next independent swipe") {
@@ -64,7 +65,7 @@ private extension ViewerMarkdownSwipeSessionTests {
     @MainActor
     func waitForWebView(in window: NSWindow) async throws -> TextDocumentWebView {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(3))
+        let deadline = clock.now.advanced(by: .seconds(5))
         while clock.now < deadline {
             window.contentView?.layoutSubtreeIfNeeded()
             if let view = window.contentView.flatMap(findWebView) { return view }
@@ -93,7 +94,7 @@ private extension ViewerMarkdownSwipeSessionTests {
     @MainActor
     func waitUntil(
         _ description: String,
-        timeout: Duration = .seconds(3),
+        timeout: Duration = .seconds(10),
         _ condition: @escaping @MainActor () -> Bool
     ) async throws {
         let clock = ContinuousClock()

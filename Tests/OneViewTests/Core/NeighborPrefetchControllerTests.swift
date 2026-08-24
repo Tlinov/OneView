@@ -236,16 +236,12 @@ struct NeighborPrefetchControllerTests {
         until expectedCalls: Int,
         recorder: SequencedPrefetchRecorder
     ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(1))
-        while recorder.callCount < expectedCalls, clock.now < deadline {
-            controller.prefetch(
-                catalog: catalog,
-                selectedIndex: selectedIndex,
-                maxPixelSize: 512
-            )
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        controller.prefetch(
+            catalog: catalog,
+            selectedIndex: selectedIndex,
+            maxPixelSize: 512
+        )
+        try await recorder.waitForCalls(expectedCalls)
         #expect(recorder.callCount == expectedCalls)
     }
 }
@@ -323,6 +319,17 @@ private final class SequencedPrefetchRecorder: @unchecked Sendable {
         defer { lock.unlock() }
         recordedDemands.append(demand)
         return outcomes.isEmpty ? .failed : outcomes.removeFirst()
+    }
+
+    func waitForCalls(_ count: Int, timeout: Duration = .seconds(2)) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while callCount < count, clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        if callCount < count {
+            Issue.record("Timed out waiting for \(count) sequenced prefetch calls; got \(callCount)")
+        }
     }
 }
 

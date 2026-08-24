@@ -43,14 +43,14 @@ struct SVGWebEnvironmentTests {
         #expect(environment.containsRoute(for: second.handler))
     }
 
-    @Test func memoryPressureReplacesTheDormantProcessSeed() async throws {
+    @Test func memoryPressureReleasesTheDormantProcessSeedUntilTheNextUse() async throws {
         let memoryBudget = PresentationMemoryBudget(
             maximumRetainedBytes: 1024,
             maximumTransientBytes: 1024
         )
         let environment = SVGWebEnvironment(memoryBudget: memoryBudget)
         await environment.prepareForUse()
-        let seed = try #require(environment.processSeedIdentity)
+        #expect(environment.processSeedIdentity != nil)
 
         await memoryBudget.handleMemoryPressure()
 
@@ -67,7 +67,8 @@ struct SVGWebEnvironmentTests {
             resourceHandler: fixture.handler,
             scriptPolicy: .isolated
         )
-        #expect(environment.processSeedIdentity != seed)
+        #expect(environment.processSeedIdentity != nil)
+        #expect(environment.configurationGeneration == 1)
     }
 
     private func fixture(marker: String) throws -> SVGEnvironmentFixture {

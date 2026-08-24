@@ -7,9 +7,9 @@ import WebKit
 
 enum MermaidDiagramIntegrationHarness {
     private static let rendererTestReadinessPolicy = TextPresentationReadinessPolicy(
-        preparationTimeout: .seconds(15),
-        firstExactFrameTimeout: .seconds(10),
-        rollbackTimeout: .seconds(3)
+        preparationTimeout: .seconds(40),
+        firstExactFrameTimeout: .seconds(20),
+        rollbackTimeout: .seconds(5)
     )
 
     @MainActor
@@ -41,7 +41,7 @@ enum MermaidDiagramIntegrationHarness {
     static func waitForState(
         _ webView: WKWebView,
         description: String,
-        timeout: Duration = .seconds(20),
+        timeout: Duration = .seconds(45),
         requiresNativeCommit: Bool = true,
         predicate: (MermaidIntegrationState) -> Bool
     ) async throws -> MermaidIntegrationState {

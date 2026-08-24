@@ -56,6 +56,73 @@ func runSelfTest() throws {
           !receipt.memory.monotonicallyIncreasing
     else { throw TraceAnalysisError.selfTest("valid receipt changed") }
 
+    let noRefinementDirectory = directory.appendingPathComponent(
+        "no-owner-refinement",
+        isDirectory: true
+    )
+    try FileManager.default.createDirectory(
+        at: noRefinementDirectory,
+        withIntermediateDirectories: true
+    )
+    let noRefinement = try makeSelfTestFixtures(
+        in: noRefinementDirectory,
+        ownerUpdateDuration: nil
+    )
+    let noRefinementReceipt = try analyzer.analyze(
+        pointsOfInterestURL: noRefinement.points,
+        hitchesURL: noRefinement.hitches,
+        hangsURL: noRefinement.hangs,
+        boundaryRSSURL: noRefinement.boundaryRSS,
+        continuousRSSURL: noRefinement.continuousRSS,
+        processCohortURL: noRefinement.processCohort,
+        familyAcknowledgementsURL: noRefinement.familyAcknowledgements,
+        svgCPUURL: noRefinement.svgCPU,
+        videoCPUURL: noRefinement.videoCPU,
+        budgetURL: budgetURL,
+        corpusDirectory: noRefinement.corpus,
+        requestedTransitions: 20,
+        continuousSampleIntervalMilliseconds: 15,
+        reportedCommit: commit,
+        currentCommit: commit,
+        instrumentsVersion: "self-test"
+    )
+    guard noRefinementReceipt.intervals["UpdatePresentation"] == nil else {
+        throw TraceAnalysisError.selfTest("absent owner refinement became an interval")
+    }
+
+    let slowRefinementDirectory = directory.appendingPathComponent(
+        "slow-owner-refinement",
+        isDirectory: true
+    )
+    try FileManager.default.createDirectory(
+        at: slowRefinementDirectory,
+        withIntermediateDirectories: true
+    )
+    let slowRefinement = try makeSelfTestFixtures(
+        in: slowRefinementDirectory,
+        ownerUpdateDuration: 9_000_000
+    )
+    try expectFailure("a slow optional owner refinement was accepted") {
+        _ = try analyzer.analyze(
+            pointsOfInterestURL: slowRefinement.points,
+            hitchesURL: slowRefinement.hitches,
+            hangsURL: slowRefinement.hangs,
+            boundaryRSSURL: slowRefinement.boundaryRSS,
+            continuousRSSURL: slowRefinement.continuousRSS,
+            processCohortURL: slowRefinement.processCohort,
+            familyAcknowledgementsURL: slowRefinement.familyAcknowledgements,
+            svgCPUURL: slowRefinement.svgCPU,
+            videoCPUURL: slowRefinement.videoCPU,
+            budgetURL: budgetURL,
+            corpusDirectory: slowRefinement.corpus,
+            requestedTransitions: 20,
+            continuousSampleIntervalMilliseconds: 15,
+            reportedCommit: commit,
+            currentCommit: commit,
+            instrumentsVersion: "self-test"
+        )
+    }
+
     try expectFailure("potential hangs were accepted") {
         try Data("<trace-query-result><row/></trace-query-result>".utf8)
             .write(to: fixtures.hangs, options: .atomic)

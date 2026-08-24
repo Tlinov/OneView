@@ -59,12 +59,14 @@ func runSelfTest() throws {
     let sampleFile = FileManager.default.temporaryDirectory
         .appendingPathComponent("oneview-resident-samples-\(UUID().uuidString).jsonl")
     defer { try? FileManager.default.removeItem(at: sampleFile) }
-    try appendSample(sample, to: sampleFile.path)
-    try appendSample(PresentationResidentSample(
+    let writer = try ResidentSampleWriter(outputPath: sampleFile.path)
+    try writer.append(sample)
+    try writer.append(PresentationResidentSample(
         uptimeNanoseconds: 124,
         residentBytes: 500,
         processIDs: [42]
-    ), to: sampleFile.path)
+    ))
+    try writer.close()
     let roundTrippedSamples = try residentSamples(at: sampleFile.path)
     precondition(roundTrippedSamples.map(\.residentBytes) == [456, 500])
     print("Presentation process sampler self-test passed")

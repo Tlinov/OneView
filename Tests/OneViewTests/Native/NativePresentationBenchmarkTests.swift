@@ -58,6 +58,7 @@ struct NativePresentationBenchmarkTests {
             maximumTransientBytes: 1024 * 1024 * 1024
         )
         let repository = PresentationSourceRepository(resourceBudget: resourceBudget)
+        let svgWebEnvironment = SVGWebEnvironment(memoryBudget: resourceBudget)
         let host = PresentationPreparationHostView(
             frame: CGRect(x: 0, y: 0, width: 720, height: 520)
         )
@@ -73,13 +74,17 @@ struct NativePresentationBenchmarkTests {
             host.mount(nil)
             window.orderOut(nil)
         }
+        let context = NativePresentationBenchmarkContext(
+            corpus: corpus,
+            repository: repository,
+            svgWebEnvironment: svgWebEnvironment,
+            host: host
+        )
 
         let metric = try await measureFamily(
             family,
             sampleCount: budgets.samplesPerFamily,
-            corpus: corpus,
-            repository: repository,
-            host: host
+            context: context
         )
 
         let receipt = try NativeBenchmarkFamilyReceipt(
@@ -108,25 +113,13 @@ struct NativePresentationBenchmarkTests {
     private func measureFamily(
         _ family: NativePresentationFamily,
         sampleCount: Int,
-        corpus: NativePresentationBenchmarkCorpus,
-        repository: PresentationSourceRepository,
-        host: PresentationPreparationHostView
+        context: NativePresentationBenchmarkContext
     ) async throws -> NativePresentationBenchmarkMetric {
         do {
-            _ = try await measure(
-                family,
-                corpus: corpus,
-                repository: repository,
-                host: host
-            )
+            _ = try await measure(family, context: context)
             var samples: [Double] = []
             for _ in 0 ..< sampleCount {
-                try await samples.append(measure(
-                    family,
-                    corpus: corpus,
-                    repository: repository,
-                    host: host
-                ))
+                try await samples.append(measure(family, context: context))
             }
             let metric = NativePresentationBenchmarkMetric(samples)
             print("  \(family.rawValue) warm first frame p95: \(metric.p95Milliseconds) ms")
@@ -143,22 +136,33 @@ struct NativePresentationBenchmarkTests {
     @MainActor
     private func measure(
         _ family: NativePresentationFamily,
-        corpus: NativePresentationBenchmarkCorpus,
-        repository: PresentationSourceRepository,
-        host: PresentationPreparationHostView
+        context: NativePresentationBenchmarkContext
     ) async throws -> Double {
         switch family {
         case .pdf:
-            try await measurePDF(corpus.pdf, repository: repository, host: host)
+            try await measurePDF(
+                context.corpus.pdf,
+                repository: context.repository,
+                host: context.host
+            )
         case .svg:
-            try await measureSVG(corpus.svg, repository: repository, host: host)
+            try await measureSVG(
+                context.corpus.svg,
+                repository: context.repository,
+                webEnvironment: context.svgWebEnvironment,
+                host: context.host
+            )
         case .video:
-            try await measureVideo(corpus.video, repository: repository, host: host)
+            try await measureVideo(
+                context.corpus.video,
+                repository: context.repository,
+                host: context.host
+            )
         case .systemPreview:
             try await measureSystemPreview(
-                corpus.systemPreview,
-                repository: repository,
-                host: host
+                context.corpus.systemPreview,
+                repository: context.repository,
+                host: context.host
             )
         }
     }
@@ -183,12 +187,17 @@ struct NativePresentationBenchmarkTests {
     private func measureSVG(
         _ url: URL,
         repository: PresentationSourceRepository,
+        webEnvironment: SVGWebEnvironment,
         host: PresentationPreparationHostView
     ) async throws -> Double {
         await repository.prefetch(ImageAsset(url: url), plan: .svg)
         let started = DispatchTime.now().uptimeNanoseconds
         let document = try await repository.takeSVG(url)
-        let presentation = SVGPresentationController(source: document, autoplay: false)
+        let presentation = SVGPresentationController(
+            source: document,
+            autoplay: false,
+            webEnvironment: webEnvironment
+        )
         host.mount(.svg(presentation))
         defer { presentation.invalidate() }
         try await presentation.prepare()
@@ -239,6 +248,14 @@ struct NativePresentationBenchmarkTests {
     private static func milliseconds(since started: UInt64) -> Double {
         Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
     }
+}
+
+@MainActor
+private struct NativePresentationBenchmarkContext {
+    let corpus: NativePresentationBenchmarkCorpus
+    let repository: PresentationSourceRepository
+    let svgWebEnvironment: SVGWebEnvironment
+    let host: PresentationPreparationHostView
 }
 
 private struct NativePresentationBenchmarkCorpus {

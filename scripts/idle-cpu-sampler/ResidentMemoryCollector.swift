@@ -91,19 +91,37 @@ struct ContinuousResidentSampler {
     }
 }
 
+final class ResidentSampleWriter {
+    private let encoder: JSONEncoder
+    private let handle: FileHandle
+
+    init(outputPath: String) throws {
+        encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let handle = FileHandle(forWritingAtPath: outputPath) ?? {
+            FileManager.default.createFile(atPath: outputPath, contents: nil)
+            return FileHandle(forWritingAtPath: outputPath)
+        }()
+        guard let handle else { throw PresentationProcessSamplerError.invalidArguments }
+        self.handle = handle
+        try handle.seekToEnd()
+    }
+
+    func append(_ sample: PresentationResidentSample) throws {
+        var payload = try encoder.encode(sample)
+        payload.append(0x0A)
+        try handle.write(contentsOf: payload)
+    }
+
+    func close() throws {
+        try handle.close()
+    }
+}
+
 func appendSample(_ sample: PresentationResidentSample, to outputPath: String) throws {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys]
-    var payload = try encoder.encode(sample)
-    payload.append(0x0A)
-    let handle = FileHandle(forWritingAtPath: outputPath) ?? {
-        FileManager.default.createFile(atPath: outputPath, contents: nil)
-        return FileHandle(forWritingAtPath: outputPath)
-    }()
-    guard let handle else { throw PresentationProcessSamplerError.invalidArguments }
-    defer { try? handle.close() }
-    try handle.seekToEnd()
-    try handle.write(contentsOf: payload)
+    let writer = try ResidentSampleWriter(outputPath: outputPath)
+    defer { try? writer.close() }
+    try writer.append(sample)
 }
 
 func residentSamples(at path: String) throws -> [PresentationResidentSample] {
@@ -155,9 +173,11 @@ func runContinuousResidentMeasurement(arguments: [String]) throws {
     }
     let intervalNanoseconds = UInt64(intervalMilliseconds) * 1_000_000
     var nextSample = DispatchTime.now().uptimeNanoseconds
+    let writer = try ResidentSampleWriter(outputPath: arguments[5])
+    defer { try? writer.close() }
     while !FileManager.default.fileExists(atPath: arguments[8]) {
         let previousCohort = sampler.cohort
-        try appendSample(sampler.sample(), to: arguments[5])
+        try writer.append(sampler.sample())
         if sampler.cohort != previousCohort {
             try writeJSON(sampler.cohort, to: arguments[4])
         }

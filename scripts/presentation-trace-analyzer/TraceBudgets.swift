@@ -139,7 +139,6 @@ struct PresentationTraceReceipt: Codable, Equatable {
         for name in [
             "CommitPresentation",
             "MakePresentationSurface",
-            "UpdatePresentation",
             "UpdatePresentationSurface",
             "MountPresentation",
         ] {
@@ -153,6 +152,17 @@ struct PresentationTraceReceipt: Codable, Equatable {
                 throw TraceAnalysisError.commit(
                     name: name,
                     milliseconds: metric.maximumMilliseconds
+                )
+            }
+        }
+        if let update = intervals["UpdatePresentation"] {
+            try update.validate()
+            guard update.maximumMilliseconds
+                <= mainThreadBudget.presentationCommitMaximumMilliseconds
+            else {
+                throw TraceAnalysisError.commit(
+                    name: "UpdatePresentation",
+                    milliseconds: update.maximumMilliseconds
                 )
             }
         }

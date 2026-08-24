@@ -15,7 +15,10 @@ struct SelfTestFixtures {
     let corpus: URL
 }
 
-func makeSelfTestFixtures(in directory: URL) throws -> SelfTestFixtures {
+func makeSelfTestFixtures(
+    in directory: URL,
+    ownerUpdateDuration: UInt64? = 250_000
+) throws -> SelfTestFixtures {
     var rows = ""
     var nanoseconds: UInt64 = 1_000_000
 
@@ -96,12 +99,14 @@ func makeSelfTestFixtures(in directory: URL) throws -> SelfTestFixtures {
             duration: 250_000
         )
     }
-    for index in 0 ..< 2 {
-        appendInterval(
-            name: "UpdatePresentation",
-            identifier: "update-\(index)",
-            duration: 250_000
-        )
+    if let ownerUpdateDuration {
+        for index in 0 ..< 2 {
+            appendInterval(
+                name: "UpdatePresentation",
+                identifier: "update-\(index)",
+                duration: ownerUpdateDuration
+            )
+        }
     }
     rows += traceRow(
         time: nanoseconds,

@@ -46,11 +46,16 @@ struct MarkdownSwipeSessionTests: MarkdownGestureTestSupport {
         try sendMomentum(.end, delta: 0, at: CGPoint(x: 20, y: 20), in: webView)
         try await settleArbitration(in: webView)
         #expect(input.directions == [.next])
+        await webProcessBlocker.value
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "updated precise-swipe document",
+            timeout: .seconds(15)
+        ) { $0.source == input.source }
         try sendPreciseSwipe(.began, delta: 60, at: CGPoint(x: 20, y: 20), in: webView)
         try await waitUntil("next independent precise swipe") {
             input.directions == [.next, .next]
         }
-        await webProcessBlocker.value
     }
 }
 

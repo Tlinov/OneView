@@ -137,8 +137,11 @@ final class SVGZoomHarness {
             && presentation.canvasView.lastZoomRefinementUsedBuffer
     }
 
-    func waitForExactTarget(_ target: CGFloat) async -> Bool {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+    func waitForExactTarget(
+        _ target: CGFloat,
+        timeout: Duration = .seconds(3)
+    ) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
         while ContinuousClock.now < deadline {
             if isExactTarget(target) { return true }
             try? await Task.sleep(for: .milliseconds(2))

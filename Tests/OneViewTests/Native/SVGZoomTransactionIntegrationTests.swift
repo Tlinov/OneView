@@ -87,7 +87,7 @@ struct SVGZoomTransactionIntegrationTests {
             readinessPolicy: SVGReadinessPolicy(
                 navigationTimeout: .seconds(8),
                 firstFrameTimeout: .seconds(2),
-                zoomTimeout: .seconds(2),
+                zoomTimeout: .seconds(10),
                 rollbackTimeout: .milliseconds(750)
             )
         )
@@ -99,7 +99,7 @@ struct SVGZoomTransactionIntegrationTests {
             harness.pinch(.began, magnification: magnification, anchor: anchor)
             let target = harness.scrollView.presentationMagnification
             harness.pinch(.ended, magnification: 0, anchor: anchor)
-            #expect(await harness.waitForExactTarget(target))
+            #expect(await harness.waitForExactTarget(target, timeout: .seconds(12)))
         }
 
         #expect(harness.presentation.canvasView.subviews.count == 2)

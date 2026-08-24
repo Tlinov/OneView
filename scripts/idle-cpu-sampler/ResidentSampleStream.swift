@@ -124,7 +124,10 @@ func residentSamples(at path: String) throws -> [PresentationResidentSample] {
     } else {
         return []
     }
-    return try String(decoding: completeData, as: UTF8.self)
+    guard let text = String(data: completeData, encoding: .utf8) else {
+        throw PresentationProcessSamplerError.invalidArguments
+    }
+    return try text
         .split(whereSeparator: \.isNewline)
         .map { line in
             try JSONDecoder().decode(

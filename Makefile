@@ -144,7 +144,7 @@ trace-tools-verify:
 	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" swiftc -typecheck scripts/generate-presentation-trace-corpus.swift
 	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" swiftc -typecheck scripts/presentation-trace-analyzer/*.swift
 	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" ./scripts/build-idle-cpu-sampler.sh .build/oneview-process-sampler
-	.build/oneview-process-sampler --self-test
+	/usr/sbin/taskpolicy -c background .build/oneview-process-sampler --self-test
 	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" swiftc Sources/OneViewApplication/App/PresentationTraceWireProtocol.swift Sources/OneViewApplication/App/PresentationTraceNamedPipe.swift scripts/oneview-presentation-trace-client.swift -o .build/oneview-presentation-trace-client
 	.build/oneview-presentation-trace-client --self-test
 	HOME="$(CURDIR)/.build/TraceToolsHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFT_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" ./scripts/run-presentation-trace-analyzer.sh --self-test

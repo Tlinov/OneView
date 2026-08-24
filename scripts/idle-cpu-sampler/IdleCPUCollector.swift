@@ -66,6 +66,7 @@ enum PresentationProcessSamplerError: LocalizedError {
     case invalidCohort
     case processList
     case processExited
+    case samplingClock
     case schedulingPolicy
 
     var errorDescription: String? {
@@ -78,6 +79,8 @@ enum PresentationProcessSamplerError: LocalizedError {
             "Could not enumerate OneView and its presentation engine processes."
         case .processExited:
             "OneView exited during presentation process measurement."
+        case .samplingClock:
+            "The presentation sampler could not establish its critical interval clock."
         case .schedulingPolicy:
             "The presentation sampler could not establish its foreground scheduling policy."
         }

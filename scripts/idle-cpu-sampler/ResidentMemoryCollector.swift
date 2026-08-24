@@ -25,8 +25,9 @@ func runContinuousResidentMeasurement(arguments: [String]) throws {
         options: .atomic
     )
     waitForSamplingStartOrStop(startPath: arguments[7], stopPath: arguments[8])
-    let intervalNanoseconds = UInt64(intervalMilliseconds) * 1_000_000
-    var nextSample = DispatchTime.now().uptimeNanoseconds
+    let samplingTimer = try CriticalSamplingTimer(
+        intervalMilliseconds: intervalMilliseconds
+    )
     let sampleBuffer = ResidentSampleBuffer()
     let writerGroup = startResidentSampleWriter(
         buffer: sampleBuffer,
@@ -40,13 +41,7 @@ func runContinuousResidentMeasurement(arguments: [String]) throws {
         try sampler.checkDiscoveryFailure()
         try sampleBuffer.checkWriteFailure()
         try sampleBuffer.append(sampler.sample())
-        nextSample += intervalNanoseconds
-        let now = DispatchTime.now().uptimeNanoseconds
-        if nextSample > now {
-            usleep(useconds_t((nextSample - now) / 1000))
-        } else {
-            nextSample = now
-        }
+        try samplingTimer.waitForNextTick()
     }
     sampleBuffer.finish()
     writerGroup.wait()

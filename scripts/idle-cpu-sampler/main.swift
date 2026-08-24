@@ -11,9 +11,10 @@ func run() throws {
         try writeBaseline(to: arguments[2])
         return
     }
-    if arguments.count == 5, arguments[1] == "--capture-cohort",
-       let rootPID = pid_t(arguments[2])
-    {
+    if arguments.count == 5, arguments[1] == "--capture-cohort" {
+        guard let rootPID = pid_t(arguments[2]) else {
+            throw PresentationProcessSamplerError.invalidArguments
+        }
         try captureCohort(
             rootPID: rootPID,
             baselinePath: arguments[3],

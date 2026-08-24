@@ -28,6 +28,7 @@ func runIdleMeasurement(arguments: [String]) throws {
 
 func runSelfTest() throws {
     try verifyContinuousSamplingOwnsItsSchedulingPolicy()
+    try verifyCriticalSamplingClockCadence()
     precondition(PresentationProcessTable.isPresentationEngine("com.apple.WebKit.WebContent"))
     precondition(PresentationProcessTable.isPresentationEngine("QuickLookUIService"))
     precondition(!PresentationProcessTable.isPresentationEngine("OneView"))
@@ -74,6 +75,19 @@ func runSelfTest() throws {
     try verifyDiscoveryCannotDelayResidentSampling()
     verifyBlockedWriterCannotDelayResidentSampling(sample: sample)
     print("Presentation process sampler self-test passed")
+}
+
+private func verifyCriticalSamplingClockCadence() throws {
+    let timer = try CriticalSamplingTimer(intervalMilliseconds: 15)
+    var previous = DispatchTime.now().uptimeNanoseconds
+    var gaps: [UInt64] = []
+    for _ in 0 ..< 20 {
+        try timer.waitForNextTick()
+        let current = DispatchTime.now().uptimeNanoseconds
+        gaps.append(current - previous)
+        previous = current
+    }
+    precondition(gaps.allSatisfy { (10_000_000 ... 30_000_000).contains($0) })
 }
 
 private func verifyContinuousSamplingOwnsItsSchedulingPolicy() throws {

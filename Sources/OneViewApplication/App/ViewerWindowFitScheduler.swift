@@ -5,14 +5,18 @@ import Foundation
 /// mounted surface before NSWindow starts a second geometry/layout pass.
 @MainActor
 final class ViewerWindowFitScheduler {
+    typealias WaitForDisplayTurn = @MainActor () async -> Void
+
     static let displayTurnDelay = Duration.milliseconds(16)
 
-    private let delay: Duration
+    private let waitForDisplayTurn: WaitForDisplayTurn
     private var revision: UInt64 = 0
     private var task: Task<Void, Never>?
 
-    init(delay: Duration = displayTurnDelay) {
-        self.delay = delay
+    init(waitForDisplayTurn: @escaping WaitForDisplayTurn = {
+        try? await Task.sleep(for: displayTurnDelay)
+    }) {
+        self.waitForDisplayTurn = waitForDisplayTurn
     }
 
     func schedule(_ operation: @escaping @MainActor () -> Void) {
@@ -21,13 +25,8 @@ final class ViewerWindowFitScheduler {
         task?.cancel()
         task = Task { @MainActor [weak self] in
             guard let self else { return }
-            do {
-                try await Task.sleep(for: delay)
-                try Task.checkCancellation()
-            } catch {
-                return
-            }
-            guard scheduledRevision == revision else { return }
+            await waitForDisplayTurn()
+            guard !Task.isCancelled, scheduledRevision == revision else { return }
             task = nil
             operation()
         }

@@ -120,14 +120,20 @@ def test_list(sanitize: bool) -> list[str]:
         shutil.rmtree(directory, ignore_errors=True)
 
 
-def run_target(target: str, sanitize: bool) -> None:
+def target_test_arguments(target: str, sanitize: bool, parallel: bool) -> list[str]:
+    execution_mode = "--parallel" if parallel else "--no-parallel"
+    return swift_test_arguments(sanitize) + [
+        "--skip-build",
+        execution_mode,
+        "--filter",
+        rf"^{re.escape(target)}\.",
+    ]
+
+
+def run_target(target: str, sanitize: bool, parallel: bool) -> None:
     environment, directory = isolated_environment(target)
     try:
-        run(
-            swift_test_arguments(sanitize)
-            + ["--skip-build", "--parallel", "--filter", rf"^{re.escape(target)}\."],
-            environment,
-        )
+        run(target_test_arguments(target, sanitize, parallel), environment)
     finally:
         shutil.rmtree(directory, ignore_errors=True)
 
@@ -167,6 +173,17 @@ def self_test() -> None:
             raise
     else:
         raise GateError("self-test accepted an unowned native suite")
+    core_arguments = target_test_arguments(TARGETS["core"], False, parallel=True)
+    application_arguments = target_test_arguments(
+        TARGETS["application"], False, parallel=False
+    )
+    if "--parallel" not in core_arguments or "--no-parallel" in core_arguments:
+        raise GateError("self-test lost parallel core execution")
+    if (
+        "--no-parallel" not in application_arguments
+        or "--parallel" in application_arguments
+    ):
+        raise GateError("self-test allowed concurrent application suites")
     print("Native presentation test gate self-test passed")
 
 
@@ -196,9 +213,9 @@ def main() -> None:
         raise GateError("--suite requires the native lane")
 
     if arguments.lane in ("all", "core"):
-        run_target(TARGETS["core"], arguments.sanitize)
+        run_target(TARGETS["core"], arguments.sanitize, parallel=True)
     if arguments.lane in ("all", "application"):
-        run_target(TARGETS["application"], arguments.sanitize)
+        run_target(TARGETS["application"], arguments.sanitize, parallel=False)
     if arguments.lane in ("all", "native"):
         failures = []
         for suite in selected_suites:

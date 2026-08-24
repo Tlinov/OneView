@@ -25,6 +25,7 @@ package final class TextDocumentWebView: WKWebView {
     private var pendingArbitration: PendingArbitration?
     private var suppressesNavigatedGestureTail = false
     private var viewportController = TextDocumentViewportController()
+    package var navigationArbitrationTimeout: TimeInterval = 0.25
 
     func seedZoomCommand(_ commandID: UUID?) {
         viewportController.seedCommandID(commandID)
@@ -179,7 +180,7 @@ package final class TextDocumentWebView: WKWebView {
         // Погибший или надолго занятый WebContent не должен замораживать жесты:
         // не решённый за 250 мс арбитраж распускается в пользу контента —
         // навигация не срабатывает по догадке, а буфер жеста освобождается.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + navigationArbitrationTimeout) { [weak self] in
             self?.finishArbitration(
                 id: arbitrationID,
                 representationGeneration: generation,

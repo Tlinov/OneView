@@ -21,6 +21,8 @@ struct ViewerTextNavigationTests {
         defer { window.orderOut(nil) }
 
         let firstWebView = try await waitForSubview(TextDocumentWebView.self, in: window)
+        #expect(firstWebView.navigationArbitrationTimeout == 0.25)
+        firstWebView.navigationArbitrationTimeout = 2
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             firstWebView,
             description: "first swipable Markdown document"

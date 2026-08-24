@@ -9,6 +9,7 @@ swiftc \
   "$TOOL_ROOT/ProcessSchema.swift" \
   "$TOOL_ROOT/IdleCPUCollector.swift" \
   "$TOOL_ROOT/ResidentProcessCohort.swift" \
+  "$TOOL_ROOT/ResidentSampleStream.swift" \
   "$TOOL_ROOT/ResidentMemoryCollector.swift" \
   "$TOOL_ROOT/SamplerSelfTests.swift" \
   "$TOOL_ROOT/main.swift" \

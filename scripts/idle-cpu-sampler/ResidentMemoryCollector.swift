@@ -1,60 +1,6 @@
 import Darwin
 import Foundation
 
-final class ResidentSampleWriter {
-    private let encoder: JSONEncoder
-    private let handle: FileHandle
-
-    init(outputPath: String) throws {
-        encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let handle = FileHandle(forWritingAtPath: outputPath) ?? {
-            FileManager.default.createFile(atPath: outputPath, contents: nil)
-            return FileHandle(forWritingAtPath: outputPath)
-        }()
-        guard let handle else { throw PresentationProcessSamplerError.invalidArguments }
-        self.handle = handle
-        try handle.seekToEnd()
-    }
-
-    func append(_ sample: PresentationResidentSample) throws {
-        var payload = try encoder.encode(sample)
-        payload.append(0x0A)
-        try handle.write(contentsOf: payload)
-    }
-
-    func close() throws {
-        try handle.close()
-    }
-}
-
-func appendSample(_ sample: PresentationResidentSample, to outputPath: String) throws {
-    let writer = try ResidentSampleWriter(outputPath: outputPath)
-    defer { try? writer.close() }
-    try writer.append(sample)
-}
-
-func residentSamples(at path: String) throws -> [PresentationResidentSample] {
-    let data = try Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe)
-    guard !data.isEmpty else { return [] }
-    let completeData: Data
-    if data.last == 0x0A {
-        completeData = data
-    } else if let lastNewline = data.lastIndex(of: 0x0A) {
-        completeData = Data(data[...lastNewline])
-    } else {
-        return []
-    }
-    return try String(decoding: completeData, as: UTF8.self)
-        .split(whereSeparator: \.isNewline)
-        .map { line in
-            try JSONDecoder().decode(
-                PresentationResidentSample.self,
-                from: Data(line.utf8)
-            )
-        }
-}
-
 func runContinuousResidentMeasurement(arguments: [String]) throws {
     guard arguments.count == 10,
           let rootPID = pid_t(arguments[2]),
@@ -84,21 +30,19 @@ func runContinuousResidentMeasurement(arguments: [String]) throws {
     }
     let intervalNanoseconds = UInt64(intervalMilliseconds) * 1_000_000
     var nextSample = DispatchTime.now().uptimeNanoseconds
-    let writer = try ResidentSampleWriter(outputPath: arguments[5])
-    defer { try? writer.close() }
+    let sampleBuffer = ResidentSampleBuffer()
+    let writerGroup = startResidentSampleWriter(
+        buffer: sampleBuffer,
+        outputPath: arguments[5]
+    )
     let discoveryGroup = startProcessDiscovery(
         sampler: sampler,
         stopPath: arguments[8]
     )
-    var publishedCohort = sampler.cohort
-    while !FileManager.default.fileExists(atPath: arguments[8]) {
+    while access(arguments[8], F_OK) != 0 {
         try sampler.checkDiscoveryFailure()
-        try writer.append(sampler.sample())
-        let currentCohort = sampler.cohort
-        if currentCohort != publishedCohort {
-            try writeJSON(currentCohort, to: arguments[4])
-            publishedCohort = currentCohort
-        }
+        try sampleBuffer.checkWriteFailure()
+        try sampleBuffer.append(sampler.sample())
         nextSample += intervalNanoseconds
         let now = DispatchTime.now().uptimeNanoseconds
         if nextSample > now {
@@ -107,7 +51,10 @@ func runContinuousResidentMeasurement(arguments: [String]) throws {
             nextSample = now
         }
     }
+    sampleBuffer.finish()
+    writerGroup.wait()
     discoveryGroup.wait()
+    try sampleBuffer.checkWriteFailure()
     try sampler.checkDiscoveryFailure()
     try writeJSON(sampler.cohort, to: arguments[4])
 }

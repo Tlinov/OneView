@@ -114,6 +114,13 @@
       "evidence": "scripts/idle-cpu-sampler/SamplerSelfTests.swift"
     },
     {
+      "path": "scripts/idle-cpu-sampler/ResidentSampleStream.swift",
+      "declaration": "ResidentSampleBuffer",
+      "category": "lockProtectedRegistry",
+      "contract": "Every queued sample, finish flag, and write failure is read and written under the type-owned lock.",
+      "evidence": "scripts/idle-cpu-sampler/SamplerSelfTests.swift"
+    },
+    {
       "path": "Tests/OneViewTests/Core/DocumentPagePreviewProviderTests.swift",
       "declaration": "BlockingThumbnailer",
       "category": "testSynchronizationProbe",

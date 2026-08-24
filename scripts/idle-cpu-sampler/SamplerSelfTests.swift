@@ -70,6 +70,7 @@ func runSelfTest() throws {
     let roundTrippedSamples = try residentSamples(at: sampleFile.path)
     precondition(roundTrippedSamples.map(\.residentBytes) == [456, 500])
     try verifyDiscoveryCannotDelayResidentSampling()
+    verifyBlockedWriterCannotDelayResidentSampling(sample: sample)
     print("Presentation process sampler self-test passed")
 }
 
@@ -120,4 +121,35 @@ private func verifyDiscoveryCannotDelayResidentSampling() throws {
     precondition(discoveredSample.residentBytes == 8192)
     precondition(discoveredSample.processIDs == [42, 43])
     precondition(sampler.cohort.processes.map(\.processID) == [42, 43])
+}
+
+private func verifyBlockedWriterCannotDelayResidentSampling(
+    sample: PresentationResidentSample
+) {
+    let buffer = ResidentSampleBuffer()
+    let consumerStarted = DispatchSemaphore(value: 0)
+    let releaseConsumer = DispatchSemaphore(value: 0)
+    let consumerFinished = DispatchSemaphore(value: 0)
+    buffer.append(sample)
+    DispatchQueue.global().async {
+        precondition(buffer.nextBatch()?.count == 1)
+        consumerStarted.signal()
+        releaseConsumer.wait()
+        while buffer.nextBatch() != nil {}
+        consumerFinished.signal()
+    }
+    precondition(consumerStarted.wait(timeout: .now() + 1) == .success)
+    let started = DispatchTime.now().uptimeNanoseconds
+    for offset in 1 ... 100 {
+        buffer.append(PresentationResidentSample(
+            uptimeNanoseconds: sample.uptimeNanoseconds + UInt64(offset),
+            residentBytes: sample.residentBytes,
+            processIDs: sample.processIDs
+        ))
+    }
+    let elapsed = DispatchTime.now().uptimeNanoseconds - started
+    precondition(elapsed < 50_000_000)
+    buffer.finish()
+    releaseConsumer.signal()
+    precondition(consumerFinished.wait(timeout: .now() + 1) == .success)
 }

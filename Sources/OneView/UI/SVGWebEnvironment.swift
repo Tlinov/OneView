@@ -3,15 +3,17 @@ import AppKit
 
 /// Owns one reusable WebKit process seed for SVG presentations.
 ///
-/// A fresh nonpersistent data store and user-content controller isolate each
-/// document. A blank, separately isolated WebView keeps WebKit's process-start
-/// work alive without ever receiving document bytes. Memory pressure releases
-/// that dormant view; the next presentation recreates it before loading.
+/// One nonpersistent store lets WebKit reuse its process, while a unique custom
+/// origin and a fresh user-content controller isolate every document. A blank
+/// WebView keeps process-start work alive without receiving document bytes.
+/// Memory pressure releases the store and seed; the next presentation rebuilds
+/// both before loading.
 @MainActor
 final class SVGWebEnvironment {
     private let memoryBudget: PresentationMemoryBudget
     private let pressureOwnerID = UUID()
     private let resourceRouter: SVGResourceSchemeRouter
+    private var websiteDataStore: WKWebsiteDataStore
     private var configuration: WKWebViewConfiguration
     private var dormantProcessSeed: WKWebView?
     private var pressureReleaseIsRegistered = false
@@ -20,8 +22,15 @@ final class SVGWebEnvironment {
     init(memoryBudget: PresentationMemoryBudget = .shared) {
         self.memoryBudget = memoryBudget
         resourceRouter = SVGResourceSchemeRouter()
-        configuration = Self.makeConfiguration(resourceRouter: resourceRouter)
-        dormantProcessSeed = Self.makeDormantProcessSeed()
+        let websiteDataStore = WKWebsiteDataStore.nonPersistent()
+        self.websiteDataStore = websiteDataStore
+        configuration = Self.makeConfiguration(
+            resourceRouter: resourceRouter,
+            websiteDataStore: websiteDataStore
+        )
+        dormantProcessSeed = Self.makeDormantProcessSeed(
+            websiteDataStore: websiteDataStore
+        )
     }
 
     deinit {
@@ -47,7 +56,6 @@ final class SVGWebEnvironment {
     ) -> WKWebView {
         ensureDormantProcessSeed()
         resourceRouter.register(resourceHandler)
-        configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController = WKUserContentController()
         let webpagePreferences = WKWebpagePreferences()
         webpagePreferences.allowsContentJavaScript = scriptPolicy.allowsJavaScript
@@ -70,20 +78,27 @@ final class SVGWebEnvironment {
     private func releaseDormantProcessSeed() {
         dormantProcessSeed?.stopLoading()
         dormantProcessSeed = nil
-        configuration = Self.makeConfiguration(resourceRouter: resourceRouter)
+        websiteDataStore = .nonPersistent()
+        configuration = Self.makeConfiguration(
+            resourceRouter: resourceRouter,
+            websiteDataStore: websiteDataStore
+        )
         configurationGeneration &+= 1
     }
 
     private func ensureDormantProcessSeed() {
         guard dormantProcessSeed == nil else { return }
-        dormantProcessSeed = Self.makeDormantProcessSeed()
+        dormantProcessSeed = Self.makeDormantProcessSeed(
+            websiteDataStore: websiteDataStore
+        )
     }
 
     private static func makeConfiguration(
-        resourceRouter: SVGResourceSchemeRouter
+        resourceRouter: SVGResourceSchemeRouter,
+        websiteDataStore: WKWebsiteDataStore
     ) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore = websiteDataStore
         configuration.setURLSchemeHandler(
             resourceRouter,
             forURLScheme: SVGResourceSchemeHandler.scheme
@@ -91,9 +106,11 @@ final class SVGWebEnvironment {
         return configuration
     }
 
-    private static func makeDormantProcessSeed() -> WKWebView {
+    private static func makeDormantProcessSeed(
+        websiteDataStore: WKWebsiteDataStore
+    ) -> WKWebView {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore = websiteDataStore
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.loadHTMLString("<!doctype html><meta charset=utf-8>", baseURL: nil)

@@ -4,7 +4,7 @@ import Testing
 
 @MainActor
 struct SVGWebEnvironmentTests {
-    @Test func presentationsReuseOneProcessSeedWithoutSharingWebsiteState() throws {
+    @Test func presentationsReuseOneEphemeralProcessStoreAcrossUniqueOrigins() throws {
         let memoryBudget = PresentationMemoryBudget(
             maximumRetainedBytes: 1024,
             maximumTransientBytes: 1024
@@ -31,8 +31,9 @@ struct SVGWebEnvironmentTests {
         )
 
         #expect(environment.processSeedIdentity == seed)
-        #expect(firstView.configuration.websiteDataStore !== secondView.configuration.websiteDataStore)
+        #expect(firstView.configuration.websiteDataStore === secondView.configuration.websiteDataStore)
         #expect(firstView.configuration.userContentController !== secondView.configuration.userContentController)
+        #expect(first.handler.presentationURL.host != second.handler.presentationURL.host)
         #expect(firstView.configuration.defaultWebpagePreferences.allowsContentJavaScript)
         #expect(!secondView.configuration.defaultWebpagePreferences.allowsContentJavaScript)
         #expect(environment.containsRoute(for: first.handler))
@@ -41,6 +42,55 @@ struct SVGWebEnvironmentTests {
         environment.retire(first.handler)
         #expect(!environment.containsRoute(for: first.handler))
         #expect(environment.containsRoute(for: second.handler))
+    }
+
+    @Test func uniqueDocumentOriginsDoNotShareWebsiteState() async throws {
+        let environment = SVGWebEnvironment()
+        let firstFixture = try fixture(marker: "first-origin")
+        let secondFixture = try fixture(marker: "second-origin")
+        let host = PresentationPreparationHostView(
+            frame: CGRect(x: 0, y: 0, width: 240, height: 160)
+        )
+        let window = NSWindow(
+            contentRect: host.bounds,
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = host
+        NativeEvidenceApplication.present(window)
+        defer {
+            host.mount(nil)
+            window.orderOut(nil)
+            firstFixture.cleanUp()
+            secondFixture.cleanUp()
+        }
+
+        let first = SVGPresentationController(
+            source: firstFixture.source,
+            autoplay: false,
+            webEnvironment: environment
+        )
+        host.mount(.svg(first))
+        try await first.prepare()
+        let stored = try await first.evaluateInSVGDocument(
+            "localStorage.setItem('oneview-owner', 'first'); localStorage.getItem('oneview-owner')"
+        )
+        #expect(stored as? String == "first")
+        first.invalidate()
+
+        let second = SVGPresentationController(
+            source: secondFixture.source,
+            autoplay: false,
+            webEnvironment: environment
+        )
+        host.mount(.svg(second))
+        try await second.prepare()
+        let isolated = try await second.evaluateInSVGDocument(
+            "localStorage.getItem('oneview-owner')"
+        )
+        #expect(isolated == nil || isolated is NSNull)
+        second.invalidate()
     }
 
     @Test func memoryPressureReleasesTheDormantProcessSeedUntilTheNextUse() async throws {
@@ -87,6 +137,7 @@ struct SVGWebEnvironmentTests {
         let prepared = try SVGPreparedSourceLoader.loadSynchronously(documentURL)
         return SVGEnvironmentFixture(
             directory: directory,
+            source: prepared,
             handler: SVGResourceSchemeHandler(source: prepared)
         )
     }
@@ -94,6 +145,7 @@ struct SVGWebEnvironmentTests {
 
 private struct SVGEnvironmentFixture {
     let directory: URL
+    let source: SVGPreparedSource
     let handler: SVGResourceSchemeHandler
 
     func cleanUp() {

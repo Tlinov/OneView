@@ -84,10 +84,24 @@ text-benchmark:
 		swift test -c release --filter TextDocumentBenchmarkTests
 
 native-presentation-benchmark:
+	@set -eu; \
+	partial_dir="$(CURDIR)/Build/Benchmarks/native-presentation-partials"; \
+	rm -rf "$$partial_dir"; mkdir -p "$$partial_dir"; \
+	commit="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)"; \
+	for family in pdf svg video systemPreview; do \
+		ONEVIEW_NATIVE_PRESENTATION_BENCHMARK=1 \
+		ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_MODE="$$family" \
+		ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_PARTIAL_DIRECTORY="$$partial_dir" \
+		ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_COMMIT="$$commit" \
+		./scripts/run-isolated-swift-test.py --label "native-presentation-$$family" -- \
+			swift test -c release --filter NativePresentationBenchmarkTests; \
+	done; \
 	ONEVIEW_NATIVE_PRESENTATION_BENCHMARK=1 \
+	ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_MODE=aggregate \
+	ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_PARTIAL_DIRECTORY="$$partial_dir" \
 	ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/native-presentations-latest.json" \
-	ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
-	./scripts/run-isolated-swift-test.py --label native-presentation-benchmark -- \
+	ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_COMMIT="$$commit" \
+	./scripts/run-isolated-swift-test.py --label native-presentation-aggregate -- \
 		swift test -c release --filter NativePresentationBenchmarkTests
 
 presentation-parity:

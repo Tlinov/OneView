@@ -36,6 +36,39 @@ struct NativePresentationBenchmarkReceiptTests {
         }
     }
 
+    @Test func aggregateRequiresOneMatchingReceiptFromEveryIsolatedFamily() throws {
+        let receipt = try receipt(samples: Array(repeating: 10, count: 20))
+        let partials = try NativePresentationFamily.allCases.map { family in
+            try NativeBenchmarkFamilyReceipt(
+                identity: receipt.identity,
+                environment: receipt.environment,
+                family: family,
+                metric: #require(receipt.warmFirstFrame[family.rawValue]),
+                budgets: receipt.budgets
+            )
+        }
+
+        let aggregated = try NativePresentationBenchmarkReceipt.aggregate(
+            partials,
+            generatedAt: "aggregate"
+        )
+        #expect(aggregated.warmFirstFrame == receipt.warmFirstFrame)
+        #expect(aggregated.environment.generatedAt == "aggregate")
+
+        #expect(throws: NativePresentationBenchmarkError.self) {
+            try NativePresentationBenchmarkReceipt.aggregate(
+                Array(partials.dropLast()),
+                generatedAt: "aggregate"
+            )
+        }
+        #expect(throws: NativePresentationBenchmarkError.duplicateFamily) {
+            try NativePresentationBenchmarkReceipt.aggregate(
+                Array(partials.dropLast()) + [partials[0]],
+                generatedAt: "aggregate"
+            )
+        }
+    }
+
     private func receipt(samples: [Double]) throws -> NativePresentationBenchmarkReceipt {
         try NativePresentationBenchmarkReceipt(
             identity: ReleasePerformanceReceiptIdentity.current(

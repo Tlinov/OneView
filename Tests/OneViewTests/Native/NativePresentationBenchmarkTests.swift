@@ -12,10 +12,45 @@ struct NativePresentationBenchmarkTests {
     @Test("Warm native presentations reach their first exact frame within budget")
     func recordsWarmFirstFramePerformance() async throws {
         let environment = ProcessInfo.processInfo.environment
+        let mode = try #require(environment["ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_MODE"])
         let budgets = ReleasePerformanceBudgets.shared.manifest.nativePresentation
-        let sampleCount = budgets.samplesPerFamily
         let output = URL(fileURLWithPath: environment["ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_OUTPUT"]
             ?? FileManager.default.currentDirectoryPath + "/Build/Benchmarks/native-presentations-latest.json")
+        let partialDirectory = try URL(fileURLWithPath: #require(
+            environment["ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_PARTIAL_DIRECTORY"]
+        ))
+        if mode == "aggregate" {
+            try aggregateReceipts(in: partialDirectory, output: output)
+            return
+        }
+        let family = try #require(NativePresentationFamily(rawValue: mode))
+        try await record(
+            family,
+            budgets: budgets,
+            partialDirectory: partialDirectory
+        )
+    }
+
+    private func aggregateReceipts(in directory: URL, output: URL) throws {
+        let partials = try NativePresentationFamily.allCases.map { family in
+            try NativeBenchmarkFamilyReceipt.read(
+                from: directory.appendingPathComponent("\(family.rawValue).json")
+            )
+        }
+        let receipt = try NativePresentationBenchmarkReceipt.aggregate(
+            partials,
+            generatedAt: ISO8601DateFormatter().string(from: Date())
+        )
+        try receipt.write(to: output)
+        print("Receipt: \(output.path)")
+    }
+
+    @MainActor
+    private func record(
+        _ family: NativePresentationFamily,
+        budgets: NativePresentationReleaseBudget,
+        partialDirectory: URL
+    ) async throws {
         let corpus = try NativePresentationBenchmarkCorpus()
         defer { corpus.remove() }
         let resourceBudget = PresentationMemoryBudget(
@@ -39,14 +74,15 @@ struct NativePresentationBenchmarkTests {
             window.orderOut(nil)
         }
 
-        let measurements = try await measureAllFamilies(
-            sampleCount: sampleCount,
+        let metric = try await measureFamily(
+            family,
+            sampleCount: budgets.samplesPerFamily,
             corpus: corpus,
             repository: repository,
             host: host
         )
 
-        let receipt = try NativePresentationBenchmarkReceipt(
+        let receipt = try NativeBenchmarkFamilyReceipt(
             identity: .current(corpusHash: BenchmarkCorpusIdentity.hash(files: [
                 corpus.pdf,
                 corpus.svg,
@@ -58,53 +94,50 @@ struct NativePresentationBenchmarkTests {
                 hardwareModel: BenchmarkEnvironmentProbe.hardwareModel,
                 operatingSystem: ProcessInfo.processInfo.operatingSystemVersionString
             ),
-            warmFirstFrame: Dictionary(
-                uniqueKeysWithValues: measurements.map { ($0.key.rawValue, $0.value) }
-            ),
+            family: family,
+            metric: metric,
             budgets: budgets
         )
-        try receipt.write(to: output)
+        let partialOutput = partialDirectory.appendingPathComponent("\(family.rawValue).json")
+        try receipt.write(to: partialOutput)
 
-        print("Receipt: \(output.path)")
+        print("Partial receipt: \(partialOutput.path)")
     }
 
     @MainActor
-    private func measureAllFamilies(
+    private func measureFamily(
+        _ family: NativePresentationFamily,
         sampleCount: Int,
         corpus: NativePresentationBenchmarkCorpus,
         repository: PresentationSourceRepository,
         host: PresentationPreparationHostView
-    ) async throws -> [NativePresentationFamily: NativePresentationBenchmarkMetric] {
-        var measurements: [NativePresentationFamily: NativePresentationBenchmarkMetric] = [:]
-        for family in NativePresentationFamily.allCases {
-            do {
-                _ = try await measure(
+    ) async throws -> NativePresentationBenchmarkMetric {
+        do {
+            _ = try await measure(
+                family,
+                corpus: corpus,
+                repository: repository,
+                host: host
+            )
+            var samples: [Double] = []
+            for _ in 0 ..< sampleCount {
+                try await samples.append(measure(
                     family,
                     corpus: corpus,
                     repository: repository,
                     host: host
-                )
-                var samples: [Double] = []
-                for _ in 0 ..< sampleCount {
-                    try await samples.append(measure(
-                        family,
-                        corpus: corpus,
-                        repository: repository,
-                        host: host
-                    ))
-                }
-                let metric = NativePresentationBenchmarkMetric(samples)
-                measurements[family] = metric
-                print("  \(family.rawValue) warm first frame p95: \(metric.p95Milliseconds) ms")
-                print("    samples: \(metric.samplesMilliseconds)")
-            } catch {
-                throw NativePresentationBenchmarkError.preparation(
-                    family: family,
-                    cause: error.localizedDescription
-                )
+                ))
             }
+            let metric = NativePresentationBenchmarkMetric(samples)
+            print("  \(family.rawValue) warm first frame p95: \(metric.p95Milliseconds) ms")
+            print("    samples: \(metric.samplesMilliseconds)")
+            return metric
+        } catch {
+            throw NativePresentationBenchmarkError.preparation(
+                family: family,
+                cause: error.localizedDescription
+            )
         }
-        return measurements
     }
 
     @MainActor
@@ -220,7 +253,12 @@ private struct NativePresentationBenchmarkCorpus {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
         pdf = directory.appendingPathComponent("vector-document.pdf")
-        try SyntheticBenchmarkCorpus.writePDF(to: pdf, width: 1200, height: 800)
+        let pdfFixture = try #require(Bundle.module.url(
+            forResource: "native-benchmark",
+            withExtension: "pdf",
+            subdirectory: "Fixtures"
+        ))
+        try FileManager.default.copyItem(at: pdfFixture, to: pdf)
 
         svg = directory.appendingPathComponent("live-vector.svg")
         try Data(

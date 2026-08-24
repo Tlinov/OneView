@@ -4,6 +4,7 @@ import SwiftUI
 struct ViewerBottomBar: View {
     @EnvironmentObject private var viewer: ViewerModel
     @State private var showsDetails = false
+    @State private var availableWidth = ViewerBottomBarLayoutPolicy.namedExpandedMinimum
     private var fileActions: MediaFileActionController {
         .shared
     }
@@ -12,17 +13,35 @@ struct ViewerBottomBar: View {
     let presentation: PreparedPresentation?
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            controls(showFileName: true, innerNavigationIsCompact: false)
-            controls(showFileName: true, innerNavigationIsCompact: true)
-            controls(showFileName: false, innerNavigationIsCompact: true)
-            minimalControls
+        Group {
+            switch layoutMode {
+            case .namedExpanded:
+                controls(showFileName: true, innerNavigationIsCompact: false)
+            case .namedCompact:
+                controls(showFileName: true, innerNavigationIsCompact: true)
+            case .compact:
+                controls(showFileName: false, innerNavigationIsCompact: true)
+            case .minimal:
+                minimalControls
+            }
         }
         .buttonStyle(ChromeIconButtonStyle())
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
         .glassEffect(.regular.interactive(), in: Capsule())
         .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { width in
+            availableWidth = width
+        }
+    }
+
+    private var layoutMode: ViewerBottomBarLayoutMode {
+        ViewerBottomBarLayoutPolicy.mode(
+            availableWidth: availableWidth,
+            hasInnerNavigation: hasInnerMediaNavigation
+        )
     }
 
     private func controls(
@@ -164,6 +183,50 @@ struct ViewerBottomBar: View {
 
     private var hasInnerMediaNavigation: Bool {
         presentation?.capabilities.playback != nil
+    }
+}
+
+enum ViewerBottomBarLayoutMode: Equatable {
+    case namedExpanded
+    case namedCompact
+    case compact
+    case minimal
+}
+
+enum ViewerBottomBarLayoutPolicy {
+    private static let outerPadding: CGFloat = 16
+    private static let fileNameAllocation: CGFloat = 220
+    private static let fileNavigationAllocation: CGFloat = 128
+    private static let compactInnerAllocation: CGFloat = 200
+    private static let expandedInnerDelta: CGFloat = 102
+
+    static let namedExpandedMinimum = outerPadding
+        + fileNameAllocation
+        + fileNavigationAllocation
+        + compactInnerAllocation
+        + expandedInnerDelta
+    static let namedCompactMinimum = outerPadding
+        + fileNameAllocation
+        + fileNavigationAllocation
+        + compactInnerAllocation
+    static let compactMinimum = outerPadding
+        + fileNavigationAllocation
+        + compactInnerAllocation
+    static let namedFileMinimum = outerPadding
+        + fileNameAllocation
+        + fileNavigationAllocation
+
+    static func mode(
+        availableWidth: CGFloat,
+        hasInnerNavigation: Bool
+    ) -> ViewerBottomBarLayoutMode {
+        if hasInnerNavigation {
+            if availableWidth >= namedExpandedMinimum { return .namedExpanded }
+            if availableWidth >= namedCompactMinimum { return .namedCompact }
+            if availableWidth >= compactMinimum { return .compact }
+            return .minimal
+        }
+        return availableWidth >= namedFileMinimum ? .namedExpanded : .compact
     }
 }
 

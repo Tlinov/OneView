@@ -35,13 +35,13 @@ jobs:
 
   release-evidence:
     if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-26
+    runs-on: macos-26-xlarge
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Verify macOS 26 arm64 host
-        run: ./scripts/verify-build-host.sh
+      - name: Verify macOS 26 arm64 performance host
+        run: ./scripts/verify-build-host.sh --performance
       - name: Install source check tools
         run: ./scripts/install-source-check-tools.sh >> "$GITHUB_PATH"
       - name: Produce release evidence from this commit

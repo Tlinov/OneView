@@ -81,6 +81,10 @@ PUBLISH_LINE="$(/usr/bin/grep -n 'draft=false' scripts/publish-release.sh | \
 }
 [[ "$(/usr/bin/grep -c './scripts/verify-build-host.sh' .github/workflows/ci.yml)" == 3 ]]
 [[ "$(/usr/bin/grep -c './scripts/verify-build-host.sh' .github/workflows/release.yml)" == 4 ]]
+[[ "$(/usr/bin/grep -c 'runs-on: macos-26-xlarge' .github/workflows/ci.yml)" == 1 ]]
+[[ "$(/usr/bin/grep -c 'runs-on: macos-26-xlarge' .github/workflows/release.yml)" == 1 ]]
+[[ "$(/usr/bin/grep -c -- 'verify-build-host.sh --performance' .github/workflows/ci.yml)" == 1 ]]
+[[ "$(/usr/bin/grep -c -- 'verify-build-host.sh --performance' .github/workflows/release.yml)" == 1 ]]
 /usr/bin/swiftc -typecheck scripts/generate-info-plist.swift
 /usr/bin/swiftc -typecheck scripts/atomic-app-replacer.swift
 /usr/bin/swiftc -typecheck scripts/verify-update-feed.swift

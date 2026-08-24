@@ -253,8 +253,8 @@ struct DocumentResourceSchemeHandlerTests {
         #expect(secondConsumer.receivedData == Data([0x89, 0x50, 0x4E, 0x47]))
     }
 
-    @Test("Document roots live until their renderer lifecycle explicitly releases them")
-    func retainsRootsByDocumentLifecycle() async throws {
+    @Test("A renderer releases only its exact document roots")
+    func removesExactRootsByDocumentLifecycle() async throws {
         let fixture = try ResourceFixture(fileName: "pixel.png", bytes: [0x89, 0x50, 0x4E, 0x47])
         defer { fixture.cleanUp() }
         let handler = DocumentResourceSchemeHandler()
@@ -270,7 +270,7 @@ struct DocumentResourceSchemeHandlerTests {
         try await retainedConsumer.waitUntilFinished()
         #expect(retainedConsumer.receivedData == Data([0x89, 0x50, 0x4E, 0x47]))
 
-        handler.retain(documentIDs: ["doc-4"])
+        handler.remove(documentIDs: Set((0 ..< 4).map { "doc-\($0)" }))
         let releasedConsumer = MockResourceConsumer()
         try handler.startLoad(
             request: URLRequest(url: resourceURL(base: bases[0], file: fixture.fileURL)),
@@ -278,6 +278,14 @@ struct DocumentResourceSchemeHandlerTests {
         )
         try await releasedConsumer.waitUntilCompleted()
         #expect((releasedConsumer.error as? URLError)?.code == .badURL)
+
+        let survivingConsumer = MockResourceConsumer()
+        try handler.startLoad(
+            request: URLRequest(url: resourceURL(base: bases[4], file: fixture.fileURL)),
+            consumer: survivingConsumer
+        )
+        try await survivingConsumer.waitUntilFinished()
+        #expect(survivingConsumer.receivedData == Data([0x89, 0x50, 0x4E, 0x47]))
     }
 }
 

@@ -1,7 +1,7 @@
-@preconcurrency import WebKit
+import WebKit
 
-extension TextDocumentBridgeCoordinator: WKScriptMessageHandler {
-    func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
+extension TextDocumentBridgeCoordinator {
+    func receiveScriptMessage(_ message: WKScriptMessage) {
         guard message.name == Self.messageHandlerName,
               let body = message.body as? [String: Any],
               let kind = body["kind"] as? String

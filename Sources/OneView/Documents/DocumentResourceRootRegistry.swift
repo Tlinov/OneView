@@ -10,9 +10,11 @@ final class DocumentResourceRootRegistry: @unchecked Sendable {
         }
     }
 
-    func retain(documentIDs: Set<String>) {
+    func remove(documentIDs: Set<String>) {
         lock.withLock {
-            roots = roots.filter { documentIDs.contains($0.key) }
+            for documentID in documentIDs {
+                roots[documentID] = nil
+            }
         }
     }
 

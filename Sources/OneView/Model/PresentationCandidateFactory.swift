@@ -41,6 +41,7 @@ package final class PresentationCandidateFactory {
     private let resolver: PresentationResolver
     private let sourceRepository: PresentationSourceRepository
     private let rasterPipeline: RasterPipeline
+    private let textWebEnvironment: TextDocumentWebEnvironment
     private let buildOverride: BuildOverride?
 
     package convenience init(
@@ -52,6 +53,7 @@ package final class PresentationCandidateFactory {
             resolver: resolver,
             sourceRepository: sourceRepository,
             rasterPipeline: rasterPipeline,
+            textWebEnvironment: TextDocumentWebEnvironment(),
             buildOverride: nil
         )
     }
@@ -60,11 +62,13 @@ package final class PresentationCandidateFactory {
         resolver: PresentationResolver = PresentationResolver(),
         sourceRepository: PresentationSourceRepository = .shared,
         rasterPipeline: RasterPipeline = RasterPipeline(),
+        textWebEnvironment: TextDocumentWebEnvironment = TextDocumentWebEnvironment(),
         buildOverride: BuildOverride? = nil
     ) {
         self.resolver = resolver
         self.sourceRepository = sourceRepository
         self.rasterPipeline = rasterPipeline
+        self.textWebEnvironment = textWebEnvironment
         self.buildOverride = buildOverride
     }
 
@@ -319,7 +323,8 @@ private extension PresentationCandidateFactory {
         )
         let reusesController = options.textPresentation != nil
         let controller = options.textPresentation ?? TextPresentationController(
-            viewportMemory: options.textViewportMemory
+            viewportMemory: options.textViewportMemory,
+            webEnvironment: textWebEnvironment
         )
         installTextFailureHandler(on: controller, options: options)
         return PresentationCandidate(

@@ -27,8 +27,8 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         return URL(string: "\(Self.scheme)://resource/\(documentID)/")!
     }
 
-    func retain(documentIDs: Set<String>) {
-        roots.retain(documentIDs: documentIDs)
+    func remove(documentIDs: Set<String>) {
+        roots.remove(documentIDs: documentIDs)
     }
 
     func webView(_: WKWebView, start task: WKURLSchemeTask) {

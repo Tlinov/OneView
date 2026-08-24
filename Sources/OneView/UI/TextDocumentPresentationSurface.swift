@@ -99,6 +99,7 @@ final class TextDocumentPresentationSurface {
     let canvasView: NSView
 
     let webView: TextDocumentWebView
+    let webEnvironment: TextDocumentWebEnvironment
     let coordinator: TextDocumentBridgeCoordinator
     let frameProbe: WebKitFrameProbe
     let readinessPolicy: TextPresentationReadinessPolicy
@@ -117,37 +118,28 @@ final class TextDocumentPresentationSurface {
         readinessClock: PresentationReadinessClock = .continuous,
         firstFrameProof: FirstFrameProof? = nil,
         referenceNavigator: DocumentReferenceNavigator = DocumentReferenceNavigator(),
-        shellProvider: @escaping () throws -> String = TextDocumentHTML.shell
+        shellProvider: @escaping () throws -> String = TextDocumentHTML.shell,
+        webEnvironment: TextDocumentWebEnvironment = TextDocumentWebEnvironment()
     ) {
         self.frameProbe = frameProbe
         self.readinessPolicy = readinessPolicy
         self.readinessClock = readinessClock
         injectedFirstFrameProof = firstFrameProof
+        self.webEnvironment = webEnvironment
 
         let coordinator = TextDocumentBridgeCoordinator(
             replaceSource: { _ in false },
             viewportMemory: viewportMemory,
             shellProvider: shellProvider,
             referenceNavigator: referenceNavigator,
-            frameProbe: frameProbe
+            frameProbe: frameProbe,
+            resourceSchemeHandler: webEnvironment.resourceSchemeHandler
         )
         self.coordinator = coordinator
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = true
-        configuration.setURLSchemeHandler(
-            coordinator.assetSchemeHandler,
-            forURLScheme: DocumentRendererAssetSchemeHandler.scheme
+        let webView = webEnvironment.makeWebView(
+            frame: .zero,
+            coordinator: coordinator
         )
-        configuration.setURLSchemeHandler(
-            coordinator.resourceSchemeHandler,
-            forURLScheme: DocumentResourceSchemeHandler.scheme
-        )
-        configuration.userContentController.add(
-            coordinator,
-            name: TextDocumentBridgeCoordinator.messageHandlerName
-        )
-        let webView = TextDocumentWebView(frame: .zero, configuration: configuration)
         self.webView = webView
         webView.navigationDelegate = coordinator
         webView.allowsMagnification = true
@@ -185,6 +177,7 @@ final class TextDocumentPresentationSurface {
         )
         defer { signposter.endInterval("PrepareSurface", interval) }
         let preparationDeadline = readinessPolicy.preparationDeadline(using: readinessClock)
+        await webEnvironment.prepareForUse()
         try Task.checkCancellation()
         guard !isInvalidated else { throw CancellationError() }
         await finishCommitFinalization()
@@ -334,9 +327,7 @@ final class TextDocumentPresentationSurface {
         retireCover()
         finder.detach(from: webView)
         webView.textFinder = nil
-        webView.configuration.userContentController.removeScriptMessageHandler(
-            forName: TextDocumentBridgeCoordinator.messageHandlerName
-        )
+        webEnvironment.retire(webView)
         if webView.navigationDelegate === coordinator {
             webView.navigationDelegate = nil
         }

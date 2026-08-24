@@ -13,8 +13,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
     static let messageHandlerName = "oneviewDocument"
 
     var replaceSource: @MainActor (String) -> Bool
-    let assetSchemeHandler = DocumentRendererAssetSchemeHandler()
-    let resourceSchemeHandler = DocumentResourceSchemeHandler()
+    let resourceSchemeHandler: DocumentResourceSchemeHandler
 
     private let shellProvider: () throws -> String
     let frameProbe: WebKitFrameProbe
@@ -29,6 +28,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
     var expectsSourceEcho = false
     private var revisionHighWatermark = 0
     private var retainedCandidateIDs: Set<String> = []
+    private var registeredDocumentIDs: Set<String> = []
     private var runtimeFlight: Task<Void, Error>?
     private var runtimeGate: TextDocumentRuntimeGate?
     var shellNavigation: WKNavigation?
@@ -42,9 +42,11 @@ final class TextDocumentBridgeCoordinator: NSObject {
         viewportMemory: TextDocumentViewportMemory = TextDocumentViewportMemory(),
         shellProvider: @escaping () throws -> String = TextDocumentHTML.shell,
         referenceNavigator: DocumentReferenceNavigator = DocumentReferenceNavigator(),
-        frameProbe: WebKitFrameProbe = WebKitFrameProbe()
+        frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
+        resourceSchemeHandler: DocumentResourceSchemeHandler = DocumentResourceSchemeHandler()
     ) {
         self.replaceSource = replaceSource
+        self.resourceSchemeHandler = resourceSchemeHandler
         viewportTransition = TextDocumentViewportTransition(memory: viewportMemory)
         self.shellProvider = shellProvider
         self.referenceNavigator = referenceNavigator
@@ -67,6 +69,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
             documentID: documentID,
             root: documentRoot
         )
+        registeredDocumentIDs.insert(documentID)
         retainedCandidateIDs.insert(documentID)
         viewportTransition.prepare(
             documentID: documentID,
@@ -240,7 +243,8 @@ final class TextDocumentBridgeCoordinator: NSObject {
         viewportTransition.invalidate()
         retainedCandidateIDs.removeAll()
         activeDocumentID = ""
-        resourceSchemeHandler.retain(documentIDs: [])
+        resourceSchemeHandler.remove(documentIDs: registeredDocumentIDs)
+        registeredDocumentIDs.removeAll()
     }
 }
 
@@ -432,6 +436,8 @@ extension TextDocumentBridgeCoordinator {
     func retainDocumentResources() {
         var documentIDs = retainedCandidateIDs
         if !activeDocumentID.isEmpty { documentIDs.insert(activeDocumentID) }
-        resourceSchemeHandler.retain(documentIDs: documentIDs)
+        let releasedDocumentIDs = registeredDocumentIDs.subtracting(documentIDs)
+        resourceSchemeHandler.remove(documentIDs: releasedDocumentIDs)
+        registeredDocumentIDs.subtract(releasedDocumentIDs)
     }
 }

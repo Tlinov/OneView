@@ -69,6 +69,7 @@
     "TextDocumentEditorIntegrationTests",
     "TextDocumentTests",
     "TextDocumentViewportRetirementTests",
+    "TextDocumentWebEnvironmentTests",
     "TextDocumentWindowZoomIntegrationTests",
     "TextFinderIntegrationTests",
     "TextPresentationCommitFaultTests",

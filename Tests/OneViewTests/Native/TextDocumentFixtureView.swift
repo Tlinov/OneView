@@ -11,6 +11,7 @@ struct TextDocumentFixtureView: NSViewRepresentable {
     let presentationProfile: TextDocumentPresentationProfile
     let documentURL: URL
     let viewportMemory: TextDocumentViewportMemory
+    let readinessPolicy: TextPresentationReadinessPolicy
     let isEditable: Bool
     let command: ViewerControls.Event?
     let windowScaler: TextDocumentWindowScaler
@@ -24,6 +25,7 @@ struct TextDocumentFixtureView: NSViewRepresentable {
         presentationProfile: TextDocumentPresentationProfile,
         documentURL: URL,
         viewportMemory: TextDocumentViewportMemory = TextDocumentViewportMemory(),
+        readinessPolicy: TextPresentationReadinessPolicy = .production,
         isEditable: Bool,
         command: ViewerControls.Event? = nil,
         windowScaler: TextDocumentWindowScaler = .inert,
@@ -36,6 +38,7 @@ struct TextDocumentFixtureView: NSViewRepresentable {
         self.presentationProfile = presentationProfile
         self.documentURL = documentURL
         self.viewportMemory = viewportMemory
+        self.readinessPolicy = readinessPolicy
         self.isEditable = isEditable
         self.command = command
         self.windowScaler = windowScaler
@@ -46,7 +49,10 @@ struct TextDocumentFixtureView: NSViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(viewportMemory: viewportMemory)
+        Coordinator(
+            viewportMemory: viewportMemory,
+            readinessPolicy: readinessPolicy
+        )
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -93,8 +99,14 @@ extension TextDocumentFixtureView {
         private var revision: UInt64 = 0
         private var task: Task<Void, Never>?
 
-        init(viewportMemory: TextDocumentViewportMemory) {
-            presentation = TextPresentationController(viewportMemory: viewportMemory)
+        init(
+            viewportMemory: TextDocumentViewportMemory,
+            readinessPolicy: TextPresentationReadinessPolicy
+        ) {
+            presentation = TextPresentationController(
+                viewportMemory: viewportMemory,
+                readinessPolicy: readinessPolicy
+            )
         }
 
         func update(

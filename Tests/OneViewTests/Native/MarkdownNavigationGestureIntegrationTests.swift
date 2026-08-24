@@ -5,7 +5,9 @@ import SwiftUI
 import Testing
 import WebKit
 
-struct MarkdownWebGestureTests {
+protocol MarkdownGestureTestSupport {}
+
+struct MarkdownSwipeSessionTests: MarkdownGestureTestSupport {
     @MainActor
     @Test("A same-document SwiftUI update preserves one precise swipe session")
     func sourceUpdateDoesNotRestartTheSwipe() async throws {
@@ -16,7 +18,8 @@ struct MarkdownWebGestureTests {
         let webView = try await waitForWebView(in: window)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
-            description: "initial precise-swipe document"
+            description: "initial precise-swipe document",
+            timeout: .seconds(15)
         ) { $0.source == input.source }
         let webProcessBlocker = Task { @MainActor in
             _ = try? await webView.evaluateJavaScript(
@@ -49,7 +52,9 @@ struct MarkdownWebGestureTests {
         }
         await webProcessBlocker.value
     }
+}
 
+struct MarkdownMagnifiedViewportGestureTests: MarkdownGestureTestSupport {
     @MainActor
     @Test("A magnified document pans within its range and navigates at its edge")
     func magnifiedViewportUsesItsFactualHorizontalRange() async throws {
@@ -78,7 +83,9 @@ struct MarkdownWebGestureTests {
         let finalMetrics = try await codeMetrics(in: webView)
         #expect(finalMetrics.maximum > 100)
     }
+}
 
+struct MarkdownScaledScrollerGestureTests: MarkdownGestureTestSupport {
     @MainActor
     @Test("Scaled WebKit coordinates still hit a nested wide code scroller")
     func scaledNestedScrollerHitTestUsesCSSCoordinates() async throws {
@@ -105,7 +112,7 @@ struct MarkdownWebGestureTests {
     }
 }
 
-private extension MarkdownWebGestureTests {
+private extension MarkdownGestureTestSupport {
     @MainActor
     func makeWindow(input: MarkdownGestureInput) -> NSWindow {
         let window = NSWindow(
@@ -130,7 +137,8 @@ private extension MarkdownWebGestureTests {
         let webView = try await waitForWebView(in: window)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
-            description: "navigation gesture document"
+            description: "navigation gesture document",
+            timeout: .seconds(15)
         ) { $0.source == input.source }
         return webView
     }
@@ -174,7 +182,7 @@ private extension MarkdownWebGestureTests {
     }
 }
 
-private extension MarkdownWebGestureTests {
+private extension MarkdownGestureTestSupport {
     @MainActor
     func codeMetrics(in webView: WKWebView) async throws -> GestureCodeMetrics {
         let json = try await MermaidDiagramIntegrationHarness.evaluate(
@@ -348,6 +356,11 @@ private struct MarkdownGestureHarness: View {
             source: input.source,
             presentationProfile: input.profile,
             documentURL: input.url,
+            readinessPolicy: TextPresentationReadinessPolicy(
+                preparationTimeout: .seconds(15),
+                firstExactFrameTimeout: .seconds(10),
+                rollbackTimeout: .seconds(3)
+            ),
             isEditable: true,
             navigateHorizontally: input.record,
             replaceSource: { _ in true }

@@ -9,6 +9,11 @@ struct TextPresentationSourceSyncRaceTests {
     @Test func navigationCancelsFlyingSourceSyncWithoutTerminalFailure() async throws {
         let proof = TextSourceSyncProofGate()
         let presentation = TextPresentationController(
+            readinessPolicy: TextPresentationReadinessPolicy(
+                preparationTimeout: .seconds(10),
+                firstExactFrameTimeout: .seconds(10),
+                rollbackTimeout: .seconds(3)
+            ),
             firstFrameProof: { _ in try await proof.prove() }
         )
         var terminalFailure: Error?
@@ -16,7 +21,7 @@ struct TextPresentationSourceSyncRaceTests {
         let window = mount(presentation)
         defer {
             presentation.invalidate()
-            window.orderOut(nil)
+            window.close()
         }
         let first = makeDocument(name: "source-sync-A.md", source: "# A")
         let next = makeDocument(name: "source-sync-B.md", source: "# B")

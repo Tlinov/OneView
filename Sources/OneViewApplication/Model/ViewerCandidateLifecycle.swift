@@ -201,8 +201,9 @@ extension ViewerModel {
                 frameIndex: decoded.frameIndex,
                 maxPixelSize: decoded.effectiveMaxPixelSize
             )
-            let refinementDemand = decoded.effectiveMaxPixelSize < requestedMaxPixelSize
-                ? requestedMaxPixelSize
+            let currentDemand = max(requestedMaxPixelSize, renderMaxPixelSize)
+            let refinementDemand = decoded.effectiveMaxPixelSize < currentDemand
+                ? currentDemand
                 : nil
             commit(
                 .presented(asset, presentation),

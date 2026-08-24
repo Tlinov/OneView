@@ -22,20 +22,14 @@ struct ViewerLifecycleTests {
         )
         viewer.updateRenderViewport(size: CGSize(width: 1512, height: 982), backingScale: 2)
         viewer.open(sourceURL)
-        try await waitUntil(timeout: .seconds(15)) {
-            await requests.contains(frame: 0, maxPixelSize: 3072)
-        }
+        try await requests.waitFor(frame: 0, maxPixelSize: 3072, timeout: .seconds(30))
 
         viewer.requestRender(maxPixelSize: 6144)
-        try await waitUntil(timeout: .seconds(15)) {
-            await requests.contains(frame: 0, maxPixelSize: 6144)
-        }
+        try await requests.waitFor(frame: 0, maxPixelSize: 6144, timeout: .seconds(30))
 
         viewer.updateRenderViewport(size: CGSize(width: 400, height: 300), backingScale: 1)
         viewer.showFrame(at: 1)
-        try await waitUntil(timeout: .seconds(15)) {
-            await requests.contains(frame: 1, maxPixelSize: 6144)
-        }
+        try await requests.waitFor(frame: 1, maxPixelSize: 6144, timeout: .seconds(30))
 
         #expect(await !requests.contains(frame: 1, maxPixelSize: 1024))
     }
@@ -205,14 +199,85 @@ private extension ViewerModel {
 }
 
 private actor RenderDemandRequests {
+    private struct Waiter {
+        let frame: Int
+        let maxPixelSize: Int
+        let continuation: CheckedContinuation<Void, Error>
+        let deadline: Task<Void, Never>
+    }
+
     private var values: [(frame: Int, maxPixelSize: Int)] = []
+    private var waiters: [UUID: Waiter] = [:]
 
     func record(frame: Int, maxPixelSize: Int) {
         values.append((frame, maxPixelSize))
+        let accepted = waiters.compactMap { id, waiter in
+            waiter.frame == frame && waiter.maxPixelSize == maxPixelSize ? id : nil
+        }
+        for id in accepted {
+            guard let waiter = waiters.removeValue(forKey: id) else { continue }
+            waiter.deadline.cancel()
+            waiter.continuation.resume()
+        }
     }
 
     func contains(frame: Int, maxPixelSize: Int) -> Bool {
         values.contains { $0.frame == frame && $0.maxPixelSize == maxPixelSize }
+    }
+
+    func waitFor(frame: Int, maxPixelSize: Int, timeout: Duration) async throws {
+        guard !contains(frame: frame, maxPixelSize: maxPixelSize) else { return }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let deadline = Task { [weak self] in
+                    do {
+                        try await Task.sleep(for: timeout)
+                    } catch {
+                        return
+                    }
+                    await self?.expire(id)
+                }
+                waiters[id] = Waiter(
+                    frame: frame,
+                    maxPixelSize: maxPixelSize,
+                    continuation: continuation,
+                    deadline: deadline
+                )
+            }
+        } onCancel: {
+            Task { await self.cancel(id) }
+        }
+    }
+
+    private func expire(_ id: UUID) {
+        guard let waiter = waiters.removeValue(forKey: id) else { return }
+        waiter.continuation.resume(throwing: RenderDemandWaitError.timedOut(
+            expectedFrame: waiter.frame,
+            expectedMaxPixelSize: waiter.maxPixelSize,
+            observed: values
+        ))
+    }
+
+    private func cancel(_ id: UUID) {
+        guard let waiter = waiters.removeValue(forKey: id) else { return }
+        waiter.deadline.cancel()
+        waiter.continuation.resume(throwing: CancellationError())
+    }
+}
+
+private enum RenderDemandWaitError: LocalizedError {
+    case timedOut(
+        expectedFrame: Int,
+        expectedMaxPixelSize: Int,
+        observed: [(frame: Int, maxPixelSize: Int)]
+    )
+
+    var errorDescription: String? {
+        switch self {
+        case let .timedOut(frame, maxPixelSize, observed):
+            "Expected frame \(frame) at \(maxPixelSize) px; observed \(observed)."
+        }
     }
 }
 

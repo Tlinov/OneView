@@ -1,96 +1,6 @@
 import Darwin
 import Foundation
 
-struct ContinuousResidentSampler {
-    let rootPID: pid_t
-    let baselineProcessIDs: Set<pid_t>
-    private(set) var cohort: PresentationProcessCohortReceipt
-
-    private var activeProcesses: [pid_t: PresentationEngineProcess]
-    private var rejectedProcessIDs: Set<pid_t>
-
-    init(
-        rootPID: pid_t,
-        baselineProcessIDs: Set<pid_t>,
-        cohort: PresentationProcessCohortReceipt
-    ) throws {
-        guard cohort.rootProcessID == rootPID,
-              cohort.baselineEngineProcessIDs == baselineProcessIDs.sorted(),
-              cohort.processes.contains(where: { $0.processID == rootPID })
-        else { throw PresentationProcessSamplerError.invalidCohort }
-        self.rootPID = rootPID
-        self.baselineProcessIDs = baselineProcessIDs
-        self.cohort = cohort
-        activeProcesses = Dictionary(
-            uniqueKeysWithValues: cohort.processes.map { ($0.processID, $0) }
-        )
-        rejectedProcessIDs = []
-        try discoverProcesses()
-    }
-
-    mutating func sample() throws -> PresentationResidentSample {
-        try discoverProcesses()
-        var residentBytes: UInt64 = 0
-        var sampledProcessIDs: [pid_t] = []
-        for processID in activeProcesses.keys.sorted() {
-            guard let bytes = PresentationProcessTable.residentBytes(of: processID) else {
-                activeProcesses.removeValue(forKey: processID)
-                continue
-            }
-            residentBytes += bytes
-            sampledProcessIDs.append(processID)
-        }
-        guard sampledProcessIDs.contains(rootPID) else {
-            throw PresentationProcessSamplerError.processExited
-        }
-        return PresentationResidentSample(
-            uptimeNanoseconds: DispatchTime.now().uptimeNanoseconds,
-            residentBytes: residentBytes,
-            processIDs: sampledProcessIDs
-        )
-    }
-
-    private mutating func discoverProcesses() throws {
-        let currentProcessIDs = try Set(PresentationProcessTable.processIDs())
-        activeProcesses = activeProcesses.filter { currentProcessIDs.contains($0.key) }
-        rejectedProcessIDs.formIntersection(currentProcessIDs)
-        let candidates = currentProcessIDs.subtracting(baselineProcessIDs)
-            .subtracting(activeProcesses.keys)
-            .subtracting(rejectedProcessIDs)
-            .subtracting([getpid()])
-        var knownProcesses = Dictionary(
-            uniqueKeysWithValues: cohort.processes.map { ($0.processID, $0) }
-        )
-        var cohortChanged = false
-        for processID in candidates.sorted() {
-            guard let command = PresentationProcessTable.command(of: processID) else { continue }
-            let isTarget = processID == rootPID
-                || PresentationProcessTable.isPresentationEngine(command)
-            guard isTarget else {
-                rejectedProcessIDs.insert(processID)
-                continue
-            }
-            let process = PresentationEngineProcess(
-                processID: processID,
-                command: command
-            )
-            activeProcesses[processID] = process
-            if knownProcesses[processID] != process {
-                knownProcesses[processID] = process
-                cohortChanged = true
-            }
-        }
-        if cohortChanged {
-            cohort = PresentationProcessCohortReceipt(
-                rootProcessID: cohort.rootProcessID,
-                baselineEngineProcessIDs: cohort.baselineEngineProcessIDs,
-                processes: knownProcesses.values.sorted { $0.processID < $1.processID },
-                processScope: cohort.processScope
-            )
-        }
-    }
-}
-
 final class ResidentSampleWriter {
     private let encoder: JSONEncoder
     private let handle: FileHandle
@@ -156,11 +66,12 @@ func runContinuousResidentMeasurement(arguments: [String]) throws {
         PresentationProcessCohortReceipt.self,
         from: Data(contentsOf: URL(fileURLWithPath: arguments[4]), options: .mappedIfSafe)
     )
-    var sampler = try ContinuousResidentSampler(
+    let sampler = try ContinuousResidentSampler(
         rootPID: rootPID,
         baselineProcessIDs: baseline,
         cohort: initialCohort
     )
+    try sampler.discoverProcesses()
     try writeJSON(sampler.cohort, to: arguments[4])
     try Data("ready\n".utf8).write(
         to: URL(fileURLWithPath: arguments[9]),
@@ -175,11 +86,18 @@ func runContinuousResidentMeasurement(arguments: [String]) throws {
     var nextSample = DispatchTime.now().uptimeNanoseconds
     let writer = try ResidentSampleWriter(outputPath: arguments[5])
     defer { try? writer.close() }
+    let discoveryGroup = startProcessDiscovery(
+        sampler: sampler,
+        stopPath: arguments[8]
+    )
+    var publishedCohort = sampler.cohort
     while !FileManager.default.fileExists(atPath: arguments[8]) {
-        let previousCohort = sampler.cohort
+        try sampler.checkDiscoveryFailure()
         try writer.append(sampler.sample())
-        if sampler.cohort != previousCohort {
-            try writeJSON(sampler.cohort, to: arguments[4])
+        let currentCohort = sampler.cohort
+        if currentCohort != publishedCohort {
+            try writeJSON(currentCohort, to: arguments[4])
+            publishedCohort = currentCohort
         }
         nextSample += intervalNanoseconds
         let now = DispatchTime.now().uptimeNanoseconds
@@ -189,6 +107,33 @@ func runContinuousResidentMeasurement(arguments: [String]) throws {
             nextSample = now
         }
     }
+    discoveryGroup.wait()
+    try sampler.checkDiscoveryFailure()
+    try writeJSON(sampler.cohort, to: arguments[4])
+}
+
+private func startProcessDiscovery(
+    sampler: ContinuousResidentSampler,
+    stopPath: String
+) -> DispatchGroup {
+    let group = DispatchGroup()
+    group.enter()
+    DispatchQueue(
+        label: "oneview.presentation-process-discovery",
+        qos: .utility
+    ).async {
+        defer { group.leave() }
+        while access(stopPath, F_OK) != 0 {
+            do {
+                try sampler.discoverProcesses()
+            } catch {
+                sampler.recordDiscoveryFailure()
+                return
+            }
+            usleep(20000)
+        }
+    }
+    return group
 }
 
 func appendNextResidentSample(arguments: [String]) throws {

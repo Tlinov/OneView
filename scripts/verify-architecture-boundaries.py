@@ -81,7 +81,7 @@ def read_manifest(root: Path, manifest_path: Path) -> dict[SendableBoundary, dic
 
 def scan_unchecked_boundaries(root: Path) -> set[SendableBoundary]:
     boundaries: set[SendableBoundary] = set()
-    for base in ("Sources", "Tests"):
+    for base in ("Sources", "Tests", "scripts"):
         for path in sorted((root / base).rglob("*.swift")):
             text = path.read_text(encoding="utf-8")
             for line_number, line in enumerate(text.splitlines(), 1):
@@ -104,7 +104,7 @@ def verify(root: Path, manifest_path: Path) -> None:
         line_count = len(text.splitlines())
         if line_count > MAXIMUM_FIRST_PARTY_LINES:
             failures.append(f"{relative} has {line_count} lines; limit is {MAXIMUM_FIRST_PARTY_LINES}")
-        if relative.parts[0] in {"Sources", "Tests"} and "nonisolated(unsafe)" in text:
+        if path.suffix == ".swift" and "nonisolated(unsafe)" in text:
             failures.append(f"{relative} contains nonisolated(unsafe)")
 
     expected = set(read_manifest(root, manifest_path))

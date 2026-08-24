@@ -69,5 +69,55 @@ func runSelfTest() throws {
     try writer.close()
     let roundTrippedSamples = try residentSamples(at: sampleFile.path)
     precondition(roundTrippedSamples.map(\.residentBytes) == [456, 500])
+    try verifyDiscoveryCannotDelayResidentSampling()
     print("Presentation process sampler self-test passed")
+}
+
+private func verifyDiscoveryCannotDelayResidentSampling() throws {
+    let discoveryStarted = DispatchSemaphore(value: 0)
+    let releaseDiscovery = DispatchSemaphore(value: 0)
+    let cohort = PresentationProcessCohortReceipt(
+        rootProcessID: 42,
+        baselineEngineProcessIDs: [],
+        processes: [PresentationEngineProcess(processID: 42, command: "OneView")],
+        processScope: "fixture"
+    )
+    let probe = PresentationProcessProbe(
+        processIDs: {
+            discoveryStarted.signal()
+            releaseDiscovery.wait()
+            return [42, 43]
+        },
+        residentBytes: { [42, 43].contains($0) ? 4096 : nil },
+        command: {
+            switch $0 {
+            case 42: "OneView"
+            case 43: "com.apple.WebKit.WebContent"
+            default: nil
+            }
+        }
+    )
+    let sampler = try ContinuousResidentSampler(
+        rootPID: 42,
+        baselineProcessIDs: [],
+        cohort: cohort,
+        probe: probe
+    )
+    let discoveryFinished = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+        try? sampler.discoverProcesses()
+        discoveryFinished.signal()
+    }
+    precondition(discoveryStarted.wait(timeout: .now() + 1) == .success)
+    let started = DispatchTime.now().uptimeNanoseconds
+    let sampled = try sampler.sample()
+    let elapsed = DispatchTime.now().uptimeNanoseconds - started
+    precondition(sampled.residentBytes == 4096)
+    precondition(elapsed < 50_000_000)
+    releaseDiscovery.signal()
+    precondition(discoveryFinished.wait(timeout: .now() + 1) == .success)
+    let discoveredSample = try sampler.sample()
+    precondition(discoveredSample.residentBytes == 8192)
+    precondition(discoveredSample.processIDs == [42, 43])
+    precondition(sampler.cohort.processes.map(\.processID) == [42, 43])
 }

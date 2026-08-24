@@ -107,6 +107,13 @@
       "evidence": "Tests/OneViewTests/Native/PresentationTraceNavigationChannelTests.swift"
     },
     {
+      "path": "scripts/idle-cpu-sampler/ResidentProcessCohort.swift",
+      "declaration": "PresentationProcessCohortRegistry",
+      "category": "lockProtectedRegistry",
+      "contract": "Every mutable cohort, active-process, rejection, and failure field is read and written under the type-owned lock.",
+      "evidence": "scripts/idle-cpu-sampler/SamplerSelfTests.swift"
+    },
+    {
       "path": "Tests/OneViewTests/Core/DocumentPagePreviewProviderTests.swift",
       "declaration": "BlockingThumbnailer",
       "category": "testSynchronizationProbe",

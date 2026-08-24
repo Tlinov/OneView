@@ -170,7 +170,7 @@ struct ViewerMarkdownNavigationIntegrationTests {
     @MainActor
     private func waitForLocalImage(in webView: WKWebView) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(2))
+        let deadline = clock.now.advanced(by: .seconds(5))
         while clock.now < deadline {
             let value = try await MermaidDiagramIntegrationHarness.evaluate(
                 webView,

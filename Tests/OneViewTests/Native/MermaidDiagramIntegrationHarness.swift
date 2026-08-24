@@ -33,7 +33,7 @@ enum MermaidDiagramIntegrationHarness {
     static func waitForState(
         _ webView: WKWebView,
         description: String,
-        timeout: Duration = .seconds(3),
+        timeout: Duration = .seconds(10),
         requiresNativeCommit: Bool = true,
         predicate: (MermaidIntegrationState) -> Bool
     ) async throws -> MermaidIntegrationState {

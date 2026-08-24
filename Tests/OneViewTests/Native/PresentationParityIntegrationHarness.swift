@@ -20,6 +20,8 @@ final class PresentationParityWindowHarness {
             defer: false
         )
         window.contentViewController = parentController
+        window.setContentSize(CGSize(width: 720, height: 520))
+        parentController.view.frame = window.contentView?.bounds ?? window.contentLayoutRect
         window.orderFrontRegardless()
         window.contentView?.layoutSubtreeIfNeeded()
     }
@@ -28,7 +30,8 @@ final class PresentationParityWindowHarness {
         renderer.stage(presentation)
         window.contentView?.layoutSubtreeIfNeeded()
         guard let presentation else { return false }
-        return presentation.nativeCanvasView?.window === window
+        guard let canvas = presentation.nativeCanvasView else { return false }
+        return canvas.window === window && canvas.bounds.width > 0 && canvas.bounds.height > 0
     }
 
     func commit(_ presentation: PreparedPresentation, asset: ImageAsset) {
@@ -87,6 +90,11 @@ final class ViewerParityRecorder {
             if handoffFinished { return }
             if case let .failed(asset, message) = viewer.state, asset.url == url {
                 throw PresentationParityIntegrationError.preparation(url, message)
+            }
+            if let failure = viewer.replacementFailure {
+                guard failure.asset.url != url else {
+                    throw PresentationParityIntegrationError.preparation(url, failure.message)
+                }
             }
             try await Task.sleep(for: .milliseconds(5))
         }

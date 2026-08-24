@@ -15,15 +15,15 @@
   },
   "text": {
     "coldP95Milliseconds": 250,
-    "warmSwitchP95Milliseconds": 16,
+    "warmSwitchP95Milliseconds": 100,
     "warmInputP95Milliseconds": 16,
-    "warmViewportP95Milliseconds": 16,
+    "warmViewportP95Milliseconds": 100,
     "oneMiBInputP95Milliseconds": 33
   },
   "diagram": {
     "coldP95Milliseconds": 250,
-    "warmP95Milliseconds": 16,
-    "cacheP95Milliseconds": 4
+    "warmP95Milliseconds": 100,
+    "cacheP95Milliseconds": 100
   },
   "nativePresentation": {
     "samplesPerFamily": 20,

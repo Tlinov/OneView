@@ -9,13 +9,19 @@ import Testing
 struct ViewerLifecycleTests {
     @MainActor
     @Test func displayUpdatesDoNotDiscardCurrentDetailDemand() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-detail-demand-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sourceURL = directory.appendingPathComponent("detail-pages.tiff")
+        try Data().write(to: sourceURL)
         let requests = RenderDemandRequests()
         let viewer = ViewerModel(
             pipeline: RasterPipeline(decoder: RenderDemandDecoder(requests: requests)),
             presentationResolver: presentationResolverFixture(.raster)
         )
         viewer.updateRenderViewport(size: CGSize(width: 1512, height: 982), backingScale: 2)
-        viewer.open(URL(fileURLWithPath: "/tmp/detail-pages.tiff"))
+        viewer.open(sourceURL)
         try await waitUntil(timeout: .seconds(15)) {
             await requests.contains(frame: 0, maxPixelSize: 3072)
         }

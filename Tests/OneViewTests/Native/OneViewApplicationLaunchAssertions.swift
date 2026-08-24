@@ -8,12 +8,23 @@ import Testing
 
 extension OneViewApplicationLaunchIntegrationTests {
     @MainActor
-    func expectHostedImage(viewer: ViewerModel, window: NSWindow) async throws {
+    func expectHostedImage(
+        viewer: ViewerModel,
+        window: NSWindow,
+        assetURL: URL? = nil
+    ) async throws {
+        let expectedAssetURL = assetURL?.standardizedFileURL
         try await waitUntil {
             window.contentView?.layoutSubtreeIfNeeded()
             guard viewer.isReadyForLaunchTest,
+                  viewer.pendingCandidate == nil,
                   let imageView = findLaunchImageView(in: window.contentView)
             else { return false }
+            if let expectedAssetURL {
+                guard viewer.readyAssetURLForLaunchTest == expectedAssetURL,
+                      imageView.assetURL == expectedAssetURL
+                else { return false }
+            }
             return window.isVisible
                 && imageView.displayedImage != nil
                 && imageView.layer?.contents != nil

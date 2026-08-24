@@ -187,9 +187,7 @@ struct OneViewApplicationLaunchIntegrationTests {
             window.close()
         }
         delegate.application(application, open: [firstURL])
-        try await waitUntil {
-            viewer.readyAssetURLForLaunchTest == firstURL && window.isVisible
-        }
+        try await expectHostedImage(viewer: viewer, window: window, assetURL: firstURL)
 
         window.orderOut(nil)
         delegate.application(application, open: [secondURL])

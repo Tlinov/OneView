@@ -101,6 +101,11 @@ struct TextPresentationStagingTests {
     @Test func cancelledMiddleReplacementNeverBecomesTheVisibleDocument() async throws {
         let proof = TextSequencedProof()
         let presentation = TextPresentationController(
+            readinessPolicy: TextPresentationReadinessPolicy(
+                preparationTimeout: .seconds(15),
+                firstExactFrameTimeout: .seconds(10),
+                rollbackTimeout: .seconds(3)
+            ),
             firstFrameProof: { webView in try await proof.prove(webView) }
         )
         let window = mount(presentation)

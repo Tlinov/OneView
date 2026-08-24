@@ -41,16 +41,7 @@ struct IdleCPUSampler {
         }
         var result: [pid_t: UInt64] = [:]
         for pid in Set(pids) {
-            var info = rusage_info_v4()
-            let status = withUnsafeMutablePointer(to: &info) { pointer in
-                proc_pid_rusage(
-                    pid,
-                    RUSAGE_INFO_V4,
-                    UnsafeMutableRawPointer(pointer)
-                        .assumingMemoryBound(to: rusage_info_t?.self)
-                )
-            }
-            if status == 0 {
+            if let info = PresentationProcessTable.resourceUsage(of: pid) {
                 result[pid] = info.ri_user_time + info.ri_system_time
             }
         }

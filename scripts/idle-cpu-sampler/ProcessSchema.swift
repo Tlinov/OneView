@@ -52,12 +52,20 @@ enum PresentationProcessTable {
     }
 
     static func residentBytes(of processID: pid_t) -> UInt64? {
-        var taskInfo = proc_taskinfo()
-        let taskInfoSize = Int32(MemoryLayout<proc_taskinfo>.stride)
-        let result = withUnsafeMutablePointer(to: &taskInfo) { pointer in
-            proc_pidinfo(processID, PROC_PIDTASKINFO, 0, pointer, taskInfoSize)
+        resourceUsage(of: processID)?.ri_resident_size
+    }
+
+    static func resourceUsage(of processID: pid_t) -> rusage_info_v4? {
+        var info = rusage_info_v4()
+        let status = withUnsafeMutablePointer(to: &info) { pointer in
+            proc_pid_rusage(
+                processID,
+                RUSAGE_INFO_V4,
+                UnsafeMutableRawPointer(pointer)
+                    .assumingMemoryBound(to: rusage_info_t?.self)
+            )
         }
-        return result == taskInfoSize ? taskInfo.pti_resident_size : nil
+        return status == 0 ? info : nil
     }
 
     static func command(of processID: pid_t) -> String? {

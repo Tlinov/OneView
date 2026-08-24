@@ -30,6 +30,7 @@ func runSelfTest() throws {
     precondition(PresentationProcessTable.isPresentationEngine("com.apple.WebKit.WebContent"))
     precondition(PresentationProcessTable.isPresentationEngine("QuickLookUIService"))
     precondition(!PresentationProcessTable.isPresentationEngine("OneView"))
+    precondition((PresentationProcessTable.residentBytes(of: getpid()) ?? 0) > 0)
     let receipt = PresentationProcessCohortReceipt(
         rootProcessID: 42,
         baselineEngineProcessIDs: [7],

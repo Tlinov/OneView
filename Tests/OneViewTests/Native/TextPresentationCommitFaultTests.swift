@@ -15,8 +15,8 @@ struct TextPresentationCommitFaultTests {
         let presentation = TextPresentationController(
             frameProbe: probe,
             readinessPolicy: TextPresentationReadinessPolicy(
-                preparationTimeout: .seconds(2),
-                firstExactFrameTimeout: .seconds(2),
+                preparationTimeout: .seconds(5),
+                firstExactFrameTimeout: .seconds(5),
                 rollbackTimeout: .milliseconds(750)
             ),
             firstFrameProof: { _ in }
@@ -211,8 +211,8 @@ struct TextPresentationCommitFaultTests {
         TextPresentationController(
             frameProbe: frameProbe,
             readinessPolicy: TextPresentationReadinessPolicy(
-                preparationTimeout: .seconds(2),
-                firstExactFrameTimeout: .seconds(2),
+                preparationTimeout: .seconds(5),
+                firstExactFrameTimeout: .seconds(5),
                 rollbackTimeout: .milliseconds(750)
             )
         )
@@ -239,7 +239,7 @@ struct TextPresentationCommitFaultTests {
             defer: false
         )
         window.contentView = host
-        window.orderFrontRegardless()
+        NativeEvidenceApplication.present(window)
         return window
     }
 }

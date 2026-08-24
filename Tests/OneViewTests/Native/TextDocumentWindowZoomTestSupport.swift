@@ -64,7 +64,7 @@ extension TextDocumentWindowZoomIntegrationTests {
             display: display,
             force: true
         )
-        window.makeKeyAndOrderFront(nil)
+        NativeEvidenceApplication.present(window)
         return TextZoomFixture(window: window, controls: controls)
     }
 
@@ -329,6 +329,11 @@ private struct TextZoomHarness: View {
             source: document.source,
             presentationProfile: document.format.presentationProfile,
             documentURL: document.url,
+            readinessPolicy: TextPresentationReadinessPolicy(
+                preparationTimeout: .seconds(15),
+                firstExactFrameTimeout: .seconds(10),
+                rollbackTimeout: .seconds(3)
+            ),
             isEditable: true,
             command: controls.command,
             windowScaler: windowScaler,

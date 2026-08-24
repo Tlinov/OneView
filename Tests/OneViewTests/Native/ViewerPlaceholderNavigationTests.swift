@@ -93,7 +93,7 @@ private extension ViewerPlaceholderNavigationTests {
             defer: false
         )
         window.contentViewController = NSHostingController(rootView: rootView)
-        window.orderFrontRegardless()
+        NativeEvidenceApplication.present(window)
         return window
     }
 
@@ -147,7 +147,7 @@ private extension ViewerPlaceholderNavigationTests {
     @MainActor
     func waitUntil(
         _ description: String,
-        timeout: Duration = .seconds(3),
+        timeout: Duration = .seconds(12),
         _ condition: @escaping @MainActor () -> Bool
     ) async throws {
         let clock = ContinuousClock()

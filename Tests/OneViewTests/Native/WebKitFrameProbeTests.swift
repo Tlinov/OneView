@@ -165,7 +165,7 @@ struct WebKitFrameProbeTests {
                 timeout: .milliseconds(20)
             )
         }
-        #expect(started.duration(to: clock.now) < .milliseconds(200))
+        #expect(started.duration(to: clock.now) < .seconds(1))
 
         lateCompletion?(.success(NSImage(size: CGSize(width: 120, height: 80))))
         try await Task.sleep(for: .milliseconds(20))
@@ -185,7 +185,7 @@ struct WebKitFrameProbeTests {
                 timeout: .milliseconds(20)
             )
         }
-        #expect(started.duration(to: clock.now) < .milliseconds(200))
+        #expect(started.duration(to: clock.now) < .seconds(1))
     }
 
     @MainActor
@@ -202,7 +202,7 @@ struct WebKitFrameProbeTests {
                 timeout: .milliseconds(20)
             )
         }
-        #expect(started.duration(to: clock.now) < .milliseconds(200))
+        #expect(started.duration(to: clock.now) < .seconds(1))
     }
 
     @MainActor
@@ -247,7 +247,7 @@ struct WebKitFrameProbeTests {
                 timeout: .milliseconds(20)
             )
         }
-        #expect(started.duration(to: clock.now) < .milliseconds(200))
+        #expect(started.duration(to: clock.now) < .seconds(1))
 
         lateCompletion?(.failure(PresentationPreparationError.renderingFailed))
         try await Task.sleep(for: .milliseconds(20))

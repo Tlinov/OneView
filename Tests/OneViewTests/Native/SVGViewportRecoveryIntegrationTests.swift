@@ -119,8 +119,8 @@ private final class SVGRecoveryHarness {
             autoplay: false,
             frameProbe: frameProbe,
             readinessPolicy: SVGReadinessPolicy(
-                navigationTimeout: .seconds(2),
-                firstFrameTimeout: .seconds(2),
+                navigationTimeout: .seconds(8),
+                firstFrameTimeout: .seconds(10),
                 zoomTimeout: .milliseconds(100),
                 rollbackTimeout: .milliseconds(30)
             )

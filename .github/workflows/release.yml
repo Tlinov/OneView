@@ -26,10 +26,14 @@ jobs:
         run: ./scripts/install-source-check-tools.sh >> "$GITHUB_PATH"
       - run: make release-verify
       - name: Preserve exact performance evidence
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: OneView-${{ github.sha }}-release-evidence
-          path: Build/ReleaseEvidence
+          path: |
+            Build/ReleaseEvidence
+            Build/Benchmarks/*.json
+            Build/Benchmarks/presentation-trace
           if-no-files-found: error
           retention-days: 90
 
@@ -62,7 +66,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: OneView-${{ github.sha }}-release-evidence
-          path: Build/ReleaseEvidence
+          path: Build
       - name: Verify performance evidence identity
         run: ./scripts/package-release-evidence.sh verify
       - id: release-metadata

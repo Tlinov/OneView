@@ -67,7 +67,8 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
                 )
             }
         )
-        benchmarkWindow.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+        benchmarkWindow.makeKeyAndOrderFront(nil)
     }
 
     func close() {

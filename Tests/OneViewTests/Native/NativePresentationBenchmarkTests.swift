@@ -28,12 +28,13 @@ struct NativePresentationBenchmarkTests {
         )
         let window = NSWindow(
             contentRect: host.bounds,
-            styleMask: [.borderless],
+            styleMask: [.titled, .resizable],
             backing: .buffered,
             defer: false
         )
         window.contentView = host
-        window.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
         defer {
             host.mount(nil)
             window.orderOut(nil)

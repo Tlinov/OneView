@@ -58,7 +58,7 @@ fi
 /usr/bin/grep -Fq 'SWIFTLINT_VERSION="0.63.2"' scripts/install-source-check-tools.sh
 [[ "$(/usr/bin/grep -Rh -c './scripts/install-source-check-tools.sh' \
     .github/workflows/ci.yml .github/workflows/release.yml | \
-    /usr/bin/awk -F: '{ total += $NF } END { print total }')" == 2 ]]
+    /usr/bin/awk -F: '{ total += $NF } END { print total }')" == 3 ]]
 zsh -n scripts/release-common.sh scripts/package-app.sh scripts/app-bundle-builder.sh \
     scripts/app-bundle-signer.sh scripts/verify-app.sh \
     scripts/install-app.sh scripts/notarize-app.sh scripts/release-app.sh scripts/publish-release.sh \
@@ -79,7 +79,7 @@ PUBLISH_LINE="$(/usr/bin/grep -n 'draft=false' scripts/publish-release.sh | \
     print -u2 "release transaction must draft, push Pages, prove a real update, then publish"
     exit 1
 }
-[[ "$(/usr/bin/grep -c './scripts/verify-build-host.sh' .github/workflows/ci.yml)" == 2 ]]
+[[ "$(/usr/bin/grep -c './scripts/verify-build-host.sh' .github/workflows/ci.yml)" == 3 ]]
 [[ "$(/usr/bin/grep -c './scripts/verify-build-host.sh' .github/workflows/release.yml)" == 3 ]]
 /usr/bin/swiftc -typecheck scripts/generate-info-plist.swift
 /usr/bin/swiftc -typecheck scripts/atomic-app-replacer.swift

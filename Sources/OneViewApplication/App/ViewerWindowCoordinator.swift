@@ -6,10 +6,11 @@ import SwiftUI
 /// at which a matching committed presentation may reveal that window.
 @MainActor
 final class ViewerWindowCoordinator {
-    private let viewer: ViewerModel
+    let viewer: ViewerModel
     private let controls: ViewerControls
     private weak var presentationTraceChannel: PresentationTraceNavigationChannel?
-    private let presentationGeometry: ViewerPresentationGeometryController
+    let presentationGeometry: ViewerPresentationGeometryController
+    let fitScheduler = ViewerWindowFitScheduler()
 
     private(set) var window: NSWindow?
     private var preparationHostView: PresentationPreparationHostView?
@@ -103,7 +104,7 @@ final class ViewerWindowCoordinator {
             },
             stateDidChange: { [weak self, weak window] state in
                 guard let self, let window else { return }
-                fit(window: window, state: state)
+                scheduleFitForStateWithoutMount(window: window, state: state)
             },
             presentationStateDidChange: { [weak self] state, pendingAsset, pendingCandidate in
                 self?.presentPendingWindowIfReady(
@@ -138,7 +139,13 @@ final class ViewerWindowCoordinator {
             viewer: viewer,
             controls: controls,
             presentationGeometry: presentationGeometry,
-            presentationTraceChannel: presentationTraceChannel
+            acceptedPresentationDidMount: { [weak self, weak presentationTraceChannel] asset, presentation in
+                self?.scheduleFitAfterMount(asset: asset, presentation: presentation)
+                presentationTraceChannel?.presentationDidMount(
+                    asset: asset,
+                    presentation: presentation
+                )
+            }
         )
     }
 
@@ -229,6 +236,7 @@ final class ViewerWindowCoordinator {
     }
 
     private func presentCommitted(_ window: NSWindow) {
+        fitScheduler.cancel()
         fit(window: window, state: viewer.state, force: true)
         window.contentView?.layoutSubtreeIfNeeded()
         present(window)
@@ -248,100 +256,20 @@ final class ViewerWindowCoordinator {
             nil
         }
     }
-
-    private func updateDisplay(for window: NSWindow) {
-        guard let display = ViewerDisplayContext(window: window) else { return }
-        let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
-        viewer.updateRenderViewport(size: availableContentSize, backingScale: display.backingScale)
-        if case let .presented(asset, presentation) = viewer.state {
-            if let sourceGeometry = presentation.capabilities.geometry {
-                presentationGeometry.fit(
-                    window: window,
-                    assetID: asset.id,
-                    presentationSessionID: asset.presentationSessionID,
-                    browsingSessionID: viewer.browsingSessionID,
-                    sourceGeometry: sourceGeometry,
-                    display: display
-                )
-                return
-            }
-        }
-        fit(window: window, state: viewer.state, display: display)
-    }
-
-    private func fit(
-        window: NSWindow,
-        state: ViewerModel.State,
-        display: ViewerDisplayContext? = nil,
-        force: Bool = false
-    ) {
-        switch state {
-        case .empty:
-            presentationGeometry.fitEmpty(window: window, display: display, force: force)
-        case let .presented(asset, presentation):
-            switch presentation {
-            case .text:
-                presentationGeometry.fitTextDocument(
-                    window: window,
-                    assetID: asset.id,
-                    presentationSessionID: asset.presentationSessionID,
-                    browsingSessionID: viewer.browsingSessionID,
-                    display: display,
-                    force: force
-                )
-            case .raster, .pdf, .svg, .systemPreview:
-                guard force, let geometry = presentation.capabilities.geometry else { break }
-                presentationGeometry.fit(
-                    window: window,
-                    assetID: asset.id,
-                    presentationSessionID: asset.presentationSessionID,
-                    browsingSessionID: viewer.browsingSessionID,
-                    sourceGeometry: geometry,
-                    display: display,
-                    force: true
-                )
-            case .video:
-                guard let geometry = presentation.capabilities.geometry else { break }
-                presentationGeometry.fit(
-                    window: window,
-                    assetID: asset.id,
-                    presentationSessionID: asset.presentationSessionID,
-                    browsingSessionID: viewer.browsingSessionID,
-                    sourceGeometry: geometry,
-                    display: display,
-                    force: force
-                )
-            }
-        case let .failed(asset, _):
-            presentationGeometry.fitFailure(
-                window: window,
-                assetID: asset.id,
-                presentationSessionID: asset.presentationSessionID,
-                browsingSessionID: viewer.browsingSessionID,
-                display: display,
-                force: force
-            )
-        }
-    }
 }
 
 private struct ViewerWindowRoot: View {
     let viewer: ViewerModel
     let controls: ViewerControls
     let presentationGeometry: ViewerPresentationGeometryController
-    let presentationTraceChannel: PresentationTraceNavigationChannel?
+    let acceptedPresentationDidMount: (ImageAsset, PreparedPresentation) -> Void
 
     var body: some View {
         ViewerScreen(
             viewer: viewer,
             controls: controls,
             presentationGeometry: presentationGeometry,
-            acceptedPresentationDidMount: { [weak presentationTraceChannel] asset, presentation in
-                presentationTraceChannel?.presentationDidMount(
-                    asset: asset,
-                    presentation: presentation
-                )
-            }
+            acceptedPresentationDidMount: acceptedPresentationDidMount
         )
         .environmentObject(viewer)
         .environmentObject(controls)

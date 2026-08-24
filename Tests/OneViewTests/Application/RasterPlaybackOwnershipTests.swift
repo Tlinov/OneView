@@ -5,6 +5,7 @@ import Foundation
 import OneViewTestSupport
 import Testing
 
+@Suite(.serialized)
 struct RasterPlaybackOwnershipTests {
     @MainActor
     @Test func eachVisibleRasterAssetOwnsOnePlaybackSessionAndRetiresThePreviousOne() async throws {

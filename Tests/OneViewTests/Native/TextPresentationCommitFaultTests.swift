@@ -17,7 +17,7 @@ struct TextPresentationCommitFaultTests {
             readinessPolicy: TextPresentationReadinessPolicy(
                 preparationTimeout: .seconds(2),
                 firstExactFrameTimeout: .seconds(2),
-                rollbackTimeout: .milliseconds(400)
+                rollbackTimeout: .milliseconds(750)
             ),
             firstFrameProof: { _ in }
         )

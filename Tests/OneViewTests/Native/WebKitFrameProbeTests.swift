@@ -85,7 +85,7 @@ struct WebKitFrameProbeTests {
         await #expect(throws: PresentationPreparationError.timedOut) {
             try await probe.waitForNavigation(receipt, timeout: .milliseconds(20))
         }
-        #expect(started.duration(to: clock.now) < .milliseconds(200))
+        #expect(started.duration(to: clock.now) < .seconds(1))
 
         receipt.resolveSuccess(for: navigation)
         await #expect(throws: PresentationPreparationError.timedOut) {

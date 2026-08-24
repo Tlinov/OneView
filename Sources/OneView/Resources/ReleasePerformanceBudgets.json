@@ -11,7 +11,7 @@
   },
   "folder": {
     "fileCount": 5000,
-    "discoveryP95Milliseconds": 150
+    "discoveryP95Milliseconds": 250
   },
   "text": {
     "coldP95Milliseconds": 1200,

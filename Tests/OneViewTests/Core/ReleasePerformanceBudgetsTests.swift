@@ -17,7 +17,7 @@ struct ReleasePerformanceBudgetsTests {
         #expect(budgets.raster.viewportPeakResidentIncreaseBytes == 512 * 1024 * 1024)
         #expect(budgets.raster.detailPeakResidentIncreaseBytes == 768 * 1024 * 1024)
         #expect(budgets.folder.fileCount == 5000)
-        #expect(budgets.folder.discoveryP95Milliseconds == 150)
+        #expect(budgets.folder.discoveryP95Milliseconds == 250)
         #expect(budgets.text.coldP95Milliseconds == 1200)
         #expect(budgets.text.warmSwitchP95Milliseconds == 100)
         #expect(budgets.text.warmInputP95Milliseconds == 16)

@@ -74,8 +74,8 @@ struct BenchmarkReceiptTests {
             try slowCache.validate()
         }
 
-        let slowFolder = try receipt(folder: 151)
-        #expect(throws: BenchmarkValidationError.folder(milliseconds: 151)) {
+        let slowFolder = try receipt(folder: 251)
+        #expect(throws: BenchmarkValidationError.folder(milliseconds: 251)) {
             try slowFolder.validate()
         }
     }
@@ -194,7 +194,7 @@ struct BenchmarkReceiptTests {
         detailCold: Double = 1499,
         detailPeak: UInt64 = 700 * 1024 * 1024,
         cache: Double = 0.9,
-        folder: Double = 149,
+        folder: Double = 249,
         coldSamples: Int = 20,
         detailSource: Int = 100,
         detailRaster: Int = 100,

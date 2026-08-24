@@ -100,6 +100,32 @@ scripts/run-presentation-fidelity-corpus.sh --self-test
 scripts/verify-sparkle-update-integration.sh --self-test
 /usr/bin/swift scripts/verify-update-feed.swift --self-test
 
+EVIDENCE_GATE_PROBE="$ROOT/.build/release-tools/evidence-gate-probe"
+EVIDENCE_GATE_LOG="$ROOT/.build/release-tools/evidence-gate.log"
+EVIDENCE_GATE_EXPECTED="$ROOT/.build/release-tools/evidence-gate.expected"
+cat > "$EVIDENCE_GATE_PROBE" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$1" >> "$ONEVIEW_GATE_LOG"
+case " $ONEVIEW_FAIL_GATES " in
+    *" $1 "*) exit 1 ;;
+esac
+EOF
+/bin/chmod 700 "$EVIDENCE_GATE_PROBE"
+printf '%s\n' benchmark diagram-benchmark text-benchmark native-presentation-benchmark \
+    presentation-parity presentation-fidelity presentation-trace-evidence > "$EVIDENCE_GATE_EXPECTED"
+: > "$EVIDENCE_GATE_LOG"
+if ONEVIEW_GATE_LOG="$EVIDENCE_GATE_LOG" \
+    ONEVIEW_FAIL_GATES='diagram-benchmark presentation-fidelity' \
+    make -s release-evidence-gates RELEASE_EVIDENCE_MAKE="$EVIDENCE_GATE_PROBE" >/dev/null 2>&1; then
+    print -u2 "release evidence orchestration accepted failing gates"
+    exit 1
+fi
+/usr/bin/diff -u "$EVIDENCE_GATE_EXPECTED" "$EVIDENCE_GATE_LOG"
+: > "$EVIDENCE_GATE_LOG"
+ONEVIEW_GATE_LOG="$EVIDENCE_GATE_LOG" ONEVIEW_FAIL_GATES='' \
+    make -s release-evidence-gates RELEASE_EVIDENCE_MAKE="$EVIDENCE_GATE_PROBE" >/dev/null
+/usr/bin/diff -u "$EVIDENCE_GATE_EXPECTED" "$EVIDENCE_GATE_LOG"
+
 OUTPUT="$ROOT/.build/release-tools/Info.plist"
 INFO_PLIST_LOCALIZATIONS="$ROOT/.build/release-tools/InfoPlistResources"
 /bin/mkdir -p "${OUTPUT:h}"

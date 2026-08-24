@@ -1,4 +1,14 @@
-.PHONY: format lint architecture-verify concurrency-verify test test-tsan build app distribution-app install default benchmark diagram-benchmark text-benchmark native-presentation-benchmark presentation-parity presentation-fidelity presentation-trace trace-tools-verify diagram-renderer-build diagram-renderer-verify release-tools-verify verify release-dry-run notarize release release-verify
+.PHONY: format lint architecture-verify concurrency-verify test test-tsan build app \
+	distribution-app install default benchmark diagram-benchmark text-benchmark \
+	native-presentation-benchmark presentation-parity presentation-fidelity \
+	presentation-trace presentation-trace-evidence release-evidence-gates \
+	trace-tools-verify diagram-renderer-build diagram-renderer-verify \
+	release-tools-verify verify release-dry-run notarize release release-verify
+
+RELEASE_EVIDENCE_GATES := benchmark diagram-benchmark text-benchmark \
+	native-presentation-benchmark presentation-parity presentation-fidelity \
+	presentation-trace-evidence
+RELEASE_EVIDENCE_MAKE ?= $(MAKE)
 
 format:
 	swiftformat --swift-version 6.0 Sources Tests scripts/*.swift scripts/idle-cpu-sampler/*.swift scripts/presentation-trace-analyzer/*.swift Package.swift
@@ -90,6 +100,22 @@ presentation-fidelity:
 presentation-trace: install
 	./scripts/profile-presentations.sh
 
+presentation-trace-evidence:
+	rm -rf "$(CURDIR)/Build/Benchmarks/presentation-trace"
+	ONEVIEW_PRESENTATION_PROFILE_OUTPUT_DIR="$(CURDIR)/Build/Benchmarks/presentation-trace" \
+	$(MAKE) presentation-trace
+
+release-evidence-gates:
+	@set -u; failures=""; \
+	for gate in $(RELEASE_EVIDENCE_GATES); do \
+		echo "=== release evidence gate: $$gate ==="; \
+		if ! $(RELEASE_EVIDENCE_MAKE) "$$gate"; then failures="$$failures $$gate"; fi; \
+	done; \
+	if [ -n "$$failures" ]; then \
+		echo "Release evidence gates failed:$$failures" >&2; \
+		exit 2; \
+	fi
+
 trace-tools-verify:
 	mkdir -p .build/ModuleCache .build/TraceToolsHome
 	zsh -o NO_BG_NICE -n scripts/profile-presentations.sh
@@ -124,8 +150,5 @@ notarize:
 release: notarize
 	./scripts/publish-release.sh --dry-run
 
-release-verify: verify benchmark diagram-benchmark text-benchmark native-presentation-benchmark presentation-parity presentation-fidelity
-	rm -rf "$(CURDIR)/Build/Benchmarks/presentation-trace"
-	ONEVIEW_PRESENTATION_PROFILE_OUTPUT_DIR="$(CURDIR)/Build/Benchmarks/presentation-trace" \
-	$(MAKE) presentation-trace
+release-verify: verify release-evidence-gates
 	./scripts/package-release-evidence.sh collect

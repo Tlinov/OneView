@@ -236,8 +236,8 @@ final class ViewerWindowCoordinator {
 
     private func present(_ window: NSWindow) {
         if window.isMiniaturized { window.deminiaturize(nil) }
+        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
     }
 
     private func committedAssetID(in state: ViewerModel.State) -> URL? {

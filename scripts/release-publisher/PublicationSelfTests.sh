@@ -6,7 +6,24 @@ self_test_manifest_contract() {
     stable_manifest="$fixture/stable.json"
     bootstrap_manifest="$fixture/bootstrap.json"
     missing_notes_manifest="$fixture/missing-notes.json"
-    /bin/cp "$original_manifest" "$stable_manifest"
+    /usr/bin/python3 - "$original_manifest" "$stable_manifest" <<'PYTHON'
+import json
+import sys
+
+source, destination = sys.argv[1:]
+manifest = json.load(open(source, encoding="utf-8"))
+manifest["marketingVersion"] = "1.0.0"
+manifest["buildNumber"] = 2
+manifest["releaseTag"] = "v1.0.0"
+manifest["releaseRole"] = "stable"
+manifest["requiredPredecessor"] = {
+    "tag": "v0.9.0-bootstrap.1",
+    "releaseRole": "bootstrapPredecessor",
+    "marketingVersion": "0.9.0",
+    "buildNumber": 1,
+}
+json.dump(manifest, open(destination, "w", encoding="utf-8"))
+PYTHON
     ONEVIEW_RELEASE_MANIFEST="$stable_manifest"
     validate_release_manifest
     if validate_release_publication_contract >/dev/null 2>&1; then

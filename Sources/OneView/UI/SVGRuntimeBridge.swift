@@ -184,11 +184,29 @@ final class SVGRuntimeBridge {
               window.__oneviewAspectRatio = root.hasAttribute('preserveAspectRatio')
                 ? root.getAttribute('preserveAspectRatio') : null;
             }
+            if (!window.__oneviewMorphStyle
+                && typeof CSSStyleSheet === 'function'
+                && 'adoptedStyleSheets' in document) {
+              const sheet = new CSSStyleSheet();
+              sheet.replaceSync(
+                ':root { width: 100vw !important; height: 100vh !important; }'
+              );
+              document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+              window.__oneviewMorphStyle = sheet;
+            }
             root.setAttribute('preserveAspectRatio', 'none');
-          } else if (Object.prototype.hasOwnProperty.call(window, '__oneviewAspectRatio')) {
-            if (window.__oneviewAspectRatio === null) root.removeAttribute('preserveAspectRatio');
-            else root.setAttribute('preserveAspectRatio', window.__oneviewAspectRatio);
-            delete window.__oneviewAspectRatio;
+          } else {
+            if (Object.prototype.hasOwnProperty.call(window, '__oneviewAspectRatio')) {
+              if (window.__oneviewAspectRatio === null) root.removeAttribute('preserveAspectRatio');
+              else root.setAttribute('preserveAspectRatio', window.__oneviewAspectRatio);
+              delete window.__oneviewAspectRatio;
+            }
+            if (window.__oneviewMorphStyle && 'adoptedStyleSheets' in document) {
+              document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
+                sheet => sheet !== window.__oneviewMorphStyle
+              );
+              delete window.__oneviewMorphStyle;
+            }
           }
         })()
         """

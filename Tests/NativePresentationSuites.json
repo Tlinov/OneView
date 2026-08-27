@@ -61,6 +61,7 @@
     "SVGPreviewRendererTests",
     "SVGViewportRecoveryIntegrationTests",
     "SVGWebEnvironmentTests",
+    "SVGWindowMorphViewportIntegrationTests",
     "SVGZoomTransactionIntegrationTests",
     "SyntheticBenchmarkCorpusTests",
     "SystemPreviewIntegrationTests",

@@ -57,20 +57,7 @@ struct SVGPresentationIntegrationTests {
         let resumed = try await sample(presentation)
         #expect(abs(resumed.smilX - pausedB.smilX) > 0.01)
 
-        presentation.canvasView.imageCanvasWindowTargetDidChange(isActive: true)
-        try await waitUntil("SVG morph stretch") {
-            let value = try? await presentation.evaluateInSVGDocument(
-                "document.documentElement.getAttribute('preserveAspectRatio')"
-            )
-            return value as? String == "none"
-        }
-        presentation.canvasView.imageCanvasWindowTargetDidChange(isActive: false)
-        try await waitUntil("authored aspect ratio restoration") {
-            let value = try? await presentation.evaluateInSVGDocument(
-                "document.documentElement.getAttribute('preserveAspectRatio')"
-            )
-            return value as? String == "xMidYMid meet"
-        }
+        try await assertWindowMorphTracksTheLiveViewport(presentation)
     }
 
     @MainActor
@@ -168,5 +155,82 @@ struct SVGPresentationIntegrationTests {
         #expect(pasteboard.string(forType: .fileURL) == relocatedURL.absoluteString)
         #expect(document.resourceRoot == fixture.directory.resolvingSymlinksInPath())
         #expect(try Data(contentsOf: fixture.url) != document.sourceData)
+    }
+}
+
+private extension SVGPresentationIntegrationTests {
+    @MainActor
+    func assertWindowMorphTracksTheLiveViewport(
+        _ presentation: SVGPresentationController
+    ) async throws {
+        presentation.canvasView.autoresizingMask = []
+        presentation.canvasView.frame.size = CGSize(width: 200, height: 100)
+        presentation.canvasView.layoutSubtreeIfNeeded()
+        presentation.canvasView.imageCanvasWindowTargetDidChange(isActive: true)
+        try await waitUntil("SVG morph stretch") {
+            guard let state = try? await documentViewportState(of: presentation) else {
+                return false
+            }
+            return state.aspectRatio == "none"
+                && state.hasMorphStyle
+                && state.rootMatchesViewport
+        }
+
+        presentation.canvasView.frame.size = CGSize(width: 400, height: 200)
+        presentation.canvasView.layoutSubtreeIfNeeded()
+        presentation.canvasView.imageCanvasWindowTargetDidChange(isActive: false)
+        try await waitUntil("authored aspect ratio restoration") {
+            guard let state = try? await documentViewportState(of: presentation) else {
+                return false
+            }
+            return state.aspectRatio == "xMidYMid meet"
+                && !state.hasMorphStyle
+                && state.rootMatchesViewport
+        }
+    }
+
+    @MainActor
+    func documentViewportState(
+        of presentation: SVGPresentationController
+    ) async throws -> SVGDocumentViewportState {
+        let value = try await presentation.evaluateInSVGDocument(
+            """
+            (() => {
+              const root = document.documentElement;
+              const bounds = root.getBoundingClientRect();
+              return {
+                aspectRatio: root.getAttribute('preserveAspectRatio'),
+                hasMorphStyle: Boolean(window.__oneviewMorphStyle),
+                rootWidth: bounds.width,
+                rootHeight: bounds.height,
+                viewportWidth: window.innerWidth,
+                viewportHeight: window.innerHeight
+              };
+            })()
+            """
+        )
+        let payload = try #require(value as? [String: Any])
+        return try SVGDocumentViewportState(
+            aspectRatio: payload["aspectRatio"] as? String,
+            hasMorphStyle: #require(payload["hasMorphStyle"] as? Bool),
+            rootWidth: #require(payload["rootWidth"] as? NSNumber).doubleValue,
+            rootHeight: #require(payload["rootHeight"] as? NSNumber).doubleValue,
+            viewportWidth: #require(payload["viewportWidth"] as? NSNumber).doubleValue,
+            viewportHeight: #require(payload["viewportHeight"] as? NSNumber).doubleValue
+        )
+    }
+}
+
+private struct SVGDocumentViewportState {
+    let aspectRatio: String?
+    let hasMorphStyle: Bool
+    let rootWidth: Double
+    let rootHeight: Double
+    let viewportWidth: Double
+    let viewportHeight: Double
+
+    var rootMatchesViewport: Bool {
+        abs(rootWidth - viewportWidth) < 0.01
+            && abs(rootHeight - viewportHeight) < 0.01
     }
 }

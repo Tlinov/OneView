@@ -3,6 +3,7 @@ import { readFile, readdir } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { compactReferenceLabel } from './src/MarkdownReferencePresentation.js'
+import { verifyFormattingCommands } from './verify-formatting.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '../..')
@@ -33,6 +34,7 @@ const expectedSources = [
   'scripts/diagram-renderer/src/TextDocumentEditorConfiguration.js',
   'scripts/diagram-renderer/src/TextDocumentEditorSupport.js',
   'scripts/diagram-renderer/src/TextDocumentEditingLifecycle.js',
+  'scripts/diagram-renderer/src/TextDocumentFormatting.js',
   'scripts/diagram-renderer/src/TextDocumentLivePreview.js',
   'scripts/diagram-renderer/src/TextDocumentPreviewWidgets.js',
   'scripts/diagram-renderer/src/TextDocumentRuntime.js',
@@ -92,6 +94,7 @@ await verifyVocabularyBoundary()
 await verifyEditorModuleBindings()
 await verifyViewportSchedulingBoundary()
 verifyReferenceLabels()
+verifyFormattingCommands()
 
 const rendererText = await readFile(resolve(outDir, 'mermaid-diagram-renderer.min.js'), 'utf8')
 ;(0, eval)(rendererText)

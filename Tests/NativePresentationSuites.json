@@ -68,6 +68,7 @@
     "TextDocumentBenchmarkTests",
     "TextDocumentBridgeTests",
     "TextDocumentEditorIntegrationTests",
+    "TextDocumentFormattingIntegrationTests",
     "TextDocumentTests",
     "TextDocumentViewportRetirementTests",
     "TextDocumentWebEnvironmentTests",

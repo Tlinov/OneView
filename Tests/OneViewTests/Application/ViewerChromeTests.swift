@@ -1,4 +1,3 @@
-import Foundation
 @testable import OneView
 @testable import OneViewApplication
 import Testing
@@ -12,12 +11,9 @@ struct ViewerChromeTests {
         #expect(ViewerBottomBar.positionLabel(selectedIndex: 5, count: 2) == "—")
     }
 
-    @MainActor
-    @Test func savedTextDoesNotKeepAnInactiveFloatingControl() {
-        #expect(!TextDocumentCanvas.showsSaveControl(for: .saved))
-        #expect(TextDocumentCanvas.showsSaveControl(for: .modified))
-        #expect(TextDocumentCanvas.showsSaveControl(for: .saving))
-        #expect(TextDocumentCanvas.showsSaveControl(for: .failed("Write failed")))
+    @Test func textChromeCountsVisibleWords() {
+        #expect(TextDocumentWordCount.count(in: "Heading\nBold italic") == 3)
+        #expect(TextDocumentWordCount.count(in: "  \n\t") == 0)
     }
 
     @MainActor

@@ -33,6 +33,7 @@ const sourceFiles = [
   'src/TextDocumentEditorConfiguration.js',
   'src/TextDocumentEditorSupport.js',
   'src/TextDocumentEditingLifecycle.js',
+  'src/TextDocumentFormatting.js',
   'src/TextDocumentLivePreview.js',
   'src/TextDocumentPreviewWidgets.js',
   'src/TextDocumentRuntime.js',

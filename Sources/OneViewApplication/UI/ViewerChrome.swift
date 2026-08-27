@@ -10,12 +10,19 @@ struct ViewerChrome: View {
         Group {
             if viewer.showsChrome {
                 ZStack {
-                    VStack {
-                        Spacer()
-                        ViewerBottomBar(asset: asset, presentation: presentation)
+                    if case let .text(textPresentation)? = presentation {
+                        TextDocumentViewerChrome(
+                            presentation: textPresentation,
+                            asset: asset
+                        )
+                    } else {
+                        VStack {
+                            Spacer()
+                            ViewerBottomBar(asset: asset, presentation: presentation)
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 14)
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 14)
 
                     documentPageRail
                 }

@@ -31,7 +31,9 @@ package struct TextDocumentCanvas: View {
     }
 
     package var body: some View {
-        Group {
+        ZStack {
+            Color(nsColor: TextDocumentAppearance.canvasColor)
+                .allowsHitTesting(false)
             if let document = presentation.document {
                 ActiveTextDocumentCanvas(
                     presentation: presentation,
@@ -47,11 +49,7 @@ package struct TextDocumentCanvas: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .textBackgroundColor))
-    }
-
-    package static func showsSaveControl(for state: EditableTextDocument.SaveState) -> Bool {
-        state != .saved
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -104,28 +102,50 @@ private struct ActiveTextDocumentCanvas: View {
                 ),
                 presentationDidMount: presentationDidMount
             )
-            if finder.isVisible || showsSaveControl {
-                topBar
-                    .padding(.top, 12)
-                    .padding(.horizontal, 16)
-            }
+            topBar
+                .padding(.top, 13)
+                .padding(.horizontal, 16)
         }
     }
 
     private var topBar: some View {
         HStack(alignment: .center, spacing: 8) {
             Spacer(minLength: 0)
-            TextDocumentFindBar(finder: finder)
-                .layoutPriority(1)
-            if showsSaveControl {
-                documentControls
+            if finder.isVisible {
+                TextDocumentFindBar(finder: finder)
+                    .layoutPriority(1)
+                if allowsEditing {
+                    documentControls
+                        .padding(6)
+                        .glassEffect(.regular.interactive(), in: Capsule())
+                }
+            } else {
+                utilityControls
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
-    private var showsSaveControl: Bool {
-        allowsEditing && TextDocumentCanvas.showsSaveControl(for: document.saveState)
+    private var utilityControls: some View {
+        HStack(spacing: 6) {
+            Button(action: finder.open) {
+                Image(systemName: "magnifyingglass")
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
+            }
+            .accessibilityLabel(OneViewL10n.string("text.find.accessibility"))
+            .help(OneViewL10n.string("text.find"))
+
+            if allowsEditing {
+                utilitySeparator
+                documentControls
+            }
+        }
+        .buttonStyle(TextDocumentUtilityButtonStyle())
+        .padding(.horizontal, 7)
+        .padding(.vertical, 6)
+        .glassEffect(.regular.interactive(), in: Capsule())
+        .allowsWindowActivationEvents()
     }
 
     private var documentControls: some View {
@@ -138,9 +158,14 @@ private struct ActiveTextDocumentCanvas: View {
         .disabled(!document.isModified)
         .accessibilityLabel(OneViewL10n.string("text.save_document"))
         .help(saveHelp)
-        .padding(6)
-        .glassEffect(.regular.interactive(), in: Capsule())
         .allowsWindowActivationEvents()
+    }
+
+    private var utilitySeparator: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.16))
+            .frame(width: 1, height: 18)
+            .padding(.horizontal, 2)
     }
 
     private var saveSymbol: String {
@@ -157,5 +182,15 @@ private struct ActiveTextDocumentCanvas: View {
             return message
         }
         return OneViewL10n.string(document.isModified ? "text.save" : "text.saved")
+    }
+}
+
+private struct TextDocumentUtilityButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.white)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.55 : 0.9) : 0.35)
     }
 }

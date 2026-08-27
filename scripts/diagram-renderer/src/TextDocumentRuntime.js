@@ -166,6 +166,7 @@ const bridge = Object.freeze({
   viewportState: () => editor.viewportState(),
   setEditingEnabled: (enabled) => editor.setEditingEnabled(enabled),
   find: (query, backwards = false) => editor.find(query, backwards),
+  applyFormatting: (command, documentID) => editor.applyFormatting(command, documentID),
   revealSource: (position) => editor.revealSource(position),
   svgForBlock,
   analyzeDiagram: (source) => renderer.analyze(source),

@@ -4,6 +4,7 @@ import { TextLanguageRegistry } from "./TextLanguageRegistry.js";
 import { textDocumentConfigurationMethods } from "./TextDocumentEditorConfiguration.js";
 import { textDocumentEditingMethods } from "./TextDocumentEditingLifecycle.js";
 import { emptyVocabulary } from "./TextDocumentEditorSupport.js";
+import { textDocumentFormattingMethods } from "./TextDocumentFormatting.js";
 import { textDocumentTransactionMethods } from "./TextDocumentTransactionLifecycle.js";
 import { textDocumentViewportMethods } from "./TextDocumentViewportLifecycle.js";
 
@@ -61,4 +62,5 @@ Object.defineProperties(TextDocumentEditor.prototype, {
   ...textDocumentTransactionMethods,
   ...textDocumentViewportMethods,
   ...textDocumentEditingMethods,
+  ...textDocumentFormattingMethods,
 });

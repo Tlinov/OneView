@@ -24,6 +24,21 @@ enum TextDocumentBridge {
       };
     }
     """
+
+    static let formattingScript = """
+    const bridge = window.OneViewDocumentBridge;
+    if (!bridge || bridge.version !== 6 || typeof bridge.applyFormatting !== 'function') {
+      return { ok: false, errorCode: 'protocol_mismatch' };
+    }
+    try {
+      return { ok: true, result: bridge.applyFormatting(command, documentID) };
+    } catch (error) {
+      return {
+        ok: false,
+        errorCode: typeof error?.code === 'string' ? error.code : 'bridge_internal'
+      };
+    }
+    """
 }
 
 struct TextDocumentBridgeDocument {

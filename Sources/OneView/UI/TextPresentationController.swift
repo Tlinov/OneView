@@ -45,6 +45,9 @@ package final class TextPresentationController: ObservableObject {
     private var activeReplaceSourceOverride: (@MainActor (String) -> Bool)?
     private var sourceSyncTask: Task<Void, Never>?
     private var sourceSyncRevision: UInt64 = 0
+    var formattingTasks: [UUID: Task<Void, Never>] = [:]
+    var formattingTail: Task<Void, Never>?
+    var formattingTailID: UUID?
     private var isInvalidated = false
 
     init(
@@ -240,6 +243,7 @@ package final class TextPresentationController: ObservableObject {
 
     package func beginEditTransition() {
         guard document != nil, !isInvalidated else { return }
+        cancelFormattingCommands()
         sourceSyncRevision &+= 1
         if sourceSyncTask != nil { rendererUpdateWasDeferred = true }
         sourceSyncTask?.cancel()
@@ -323,20 +327,13 @@ package final class TextPresentationController: ObservableObject {
     func invalidate() {
         guard !isInvalidated else { return }
         isInvalidated = true
+        cancelFormattingCommands()
         preparationFlight?.task.cancel()
         sourceSyncTask?.cancel()
         sourceSyncTask = nil
         preparationFlight = nil
         preparedReplacement = nil
         surface.invalidate()
-    }
-
-    func attachToViewHierarchy(lease: UUID) {
-        surface.attachToViewHierarchy(lease: lease)
-    }
-
-    func detachFromViewHierarchy(lease: UUID) {
-        surface.detachFromViewHierarchy(lease: lease)
     }
 }
 
@@ -363,6 +360,7 @@ private extension TextPresentationController {
     func reportTerminalFailure(_ error: Error) {
         guard terminalSessionFailure == nil, !isInvalidated else { return }
         terminalSessionFailure = error
+        cancelFormattingCommands()
         sourceSyncTask?.cancel()
         sourceSyncTask = nil
         preparedReplacement = nil

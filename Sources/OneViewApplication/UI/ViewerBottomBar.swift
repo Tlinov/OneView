@@ -3,11 +3,7 @@ import SwiftUI
 
 struct ViewerBottomBar: View {
     @EnvironmentObject private var viewer: ViewerModel
-    @State private var showsDetails = false
     @State private var availableWidth = ViewerBottomBarLayoutPolicy.namedExpandedMinimum
-    private var fileActions: MediaFileActionController {
-        .shared
-    }
 
     let asset: ImageAsset
     let presentation: PreparedPresentation?
@@ -77,41 +73,11 @@ struct ViewerBottomBar: View {
     }
 
     private var fileName: some View {
-        Button {
-            fileActions.reveal(asset)
-        } label: {
-            fileNameLabel
-                .frame(maxWidth: 220, alignment: .leading)
-        }
-        .buttonStyle(ChromeLabelButtonStyle())
-        .contentShape(Capsule())
-        .allowsWindowActivationEvents()
-        .accessibilityLabel(OneViewL10n.string("viewer.reveal_file", asset.name))
-        .accessibilityIdentifier("viewer.fileName")
-        .help(OneViewL10n.string("menu.file.reveal"))
-        .contextMenu {
-            MediaFileContextMenu(
-                asset: asset,
-                actions: fileActions,
-                showDetails: { showsDetails = true }
-            )
-        }
-        .popover(isPresented: $showsDetails, arrowEdge: .bottom) {
-            if let presentation {
-                MediaDetailsPanel(asset: asset, presentation: presentation)
-            }
-        }
-    }
-
-    private var fileNameLabel: some View {
-        Text(asset.name)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.primary)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .padding(.leading, 4)
-            .padding(.trailing, 3)
-            .frame(height: 26)
+        ViewerFileIdentityControl(
+            asset: asset,
+            presentation: presentation,
+            appearance: .bottomBar
+        )
     }
 
     private var navigationControls: some View {
@@ -253,12 +219,5 @@ private struct ChromeIconButtonStyle: ButtonStyle {
             .opacity(isEnabled ? (configuration.isPressed ? 0.55 : 0.82) : 0.24)
             .frame(minWidth: 26, minHeight: 26)
             .contentShape(Rectangle())
-    }
-}
-
-private struct ChromeLabelButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.58 : 0.9)
     }
 }

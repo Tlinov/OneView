@@ -17,8 +17,6 @@ struct ViewerBottomBar: View {
                 controls(showFileName: true, innerNavigationIsCompact: true)
             case .compact:
                 controls(showFileName: false, innerNavigationIsCompact: true)
-            case .minimal:
-                minimalControls
             }
         }
         .buttonStyle(ChromeIconButtonStyle())
@@ -49,25 +47,12 @@ struct ViewerBottomBar: View {
                 fileName
                 separator
             }
-            navigationControls
+            filePosition
 
             if hasInnerMediaNavigation {
                 separator
                 innerMediaNavigation(compact: innerNavigationIsCompact)
             }
-        }
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private var minimalControls: some View {
-        HStack(spacing: 7) {
-            if hasInnerMediaNavigation {
-                innerMediaNavigation(compact: true)
-                separator
-            }
-
-            previousButton
-            nextButton
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -80,17 +65,11 @@ struct ViewerBottomBar: View {
         )
     }
 
-    private var navigationControls: some View {
-        HStack(spacing: 7) {
-            previousButton
-
-            Text(positionLabel)
-                .font(.system(size: 11, weight: .medium, design: .rounded))
-                .foregroundStyle(.secondary)
-                .frame(minWidth: 34)
-
-            nextButton
-        }
+    private var filePosition: some View {
+        Text(positionLabel)
+            .font(.system(size: 11, weight: .medium, design: .rounded))
+            .foregroundStyle(.secondary)
+            .frame(minWidth: 34)
     }
 
     @ViewBuilder
@@ -113,22 +92,6 @@ struct ViewerBottomBar: View {
         default:
             EmptyView()
         }
-    }
-
-    private var previousButton: some View {
-        Button(action: viewer.showPrevious) {
-            Image(systemName: "chevron.left")
-        }
-        .disabled(!viewer.canShowPrevious)
-        .accessibilityLabel(OneViewL10n.string("viewer.previous_file"))
-    }
-
-    private var nextButton: some View {
-        Button(action: viewer.showNext) {
-            Image(systemName: "chevron.right")
-        }
-        .disabled(!viewer.canShowNext)
-        .accessibilityLabel(OneViewL10n.string("viewer.next_file"))
     }
 
     private var separator: some View {
@@ -156,31 +119,27 @@ enum ViewerBottomBarLayoutMode: Equatable {
     case namedExpanded
     case namedCompact
     case compact
-    case minimal
 }
 
 enum ViewerBottomBarLayoutPolicy {
     private static let outerPadding: CGFloat = 16
     private static let fileNameAllocation: CGFloat = 220
-    private static let fileNavigationAllocation: CGFloat = 128
+    private static let filePositionAllocation: CGFloat = 46
     private static let compactInnerAllocation: CGFloat = 200
     private static let expandedInnerDelta: CGFloat = 102
 
     static let namedExpandedMinimum = outerPadding
         + fileNameAllocation
-        + fileNavigationAllocation
+        + filePositionAllocation
         + compactInnerAllocation
         + expandedInnerDelta
     static let namedCompactMinimum = outerPadding
         + fileNameAllocation
-        + fileNavigationAllocation
-        + compactInnerAllocation
-    static let compactMinimum = outerPadding
-        + fileNavigationAllocation
+        + filePositionAllocation
         + compactInnerAllocation
     static let namedFileMinimum = outerPadding
         + fileNameAllocation
-        + fileNavigationAllocation
+        + filePositionAllocation
 
     static func mode(
         availableWidth: CGFloat,
@@ -189,8 +148,7 @@ enum ViewerBottomBarLayoutPolicy {
         if hasInnerNavigation {
             if availableWidth >= namedExpandedMinimum { return .namedExpanded }
             if availableWidth >= namedCompactMinimum { return .namedCompact }
-            if availableWidth >= compactMinimum { return .compact }
-            return .minimal
+            return .compact
         }
         return availableWidth >= namedFileMinimum ? .namedExpanded : .compact
     }

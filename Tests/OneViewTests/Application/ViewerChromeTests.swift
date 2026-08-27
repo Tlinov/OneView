@@ -31,9 +31,9 @@ struct ViewerChromeTests {
             hasInnerNavigation: true
         ) == .compact)
         #expect(ViewerBottomBarLayoutPolicy.mode(
-            availableWidth: ViewerBottomBarLayoutPolicy.compactMinimum - 1,
+            availableWidth: 0,
             hasInnerNavigation: true
-        ) == .minimal)
+        ) == .compact)
         #expect(ViewerBottomBarLayoutPolicy.mode(
             availableWidth: ViewerBottomBarLayoutPolicy.namedFileMinimum,
             hasInnerNavigation: false

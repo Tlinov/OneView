@@ -18,7 +18,6 @@ private let textFormattingLabelKeys = [
 ]
 
 struct TextDocumentViewerChrome: View {
-    @EnvironmentObject private var viewer: ViewerModel
     @ObservedObject var presentation: TextPresentationController
     let asset: ImageAsset
 
@@ -60,17 +59,11 @@ struct TextDocumentViewerChrome: View {
     private var actionBar: some View {
         if presentation.supportsMarkdownFormatting {
             markdownFormattingBar
-        } else {
-            sourceNavigationBar
         }
     }
 
     private var markdownFormattingBar: some View {
         HStack(spacing: 5) {
-            if viewer.canShowPrevious {
-                previousButton
-                separator
-            }
             headingMenu
             separator
             formattingButton(.bold, label: { Image(systemName: "bold") })
@@ -80,10 +73,6 @@ struct TextDocumentViewerChrome: View {
             codeMenu
             formattingButton(.blockquote, label: { Image(systemName: "text.quote") })
             listMenu
-            if viewer.canShowNext {
-                separator
-                nextButton
-            }
         }
         .buttonStyle(TextFormattingButtonStyle())
         .padding(.horizontal, 10)
@@ -93,25 +82,6 @@ struct TextDocumentViewerChrome: View {
         .allowsWindowActivationEvents()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(OneViewL10n.string("text.format.toolbar"))
-    }
-
-    private var sourceNavigationBar: some View {
-        HStack(spacing: 8) {
-            previousButton
-            separator
-            Text(presentation.document?.format.displayName ?? OneViewL10n.string("text.document"))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.72))
-                .padding(.horizontal, 4)
-            separator
-            nextButton
-        }
-        .buttonStyle(TextFormattingButtonStyle())
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .glassEffect(.regular.interactive(), in: Capsule())
-        .fixedSize(horizontal: true, vertical: false)
-        .allowsWindowActivationEvents()
     }
 
     private var headingMenu: some View {
@@ -196,24 +166,6 @@ struct TextDocumentViewerChrome: View {
         Button(OneViewL10n.string(key)) {
             presentation.applyFormatting(command)
         }
-    }
-
-    private var previousButton: some View {
-        Button(action: viewer.showPrevious) {
-            Image(systemName: "chevron.left")
-                .frame(width: 27, height: 28)
-        }
-        .disabled(!viewer.canShowPrevious)
-        .accessibilityLabel(OneViewL10n.string("viewer.previous_file"))
-    }
-
-    private var nextButton: some View {
-        Button(action: viewer.showNext) {
-            Image(systemName: "chevron.right")
-                .frame(width: 27, height: 28)
-        }
-        .disabled(!viewer.canShowNext)
-        .accessibilityLabel(OneViewL10n.string("viewer.next_file"))
     }
 
     private var separator: some View {

@@ -3401,23 +3401,6 @@
         }
       }
     },
-    "viewer.next_file": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Next file"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Следующий файл"
-          }
-        }
-      }
-    },
     "viewer.next_frame": {
       "extractionState": "manual",
       "localizations": {
@@ -3652,23 +3635,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld из %lld"
-          }
-        }
-      }
-    },
-    "viewer.previous_file": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Previous file"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Предыдущий файл"
           }
         }
       }

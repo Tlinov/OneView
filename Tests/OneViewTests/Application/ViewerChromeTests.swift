@@ -19,15 +19,11 @@ struct ViewerChromeTests {
     @MainActor
     @Test func oneResponsiveChromeTreeSelectsEachWidthMode() {
         #expect(ViewerBottomBarLayoutPolicy.mode(
-            availableWidth: ViewerBottomBarLayoutPolicy.namedExpandedMinimum,
+            availableWidth: ViewerBottomBarLayoutPolicy.namedPlaybackMinimum,
             hasInnerNavigation: true
-        ) == .namedExpanded)
+        ) == .named)
         #expect(ViewerBottomBarLayoutPolicy.mode(
-            availableWidth: ViewerBottomBarLayoutPolicy.namedExpandedMinimum - 1,
-            hasInnerNavigation: true
-        ) == .namedCompact)
-        #expect(ViewerBottomBarLayoutPolicy.mode(
-            availableWidth: ViewerBottomBarLayoutPolicy.namedCompactMinimum - 1,
+            availableWidth: ViewerBottomBarLayoutPolicy.namedPlaybackMinimum - 1,
             hasInnerNavigation: true
         ) == .compact)
         #expect(ViewerBottomBarLayoutPolicy.mode(
@@ -37,7 +33,7 @@ struct ViewerChromeTests {
         #expect(ViewerBottomBarLayoutPolicy.mode(
             availableWidth: ViewerBottomBarLayoutPolicy.namedFileMinimum,
             hasInnerNavigation: false
-        ) == .namedExpanded)
+        ) == .named)
         #expect(ViewerBottomBarLayoutPolicy.mode(
             availableWidth: ViewerBottomBarLayoutPolicy.namedFileMinimum - 1,
             hasInnerNavigation: false
@@ -45,8 +41,8 @@ struct ViewerChromeTests {
     }
 
     @MainActor
-    @Test func continuousVideoPlaybackBelongsToItsNativeSurface() {
-        #expect(ViewerBottomBar.hasCustomPlaybackControls(.discreteFrames(count: 2)))
+    @Test func continuousAndFramePlaybackStayOutsideTheGenericBottomBar() {
+        #expect(!ViewerBottomBar.hasCustomPlaybackControls(.discreteFrames(count: 2)))
         #expect(ViewerBottomBar.hasCustomPlaybackControls(.authored))
         #expect(!ViewerBottomBar.hasCustomPlaybackControls(.continuous))
         #expect(!ViewerBottomBar.hasCustomPlaybackControls(nil))

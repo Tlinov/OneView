@@ -16,6 +16,13 @@ struct ViewerChrome: View {
                             presentation: textPresentation,
                             asset: asset
                         )
+                    case let .raster(raster)? where raster.container.isAnimated:
+                        AnimatedRasterViewerChrome(
+                            asset: asset,
+                            presentation: raster,
+                            select: { viewer.showFrame(at: $0) },
+                            togglePlayback: viewer.togglePlayback
+                        )
                     case .video?:
                         VStack(spacing: 0) {
                             ViewerCenteredFileTitle(

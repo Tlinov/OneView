@@ -3,7 +3,7 @@ import SwiftUI
 
 struct ViewerBottomBar: View {
     @EnvironmentObject private var viewer: ViewerModel
-    @State private var availableWidth = ViewerBottomBarLayoutPolicy.namedExpandedMinimum
+    @State private var availableWidth = ViewerBottomBarLayoutPolicy.namedPlaybackMinimum
 
     let asset: ImageAsset
     let presentation: PreparedPresentation?
@@ -11,12 +11,10 @@ struct ViewerBottomBar: View {
     var body: some View {
         Group {
             switch layoutMode {
-            case .namedExpanded:
-                controls(showFileName: true, innerNavigationIsCompact: false)
-            case .namedCompact:
-                controls(showFileName: true, innerNavigationIsCompact: true)
+            case .named:
+                controls(showFileName: true)
             case .compact:
-                controls(showFileName: false, innerNavigationIsCompact: true)
+                controls(showFileName: false)
             }
         }
         .buttonStyle(ChromeIconButtonStyle())
@@ -38,10 +36,7 @@ struct ViewerBottomBar: View {
         )
     }
 
-    private func controls(
-        showFileName: Bool,
-        innerNavigationIsCompact: Bool
-    ) -> some View {
+    private func controls(showFileName: Bool) -> some View {
         HStack(spacing: 7) {
             if showFileName {
                 fileName
@@ -51,7 +46,7 @@ struct ViewerBottomBar: View {
 
             if hasInnerMediaNavigation {
                 separator
-                innerMediaNavigation(compact: innerNavigationIsCompact)
+                innerMediaNavigation
             }
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -73,18 +68,8 @@ struct ViewerBottomBar: View {
     }
 
     @ViewBuilder
-    private func innerMediaNavigation(compact: Bool) -> some View {
+    private var innerMediaNavigation: some View {
         switch (presentation, presentation?.capabilities.playback) {
-        case let (.raster(raster)?, .discreteFrames(count)?):
-            AnimatedFrameNavigator(
-                animation: raster.playback,
-                count: count,
-                compact: compact,
-                select: viewer.showFrame,
-                showPrevious: viewer.showPreviousFrame,
-                showNext: viewer.showNextFrame,
-                togglePlayback: viewer.togglePlayback
-            )
         case let (.svg(svg)?, .authored?):
             SVGPlaybackButton(presentation: svg, togglePlayback: viewer.togglePlayback)
         default:
@@ -116,15 +101,14 @@ struct ViewerBottomBar: View {
         _ playback: PresentationPlaybackCapability?
     ) -> Bool {
         switch playback {
-        case .discreteFrames?, .authored?: true
-        case .continuous?, nil: false
+        case .authored?: true
+        case .continuous?, .discreteFrames?, nil: false
         }
     }
 }
 
 enum ViewerBottomBarLayoutMode: Equatable {
-    case namedExpanded
-    case namedCompact
+    case named
     case compact
 }
 
@@ -132,32 +116,19 @@ enum ViewerBottomBarLayoutPolicy {
     private static let outerPadding: CGFloat = 16
     private static let fileNameAllocation: CGFloat = 220
     private static let filePositionAllocation: CGFloat = 46
-    private static let compactInnerAllocation: CGFloat = 200
-    private static let expandedInnerDelta: CGFloat = 102
+    private static let playbackAllocation: CGFloat = 46
 
-    static let namedExpandedMinimum = outerPadding
-        + fileNameAllocation
-        + filePositionAllocation
-        + compactInnerAllocation
-        + expandedInnerDelta
-    static let namedCompactMinimum = outerPadding
-        + fileNameAllocation
-        + filePositionAllocation
-        + compactInnerAllocation
     static let namedFileMinimum = outerPadding
         + fileNameAllocation
         + filePositionAllocation
+    static let namedPlaybackMinimum = namedFileMinimum + playbackAllocation
 
     static func mode(
         availableWidth: CGFloat,
         hasInnerNavigation: Bool
     ) -> ViewerBottomBarLayoutMode {
-        if hasInnerNavigation {
-            if availableWidth >= namedExpandedMinimum { return .namedExpanded }
-            if availableWidth >= namedCompactMinimum { return .namedCompact }
-            return .compact
-        }
-        return availableWidth >= namedFileMinimum ? .namedExpanded : .compact
+        let namedMinimum = hasInnerNavigation ? namedPlaybackMinimum : namedFileMinimum
+        return availableWidth >= namedMinimum ? .named : .compact
     }
 }
 

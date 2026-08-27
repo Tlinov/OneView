@@ -4,14 +4,39 @@ import Testing
 
 @MainActor
 final class WindowTargetSpyView: NSView, ImageCanvasWindowTargetResponding {
-    private(set) var surfaceDeformationStates: [Bool] = []
+    private(set) var surfaceTransitions: [ImageCanvasWindowSurfaceTransitionChange] = []
 
-    func imageCanvasWindowTargetDidChange(isActive: Bool) {
-        surfaceDeformationStates.append(isActive)
+    func imageCanvasWindowSurfaceTransitionDidChange(
+        _ change: ImageCanvasWindowSurfaceTransitionChange
+    ) {
+        surfaceTransitions.append(change)
     }
 }
 
 extension ImageCanvasScrollViewTests {
+    @MainActor
+    @Test func fileShapeRetargetPublishesTheLatestRevisionAndOneRetirement() throws {
+        let size = CGSize(width: 400, height: 200)
+        let scrollView = ImageCanvasScrollView(frame: CGRect(origin: .zero, size: size))
+        let documentView = WindowTargetSpyView(frame: CGRect(origin: .zero, size: size))
+        scrollView.contentScalingMode = .documentResize
+        scrollView.documentView = documentView
+        let firstTarget = CGSize(width: 300, height: 600)
+        let latestTarget = CGSize(width: 900, height: 450)
+
+        scrollView.setWindowTargetViewport(firstTarget)
+        scrollView.setWindowTargetViewport(latestTarget)
+        scrollView.setWindowTargetViewport(nil)
+
+        let first = try #require(documentView.surfaceTransitions[0].activeTransition)
+        let latest = try #require(documentView.surfaceTransitions[1].activeTransition)
+        #expect(first.targetViewport == firstTarget)
+        #expect(latest.targetViewport == latestTarget)
+        #expect(latest.revision > first.revision)
+        #expect(documentView.surfaceTransitions[2] == .retired(revision: latest.revision))
+        #expect(documentView.surfaceTransitions.count == 3)
+    }
+
     @MainActor
     @Test func windowZoomCoversThePlannedAndAchievedViewportBeforeEitherCanAppear() {
         let imageSize = CGSize(width: 400, height: 200)
@@ -65,7 +90,7 @@ extension ImageCanvasScrollViewTests {
 
         scrollView.zoom(by: 1.1)
 
-        #expect(documentView.surfaceDeformationStates.isEmpty)
+        #expect(documentView.surfaceTransitions.isEmpty)
     }
 
     @MainActor
@@ -173,5 +198,12 @@ extension ImageCanvasScrollViewTests {
             wheel3: 0
         ) else { return nil }
         return NSEvent(cgEvent: event)
+    }
+}
+
+private extension ImageCanvasWindowSurfaceTransitionChange {
+    var activeTransition: ImageCanvasWindowSurfaceTransition? {
+        guard case let .active(transition) = self else { return nil }
+        return transition
     }
 }

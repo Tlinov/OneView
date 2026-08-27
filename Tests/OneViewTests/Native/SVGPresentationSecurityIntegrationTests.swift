@@ -34,6 +34,27 @@ extension SVGPresentationIntegrationTests {
             target === presentation.canvasView.renderingView
                 || target?.isDescendant(of: presentation.canvasView.renderingView) == true
         )
+
+        presentation.canvasView.imageCanvasWindowSurfaceTransitionDidChange(
+            .active(
+                ImageCanvasWindowSurfaceTransition(
+                    revision: 1,
+                    targetViewport: CGSize(width: 800, height: 400)
+                )
+            )
+        )
+        #expect(!presentation.canvasView.inputSurface.isHidden)
+        #expect(
+            presentation.canvasView.hitTest(
+                CGPoint(
+                    x: presentation.canvasView.bounds.midX,
+                    y: presentation.canvasView.bounds.midY
+                )
+            ) === presentation.canvasView.inputSurface
+        )
+
+        presentation.canvasView.imageCanvasWindowSurfaceTransitionDidChange(.retired(revision: 1))
+        #expect(presentation.canvasView.inputSurface.isHidden)
     }
 
     @MainActor

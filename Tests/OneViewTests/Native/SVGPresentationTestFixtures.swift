@@ -1,5 +1,49 @@
 import Foundation
 
+func svgFramesMatch(_ lhs: CGRect, _ rhs: CGRect, tolerance: CGFloat = 0.01) -> Bool {
+    abs(lhs.minX - rhs.minX) <= tolerance
+        && abs(lhs.minY - rhs.minY) <= tolerance
+        && abs(lhs.width - rhs.width) <= tolerance
+        && abs(lhs.height - rhs.height) <= tolerance
+}
+
+struct QuadrantSVGFixture {
+    let directory: URL
+    let url: URL
+    let size: CGSize
+
+    init(size: CGSize) throws {
+        self.size = size
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-quadrant-svg-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        url = directory.appendingPathComponent("quadrants.svg")
+        try writeQuadrantSVG(to: url, size: size)
+    }
+
+    func cleanUp() {
+        try? FileManager.default.removeItem(at: directory)
+    }
+}
+
+func writeQuadrantSVG(to url: URL, size: CGSize) throws {
+    let halfWidth = size.width / 2
+    let halfHeight = size.height / 2
+    try Data(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg"
+             width="\(size.width)"
+             height="\(size.height)"
+             viewBox="0 0 \(size.width) \(size.height)">
+          <rect width="\(halfWidth)" height="\(halfHeight)" fill="#ff0000"/>
+          <rect x="\(halfWidth)" width="\(halfWidth)" height="\(halfHeight)" fill="#00ff00"/>
+          <rect y="\(halfHeight)" width="\(halfWidth)" height="\(halfHeight)" fill="#0000ff"/>
+          <rect x="\(halfWidth)" y="\(halfHeight)" width="\(halfWidth)" height="\(halfHeight)" fill="#ff00ff"/>
+        </svg>
+        """.utf8
+    ).write(to: url)
+}
+
 struct StaticStyledSVGFixture {
     let directory: URL
     let url: URL

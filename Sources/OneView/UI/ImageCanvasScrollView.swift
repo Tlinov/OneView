@@ -2,7 +2,9 @@ import AppKit
 
 @MainActor
 protocol ImageCanvasWindowTargetResponding: AnyObject {
-    func imageCanvasWindowTargetDidChange(isActive: Bool)
+    func imageCanvasWindowSurfaceTransitionDidChange(
+        _ change: ImageCanvasWindowSurfaceTransitionChange
+    )
 }
 
 @MainActor
@@ -49,6 +51,7 @@ package final class ImageCanvasScrollView: NSScrollView {
     var presentationMagnification: CGFloat = 1
     var magnificationMode: MagnificationMode = .fitted
     var windowTarget: ImageCanvasWindowTarget?
+    var windowTargetRevision: UInt64 = 0
     var magnificationGesture = MagnificationGestureAccumulator()
     var scrollGestureRouter = MediaScrollGestureRouter()
     var pendingMagnificationNotification = false

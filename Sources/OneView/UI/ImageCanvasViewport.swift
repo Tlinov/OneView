@@ -1,6 +1,6 @@
 import AppKit
 
-enum ImageCanvasWindowTargetKind {
+enum ImageCanvasWindowTargetKind: Equatable {
     case animatedSurfaceDeformation
     case preparedWindowResize
 
@@ -9,10 +9,29 @@ enum ImageCanvasWindowTargetKind {
     }
 }
 
+struct ImageCanvasWindowSurfaceTransition: Equatable {
+    let revision: UInt64
+    let targetViewport: CGSize
+}
+
+enum ImageCanvasWindowSurfaceTransitionChange: Equatable {
+    case active(ImageCanvasWindowSurfaceTransition)
+    case retired(revision: UInt64)
+}
+
 struct ImageCanvasWindowTarget {
+    let revision: UInt64
     let viewport: CGSize
     let visibleFrame: CGRect?
     let kind: ImageCanvasWindowTargetKind
+
+    var surfaceTransition: ImageCanvasWindowSurfaceTransition? {
+        guard kind.deformsNativeSurface else { return nil }
+        return ImageCanvasWindowSurfaceTransition(
+            revision: revision,
+            targetViewport: viewport
+        )
+    }
 }
 
 final class ImageCenteringClipView: NSClipView {

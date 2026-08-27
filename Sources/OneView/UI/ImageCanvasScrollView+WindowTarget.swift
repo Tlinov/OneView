@@ -18,18 +18,26 @@ extension ImageCanvasScrollView {
         _ viewport: CGSize?,
         kind: ImageCanvasWindowTargetKind = .animatedSurfaceDeformation
     ) {
-        let wasDeformingSurface = windowTarget?.kind.deformsNativeSurface == true
+        let previousTransition = windowTarget?.surfaceTransition
+        windowTargetRevision &+= 1
         windowTarget = viewport.map {
             ImageCanvasWindowTarget(
+                revision: windowTargetRevision,
                 viewport: $0,
                 visibleFrame: window?.screen?.visibleFrame,
                 kind: kind
             )
         }
-        let deformsSurface = windowTarget?.kind.deformsNativeSurface == true
-        if wasDeformingSurface != deformsSurface {
-            (documentView as? ImageCanvasWindowTargetResponding)?
-                .imageCanvasWindowTargetDidChange(isActive: deformsSurface)
+        let transition = windowTarget?.surfaceTransition
+        guard previousTransition != transition,
+              let responder = documentView as? ImageCanvasWindowTargetResponding
+        else { return }
+        if let transition {
+            responder.imageCanvasWindowSurfaceTransitionDidChange(.active(transition))
+        } else if let previousTransition {
+            responder.imageCanvasWindowSurfaceTransitionDidChange(
+                .retired(revision: previousTransition.revision)
+            )
         }
     }
 

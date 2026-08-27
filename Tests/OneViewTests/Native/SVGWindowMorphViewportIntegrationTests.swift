@@ -3,11 +3,12 @@ import Foundation
 @testable import OneView
 @testable import OneViewApplication
 import Testing
+@preconcurrency import WebKit
 
 @Suite(.serialized)
 struct SVGWindowMorphViewportIntegrationTests {
     @MainActor
-    @Test func hotShapeChangeKeepsTheSVGRootInsideTheVisibleWindowViewport() async throws {
+    @Test func hotShapeChangeDeformsOneCompleteNativeSVGSurface() async throws {
         let fixture = try SVGShapeChangeFixture()
         defer { fixture.remove() }
         let viewer = ViewerModel()
@@ -38,30 +39,130 @@ struct SVGWindowMorphViewportIntegrationTests {
 
         delegate.application(application, open: [fixture.secondURL])
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            let morphing = try await waitForSVG(
+            try await assertActiveMorph(
                 viewer,
                 url: fixture.secondURL,
-                in: window,
-                targetIsActive: true
+                in: window
             )
-            let live = try await viewportState(of: morphing)
-            #expect(live.aspectRatio == "none")
-            #expect(live.hasMorphViewport)
-            #expect(abs(live.rootWidth - live.viewportWidth) < 0.01)
-            #expect(abs(live.rootHeight - live.viewportHeight) < 0.01)
         }
-
-        let settled = try await waitForSVG(
+        try await assertSettledMorph(
             viewer,
             url: fixture.secondURL,
+            in: window
+        )
+    }
+
+    @MainActor
+    @Test func nativeExecutorKeepsEveryQuadrantAtTwoTimesMagnification() async throws {
+        let fixture = try QuadrantSVGFixture(size: CGSize(width: 400, height: 200))
+        defer { fixture.cleanUp() }
+        let presentation = try SVGPresentationController(
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
+            autoplay: false
+        )
+        let canvas = presentation.canvasView
+        let initialViewport = CGSize(width: 200, height: 500)
+        let targetViewport = CGSize(width: 800, height: 400)
+        let window = NSWindow(
+            contentRect: CGRect(origin: CGPoint(x: 100, y: 100), size: initialViewport),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = canvas
+        window.orderFrontRegardless()
+        defer {
+            presentation.invalidate()
+            window.orderOut(nil)
+            window.close()
+        }
+
+        try await presentation.prepare()
+        canvas.imageCanvasSetMagnification(
+            2,
+            centeredAt: CGPoint(x: initialViewport.width / 2, y: initialViewport.height / 2)
+        )
+        canvas.imageCanvasWindowSurfaceTransitionDidChange(
+            .active(
+                ImageCanvasWindowSurfaceTransition(
+                    revision: 42,
+                    targetViewport: targetViewport
+                )
+            )
+        )
+        let rendererPixels = try await snapshotPixels(of: canvas.renderingView)
+        #expect(quadrantPalette(in: rendererPixels) == Set([1, 2, 4, 5]))
+
+        for viewport in [
+            initialViewport,
+            CGSize(width: 350, height: 475),
+            CGSize(width: 500, height: 450),
+            CGSize(width: 650, height: 425),
+        ] {
+            window.setContentSize(viewport)
+            window.contentView?.layoutSubtreeIfNeeded()
+            let geometry = canvas.nativeSurfaceGeometry
+            #expect(geometry.transitionRevision == 42)
+            #expect(geometry.rendererViewport == targetViewport)
+            #expect(svgFramesMatch(geometry.visibleFrame, canvas.bounds))
+        }
+
+        window.setContentSize(targetViewport)
+        window.contentView?.layoutSubtreeIfNeeded()
+        canvas.imageCanvasWindowSurfaceTransitionDidChange(.retired(revision: 42))
+        #expect(canvas.nativeSurfaceGeometry.transitionRevision == nil)
+        #expect(svgFramesMatch(canvas.nativeSurfaceGeometry.visibleFrame, canvas.bounds))
+    }
+
+    @MainActor
+    private func assertActiveMorph(
+        _ viewer: ViewerModel,
+        url: URL,
+        in window: NSWindow
+    ) async throws {
+        let morphing = try await waitForSVG(
+            viewer,
+            url: url,
+            in: window,
+            targetIsActive: true
+        )
+        let live = try await viewportState(of: morphing)
+        let scrollView = try #require(
+            morphing.canvasView.enclosingScrollView as? ImageCanvasScrollView
+        )
+        let targetViewport = try #require(scrollView.windowTargetViewport)
+        let surface = morphing.canvasView.nativeSurfaceGeometry
+        #expect(live.aspectRatio == nil)
+        #expect(!live.hasRuntimeMorphState)
+        #expect(abs(live.rootWidth - live.viewportWidth) < 0.01)
+        #expect(abs(live.rootHeight - live.viewportHeight) < 0.01)
+        #expect(surface.transitionRevision != nil)
+        #expect(surface.rendererViewport == targetViewport)
+        #expect(svgFramesMatch(surface.visibleFrame, morphing.canvasView.bounds))
+        let rendererPixels = try await snapshotPixels(of: morphing.canvasView.renderingView)
+        #expect(quadrantPalette(in: rendererPixels) == Set([1, 2, 4, 5]))
+    }
+
+    @MainActor
+    private func assertSettledMorph(
+        _ viewer: ViewerModel,
+        url: URL,
+        in window: NSWindow
+    ) async throws {
+        let settled = try await waitForSVG(
+            viewer,
+            url: url,
             in: window,
             targetIsActive: false
         )
         let final = try await viewportState(of: settled)
+        let finalSurface = settled.canvasView.nativeSurfaceGeometry
         #expect(!final.hasAuthoredAspectRatio)
-        #expect(!final.hasMorphViewport)
+        #expect(!final.hasRuntimeMorphState)
         #expect(abs(final.rootWidth - final.viewportWidth) < 0.01)
         #expect(abs(final.rootHeight - final.viewportHeight) < 0.01)
+        #expect(finalSurface.transitionRevision == nil)
+        #expect(svgFramesMatch(finalSurface.visibleFrame, settled.canvasView.bounds))
     }
 
     @MainActor
@@ -117,7 +218,10 @@ struct SVGWindowMorphViewportIntegrationTests {
               return {
                 aspectRatio: root.getAttribute('preserveAspectRatio'),
                 hasAuthoredAspectRatio: root.hasAttribute('preserveAspectRatio'),
-                hasMorphViewport: Boolean(window.__oneviewMorphViewport),
+                hasRuntimeMorphState: Object.prototype.hasOwnProperty.call(
+                  window,
+                  '__oneviewMorphViewport'
+                ) || Object.prototype.hasOwnProperty.call(window, '__oneviewAspectRatio'),
                 rootWidth: bounds.width,
                 rootHeight: bounds.height,
                 viewportWidth: window.visualViewport?.width ?? window.innerWidth,
@@ -130,19 +234,72 @@ struct SVGWindowMorphViewportIntegrationTests {
         return try SVGViewportState(
             aspectRatio: payload["aspectRatio"] as? String,
             hasAuthoredAspectRatio: #require(payload["hasAuthoredAspectRatio"] as? Bool),
-            hasMorphViewport: #require(payload["hasMorphViewport"] as? Bool),
+            hasRuntimeMorphState: #require(payload["hasRuntimeMorphState"] as? Bool),
             rootWidth: #require(payload["rootWidth"] as? NSNumber).doubleValue,
             rootHeight: #require(payload["rootHeight"] as? NSNumber).doubleValue,
             viewportWidth: #require(payload["viewportWidth"] as? NSNumber).doubleValue,
             viewportHeight: #require(payload["viewportHeight"] as? NSNumber).doubleValue
         )
     }
+
+    @MainActor
+    private func snapshotPixels(of webView: WKWebView) async throws -> CGImage {
+        let configuration = WKSnapshotConfiguration()
+        configuration.rect = webView.bounds
+        let image = try await withCheckedThrowingContinuation { continuation in
+            webView.takeSnapshot(with: configuration) { image, error in
+                if let image {
+                    continuation.resume(returning: image)
+                } else {
+                    continuation.resume(
+                        throwing: error ?? SVGWindowMorphTestError.snapshotUnavailable
+                    )
+                }
+            }
+        }
+        return try #require(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+    }
+
+    private func quadrantPalette(in image: CGImage) -> Set<Int> {
+        let bytesPerRow = image.width * 4
+        var bytes = Data(count: bytesPerRow * image.height)
+        bytes.withUnsafeMutableBytes { storage in
+            guard let context = CGContext(
+                data: storage.baseAddress,
+                width: image.width,
+                height: image.height,
+                bitsPerComponent: 8,
+                bytesPerRow: bytesPerRow,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                    | CGBitmapInfo.byteOrder32Big.rawValue
+            ) else { return }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        return bytes.withUnsafeBytes { storage in
+            let samples = [
+                (image.width / 4, image.height / 4),
+                (image.width * 3 / 4, image.height / 4),
+                (image.width / 4, image.height * 3 / 4),
+                (image.width * 3 / 4, image.height * 3 / 4),
+            ]
+            return Set(samples.map { column, row in
+                let offset = row * bytesPerRow + column * 4
+                let red = storage[offset]
+                let green = storage[offset + 1]
+                let blue = storage[offset + 2]
+                return (red > 160 ? 1 : 0)
+                    | (green > 160 ? 2 : 0)
+                    | (blue > 160 ? 4 : 0)
+            })
+        }
+    }
 }
 
 private struct SVGViewportState {
     let aspectRatio: String?
     let hasAuthoredAspectRatio: Bool
-    let hasMorphViewport: Bool
+    let hasRuntimeMorphState: Bool
     let rootWidth: Double
     let rootHeight: Double
     let viewportWidth: Double
@@ -162,33 +319,16 @@ private struct SVGShapeChangeFixture {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         firstURL = directory.appendingPathComponent("01.svg")
         secondURL = directory.appendingPathComponent("02.svg")
-        try Self.writeQuadrants(to: firstURL, size: firstSize)
-        try Self.writeQuadrants(to: secondURL, size: secondSize)
+        try writeQuadrantSVG(to: firstURL, size: firstSize)
+        try writeQuadrantSVG(to: secondURL, size: secondSize)
     }
 
     func remove() {
         try? FileManager.default.removeItem(at: directory)
     }
-
-    private static func writeQuadrants(to url: URL, size: CGSize) throws {
-        let halfWidth = size.width / 2
-        let halfHeight = size.height / 2
-        try Data(
-            """
-            <svg xmlns="http://www.w3.org/2000/svg"
-                 width="\(size.width)"
-                 height="\(size.height)"
-                 viewBox="0 0 \(size.width) \(size.height)">
-              <rect width="\(halfWidth)" height="\(halfHeight)" fill="#ff0000"/>
-              <rect x="\(halfWidth)" width="\(halfWidth)" height="\(halfHeight)" fill="#00ff00"/>
-              <rect y="\(halfHeight)" width="\(halfWidth)" height="\(halfHeight)" fill="#0000ff"/>
-              <rect x="\(halfWidth)" y="\(halfHeight)" width="\(halfWidth)" height="\(halfHeight)" fill="#ff00ff"/>
-            </svg>
-            """.utf8
-        ).write(to: url)
-    }
 }
 
 private enum SVGWindowMorphTestError: Error {
     case timedOut(URL)
+    case snapshotUnavailable
 }

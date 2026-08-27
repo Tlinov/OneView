@@ -32,7 +32,6 @@ package final class SVGPresentationController: NSObject, ObservableObject {
     private var navigationReceipt: WebKitFrameProbe.NavigationReceipt?
     private var isPrepared = false
     private var isInvalidated = false
-    private var isWindowMorphing = false
     private lazy var viewportTransaction = SVGViewportTransaction(
         webView: webView,
         canvasView: canvasView,
@@ -86,9 +85,6 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         webView.navigationDelegate = self
         webView.allowsMagnification = false
         webView.underPageBackgroundColor = .clear
-        canvasView.windowTargetChanged = { [weak self] isActive in
-            self?.setWindowMorphing(isActive)
-        }
         canvasView.viewportTransaction = viewportTransaction
         canvasView.inputSurface.assetURL = fileURL
         canvasView.inputSurface.copyToPasteboard = { [weak self] pasteboard in
@@ -225,17 +221,10 @@ private extension SVGPresentationController {
         try await runtimeBridge.synchronizeInitialState(
             hasAnimation: hasAnimation,
             isPlaying: isPlaying,
-            isWindowMorphing: isWindowMorphing,
             deadline: firstFrameDeadline
         )
         try await prepareFirstCompositorFrame(deadline: firstFrameDeadline)
         isPrepared = true
-    }
-
-    private func setWindowMorphing(_ isActive: Bool) {
-        guard isWindowMorphing != isActive else { return }
-        isWindowMorphing = isActive
-        applyMorphState()
     }
 
     private func prepareFirstCompositorFrame(
@@ -339,11 +328,6 @@ private extension SVGPresentationController {
     private func applyPlaybackState() {
         guard isPrepared, !isInvalidated else { return }
         runtimeBridge.applyPlayback(isPlaying: isPlaying)
-    }
-
-    private func applyMorphState() {
-        guard isPrepared, !isInvalidated else { return }
-        runtimeBridge.applyMorph(isWindowMorphing: isWindowMorphing)
     }
 
     private func copyDocument(to pasteboard: NSPasteboard) -> Bool {

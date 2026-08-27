@@ -129,35 +129,15 @@ final class SVGRuntimeBridge {
     func synchronizeInitialState(
         hasAnimation: Bool,
         isPlaying: Bool,
-        isWindowMorphing: Bool,
         deadline: PresentationReadinessDeadline
     ) async throws {
         if hasAnimation {
             try await synchronizePlayback(isPlaying: isPlaying, deadline: deadline)
         }
-        if isWindowMorphing {
-            try await synchronizeMorph(isWindowMorphing: true, deadline: deadline)
-        }
-    }
-
-    func synchronizeMorph(
-        isWindowMorphing: Bool,
-        deadline: PresentationReadinessDeadline
-    ) async throws {
-        _ = try await frameProbe.evaluateJavaScript(
-            morphScript(isWindowMorphing: isWindowMorphing),
-            in: webView,
-            timeout: deadline.remaining()
-        )
-        try deadline.check()
     }
 
     func applyPlayback(isPlaying: Bool) {
         webView.evaluateJavaScript(playbackScript(isPlaying: isPlaying)) { _, _ in }
-    }
-
-    func applyMorph(isWindowMorphing: Bool) {
-        webView.evaluateJavaScript(morphScript(isWindowMorphing: isWindowMorphing)) { _, _ in }
     }
 
     private func playbackScript(isPlaying: Bool) -> String {
@@ -169,58 +149,6 @@ final class SVGRuntimeBridge {
           else root?.pauseAnimations?.();
           for (const animation of (document.getAnimations?.() || [])) {
             if (playing) animation.play(); else animation.pause();
-          }
-        })()
-        """
-    }
-
-    private func morphScript(isWindowMorphing: Bool) -> String {
-        """
-        (() => {
-          const root = document.documentElement;
-          if (!root) return;
-          if (\(isWindowMorphing ? "true" : "false")) {
-            if (!Object.prototype.hasOwnProperty.call(window, '__oneviewAspectRatio')) {
-              window.__oneviewAspectRatio = root.hasAttribute('preserveAspectRatio')
-                ? root.getAttribute('preserveAspectRatio') : null;
-            }
-            if (!window.__oneviewMorphViewport
-                && typeof CSSStyleSheet === 'function'
-                && 'adoptedStyleSheets' in document) {
-              const sheet = new CSSStyleSheet();
-              document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-              const visualViewport = window.visualViewport;
-              const sync = () => {
-                const width = visualViewport?.width ?? window.innerWidth;
-                const height = visualViewport?.height ?? window.innerHeight;
-                if (!(width > 0) || !(height > 0)) return;
-                sheet.replaceSync(
-                  `:root { width: ${width}px !important; height: ${height}px !important; }`
-                );
-              };
-              window.addEventListener('resize', sync);
-              visualViewport?.addEventListener('resize', sync);
-              window.__oneviewMorphViewport = { sheet, sync, visualViewport };
-            }
-            if (window.__oneviewMorphViewport) {
-              window.__oneviewMorphViewport.sync();
-              root.setAttribute('preserveAspectRatio', 'none');
-            }
-          } else {
-            if (Object.prototype.hasOwnProperty.call(window, '__oneviewAspectRatio')) {
-              if (window.__oneviewAspectRatio === null) root.removeAttribute('preserveAspectRatio');
-              else root.setAttribute('preserveAspectRatio', window.__oneviewAspectRatio);
-              delete window.__oneviewAspectRatio;
-            }
-            const morphViewport = window.__oneviewMorphViewport;
-            if (morphViewport && 'adoptedStyleSheets' in document) {
-              window.removeEventListener('resize', morphViewport.sync);
-              morphViewport.visualViewport?.removeEventListener('resize', morphViewport.sync);
-              document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
-                sheet => sheet !== morphViewport.sheet
-              );
-              delete window.__oneviewMorphViewport;
-            }
           }
         })()
         """

@@ -16,6 +16,7 @@ final class ViewerWindowCoordinator {
     private var preparationHostView: PresentationPreparationHostView?
     private var viewerHostingView: NSHostingView<ViewerWindowRoot>?
     private var binding: ViewerWindowBinding?
+    private(set) var windowMaterial: ViewerWindowMaterialController?
     private var pendingPresentationAssetID: URL?
     private var presentationTask: Task<Void, Never>?
 
@@ -91,13 +92,15 @@ final class ViewerWindowCoordinator {
             backing: .buffered,
             defer: false
         )
-        configure(window, contentView: hostingView)
+        let windowMaterial = configure(window, contentView: hostingView)
         presentationGeometry.attach(to: window)
         self.window = window
+        self.windowMaterial = windowMaterial
         viewerHostingView = hostingView
         binding = ViewerWindowBinding(
             viewer: viewer,
             window: window,
+            windowMaterial: windowMaterial,
             hostingView: hostingView,
             mountPending: { [weak self] candidate in
                 self?.mountPending(candidate)
@@ -149,26 +152,22 @@ final class ViewerWindowCoordinator {
         )
     }
 
-    private func configure(_ window: NSWindow, contentView: NSView) {
-        let container = NSView(frame: CGRect(
-            origin: .zero,
+    private func configure(
+        _ window: NSWindow,
+        contentView: NSView
+    ) -> ViewerWindowMaterialController {
+        let material = ViewerWindowMaterialController(
             size: ViewerPresentationGeometryController.emptyContentSize
-        ))
-        let windowGlass = NSGlassEffectView(frame: container.bounds)
-        windowGlass.autoresizingMask = [.width, .height]
-        windowGlass.style = .regular
-        let glassContent = NSView(frame: windowGlass.bounds)
-        glassContent.autoresizingMask = [.width, .height]
-        windowGlass.contentView = glassContent
-        container.addSubview(windowGlass)
-        let preparationHostView = PresentationPreparationHostView(frame: container.bounds)
+        )
+        let glassContent = material.contentView
+        let preparationHostView = PresentationPreparationHostView(frame: glassContent.bounds)
         preparationHostView.autoresizingMask = [.width, .height]
-        container.addSubview(preparationHostView)
+        glassContent.addSubview(preparationHostView)
         self.preparationHostView = preparationHostView
-        contentView.frame = container.bounds
+        contentView.frame = glassContent.bounds
         contentView.autoresizingMask = [.width, .height]
-        container.addSubview(contentView)
-        window.contentView = container
+        glassContent.addSubview(contentView)
+        window.contentView = material.glassView
         window.setContentSize(ViewerPresentationGeometryController.emptyContentSize)
         window.title = "OneView"
         window.setAccessibilityIdentifier("viewer.window")
@@ -183,6 +182,7 @@ final class ViewerWindowCoordinator {
         window.tabbingMode = .disallowed
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.center()
+        return material
     }
 
     private func mountPending(_ candidate: PresentationCandidate?) {

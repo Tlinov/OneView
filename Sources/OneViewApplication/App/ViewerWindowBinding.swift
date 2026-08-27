@@ -5,7 +5,7 @@ import OneView
 /// Owns every observation that binds ViewerModel and NSWindow state: title,
 /// chrome, accessibility, pending mounting and window/display notifications.
 @MainActor
-final class ViewerWindowBinding {
+final class ViewerWindowBinding: NSObject, NSWindowDelegate {
     typealias PresentationStateDidChange = (
         ViewerModel.State,
         ImageAsset?,
@@ -13,11 +13,13 @@ final class ViewerWindowBinding {
     ) -> Void
 
     private let viewer: ViewerModel
+    private weak var windowMaterial: ViewerWindowMaterialController?
     private var observations = Set<AnyCancellable>()
 
     init(
         viewer: ViewerModel,
         window: NSWindow,
+        windowMaterial: ViewerWindowMaterialController,
         hostingView: NSView,
         mountPending: @escaping (PresentationCandidate?) -> Void,
         stateDidChange: @escaping (ViewerModel.State) -> Void,
@@ -26,6 +28,9 @@ final class ViewerWindowBinding {
         manualResizeDidEnd: @escaping () -> Void
     ) {
         self.viewer = viewer
+        self.windowMaterial = windowMaterial
+        super.init()
+        window.delegate = self
 
         viewer.$pendingCandidate
             .sink(receiveValue: mountPending)
@@ -48,7 +53,16 @@ final class ViewerWindowBinding {
             manualResizeDidEnd: manualResizeDidEnd
         )
         bindChrome(to: window)
+        bindFullScreen(to: window, material: windowMaterial)
         bindAccessibility(to: hostingView)
+    }
+
+    func windowDidFailToEnterFullScreen(_: NSWindow) {
+        windowMaterial?.didFailToEnterFullScreen()
+    }
+
+    func windowDidFailToExitFullScreen(_: NSWindow) {
+        windowMaterial?.didFailToExitFullScreen()
     }
 
     private func bindWindowNotifications(
@@ -79,15 +93,38 @@ final class ViewerWindowBinding {
                 Self.applyChromeVisibility(isVisible, to: window)
             }
             .store(in: &observations)
+    }
 
-        for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
-            NotificationCenter.default.publisher(for: name, object: window)
-                .sink { [weak viewer, weak window] _ in
-                    guard let viewer, let window else { return }
-                    Self.applyChromeVisibility(viewer.showsChrome, to: window)
-                }
-                .store(in: &observations)
-        }
+    private func bindFullScreen(
+        to window: NSWindow,
+        material: ViewerWindowMaterialController
+    ) {
+        NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification, object: window)
+            .sink { [weak material] _ in material?.willEnterFullScreen() }
+            .store(in: &observations)
+
+        NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification, object: window)
+            .sink { [weak self, weak window, weak material] _ in
+                material?.didEnterFullScreen()
+                self?.restoreChrome(on: window)
+            }
+            .store(in: &observations)
+
+        NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification, object: window)
+            .sink { [weak material] _ in material?.willExitFullScreen() }
+            .store(in: &observations)
+
+        NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification, object: window)
+            .sink { [weak self, weak window, weak material] _ in
+                material?.didExitFullScreen()
+                self?.restoreChrome(on: window)
+            }
+            .store(in: &observations)
+    }
+
+    private func restoreChrome(on window: NSWindow?) {
+        guard let window else { return }
+        Self.applyChromeVisibility(viewer.showsChrome, to: window)
     }
 
     private func bindAccessibility(to hostingView: NSView) {

@@ -5,7 +5,7 @@ import Testing
 
 @MainActor
 struct ViewerWindowMaterialTests {
-    @Test func viewerWindowOwnsOneBehindWindowSystemMaterial() throws {
+    @Test func viewerWindowOwnsOneNativeLiquidGlassSurface() throws {
         let coordinator = ViewerWindowCoordinator(
             viewer: ViewerModel(),
             controls: ViewerControls(),
@@ -16,10 +16,9 @@ struct ViewerWindowMaterialTests {
 
         #expect(!window.isOpaque)
         #expect(window.backgroundColor.alphaComponent == 0)
-        let material = try #require(window.contentView?.subviews.first as? NSVisualEffectView)
-        #expect(material.material == .underWindowBackground)
-        #expect(material.blendingMode == .behindWindow)
-        #expect(material.state == .followsWindowActiveState)
+        let glass = try #require(window.contentView?.subviews.first as? NSGlassEffectView)
+        #expect(glass.style == .regular)
+        #expect(glass.contentView != nil)
     }
 
     @Test func textWindowRevealsMoreOfTheSameMaterialTowardTheBottom() {

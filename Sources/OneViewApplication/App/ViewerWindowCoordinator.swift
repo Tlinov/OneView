@@ -154,12 +154,13 @@ final class ViewerWindowCoordinator {
             origin: .zero,
             size: ViewerPresentationGeometryController.emptyContentSize
         ))
-        let windowMaterial = NSVisualEffectView(frame: container.bounds)
-        windowMaterial.autoresizingMask = [.width, .height]
-        windowMaterial.material = .underWindowBackground
-        windowMaterial.blendingMode = .behindWindow
-        windowMaterial.state = .followsWindowActiveState
-        container.addSubview(windowMaterial)
+        let windowGlass = NSGlassEffectView(frame: container.bounds)
+        windowGlass.autoresizingMask = [.width, .height]
+        windowGlass.style = .regular
+        let glassContent = NSView(frame: windowGlass.bounds)
+        glassContent.autoresizingMask = [.width, .height]
+        windowGlass.contentView = glassContent
+        container.addSubview(windowGlass)
         let preparationHostView = PresentationPreparationHostView(frame: container.bounds)
         preparationHostView.autoresizingMask = [.width, .height]
         container.addSubview(preparationHostView)

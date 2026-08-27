@@ -297,6 +297,9 @@ final class TextDocumentPresentationSurface {
         behavior: TextDocumentSurfaceBehavior
     ) -> Bool {
         guard !isInvalidated else { return false }
+        if webView.frame != canvasView.bounds {
+            webView.frame = canvasView.bounds
+        }
         finder.attach(to: webView)
         webView.textFinder = finder
         let requiresRendererUpdate = coordinator.updateActive(

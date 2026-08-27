@@ -10,12 +10,21 @@ struct ViewerChrome: View {
         Group {
             if viewer.showsChrome {
                 ZStack {
-                    if case let .text(textPresentation)? = presentation {
+                    switch presentation {
+                    case let .text(textPresentation)?:
                         TextDocumentViewerChrome(
                             presentation: textPresentation,
                             asset: asset
                         )
-                    } else {
+                    case .video?:
+                        VStack(spacing: 0) {
+                            ViewerCenteredFileTitle(
+                                asset: asset,
+                                presentation: presentation
+                            )
+                            Spacer(minLength: 0)
+                        }
+                    default:
                         VStack {
                             Spacer()
                             ViewerBottomBar(asset: asset, presentation: presentation)

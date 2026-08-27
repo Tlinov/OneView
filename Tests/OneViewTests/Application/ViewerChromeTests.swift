@@ -43,4 +43,12 @@ struct ViewerChromeTests {
             hasInnerNavigation: false
         ) == .compact)
     }
+
+    @MainActor
+    @Test func continuousVideoPlaybackBelongsToItsNativeSurface() {
+        #expect(ViewerBottomBar.hasCustomPlaybackControls(.discreteFrames(count: 2)))
+        #expect(ViewerBottomBar.hasCustomPlaybackControls(.authored))
+        #expect(!ViewerBottomBar.hasCustomPlaybackControls(.continuous))
+        #expect(!ViewerBottomBar.hasCustomPlaybackControls(nil))
+    }
 }

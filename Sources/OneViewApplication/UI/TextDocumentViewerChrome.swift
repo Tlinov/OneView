@@ -24,13 +24,10 @@ struct TextDocumentViewerChrome: View {
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
-                ViewerFileIdentityControl(
+                ViewerCenteredFileTitle(
                     asset: asset,
-                    presentation: .text(presentation),
-                    appearance: .centeredTitle
+                    presentation: .text(presentation)
                 )
-                .padding(.top, 12)
-                .padding(.horizontal, 118)
                 Spacer(minLength: 0)
             }
 

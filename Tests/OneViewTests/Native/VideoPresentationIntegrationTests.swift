@@ -113,7 +113,7 @@ struct VideoPresentationIntegrationTests {
     }
 
     @MainActor
-    @Test func pendingVideoWaitsForOneExactPlayerLayerFrame() async throws {
+    @Test func pendingVideoWaitsForTheExactNativePlayerViewFrame() async throws {
         let url = try #require(
             Bundle.module.url(
                 forResource: "video-playback",

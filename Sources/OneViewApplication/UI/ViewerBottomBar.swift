@@ -87,8 +87,6 @@ struct ViewerBottomBar: View {
             )
         case let (.svg(svg)?, .authored?):
             SVGPlaybackButton(presentation: svg, togglePlayback: viewer.togglePlayback)
-        case let (.video(playback)?, .continuous?):
-            VideoTimelineNavigator(playback: playback, compact: compact)
         default:
             EmptyView()
         }
@@ -111,7 +109,16 @@ struct ViewerBottomBar: View {
     }
 
     private var hasInnerMediaNavigation: Bool {
-        presentation?.capabilities.playback != nil
+        Self.hasCustomPlaybackControls(presentation?.capabilities.playback)
+    }
+
+    static func hasCustomPlaybackControls(
+        _ playback: PresentationPlaybackCapability?
+    ) -> Bool {
+        switch playback {
+        case .discreteFrames?, .authored?: true
+        case .continuous?, nil: false
+        }
     }
 }
 

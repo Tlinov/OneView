@@ -1,3 +1,5 @@
+import AppKit
+import Combine
 import CoreGraphics
 import Foundation
 @testable import OneView
@@ -133,6 +135,26 @@ struct ViewerBehaviorIntegrationTests {
         try FileManager.default.copyItem(at: source, to: second)
         let preferences = OneViewPreferences()
         let viewer = ViewerModel(preferences: preferences)
+        let preparationHost = PresentationPreparationHostView(
+            frame: CGRect(x: 0, y: 0, width: 640, height: 480)
+        )
+        let window = NSWindow(
+            contentRect: preparationHost.bounds,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = preparationHost
+        window.orderFrontRegardless()
+        let pendingMount = viewer.$pendingCandidate.sink { candidate in
+            preparationHost.mount(candidate?.presentation)
+        }
+        defer {
+            pendingMount.cancel()
+            preparationHost.mount(nil)
+            viewer.suspendPlayback()
+            window.orderOut(nil)
+        }
 
         viewer.open(first)
         try await waitUntil { viewer.behaviorVideoAssetID == first }
@@ -149,7 +171,6 @@ struct ViewerBehaviorIntegrationTests {
                 && (viewer.behaviorVideoPlayback?.currentTime ?? 0) > 0.01
         }
         #expect((viewer.behaviorVideoPlayback?.currentTime ?? 0) > 0)
-        viewer.suspendPlayback()
     }
 
     @MainActor

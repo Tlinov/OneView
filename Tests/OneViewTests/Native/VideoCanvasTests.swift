@@ -1,11 +1,25 @@
 import AppKit
 @preconcurrency import AVFoundation
+@preconcurrency import AVKit
 @testable import OneView
 @testable import OneViewApplication
 import SwiftUI
 import Testing
 
 struct VideoCanvasTests {
+    @MainActor
+    @Test func videoSurfaceOwnsTheSystemFloatingPlaybackControls() {
+        let surface = VideoSurfaceView()
+        let nativePlayerView: AVPlayerView = surface
+
+        #expect(nativePlayerView.controlsStyle == .floating)
+        #expect(!nativePlayerView.showsSharingServiceButton)
+        #expect(!nativePlayerView.showsFullScreenToggleButton)
+        #expect(!nativePlayerView.allowsPictureInPicturePlayback)
+        #expect(!nativePlayerView.allowsVideoFrameAnalysis)
+        #expect(nativePlayerView.speeds.isEmpty)
+    }
+
     @MainActor
     @Test func singleClickIsOwnedByTheVideoSurface() throws {
         let surface = VideoSurfaceView()
@@ -45,7 +59,7 @@ struct VideoCanvasTests {
         hosting.view.frame = CGRect(x: 0, y: 0, width: 640, height: 360)
         hosting.view.layoutSubtreeIfNeeded()
 
-        #expect(surface.accessibilityRole() == .image)
+        #expect(surface.accessibilityRole() == .group)
         #expect(surface.accessibilityLabel() == "main-video.mov")
     }
 
@@ -74,7 +88,7 @@ struct VideoCanvasTests {
             allowsEditing: false
         )
 
-        #expect(playback.canvasView.accessibilityRole() == .image)
+        #expect(playback.canvasView.accessibilityRole() == .group)
         #expect(playback.canvasView.accessibilityLabel() == "embedded-video.mov")
     }
 

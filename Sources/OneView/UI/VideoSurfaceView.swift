@@ -1,34 +1,31 @@
 import AppKit
 @preconcurrency import AVFoundation
+@preconcurrency import AVKit
 
-package final class VideoSurfaceView: NSView {
-    private let videoLayer = AVPlayerLayer()
+package final class VideoSurfaceView: AVPlayerView {
     private var didClaimInitialFocus = false
 
     package var singleClick: () -> Void = {}
     var representedURL: URL?
 
-    var player: AVPlayer? {
-        get { videoLayer.player }
-        set { videoLayer.player = newValue }
-    }
-
     var hasDrawableFrame: Bool {
-        bounds.width > 0 && bounds.height > 0 && videoLayer.isReadyForDisplay
+        bounds.width > 0 && bounds.height > 0 && isReadyForDisplay
     }
 
-    /// AVPlayerLayer owns first-frame readiness. Exposing its KVO signal as a
-    /// bounded stream lets the presentation lifecycle wait without polling the
-    /// main run loop or guessing from the view hierarchy.
+    /// AVPlayerView owns both the exact video frame and its native controls.
+    /// Its public readiness signal keeps preparation tied to that same surface.
     func readyForDisplayEvents() -> AsyncStream<Bool> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
-            let observation = videoLayer.observe(
+            let observation = observe(
                 \.isReadyForDisplay,
                 options: [.initial, .new]
-            ) { layer, _ in
-                continuation.yield(layer.isReadyForDisplay)
+            ) { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    continuation.yield(isReadyForDisplay)
+                }
             }
-            let owner = VideoLayerObservationOwner(observation)
+            let owner = VideoSurfaceObservationOwner(observation)
             continuation.onTermination = { _ in
                 Task { @MainActor in owner.invalidate() }
             }
@@ -36,30 +33,24 @@ package final class VideoSurfaceView: NSView {
     }
 
     func invalidate() {
-        videoLayer.player = nil
+        player = nil
         representedURL = nil
         removeFromSuperview()
     }
 
     package func updateAccessibility(name: String) {
-        setAccessibilityRole(.image)
+        setAccessibilityRole(.group)
         setAccessibilityLabel(name)
-    }
-
-    override package func makeBackingLayer() -> CALayer {
-        videoLayer
     }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        videoLayer.videoGravity = .resizeAspect
-        wantsLayer = true
+        configurePlaybackSurface()
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
-        videoLayer.videoGravity = .resizeAspect
-        wantsLayer = true
+        configurePlaybackSurface()
     }
 
     override package func acceptsFirstMouse(for _: NSEvent?) -> Bool {
@@ -88,13 +79,24 @@ package final class VideoSurfaceView: NSView {
     }
 
     override package func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: event)
         guard event.clickCount == 1 else { return }
         singleClick()
+    }
+
+    private func configurePlaybackSurface() {
+        controlsStyle = .floating
+        videoGravity = .resizeAspect
+        showsSharingServiceButton = false
+        showsFullScreenToggleButton = false
+        allowsPictureInPicturePlayback = false
+        allowsVideoFrameAnalysis = false
+        speeds = []
     }
 }
 
 @MainActor
-private final class VideoLayerObservationOwner {
+private final class VideoSurfaceObservationOwner {
     private let observation: NSKeyValueObservation
 
     init(_ observation: NSKeyValueObservation) {

@@ -24,10 +24,8 @@ package final class VideoPlaybackController: ObservableObject {
     private var endObserver: VideoObserverToken?
     private var interruptionObservers: [VideoObserverToken] = []
     private var timeControlObserver: NSKeyValueObservation?
-    private var previewSeekTask: Task<Void, Never>?
     private var preparationTask: Task<Void, Error>?
     private let firstFrameReadiness: FirstFrameReadiness
-    private var isScrubbing = false
     private var isPrepared = false
     private var isInvalidated = false
 
@@ -71,7 +69,6 @@ package final class VideoPlaybackController: ObservableObject {
     }
 
     isolated deinit {
-        previewSeekTask?.cancel()
         player.pause()
         if let timeObserver {
             player.removeTimeObserver(timeObserver.value)
@@ -89,9 +86,6 @@ package final class VideoPlaybackController: ObservableObject {
         isInvalidated = true
         preparationTask?.cancel()
         preparationTask = nil
-        previewSeekTask?.cancel()
-        previewSeekTask = nil
-        isScrubbing = false
         pause()
         if let timeObserver {
             player.removeTimeObserver(timeObserver.value)
@@ -156,43 +150,16 @@ package final class VideoPlaybackController: ObservableObject {
     }
 
     package func seek(to time: TimeInterval) {
-        previewSeekTask?.cancel()
-        previewSeekTask = nil
-        isScrubbing = false
         performSeek(to: constrainedTime(time), tolerance: .zero)
     }
 
-    package func previewSeek(to time: TimeInterval) {
-        let target = constrainedTime(time)
-        isScrubbing = true
-        currentTime = target
-        previewSeekTask?.cancel()
-        previewSeekTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(16))
-            guard let self, !Task.isCancelled else { return }
-            previewSeekTask = nil
-            performSeek(
-                to: target,
-                tolerance: CMTime(seconds: 1.0 / 30.0, preferredTimescale: 600)
-            )
-        }
-    }
-
-    package func commitPreviewSeek() {
-        previewSeekTask?.cancel()
-        previewSeekTask = nil
-        performSeek(to: currentTime, tolerance: .zero)
-        isScrubbing = false
-    }
-
     package func acceptObservedTime(_ time: TimeInterval) {
-        guard !isScrubbing, time.isFinite else { return }
+        guard time.isFinite else { return }
         currentTime = constrainedTime(time)
     }
 
     package func acceptPlaybackEnded() {
         isPlaying = false
-        guard !isScrubbing else { return }
         currentTime = duration
     }
 

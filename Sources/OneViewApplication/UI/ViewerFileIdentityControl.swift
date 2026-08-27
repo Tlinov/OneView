@@ -60,3 +60,18 @@ struct ViewerFileIdentityControl: View {
         }
     }
 }
+
+struct ViewerCenteredFileTitle: View {
+    let asset: ImageAsset
+    let presentation: PreparedPresentation?
+
+    var body: some View {
+        ViewerFileIdentityControl(
+            asset: asset,
+            presentation: presentation,
+            appearance: .centeredTitle
+        )
+        .padding(.top, 12)
+        .padding(.horizontal, 118)
+    }
+}

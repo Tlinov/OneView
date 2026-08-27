@@ -7,7 +7,7 @@ import Testing
 @Suite(.serialized)
 struct SVGWindowMorphViewportIntegrationTests {
     @MainActor
-    @Test func hotShapeChangeKeepsTheSVGRootInsideTheLiveWindowViewport() async throws {
+    @Test func hotShapeChangeKeepsTheSVGRootInsideTheVisibleWindowViewport() async throws {
         let fixture = try SVGShapeChangeFixture()
         defer { fixture.remove() }
         let viewer = ViewerModel()
@@ -46,7 +46,7 @@ struct SVGWindowMorphViewportIntegrationTests {
             )
             let live = try await viewportState(of: morphing)
             #expect(live.aspectRatio == "none")
-            #expect(live.hasMorphStyle)
+            #expect(live.hasMorphViewport)
             #expect(abs(live.rootWidth - live.viewportWidth) < 0.01)
             #expect(abs(live.rootHeight - live.viewportHeight) < 0.01)
         }
@@ -59,7 +59,7 @@ struct SVGWindowMorphViewportIntegrationTests {
         )
         let final = try await viewportState(of: settled)
         #expect(!final.hasAuthoredAspectRatio)
-        #expect(!final.hasMorphStyle)
+        #expect(!final.hasMorphViewport)
         #expect(abs(final.rootWidth - final.viewportWidth) < 0.01)
         #expect(abs(final.rootHeight - final.viewportHeight) < 0.01)
     }
@@ -117,11 +117,11 @@ struct SVGWindowMorphViewportIntegrationTests {
               return {
                 aspectRatio: root.getAttribute('preserveAspectRatio'),
                 hasAuthoredAspectRatio: root.hasAttribute('preserveAspectRatio'),
-                hasMorphStyle: Boolean(window.__oneviewMorphStyle),
+                hasMorphViewport: Boolean(window.__oneviewMorphViewport),
                 rootWidth: bounds.width,
                 rootHeight: bounds.height,
-                viewportWidth: window.innerWidth,
-                viewportHeight: window.innerHeight
+                viewportWidth: window.visualViewport?.width ?? window.innerWidth,
+                viewportHeight: window.visualViewport?.height ?? window.innerHeight
               };
             })()
             """
@@ -130,7 +130,7 @@ struct SVGWindowMorphViewportIntegrationTests {
         return try SVGViewportState(
             aspectRatio: payload["aspectRatio"] as? String,
             hasAuthoredAspectRatio: #require(payload["hasAuthoredAspectRatio"] as? Bool),
-            hasMorphStyle: #require(payload["hasMorphStyle"] as? Bool),
+            hasMorphViewport: #require(payload["hasMorphViewport"] as? Bool),
             rootWidth: #require(payload["rootWidth"] as? NSNumber).doubleValue,
             rootHeight: #require(payload["rootHeight"] as? NSNumber).doubleValue,
             viewportWidth: #require(payload["viewportWidth"] as? NSNumber).doubleValue,
@@ -142,7 +142,7 @@ struct SVGWindowMorphViewportIntegrationTests {
 private struct SVGViewportState {
     let aspectRatio: String?
     let hasAuthoredAspectRatio: Bool
-    let hasMorphStyle: Bool
+    let hasMorphViewport: Bool
     let rootWidth: Double
     let rootHeight: Double
     let viewportWidth: Double
@@ -153,7 +153,7 @@ private struct SVGShapeChangeFixture {
     let directory: URL
     let firstURL: URL
     let secondURL: URL
-    let firstSize = CGSize(width: 800, height: 390)
+    let firstSize = CGSize(width: 390, height: 800)
     let secondSize = CGSize(width: 1600, height: 780)
 
     init() throws {

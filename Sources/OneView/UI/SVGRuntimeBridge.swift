@@ -184,28 +184,42 @@ final class SVGRuntimeBridge {
               window.__oneviewAspectRatio = root.hasAttribute('preserveAspectRatio')
                 ? root.getAttribute('preserveAspectRatio') : null;
             }
-            if (!window.__oneviewMorphStyle
+            if (!window.__oneviewMorphViewport
                 && typeof CSSStyleSheet === 'function'
                 && 'adoptedStyleSheets' in document) {
               const sheet = new CSSStyleSheet();
-              sheet.replaceSync(
-                ':root { width: 100vw !important; height: 100vh !important; }'
-              );
               document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-              window.__oneviewMorphStyle = sheet;
+              const visualViewport = window.visualViewport;
+              const sync = () => {
+                const width = visualViewport?.width ?? window.innerWidth;
+                const height = visualViewport?.height ?? window.innerHeight;
+                if (!(width > 0) || !(height > 0)) return;
+                sheet.replaceSync(
+                  `:root { width: ${width}px !important; height: ${height}px !important; }`
+                );
+              };
+              window.addEventListener('resize', sync);
+              visualViewport?.addEventListener('resize', sync);
+              window.__oneviewMorphViewport = { sheet, sync, visualViewport };
             }
-            root.setAttribute('preserveAspectRatio', 'none');
+            if (window.__oneviewMorphViewport) {
+              window.__oneviewMorphViewport.sync();
+              root.setAttribute('preserveAspectRatio', 'none');
+            }
           } else {
             if (Object.prototype.hasOwnProperty.call(window, '__oneviewAspectRatio')) {
               if (window.__oneviewAspectRatio === null) root.removeAttribute('preserveAspectRatio');
               else root.setAttribute('preserveAspectRatio', window.__oneviewAspectRatio);
               delete window.__oneviewAspectRatio;
             }
-            if (window.__oneviewMorphStyle && 'adoptedStyleSheets' in document) {
+            const morphViewport = window.__oneviewMorphViewport;
+            if (morphViewport && 'adoptedStyleSheets' in document) {
+              window.removeEventListener('resize', morphViewport.sync);
+              morphViewport.visualViewport?.removeEventListener('resize', morphViewport.sync);
               document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
-                sheet => sheet !== window.__oneviewMorphStyle
+                sheet => sheet !== morphViewport.sheet
               );
-              delete window.__oneviewMorphStyle;
+              delete window.__oneviewMorphViewport;
             }
           }
         })()

@@ -176,8 +176,9 @@ extension OneViewApplicationLaunchIntegrationTests {
         #expect(abs(webViewFrame.height - contentBounds.height) * window.backingScaleFactor <= 1)
         #expect(abs(surface.width - surface.editorWidth) * physicalScale <= 1)
         #expect(abs(surface.height - surface.editorHeight) * physicalScale <= 1)
-        #expect(surface.backgroundColor == surface.bodyBackgroundColor)
-        #expect(surface.backgroundColor != "rgba(0, 0, 0, 0)")
+        #expect(surface.backgroundColor == "rgba(0, 0, 0, 0)")
+        #expect(surface.bodyBackgroundColor == "rgba(0, 0, 0, 0)")
+        #expect(surface.backgroundImage == "none")
     }
 
     @MainActor

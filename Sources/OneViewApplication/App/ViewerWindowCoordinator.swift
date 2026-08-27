@@ -154,6 +154,12 @@ final class ViewerWindowCoordinator {
             origin: .zero,
             size: ViewerPresentationGeometryController.emptyContentSize
         ))
+        let windowMaterial = NSVisualEffectView(frame: container.bounds)
+        windowMaterial.autoresizingMask = [.width, .height]
+        windowMaterial.material = .underWindowBackground
+        windowMaterial.blendingMode = .behindWindow
+        windowMaterial.state = .followsWindowActiveState
+        container.addSubview(windowMaterial)
         let preparationHostView = PresentationPreparationHostView(frame: container.bounds)
         preparationHostView.autoresizingMask = [.width, .height]
         container.addSubview(preparationHostView)
@@ -171,7 +177,8 @@ final class ViewerWindowCoordinator {
         window.isMovableByWindowBackground = true
         window.isRestorable = false
         window.isReleasedWhenClosed = false
-        window.backgroundColor = NSColor(red: 0.035, green: 0.037, blue: 0.043, alpha: 1)
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.tabbingMode = .disallowed
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.center()

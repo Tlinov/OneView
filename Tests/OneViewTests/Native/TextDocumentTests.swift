@@ -41,10 +41,21 @@ struct TextDocumentTests {
         #expect(html.contains("mermaid-diagram-renderer.min.js"))
         #expect(html.contains("connect-src 'none'"))
         #expect(html.contains("id=\"document-editor\""))
+        #expect(html.contains("html,body,#document-editor { background:transparent; }"))
+        #expect(!html.contains("linear-gradient"))
+        #expect(!html.contains("radial-gradient"))
         #expect(html.utf8.count < 20000)
         #expect(!html.contains("markdown-document-bridge"))
         #expect(!html.contains("markdown-live-editor"))
         #expect(!html.contains("mermaid.run"))
+    }
+
+    @MainActor
+    @Test func textWebSurfaceRevealsItsHostWindowMaterial() {
+        let surface = TextDocumentPresentationSurface()
+
+        #expect(!surface.renderingView.isOpaque)
+        #expect(surface.renderingView.revealsHostWindowMaterial)
     }
 
     @MainActor

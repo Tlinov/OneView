@@ -351,8 +351,8 @@
   "rendererArtifacts": [
     {
       "artifact": "text-document-shell.html",
-      "bytes": 4366,
-      "sha256": "676f2de780a29250ac030f18236f2e395ae98fed774a62879ecb359d0d59a044"
+      "bytes": 4063,
+      "sha256": "1c9c1c05b2debf397dea86b8c31c2f92ab7d4b4a27c6ac239e5475b9dfb44f96"
     },
     {
       "artifact": "mermaid-diagram-renderer.min.js",
@@ -485,8 +485,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentShell.html",
-      "bytes": 4366,
-      "sha256": "676f2de780a29250ac030f18236f2e395ae98fed774a62879ecb359d0d59a044"
+      "bytes": 4063,
+      "sha256": "1c9c1c05b2debf397dea86b8c31c2f92ab7d4b4a27c6ac239e5475b9dfb44f96"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentTransactionLifecycle.js",

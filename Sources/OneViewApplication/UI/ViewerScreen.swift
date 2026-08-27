@@ -25,7 +25,7 @@ struct ViewerScreen: View {
 
     var body: some View {
         ZStack {
-            Color(white: 0.12)
+            viewerBackground
 
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -65,6 +65,16 @@ struct ViewerScreen: View {
             return true
         } isTargeted: {
             isDropTargeted = $0
+        }
+    }
+
+    @ViewBuilder
+    private var viewerBackground: some View {
+        switch viewer.state {
+        case .presented(_, .text):
+            TextViewerWindowBackground()
+        default:
+            Color(white: 0.12)
         }
     }
 

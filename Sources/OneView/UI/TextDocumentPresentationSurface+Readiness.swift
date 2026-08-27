@@ -62,7 +62,7 @@ extension TextDocumentPresentationSurface {
         cover.animates = false
         cover.autoresizingMask = [.width, .height]
         cover.wantsLayer = true
-        cover.layer?.backgroundColor = TextDocumentAppearance.canvasColor.cgColor
+        cover.layer?.backgroundColor = NSColor.clear.cgColor
         cover.layer?.magnificationFilter = .linear
         cover.layer?.minificationFilter = .linear
         canvasView.addSubview(cover, positioned: .above, relativeTo: webView)

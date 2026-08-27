@@ -50,8 +50,9 @@ extension TextDocumentWindowZoomIntegrationTests {
         let surface = try await viewportSurfaceGeometry(in: webView)
         #expect(abs(surface.width - surface.editorWidth) * physicalScale <= 1)
         #expect(abs(surface.height - surface.editorHeight) * physicalScale <= 1)
-        #expect(surface.backgroundColor == surface.bodyBackgroundColor)
-        #expect(surface.backgroundColor != "rgba(0, 0, 0, 0)")
+        #expect(surface.backgroundColor == "rgba(0, 0, 0, 0)")
+        #expect(surface.bodyBackgroundColor == "rgba(0, 0, 0, 0)")
+        #expect(surface.backgroundImage == "none")
     }
 
     @MainActor
@@ -348,6 +349,7 @@ func viewportSurfaceGeometry(in webView: WKWebView) async throws -> TextViewport
             editorWidth: editor.width,
             editorHeight: editor.height,
             backgroundColor: getComputedStyle(document.getElementById('document-editor')).backgroundColor,
+            backgroundImage: getComputedStyle(document.getElementById('document-editor')).backgroundImage,
             bodyBackgroundColor: getComputedStyle(document.body).backgroundColor
           };
         })())
@@ -365,5 +367,6 @@ struct TextViewportSurfaceGeometry: Codable {
     let editorWidth: Double
     let editorHeight: Double
     let backgroundColor: String
+    let backgroundImage: String
     let bodyBackgroundColor: String
 }

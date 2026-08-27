@@ -143,12 +143,12 @@ final class TextDocumentPresentationSurface {
         self.webView = webView
         webView.navigationDelegate = coordinator
         webView.allowsMagnification = true
-        webView.setValue(false, forKey: "drawsBackground")
+        webView.revealHostWindowMaterial()
 
         let canvasView = NSView(frame: .zero)
         self.canvasView = canvasView
         canvasView.wantsLayer = true
-        canvasView.layer?.backgroundColor = TextDocumentAppearance.canvasColor.cgColor
+        canvasView.layer?.backgroundColor = NSColor.clear.cgColor
         canvasView.addSubview(webView)
         webView.frame = canvasView.bounds
         webView.autoresizingMask = [.width, .height]

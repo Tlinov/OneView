@@ -27,6 +27,24 @@ package final class TextDocumentWebView: WKWebView {
     private var viewportController = TextDocumentViewportController()
     package var navigationArbitrationTimeout: TimeInterval = 0.25
 
+    override package var isOpaque: Bool {
+        false
+    }
+
+    package var revealsHostWindowMaterial: Bool {
+        underPageBackgroundColor.alphaComponent == 0
+            && layer?.backgroundColor?.alpha == 0
+            && (value(forKey: "drawsBackground") as? Bool) == false
+    }
+
+    func revealHostWindowMaterial() {
+        underPageBackgroundColor = .clear
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+        // WKWebView otherwise keeps an opaque compositor backing even when the page is clear.
+        setValue(false, forKey: "drawsBackground")
+    }
+
     func seedZoomCommand(_ commandID: UUID?) {
         viewportController.seedCommandID(commandID)
     }

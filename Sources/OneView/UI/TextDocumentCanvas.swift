@@ -32,8 +32,6 @@ package struct TextDocumentCanvas: View {
 
     package var body: some View {
         ZStack {
-            Color(nsColor: TextDocumentAppearance.canvasColor)
-                .allowsHitTesting(false)
             if let document = presentation.document {
                 ActiveTextDocumentCanvas(
                     presentation: presentation,

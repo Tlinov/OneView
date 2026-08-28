@@ -1,0 +1,56 @@
+# Владелец: выпуск
+
+## Владелец
+
+`Resources/ReleaseManifest.json` владеет идентичностью выпуска и predecessor. `.github/workflows/release.yml` владеет promotion control plane. Скрипты сборки, подписи, проверки и публикации владеют превращением exact source SHA в exact ZIP и публичные receipts. GitHub Environment `production-release` владеет доступом privileged jobs к восьми release inputs.
+
+Текущий проект ещё не готов к выпуску: canonical CI красный, настоящего bootstrap → stable update receipt нет, а исходный аудит обнаружил только четыре из восьми нужных repo-level values. Отсутствуют notary p8, key ID, issuer ID и token целевого release repository.
+
+## Механизм
+
+Promotion запускается вручную только с `main` и принимает один `PROMOTION_SHA`, равный `origin/main`. Обычные push и tag проверяют код, но не открывают signing keys. Каждый `uses:` в `release.yml`, включая непривилегированный gate, закреплён полным commit SHA. Signing job заново строит приложение из promotion SHA и доказывает source receipt, Team ID, Hardened Runtime, подпись и notarization.
+
+Все восемь inputs — P12/password, notary p8/key ID/issuer ID, Sparkle private/public key и release-repository token — атомарно переезжают в `production-release`; repo-level copies удаляются до первого privileged rehearsal. Fine-grained token видит только repository публикации. Offline recovery copy ключей остаётся вне GitHub.
+
+Bootstrap становится монотонной последовательностью `v0.9.0-bootstrap.N`: неудачный N остаётся неизменным свидетельством, а исправление получает N+1, новый build, SHA и bytes. Stable manifest указывает один точный проверенный predecessor через role, version, build, tag и `archiveSHA256`.
+
+Текущая ZIP update-chain зависит от Sparkle private key и `SUVerifyUpdateBeforeExtraction=true`. До bootstrap восстановленная offline-копия должна реально подписать тестовый ZIP. Потеря ключа разрывает эту цепь; альтернативный переход на signed DMG требует отдельного заранее доказанного migration path.
+
+## Действия
+
+### D1 — control plane
+
+1. Перевести workflow на manual dispatch `main`, exact `PROMOTION_SHA`, resumable draft identity и один concurrency lock `production-release`.
+2. Pin-ить все actions полными SHA и разрешить `bootstrap.N` с точным stable predecessor.
+3. Перенести восемь inputs в branch-restricted Environment и удалить repo-level copies.
+4. Пройти malformed-receipt/provenance courts и canonical gate exact SHA.
+
+### D2 — bootstrap
+
+1. Проверить восстановление Sparkle private key подписью и верификацией тестового ZIP.
+2. Собрать, подписать и нотарифицировать очередной bootstrap N из green D1 SHA; держать GitHub release draft до чистой install/launch проверки.
+3. После GREEN сделать bootstrap immutable, анонимно сверить публичный ZIP/hash/receipt и повторить launch.
+
+### D3 — stable
+
+1. Создать новый stable SHA только после bootstrap receipt; manifest pin-ит exact predecessor N.
+2. Пройти полный gate, draft fresh install/launch, затем открыть явно публичную canary Pages-дверь и выполнить реальный Sparkle update из установленного bootstrap.
+3. При RED восстановить предыдущий Pages commit и выдать новый version/build/tag/SHA. При GREEN сделать release immutable и сверить все публичные поверхности.
+
+## Приёмка
+
+- Обычный push/tag не обращается к Environment и не получает secrets.
+- Dispatch принимает только `PROMOTION_SHA == origin/main`; scripts приходят из того же SHA.
+- Один ZIP SHA-256 совпадает на GitHub release, versioned Pages, update и latest.
+- Bootstrap проходит clean install/launch без predecessor. Stable отдельно проходит clean install/launch и настоящий Sparkle update из manifest-declared bootstrap.
+- Установленное приложение доказывает version, build, source receipt, Team ID, signature и code identity; ZIP отдельно доказывает hash.
+- Fault bootstrap выпускается как N+1 без подмены N. Fault public canary откатывает Pages и не переиспользует exposed identity.
+
+## Защищаемые от регрессий свойства
+
+- Выпускаются ровно проверенные source и bytes, без скрытой пересборки из другой revision.
+- Публичные tag, version, build, hash и artifacts после публикации не заменяются.
+- Fresh install и update остаются двумя независимыми пользовательскими путями.
+- Finder/open/drag-and-drop и число prompts/clicks не ухудшаются как побочный эффект выпуска.
+- Приватный signing material не появляется в PR jobs, logs или artifacts.
+- Recovery сохраняет историю неудачной попытки и путь к исправленному выпуску.

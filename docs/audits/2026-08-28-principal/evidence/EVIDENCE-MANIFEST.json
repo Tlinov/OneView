@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "artifactKind": "immutable-audit-evidence",
+  "capturedAt": "2026-08-28T11:11:03Z",
+  "source": {
+    "path": "/Users/amir/.codex/visualizations/2026/08/28/01a04789-1979-7dc0-9d46-24da62c6f97d/OneView-Principal-Audit-2026-08-28.md",
+    "sha256": "380578966f1004299739f15fdda0c070acd366225008e962da00a8d29e27c3d2"
+  },
+  "snapshot": {
+    "path": "OneView-Principal-Audit-2026-08-28.sha256-380578966f1004299739f15fdda0c070acd366225008e962da00a8d29e27c3d2.md",
+    "sha256": "380578966f1004299739f15fdda0c070acd366225008e962da00a8d29e27c3d2",
+    "bytes": 113965,
+    "lines": 850,
+    "words": 9334
+  },
+  "auditBoundary": {
+    "foundationCommit": "13f17769",
+    "auditedCommit": "1e9e400f3034911d75ffa2fe29257fdc244296e5"
+  },
+  "immutabilityRule": "Never edit or replace the snapshot or this manifest. Record a correction as a new addendum that names this snapshot SHA-256."
+}

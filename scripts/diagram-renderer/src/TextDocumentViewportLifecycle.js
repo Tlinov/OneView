@@ -49,11 +49,12 @@ class TextDocumentViewportMethods {
     if (!prepared || prepared.revision !== revision) {
       return { status: "stale", ...this.viewportState() };
     }
+    this.stagePreparedViewport(prepared);
     await this.waitForNativeViewportTurn();
     if (this.preparedViewport !== prepared) {
       return { status: "stale", ...this.viewportState() };
     }
-    this.applyPreparedViewport(prepared);
+    this.measurePreparedViewport(prepared);
     return prepared.promise;
   }
 
@@ -76,12 +77,13 @@ class TextDocumentViewportMethods {
   viewportState() {
     const scroller = this.view.scrollDOM;
     const content = this.view.contentDOM;
+    const scrollerRect = scroller.getBoundingClientRect();
     const visualViewport = globalThis.visualViewport;
     return {
       appliedRevision: this.appliedViewportRevision,
       preparedRevision: this.preparedViewport?.revision || 0,
-      viewportWidth: scroller.clientWidth,
-      viewportHeight: scroller.clientHeight,
+      viewportWidth: scrollerRect.width,
+      viewportHeight: scrollerRect.height,
       pageWidth: content.offsetWidth,
       scrollLeft: scroller.scrollLeft,
       scrollTop: scroller.scrollTop,
@@ -101,7 +103,7 @@ class TextDocumentViewportMethods {
     this.setViewportSurfaceSize(width, height);
   }
 
-  applyPreparedViewport(prepared) {
+  stagePreparedViewport(prepared) {
     if (prepared.started || this.preparedViewport !== prepared) return;
     prepared.started = true;
     const root = document.documentElement;
@@ -109,7 +111,10 @@ class TextDocumentViewportMethods {
     root.classList.toggle("oneview-compact-page", prepared.pageWidth <= 620);
     this.setViewportSurfaceSize(prepared.viewportWidth, prepared.viewportHeight);
     if (prepared.resetsCamera) this.setCameraRemainder(0, 0);
+  }
 
+  measurePreparedViewport(prepared) {
+    if (!prepared.started || this.preparedViewport !== prepared) return;
     const measureRequest = {
       read: () => {
         const scroller = this.view.scrollDOM;

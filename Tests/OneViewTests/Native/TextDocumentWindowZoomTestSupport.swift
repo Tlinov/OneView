@@ -32,10 +32,13 @@ extension TextDocumentWindowZoomIntegrationTests {
         )
         let sizer = ViewerPresentationGeometryController()
         let windowScaler = TextDocumentWindowScaler(
-            plan: { magnification in
+            plan: { request in
                 sizer.planTextDocumentScale(
                     window: window,
-                    magnification: magnification,
+                    magnification: request.magnification,
+                    viewportAnchor: request.viewportAnchor,
+                    screenAnchor: request.screenAnchor,
+                    viewportInsets: request.viewportInsets,
                     display: display
                 )
             },

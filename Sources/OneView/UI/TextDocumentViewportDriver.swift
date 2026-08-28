@@ -18,6 +18,7 @@ extension TextDocumentViewportController {
                     x: min(max(camera.anchor.x, 0), 1),
                     y: min(max(camera.anchor.y, 0), 1)
                 ),
+                screenAnchor: camera.screenAnchor,
                 resetsCamera: camera.resetsCamera,
                 restoredScrollTop: camera.restoredScrollTop
             ),
@@ -53,7 +54,12 @@ extension TextDocumentViewportController {
     ) async -> PreparedTransaction? {
         guard !isInvalidated, !Task.isCancelled else { return nil }
         guard let pageWidth = viewportState.logicalPageWidth else { return nil }
-        let plan = request.windowScaler.plan(request.magnification)
+        let plan = request.windowScaler.plan(TextDocumentWindowScaleRequest(
+            magnification: request.magnification,
+            viewportAnchor: request.camera.anchor,
+            screenAnchor: request.camera.screenAnchor,
+            viewportInsets: TextDocumentViewportInsets(webView.safeAreaInsets)
+        ))
         let projectedViewportSize = projectedNativeViewportSize(for: plan, in: webView)
         let documentMagnification = plan?.documentMagnification ?? request.magnification
         let logicalViewport = CGSize(
@@ -118,10 +124,10 @@ extension TextDocumentViewportController {
         } else {
             logicalViewport = transaction.logicalViewport
         }
-        guard isCurrent(request) else { return }
+        guard canFinishCommittedTransaction else { return }
         apply(magnification: magnification, to: webView)
         let committedViewport = await webView.commitViewport(revision: request.revision)
-        guard isCurrent(request) else { return }
+        guard canFinishCommittedTransaction else { return }
         guard committedViewport.map({ viewportMatches($0, expected: logicalViewport) }) == true else {
             retry(request, in: webView)
             return
@@ -153,11 +159,15 @@ extension TextDocumentViewportController {
             pageWidth: transaction.update.pageWidth,
             logicalViewport: logicalViewport
         )
-        return await webView.prepareViewport(update) && isCurrent(transaction.request)
+        return await webView.prepareViewport(update) && canFinishCommittedTransaction
     }
 
     private func isCurrent(_ request: Request) -> Bool {
         !isInvalidated && !Task.isCancelled && request.revision == transitionRevision
+    }
+
+    private var canFinishCommittedTransaction: Bool {
+        !isInvalidated && !Task.isCancelled
     }
 
     private func apply(magnification: CGFloat, to webView: TextDocumentWebView) {
@@ -193,13 +203,5 @@ extension TextDocumentViewportController {
         guard widthMatches, heightMatches else { return false }
         self.managedFrameSize = nil
         return true
-    }
-
-    func normalized(_ point: CGPoint, in bounds: CGRect) -> CGPoint {
-        guard bounds.width > 0, bounds.height > 0 else { return CGPoint(x: 0.5, y: 0.5) }
-        return CGPoint(
-            x: (point.x - bounds.minX) / bounds.width,
-            y: (point.y - bounds.minY) / bounds.height
-        )
     }
 }

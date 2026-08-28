@@ -90,15 +90,61 @@ package struct TextDocumentWindowScalePlan: Equatable {
     }
 }
 
+package struct TextDocumentViewportInsets: Equatable {
+    package let top: CGFloat
+    package let left: CGFloat
+    package let bottom: CGFloat
+    package let right: CGFloat
+
+    package static let zero = Self(top: 0, left: 0, bottom: 0, right: 0)
+
+    package init(top: CGFloat, left: CGFloat, bottom: CGFloat, right: CGFloat) {
+        self.top = top
+        self.left = left
+        self.bottom = bottom
+        self.right = right
+    }
+
+    package init(_ insets: NSEdgeInsets) {
+        self.init(
+            top: insets.top,
+            left: insets.left,
+            bottom: insets.bottom,
+            right: insets.right
+        )
+    }
+}
+
+package struct TextDocumentWindowScaleRequest {
+    package let magnification: CGFloat
+    package let viewportAnchor: CGPoint
+    package let screenAnchor: CGPoint?
+    package let viewportInsets: TextDocumentViewportInsets
+
+    package init(
+        magnification: CGFloat,
+        viewportAnchor: CGPoint,
+        screenAnchor: CGPoint?,
+        viewportInsets: TextDocumentViewportInsets
+    ) {
+        self.magnification = magnification
+        self.viewportAnchor = viewportAnchor
+        self.screenAnchor = screenAnchor
+        self.viewportInsets = viewportInsets
+    }
+}
+
 @MainActor
 package struct TextDocumentWindowScaler {
-    package let plan: (_ magnification: CGFloat) -> TextDocumentWindowScalePlan?
+    package let plan: (_ request: TextDocumentWindowScaleRequest) -> TextDocumentWindowScalePlan?
     package let commit: (_ plan: TextDocumentWindowScalePlan) -> TextDocumentWindowScale?
 
     package static let inert = Self(plan: { _ in nil }, commit: { _ in nil })
 
     package init(
-        plan: @escaping (_ magnification: CGFloat) -> TextDocumentWindowScalePlan?,
+        plan: @escaping (
+            _ request: TextDocumentWindowScaleRequest
+        ) -> TextDocumentWindowScalePlan?,
         commit: @escaping (_ plan: TextDocumentWindowScalePlan) -> TextDocumentWindowScale?
     ) {
         self.plan = plan

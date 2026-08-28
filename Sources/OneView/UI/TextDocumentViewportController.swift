@@ -13,6 +13,7 @@ final class TextDocumentViewportController {
 
     struct Camera {
         let anchor: CGPoint
+        let screenAnchor: CGPoint?
         let resetsCamera: Bool
         let restoredScrollTop: CGFloat?
     }
@@ -99,6 +100,7 @@ final class TextDocumentViewportController {
             magnification: magnification,
             camera: Camera(
                 anchor: CGPoint(x: 0.5, y: 0.5),
+                screenAnchor: nil,
                 resetsCamera: true,
                 restoredScrollTop: restoredScrollTop
             ),
@@ -118,6 +120,7 @@ final class TextDocumentViewportController {
             magnification: webView.magnification,
             camera: Camera(
                 anchor: CGPoint(x: 0.5, y: 0.5),
+                screenAnchor: nil,
                 resetsCamera: transitionRevision == 0,
                 restoredScrollTop: transitionRevision == 0 ? 0 : nil
             ),
@@ -160,6 +163,7 @@ final class TextDocumentViewportController {
             magnification: intendedMagnification,
             camera: Camera(
                 anchor: CGPoint(x: 0.5, y: 0.5),
+                screenAnchor: nil,
                 resetsCamera: false,
                 restoredScrollTop: nil
             ),
@@ -180,6 +184,7 @@ final class TextDocumentViewportController {
             setMagnification(
                 1,
                 viewportAnchor: CGPoint(x: 0.5, y: 0.5),
+                screenAnchor: nil,
                 in: webView,
                 windowScaler: windowScaler
             )
@@ -188,6 +193,7 @@ final class TextDocumentViewportController {
             zoom(
                 by: factor,
                 viewportAnchor: CGPoint(x: 0.5, y: 0.5),
+                screenAnchor: nil,
                 in: webView,
                 windowScaler: windowScaler
             )
@@ -203,23 +209,50 @@ final class TextDocumentViewportController {
         let localPoint = event.window == nil
             ? CGPoint(x: webView.bounds.midX, y: webView.bounds.midY)
             : webView.convert(event.locationInWindow, from: nil)
-        let anchor = normalized(localPoint, in: webView.bounds)
+        let anchor = normalized(localPoint, in: viewportBounds(in: webView))
+        let screenAnchor = screenPoint(localPoint, in: webView)
         guard let step = input.step(
             phase: event.phase,
             magnification: event.magnification,
-            viewportAnchor: anchor
+            viewportAnchor: anchor,
+            screenAnchor: screenAnchor
         ) else { return }
         zoom(
             by: step.factor,
             viewportAnchor: step.viewportAnchor,
+            screenAnchor: step.screenAnchor,
             in: webView,
             windowScaler: windowScaler
         )
     }
 
+    private func viewportBounds(in webView: TextDocumentWebView) -> CGRect {
+        let insets = webView.safeAreaInsets
+        return CGRect(
+            x: webView.bounds.minX + insets.left,
+            y: webView.bounds.minY + insets.top,
+            width: max(1, webView.bounds.width - insets.left - insets.right),
+            height: max(1, webView.bounds.height - insets.top - insets.bottom)
+        )
+    }
+
+    private func normalized(_ point: CGPoint, in bounds: CGRect) -> CGPoint {
+        guard bounds.width > 0, bounds.height > 0 else { return CGPoint(x: 0.5, y: 0.5) }
+        return CGPoint(
+            x: (point.x - bounds.minX) / bounds.width,
+            y: (point.y - bounds.minY) / bounds.height
+        )
+    }
+
+    private func screenPoint(_ point: CGPoint, in webView: TextDocumentWebView) -> CGPoint? {
+        guard let window = webView.window else { return nil }
+        return window.convertPoint(toScreen: webView.convert(point, to: nil))
+    }
+
     func zoom(
         by factor: CGFloat,
         viewportAnchor: CGPoint = CGPoint(x: 0.5, y: 0.5),
+        screenAnchor: CGPoint? = nil,
         in webView: TextDocumentWebView,
         windowScaler: TextDocumentWindowScaler
     ) {
@@ -236,6 +269,7 @@ final class TextDocumentViewportController {
             magnification: requested,
             camera: Camera(
                 anchor: viewportAnchor,
+                screenAnchor: screenAnchor,
                 resetsCamera: false,
                 restoredScrollTop: nil
             ),
@@ -247,6 +281,7 @@ final class TextDocumentViewportController {
     private func setMagnification(
         _ magnification: CGFloat,
         viewportAnchor: CGPoint,
+        screenAnchor: CGPoint?,
         in webView: TextDocumentWebView,
         windowScaler: TextDocumentWindowScaler
     ) {
@@ -259,6 +294,7 @@ final class TextDocumentViewportController {
             magnification: requested,
             camera: Camera(
                 anchor: viewportAnchor,
+                screenAnchor: screenAnchor,
                 resetsCamera: false,
                 restoredScrollTop: nil
             ),

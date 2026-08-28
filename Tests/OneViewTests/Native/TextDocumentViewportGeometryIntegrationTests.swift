@@ -125,10 +125,13 @@ extension TextDocumentWindowZoomIntegrationTests {
         )
         var didResizeInsideCommit = false
         webView.windowScaler = TextDocumentWindowScaler(
-            plan: { magnification in
+            plan: { request in
                 sizer.planTextDocumentScale(
                     window: fixture.window,
-                    magnification: magnification,
+                    magnification: request.magnification,
+                    viewportAnchor: request.viewportAnchor,
+                    screenAnchor: request.screenAnchor,
+                    viewportInsets: request.viewportInsets,
                     display: display
                 )
             },

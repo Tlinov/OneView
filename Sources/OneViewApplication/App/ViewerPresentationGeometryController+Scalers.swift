@@ -25,11 +25,14 @@ extension ViewerPresentationGeometryController {
 
     var textWindowScaler: TextDocumentWindowScaler {
         TextDocumentWindowScaler(
-            plan: { [weak self] magnification in
+            plan: { [weak self] request in
                 guard let self, let window else { return nil }
                 return planTextDocumentScale(
                     window: window,
-                    magnification: magnification
+                    magnification: request.magnification,
+                    viewportAnchor: request.viewportAnchor,
+                    screenAnchor: request.screenAnchor,
+                    viewportInsets: request.viewportInsets
                 )
             },
             commit: { [weak self] plan in

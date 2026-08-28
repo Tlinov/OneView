@@ -138,6 +138,41 @@ struct ViewerWindowSizingPolicyTests {
         #expect(zoomedOut == initial)
     }
 
+    @Test func textWindowGrowthKeepsTheSafeViewportAnchorAtItsScreenPoint() {
+        let viewportAnchor = CGPoint(x: 0.23, y: 0.71)
+        let insets = TextDocumentViewportInsets(top: 32, left: 0, bottom: 0, right: 0)
+        let initialFrame = CGRect(x: 500, y: 390, width: 600, height: 600)
+        let screenAnchor = CGPoint(
+            x: initialFrame.minX + insets.left
+                + viewportAnchor.x * (initialFrame.width - insets.left - insets.right),
+            y: initialFrame.maxY - insets.top
+                - viewportAnchor.y * (initialFrame.height - insets.top - insets.bottom)
+        )
+        let frame = policy.zoomedFrame(
+            for: TextDocumentWindowScaleRequest(
+                magnification: 1.25,
+                viewportAnchor: viewportAnchor,
+                screenAnchor: screenAnchor,
+                viewportInsets: insets
+            ),
+            fittedFrameSize: initialFrame.size,
+            visibleFrame: visibleFrame,
+            minimumFrameSize: CGSize(width: 580, height: 360)
+        )
+        let viewportWidth = frame.width - insets.left - insets.right
+        let viewportHeight = frame.height - insets.top - insets.bottom
+        let resolvedScreenPoint = CGPoint(
+            x: frame.minX + insets.left + viewportAnchor.x * viewportWidth,
+            y: frame.maxY - insets.top - viewportAnchor.y * viewportHeight
+        )
+
+        #expect(abs(resolvedScreenPoint.x - screenAnchor.x) < 0.000_001)
+        #expect(abs(resolvedScreenPoint.y - screenAnchor.y) < 0.000_001)
+        #expect(frame.maxY == visibleFrame.maxY)
+        #expect(frame.height > initialFrame.height)
+        #expect(frame.height < initialFrame.height * 1.25)
+    }
+
     @Test func growingAnOffsetWindowKeepsItsFrameInsideTheScreen() {
         let zoomed = policy.zoomedFrame(
             around: CGPoint(x: 1180, y: 730),

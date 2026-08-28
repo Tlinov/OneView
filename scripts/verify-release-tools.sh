@@ -68,7 +68,7 @@ zsh -n scripts/release-common.sh scripts/package-app.sh scripts/app-bundle-build
     scripts/verify-app-runtime.sh scripts/verify-build-host.sh scripts/install-source-check-tools.sh \
     scripts/verify-oneviewkit-boundary.sh scripts/verify-sparkle-update-integration.sh \
     scripts/verify-diagram-renderer-provenance.sh \
-    scripts/package-release-evidence.sh scripts/verify-release-evidence-families.sh \
+    scripts/verify-release-evidence-families.sh \
     scripts/generate-presentation-fidelity-fixtures.sh \
     scripts/run-presentation-fidelity-corpus.sh
 
@@ -105,7 +105,7 @@ scripts/verify-app.sh --self-test
     scripts/install-app.sh --self-test
 scripts/publish-release.sh --self-test
 scripts/verify-diagram-renderer-provenance.sh --self-test
-scripts/package-release-evidence.sh --self-test
+scripts/package_release_evidence.py --self-test
 scripts/run-presentation-fidelity-corpus.sh --self-test
 scripts/verify-sparkle-update-integration.sh --self-test
 /usr/bin/swift scripts/verify-update-feed.swift --self-test

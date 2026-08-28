@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT="${0:A:h:h}"
 EVIDENCE="${1:-}"
 COMMIT="${2:-}"
+FIDELITY="$EVIDENCE/Inputs/PresentationFidelity"
 [[ -d "$EVIDENCE/Receipts" && -d "$EVIDENCE/Inputs/PresentationTraceCorpus" ]] || {
     print -u2 "usage: verify-release-evidence-families.sh EVIDENCE_DIRECTORY SOURCE_COMMIT"
     exit 2
@@ -23,8 +24,20 @@ done
     print -u2 "missing packaged release performance budget"
     exit 2
 }
-[[ -f "$EVIDENCE/Inputs/PresentationFidelityCorpus.json" ]] || {
+[[ -f "$FIDELITY/Benchmarks/PresentationFidelityCorpus.json" ]] || {
     print -u2 "missing packaged presentation fidelity corpus"
+    exit 2
+}
+[[ -f "$FIDELITY/Benchmarks/PresentationFidelityFixtures.LICENSE" ]] || {
+    print -u2 "missing packaged presentation fidelity license receipt"
+    exit 2
+}
+[[ -f "$FIDELITY/scripts/generate-presentation-fidelity-fixtures.sh" ]] || {
+    print -u2 "missing packaged presentation fidelity generator"
+    exit 2
+}
+[[ -d "$FIDELITY/Tests/OneViewTests/Fixtures" ]] || {
+    print -u2 "missing packaged presentation fidelity fixtures"
     exit 2
 }
 

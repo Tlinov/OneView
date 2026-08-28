@@ -16,7 +16,7 @@ Tracked renderer проходит отдельный provenance court тольк
 
 Иконка приложения строится из единственного tracked `Resources/AppIcon.svg` прямо внутри staging bundle. Verifier повторяет это преобразование на том же release host и сравнивает exact ICNS bytes; упаковка больше не переписывает source tree и не маскирует `sourceDirty` различиями системного SVG rasterizer.
 
-Release evidence packaging связывает существующие family receipts, а смысл измерений остаётся у их Swift/trace validators. Manifest schema 2 требует для каждой семьи минимальные `version`, `family`, `passed`, `sourceCommit`, receipt hash, corpus hash и budget hash; сам пакет содержит точные budget, fidelity corpus и trace corpus bytes. И при сборе, и перед signing packaging повторно запускает family validators на этих packaged receipts и inputs.
+Release evidence packaging связывает существующие family receipts, а смысл измерений остаётся у их Swift/trace validators. Manifest schema 2 требует для каждой семьи минимальные `version`, `family`, `passed`, `sourceCommit`, receipt hash, corpus hash и budget hash. Пакет содержит точные budget и trace corpus bytes, а fidelity input сохраняет маленькое самостоятельное дерево: corpus, пять названных им fixtures, generator source и license receipt. И при сборе, и перед signing packaging сверяет каждый input с source SHA и повторно запускает family validators только на packaged bytes.
 
 Bootstrap становится монотонной последовательностью `v0.9.0-bootstrap.N`: неудачный N остаётся неизменным свидетельством, а исправление получает N+1, новый build, SHA и bytes. Stable manifest указывает один точный проверенный predecessor через role, version, build, tag и `archiveSHA256`.
 

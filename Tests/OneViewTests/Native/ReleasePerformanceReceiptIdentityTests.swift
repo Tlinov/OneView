@@ -78,10 +78,21 @@ struct ReleasePerformanceReceiptIdentityTests {
             "fidelity",
             from: receipts
         )
+        let fidelityRoot = evidence
+            .appendingPathComponent("Inputs", isDirectory: true)
+            .appendingPathComponent("PresentationFidelity", isDirectory: true)
+        let fidelityFixtures = fidelityRoot
+            .appendingPathComponent("Tests", isDirectory: true)
+            .appendingPathComponent("OneViewTests", isDirectory: true)
+            .appendingPathComponent("Fixtures", isDirectory: true)
         let fidelityCorpus = try PresentationFidelityCorpus.load(
-            from: evidence
-                .appendingPathComponent("Inputs", isDirectory: true)
-                .appendingPathComponent("PresentationFidelityCorpus.json")
+            from: fidelityRoot
+                .appendingPathComponent("Benchmarks", isDirectory: true)
+                .appendingPathComponent("PresentationFidelityCorpus.json"),
+            fixtureURL: { name in
+                let url = fidelityFixtures.appendingPathComponent(name)
+                return FileManager.default.isReadableFile(atPath: url.path) ? url : nil
+            }
         )
         try fidelity.validate(corpus: fidelityCorpus)
 

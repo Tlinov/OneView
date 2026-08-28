@@ -67,6 +67,7 @@ struct ViewerWindowCanvasSyncIntegrationTests {
             try await waitUntil { coverage.sawCoveredTarget }
             #expect(coverage.sawActiveTarget)
         }
+        coverage.cancel()
         try await waitUntil { canvasMatchesWindow(window) }
         try expectCanvasMatchesWindow(window)
     }
@@ -118,6 +119,7 @@ struct ViewerWindowCanvasSyncIntegrationTests {
             try await waitUntil { coverage.sawCoveredTarget }
             #expect(coverage.sawActiveTarget)
         }
+        coverage.cancel()
         viewer.showNext()
         try await waitUntil {
             viewer.readyAssetID == fixture.thirdURL
@@ -126,7 +128,6 @@ struct ViewerWindowCanvasSyncIntegrationTests {
         }
         try await waitUntil { canvasMatchesWindow(window) }
 
-        try await Task.sleep(for: .milliseconds(800))
         #expect(viewer.readyAssetID == fixture.thirdURL)
         #expect(findImageViews(in: window.contentView).count == 1)
         try expectCanvasMatchesWindow(window)
@@ -136,6 +137,7 @@ struct ViewerWindowCanvasSyncIntegrationTests {
     private func expectCanvasMatchesWindow(_ window: NSWindow) throws {
         let imageView = try #require(findImageView(in: window.contentView))
         let canvas = try #require(imageView.enclosingScrollView as? ImageCanvasScrollView)
+        #expect(canvas.windowTarget == nil)
         let renderedSize = CGSize(
             width: canvas.imagePointSize.width * canvas.magnification,
             height: canvas.imagePointSize.height * canvas.magnification
@@ -151,7 +153,8 @@ struct ViewerWindowCanvasSyncIntegrationTests {
     @MainActor
     private func canvasMatchesWindow(_ window: NSWindow) -> Bool {
         guard let imageView = findImageView(in: window.contentView),
-              let canvas = imageView.enclosingScrollView as? ImageCanvasScrollView
+              let canvas = imageView.enclosingScrollView as? ImageCanvasScrollView,
+              canvas.windowTarget == nil
         else { return false }
         let renderedSize = CGSize(
             width: canvas.imagePointSize.width * canvas.magnification,
@@ -196,7 +199,7 @@ private final class WindowTargetCoverageProbe {
         task = Task { @MainActor [weak self] in
             while !Task.isCancelled, let self {
                 sample()
-                try? await Task.sleep(for: .milliseconds(1))
+                try? await Task.sleep(for: ViewerWindowFitScheduler.displayTurnDelay)
             }
         }
     }

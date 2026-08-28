@@ -177,4 +177,4 @@ release: notarize
 	./scripts/publish-release.sh --dry-run
 
 release-verify: diagram-renderer-reproducibility verify release-evidence-gates
-	./scripts/package-release-evidence.sh collect
+	./scripts/package_release_evidence.py collect

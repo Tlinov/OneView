@@ -68,7 +68,7 @@ jobs:
           name: OneView-${{ github.sha }}-release-evidence
           path: Build
       - name: Verify performance evidence identity
-        run: ./scripts/package-release-evidence.sh verify
+        run: ./scripts/package_release_evidence.py verify
       - id: release-metadata
         shell: zsh {0}
         run: |

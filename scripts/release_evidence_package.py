@@ -1,18 +1,12 @@
-#!/bin/zsh
-set -euo pipefail
+#!/usr/bin/env python3
+"""Own the files, identities, and validators in a release evidence package."""
 
-ROOT="${0:A:h:h}"
-ACTION="${1:-collect}"
-OUTPUT="${2:-$ROOT/Build/ReleaseEvidence}"
-COMMIT="${ONEVIEW_RELEASE_EVIDENCE_COMMIT:-$(git -C "$ROOT" rev-parse --verify HEAD)}"
+from __future__ import annotations
 
-/usr/bin/python3 - "$ACTION" "$ROOT" "$OUTPUT" "$COMMIT" <<'PY'
 import hashlib
 import json
 import shutil
 import subprocess
-import sys
-import tempfile
 from pathlib import Path
 from typing import Callable
 
@@ -30,9 +24,10 @@ MANIFEST_SCHEMA_VERSION = 2
 FAMILY_VERDICT_VERSION = 1
 BUDGET_SOURCE = Path("Sources/OneView/Resources/ReleasePerformanceBudgets.json")
 FIDELITY_CORPUS_SOURCE = Path("Benchmarks/PresentationFidelityCorpus.json")
+FIDELITY_FIXTURE_SOURCE = Path("Tests/OneViewTests/Fixtures")
 TRACE_CORPUS_SOURCE = Path("Build/Benchmarks/presentation-trace/Corpus")
 BUDGET_INPUT = Path("Inputs/ReleasePerformanceBudgets.json")
-FIDELITY_CORPUS_INPUT = Path("Inputs/PresentationFidelityCorpus.json")
+FIDELITY_INPUT_ROOT = Path("Inputs/PresentationFidelity")
 TRACE_CORPUS_INPUT = Path("Inputs/PresentationTraceCorpus")
 
 FamilyVerifier = Callable[[Path, Path, str], None]
@@ -90,6 +85,60 @@ def copy_regular_tree(source: Path, destination: Path, label: str) -> None:
     shutil.copytree(source, destination)
 
 
+def require_repository_path(value: object, label: str) -> Path:
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{label} is missing")
+    path = Path(value)
+    if (
+        path.is_absolute()
+        or path.as_posix() != value
+        or any(part in ("", ".", "..") or part.startswith(".") for part in path.parts)
+    ):
+        raise ValueError(f"{label} is not a safe repository path")
+    return path
+
+
+def fidelity_source_paths(corpus_data: bytes) -> list[Path]:
+    manifest = json.loads(corpus_data)
+    if not isinstance(manifest, dict):
+        raise ValueError("presentation fidelity corpus root is invalid")
+    fixtures = manifest.get("binaryFixtures")
+    if not isinstance(fixtures, list) or not fixtures:
+        raise ValueError("presentation fidelity corpus has no binary fixture receipts")
+
+    paths = {FIDELITY_CORPUS_SOURCE}
+    fixture_names = set()
+    for index, fixture in enumerate(fixtures):
+        if not isinstance(fixture, dict):
+            raise ValueError(f"presentation fidelity fixture {index} is invalid")
+        name = require_repository_path(
+            fixture.get("file"),
+            f"presentation fidelity fixture {index}",
+        )
+        if len(name.parts) != 1 or name in fixture_names:
+            raise ValueError(f"presentation fidelity fixture {index} has an invalid name")
+        fixture_names.add(name)
+        paths.add(require_repository_path(
+            fixture.get("generator"),
+            f"presentation fidelity fixture {name} generator",
+        ))
+        paths.add(require_repository_path(
+            fixture.get("licenseReceipt"),
+            f"presentation fidelity fixture {name} license receipt",
+        ))
+        paths.add(FIDELITY_FIXTURE_SOURCE / name)
+    return sorted(paths)
+
+
+def copy_fidelity_inputs(repository: Path, output: Path, corpus_data: bytes) -> None:
+    for relative_path in fidelity_source_paths(corpus_data):
+        source = repository / relative_path
+        require_regular_file(source, f"presentation fidelity input {relative_path}")
+        destination = output / FIDELITY_INPUT_ROOT / relative_path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+
+
 def file_entry(output: Path, relative_path: Path) -> dict:
     data = require_regular_file(output / relative_path, relative_path.as_posix())
     return {
@@ -99,20 +148,39 @@ def file_entry(output: Path, relative_path: Path) -> dict:
     }
 
 
+def packaged_tree_files(output: Path, relative_root: Path, label: str) -> list[Path]:
+    root = output / relative_root
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError(f"release evidence has no packaged {label}")
+    files = []
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            raise ValueError(f"packaged {label} contains a symlink: {path}")
+        if path.is_dir():
+            continue
+        if not path.is_file():
+            raise ValueError(f"packaged {label} contains a non-file entry: {path}")
+        files.append(path.relative_to(output))
+    files.sort()
+    if not files:
+        raise ValueError(f"packaged {label} is empty")
+    if any(part.startswith(".") for path in files for part in path.parts):
+        raise ValueError(f"packaged {label} contains a hidden file")
+    return files
+
+
 def packaged_input_entries(output: Path) -> list[dict]:
-    trace_root = output / TRACE_CORPUS_INPUT
-    if trace_root.is_symlink() or not trace_root.is_dir():
-        raise ValueError("release evidence has no packaged presentation trace corpus")
-    trace_files = sorted(
-        path.relative_to(output)
-        for path in trace_root.rglob("*")
-        if path.is_file() or path.is_symlink()
+    fidelity_files = packaged_tree_files(
+        output,
+        FIDELITY_INPUT_ROOT,
+        "presentation fidelity inputs",
     )
-    if not trace_files:
-        raise ValueError("packaged presentation trace corpus is empty")
-    if any(part.startswith(".") for path in trace_files for part in path.parts):
-        raise ValueError("packaged presentation trace corpus contains a hidden file")
-    paths = [BUDGET_INPUT, FIDELITY_CORPUS_INPUT, *trace_files]
+    trace_files = packaged_tree_files(
+        output,
+        TRACE_CORPUS_INPUT,
+        "presentation trace corpus",
+    )
+    paths = [BUDGET_INPUT, *fidelity_files, *trace_files]
     return [file_entry(output, path) for path in paths]
 
 
@@ -194,7 +262,7 @@ def collect(
         repository / FIDELITY_CORPUS_SOURCE,
         "presentation fidelity corpus",
     )
-    (output / FIDELITY_CORPUS_INPUT).write_bytes(fidelity_data)
+    copy_fidelity_inputs(repository, output, fidelity_data)
     copy_regular_tree(
         repository / TRACE_CORPUS_SOURCE,
         output / TRACE_CORPUS_INPUT,
@@ -241,11 +309,31 @@ def verify(
         repository / FIDELITY_CORPUS_SOURCE,
         "source presentation fidelity corpus",
     )
-    if require_regular_file(
-        output / FIDELITY_CORPUS_INPUT,
-        "packaged presentation fidelity corpus",
-    ) != fidelity_data:
-        raise ValueError("packaged presentation fidelity corpus differs from the source commit")
+    fidelity_sources = fidelity_source_paths(fidelity_data)
+    expected_fidelity_files = {
+        FIDELITY_INPUT_ROOT / relative_path
+        for relative_path in fidelity_sources
+    }
+    actual_fidelity_files = set(packaged_tree_files(
+        output,
+        FIDELITY_INPUT_ROOT,
+        "presentation fidelity inputs",
+    ))
+    if actual_fidelity_files != expected_fidelity_files:
+        raise ValueError("packaged presentation fidelity input set differs from the source commit")
+    for relative_path in fidelity_sources:
+        source_data = require_regular_file(
+            repository / relative_path,
+            f"source presentation fidelity input {relative_path}",
+        )
+        packaged_data = require_regular_file(
+            output / FIDELITY_INPUT_ROOT / relative_path,
+            f"packaged presentation fidelity input {relative_path}",
+        )
+        if packaged_data != source_data:
+            raise ValueError(
+                f"packaged presentation fidelity input differs from source: {relative_path}"
+            )
 
     rebuilt_inputs = packaged_input_entries(output)
     if manifest.get("inputs") != rebuilt_inputs:
@@ -305,133 +393,3 @@ def verify(
         raise ValueError("release evidence directory contains unowned directories")
 
     family_verifier(repository, output, commit.lower())
-
-
-def expect_failure(label: str, operation: Callable[[], None]) -> None:
-    try:
-        operation()
-    except (FileNotFoundError, ValueError, RuntimeError, subprocess.CalledProcessError):
-        return
-    raise AssertionError(label)
-
-
-def self_test() -> None:
-    commit = "a" * 40
-    with tempfile.TemporaryDirectory(prefix="oneview-release-evidence-") as temporary:
-        repository = Path(temporary) / "repository"
-        output = Path(temporary) / "evidence"
-        budget = repository / BUDGET_SOURCE
-        budget.parent.mkdir(parents=True)
-        budget.write_text('{"schemaVersion":1}\n', encoding="utf-8")
-        budget_hash = sha256(budget.read_bytes())
-        fidelity = repository / FIDELITY_CORPUS_SOURCE
-        fidelity.parent.mkdir(parents=True)
-        fidelity.write_text('{"schemaVersion":1}\n', encoding="utf-8")
-        trace_corpus = repository / TRACE_CORPUS_SOURCE
-        trace_corpus.mkdir(parents=True)
-        (trace_corpus / "fixture.txt").write_text("trace", encoding="utf-8")
-        for index, relative_path in enumerate(KINDS.values()):
-            path = repository / relative_path
-            path.parent.mkdir(parents=True, exist_ok=True)
-            receipt = {
-                "identity": {
-                    "budgetSchemaVersion": 1,
-                    "budgetHash": budget_hash,
-                    "corpusHash": f"{index + 1:064x}",
-                    "commit": commit,
-                },
-                "measurement": index,
-            }
-            path.write_text(json.dumps(receipt), encoding="utf-8")
-
-        verifier_calls: list[tuple[Path, str]] = []
-
-        def record_verifier(_repository: Path, evidence: Path, source_commit: str) -> None:
-            verifier_calls.append((evidence, source_commit))
-
-        def unexpected_verifier(_repository: Path, _evidence: Path, _source_commit: str) -> None:
-            raise AssertionError("invalid envelope reached the family verifier")
-
-        collect(repository, output, commit, record_verifier)
-        if verifier_calls != [(output, commit)]:
-            raise AssertionError("collection did not invoke the family verifier exactly once")
-
-        tampered = output / "Receipts/raster.json"
-        tampered.write_bytes(tampered.read_bytes() + b" ")
-        expect_failure(
-            "tampered release receipt was accepted",
-            lambda: verify(repository, output, commit, unexpected_verifier),
-        )
-
-        collect(repository, output, commit, record_verifier)
-        manifest_path = output / MANIFEST_NAME
-        manifest = json.loads(manifest_path.read_bytes())
-        manifest["receipts"][0]["passed"] = False
-        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-        expect_failure(
-            "passed=false release verdict was accepted",
-            lambda: verify(repository, output, commit, unexpected_verifier),
-        )
-
-        collect(repository, output, commit, record_verifier)
-        manifest = json.loads(manifest_path.read_bytes())
-        del manifest["receipts"][0]["passed"]
-        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-        expect_failure(
-            "release evidence without a verdict was accepted",
-            lambda: verify(repository, output, commit, unexpected_verifier),
-        )
-
-        collect(repository, output, commit, record_verifier)
-        manifest = json.loads(manifest_path.read_bytes())
-        manifest["receipts"][0]["sourceCommit"] = "b" * 40
-        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-        expect_failure(
-            "release verdict from another source commit was accepted",
-            lambda: verify(repository, output, commit, unexpected_verifier),
-        )
-
-        collect(repository, output, commit, record_verifier)
-        (output / BUDGET_INPUT).write_text('{"schemaVersion":2}\n', encoding="utf-8")
-        expect_failure(
-            "another packaged budget was accepted",
-            lambda: verify(repository, output, commit, unexpected_verifier),
-        )
-
-        receipt = json.loads((repository / KINDS["text"]).read_bytes())
-        receipt["identity"]["commit"] = "b" * 40
-        (repository / KINDS["text"]).write_text(json.dumps(receipt), encoding="utf-8")
-        expect_failure(
-            "receipt from another source commit was collected",
-            lambda: collect(repository, output, commit, unexpected_verifier),
-        )
-        receipt["identity"]["commit"] = commit
-        (repository / KINDS["text"]).write_text(json.dumps(receipt), encoding="utf-8")
-
-        collect(repository, output, commit, record_verifier)
-
-        def reject_verifier(_repository: Path, _evidence: Path, _source_commit: str) -> None:
-            raise RuntimeError("family verdict failed")
-
-        expect_failure(
-            "a failing family verifier was accepted",
-            lambda: verify(repository, output, commit, reject_verifier),
-        )
-
-
-action = sys.argv[1]
-repository = Path(sys.argv[2]).resolve()
-output = Path(sys.argv[3]).resolve()
-commit = sys.argv[4]
-if action == "collect":
-    collect(repository, output, commit, run_family_verifier)
-    print(f"Release performance evidence: {output}")
-elif action == "verify":
-    verify(repository, output, commit, run_family_verifier)
-    print(f"Release performance evidence verified: {output}")
-elif action == "--self-test":
-    self_test()
-    print("Release performance evidence self-test passed")
-else:
-    raise SystemExit("usage: package-release-evidence.sh [collect|verify|--self-test] [directory]")
-PY

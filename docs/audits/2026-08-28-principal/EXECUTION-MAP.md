@@ -8,7 +8,7 @@
 
 ## Живое состояние
 
-[Linear-проект OneView](https://linear.app/main-cluster/project/oneview-55b5971dc913) владеет текущим порядком, зависимостями и статусом исполнения. Milestone «Закрытие principal-аудита · без известных багов и техдолга» содержит задачи `GUI-124`…`GUI-134`: `GUI-124` закрепила зелёную базу, `GUI-125` вернула файловую правду, `GUI-126` закрепила SVG/parser boundary, а `GUI-130` на `e8ac024…` доказала bounded viewport recovery и bounded finalize. `GUI-134` выполняет финальный residual audit. Этот файл владеет причинной картой и контрактами; оперативные статусы здесь повторно не ведутся.
+[Linear-проект OneView](https://linear.app/main-cluster/project/oneview-55b5971dc913) владеет текущим порядком, зависимостями и статусом исполнения. Milestone «Закрытие principal-аудита · без известных багов и техдолга» содержит задачи `GUI-124`…`GUI-134`: `GUI-124` закрепила зелёную базу, `GUI-125` вернула файловую правду, `GUI-126` закрепила SVG/parser boundary, `GUI-130` на `e8ac024…` доказала bounded viewport recovery и bounded finalize, а `GUI-131` на `39d6a35…` сохранила privacy-safe identity текстовых отказов в существующем OSLog. `GUI-134` выполняет финальный residual audit. Этот файл владеет причинной картой и контрактами; оперативные статусы здесь повторно не ведутся.
 
 ## Критический путь
 

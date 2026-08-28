@@ -405,39 +405,3 @@ private extension TextViewportPoint {
         ) * scale
     }
 }
-
-@MainActor
-func viewportSurfaceGeometry(in webView: WKWebView) async throws -> TextViewportSurfaceGeometry {
-    let json = try await MermaidDiagramIntegrationHarness.evaluate(
-        webView,
-        """
-        JSON.stringify((() => {
-          const surface = document.getElementById('document-editor').getBoundingClientRect();
-          const editor = document.querySelector('.cm-editor').getBoundingClientRect();
-          return {
-            width: surface.width,
-            height: surface.height,
-            editorWidth: editor.width,
-            editorHeight: editor.height,
-            backgroundColor: getComputedStyle(document.getElementById('document-editor')).backgroundColor,
-            backgroundImage: getComputedStyle(document.getElementById('document-editor')).backgroundImage,
-            bodyBackgroundColor: getComputedStyle(document.body).backgroundColor
-          };
-        })())
-        """
-    )
-    return try JSONDecoder().decode(
-        TextViewportSurfaceGeometry.self,
-        from: #require(json.data(using: .utf8))
-    )
-}
-
-struct TextViewportSurfaceGeometry: Codable {
-    let width: Double
-    let height: Double
-    let editorWidth: Double
-    let editorHeight: Double
-    let backgroundColor: String
-    let backgroundImage: String
-    let bodyBackgroundColor: String
-}

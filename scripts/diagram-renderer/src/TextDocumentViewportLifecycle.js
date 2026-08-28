@@ -159,8 +159,14 @@ class TextDocumentViewportMethods {
   }
 
   setViewportSurfaceSize(width, height) {
-    this.parent.style.width = `${width}px`;
-    this.parent.style.height = `${height}px`;
+    const viewportWidth = `${width}px`;
+    const viewportHeight = `${height}px`;
+    const rendererDocument = this.parent.ownerDocument;
+    const viewportSurfaces = [rendererDocument.documentElement, rendererDocument.body, this.parent];
+    for (const surface of viewportSurfaces) {
+      surface.style.width = viewportWidth;
+      surface.style.height = viewportHeight;
+    }
   }
 
   scheduleViewportMeasure(prepared, measureRequest, attempt = 0) {

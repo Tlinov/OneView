@@ -26,6 +26,7 @@
     "MermaidDiagramRendererIntegrationTests",
     "NativePresentationBenchmarkReceiptTests",
     "NativePresentationBenchmarkTests",
+    "NativeTestApplicationTests",
     "OneViewApplicationLaunchIntegrationTests",
     "OneViewContentControllerLifecycleTests",
     "OneViewEmbeddingTests",

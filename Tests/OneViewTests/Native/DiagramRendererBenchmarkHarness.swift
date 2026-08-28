@@ -55,7 +55,7 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
             for: benchmarkWindow,
             display: display
         )
-        NativeEvidenceApplication.present(benchmarkWindow)
+        NativeTestApplication.present(benchmarkWindow)
     }
 
     func close() {

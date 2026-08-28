@@ -93,7 +93,7 @@ private extension ViewerPlaceholderNavigationTests {
             defer: false
         )
         window.contentViewController = NSHostingController(rootView: rootView)
-        NativeEvidenceApplication.present(window)
+        NativeTestApplication.present(window)
         return window
     }
 

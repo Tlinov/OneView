@@ -49,7 +49,7 @@ extension TextDocumentWindowZoomIntegrationTests {
             display: display,
             force: true
         )
-        NativeEvidenceApplication.present(window)
+        NativeTestApplication.present(window)
         return TextZoomFixture(
             window: window,
             controls: controls,

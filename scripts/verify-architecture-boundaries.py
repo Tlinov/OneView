@@ -18,6 +18,10 @@ MAXIMUM_FIRST_PARTY_LINES = 450
 UNCHECKED_PATTERN = re.compile(
     r"\b(?:class|struct)\s+([A-Za-z_][A-Za-z0-9_]*)[^\n]*@unchecked Sendable"
 )
+TEST_FOREGROUND_ACTIVATION_PATTERNS = (
+    re.compile(r"\.setActivationPolicy\s*\(\s*\.(?:regular|accessory)\s*\)"),
+    re.compile(r"\b(?:NSApp|NSApplication\.shared|application)\.activate\s*\("),
+)
 ALLOWED_CATEGORIES = {
     "immutableCoreGraphicsValue",
     "immutableAVFoundationValue",
@@ -106,6 +110,12 @@ def verify(root: Path, manifest_path: Path) -> None:
             failures.append(f"{relative} has {line_count} lines; limit is {MAXIMUM_FIRST_PARTY_LINES}")
         if path.suffix == ".swift" and "nonisolated(unsafe)" in text:
             failures.append(f"{relative} contains nonisolated(unsafe)")
+        if relative.parts[0] == "Tests" and path.suffix == ".swift":
+            for line_number, line in enumerate(text.splitlines(), 1):
+                if any(pattern.search(line) for pattern in TEST_FOREGROUND_ACTIVATION_PATTERNS):
+                    failures.append(
+                        f"{relative}:{line_number} can activate the test host in the foreground"
+                    )
 
     expected = set(read_manifest(root, manifest_path))
     actual = scan_unchecked_boundaries(root)
@@ -165,6 +175,20 @@ def self_test() -> None:
             else:
                 raise BoundaryFailure(f"self-test accepted {label}")
         source.write_text(original, encoding="utf-8")
+
+        evidence_original = evidence.read_text(encoding="utf-8")
+        for label, mutation in {
+            "regular test application": "NSApplication.shared.setActivationPolicy(.regular)\n",
+            "active test application": "NSApp.activate()\n",
+        }.items():
+            evidence.write_text(mutation, encoding="utf-8")
+            try:
+                verify(root, Path("scripts/unchecked.json"))
+            except BoundaryFailure:
+                pass
+            else:
+                raise BoundaryFailure(f"self-test accepted {label}")
+        evidence.write_text(evidence_original, encoding="utf-8")
     print("Architecture boundary self-test passed")
 
 

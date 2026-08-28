@@ -239,7 +239,7 @@ struct TextPresentationCommitFaultTests {
             defer: false
         )
         window.contentView = host
-        NativeEvidenceApplication.present(window)
+        NativeTestApplication.present(window)
         return window
     }
 }

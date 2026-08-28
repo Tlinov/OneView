@@ -58,7 +58,7 @@ struct SVGWebEnvironmentTests {
             defer: false
         )
         window.contentView = host
-        NativeEvidenceApplication.present(window)
+        NativeTestApplication.present(window)
         defer {
             host.mount(nil)
             window.orderOut(nil)

@@ -11,7 +11,7 @@ import Testing
 struct PresentationFidelityCorpusTests {
     @MainActor
     @Test func staticSVGMatchesAnIndependentWebKitReferenceAtOneTwoAndFourX() async throws {
-        NativeEvidenceApplication.activate()
+        NativeTestApplication.prepareForVisibleEvidence()
         let fixture = try StaticVectorFidelityFixture()
         defer { fixture.remove() }
         let presentation = try SVGPresentationController(

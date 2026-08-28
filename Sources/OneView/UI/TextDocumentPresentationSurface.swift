@@ -112,11 +112,13 @@ final class TextDocumentPresentationSurface {
     let readinessPolicy: TextPresentationReadinessPolicy
     let readinessClock: PresentationReadinessClock
     let injectedFirstFrameProof: FirstFrameProof?
+    let failureReporter: PresentationFailureReporter
     var coverView: NSImageView?
     var commitFinalizationTask: Task<Void, Never>?
     var viewHierarchyLease: UUID?
     var seededZoomInput = false
     var isInvalidated = false
+    var terminalRuntimeFailureWasReported = false
 
     init(
         viewportMemory: TextDocumentViewportMemory = TextDocumentViewportMemory(),
@@ -126,13 +128,16 @@ final class TextDocumentPresentationSurface {
         firstFrameProof: FirstFrameProof? = nil,
         referenceNavigator: DocumentReferenceNavigator = DocumentReferenceNavigator(),
         shellProvider: @escaping () throws -> String = TextDocumentHTML.shell,
-        webEnvironment: TextDocumentWebEnvironment = TextDocumentWebEnvironment()
+        webEnvironment: TextDocumentWebEnvironment = TextDocumentWebEnvironment(),
+        failureReporter: @escaping PresentationFailureReporter = PresentationInstrumentation
+            .recordFailure
     ) {
         self.frameProbe = frameProbe
         self.readinessPolicy = readinessPolicy
         self.readinessClock = readinessClock
         injectedFirstFrameProof = firstFrameProof
         self.webEnvironment = webEnvironment
+        self.failureReporter = failureReporter
 
         let coordinator = TextDocumentBridgeCoordinator(
             replaceSource: { _ in false },
@@ -172,10 +177,6 @@ final class TextDocumentPresentationSurface {
         coverView != nil
     }
 
-    func onRuntimeFailure(_ handler: @escaping @MainActor (Error) -> Void) {
-        coordinator.onRuntimeFailure(handler)
-    }
-
     func prepareCandidate(
         _ update: TextDocumentSurfaceUpdate,
         protectsCommittedFrame: Bool
@@ -196,6 +197,7 @@ final class TextDocumentPresentationSurface {
         ensureRenderableBounds()
         var candidate = coordinator.makeCandidate(update)
         var installed = false
+        var failurePhase = PresentationFailurePhase.prepare
         do {
             _ = try await coordinator.prepare(
                 candidate,
@@ -203,6 +205,7 @@ final class TextDocumentPresentationSurface {
                 deadline: preparationDeadline
             )
             try Task.checkCancellation()
+            failurePhase = .firstFrame
             let firstFrameDeadline = readinessPolicy.firstExactFrameDeadline(
                 using: readinessClock
             )
@@ -227,16 +230,13 @@ final class TextDocumentPresentationSurface {
             try Task.checkCancellation()
             return candidate
         } catch {
-            do {
-                try await restoreAfterFailedPreparation(
-                    candidate,
-                    installed: installed
-                )
-            } catch {
-                retireCover()
-                throw TextDocumentBridgeError.failed(code: "rollback_failed")
-            }
-            throw error
+            throw await resolvePreparationFailure(
+                error,
+                candidate: candidate,
+                installed: installed,
+                protectsCommittedFrame: protectsCommittedFrame,
+                phase: failurePhase
+            )
         }
     }
 
@@ -253,13 +253,7 @@ final class TextDocumentPresentationSurface {
             )
             try Task.checkCancellation()
         } catch {
-            let commitError = error
-            do {
-                try await rollbackCandidate(candidate)
-            } catch {
-                throw TextDocumentBridgeError.failed(code: "rollback_failed")
-            }
-            throw commitError
+            throw await resolveCommitFailure(error, candidate: candidate)
         }
     }
 

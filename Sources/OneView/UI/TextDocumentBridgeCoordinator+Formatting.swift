@@ -27,7 +27,7 @@ extension TextDocumentBridgeCoordinator {
         }
         guard envelope["ok"] as? Bool == true else {
             throw TextDocumentBridgeError.failed(
-                code: envelope["errorCode"] as? String ?? "bridge_internal"
+                code: TextDocumentBridge.stableDiagnosticCode(envelope["errorCode"] as? String)
             )
         }
         guard let result = envelope["result"] as? [String: Any],

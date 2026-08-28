@@ -36,6 +36,14 @@ struct MarkdownShellFailureIntegrationTests {
         #expect(fixture.shellProvider.loadAttempts == 1)
         #expect(failures.count == 1)
         #expect(!fixture.presentation.surface.hasTransitionCover)
+        #expect(fixture.failureRecorder.values == [
+            PresentationFailureDiagnostic(
+                code: "shell_load_failed",
+                family: .text,
+                phase: .recovery,
+                recoveryOutcome: .terminal
+            ),
+        ])
     }
 
     @Test("Web content termination produces one honest session failure")
@@ -65,6 +73,14 @@ struct MarkdownShellFailureIntegrationTests {
         #expect(fixture.shellProvider.loadAttempts == 1)
         #expect(failures.count == 1)
         #expect(!fixture.presentation.surface.hasTransitionCover)
+        #expect(fixture.failureRecorder.values == [
+            PresentationFailureDiagnostic(
+                code: "web_process_terminated",
+                family: .text,
+                phase: .recovery,
+                recoveryOutcome: .terminal
+            ),
+        ])
     }
 
     private func waitUntil(
@@ -85,6 +101,7 @@ private final class TextShellFixture {
     let document: EditableTextDocument
     let presentation: TextPresentationController
     let shellProvider = FailableShellProvider()
+    let failureRecorder = TextShellFailureRecorder()
     let window: NSWindow
 
     var webView: TextDocumentWebView {
@@ -102,7 +119,8 @@ private final class TextShellFixture {
             writer: { _, _ in }
         )
         presentation = TextPresentationController(
-            shellProvider: shellProvider.callAsFunction
+            shellProvider: shellProvider.callAsFunction,
+            failureReporter: failureRecorder.record
         )
         let frame = CGRect(x: 0, y: 0, width: 720, height: 520)
         presentation.canvasView.frame = frame
@@ -119,6 +137,15 @@ private final class TextShellFixture {
     func cleanUp() {
         presentation.invalidate()
         window.orderOut(nil)
+    }
+}
+
+@MainActor
+private final class TextShellFailureRecorder {
+    private(set) var values: [PresentationFailureDiagnostic] = []
+
+    func record(_ diagnostic: PresentationFailureDiagnostic) {
+        values.append(diagnostic)
     }
 }
 

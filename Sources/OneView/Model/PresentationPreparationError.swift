@@ -3,7 +3,7 @@ import Foundation
 /// User-facing failures shared by source preparation and native presentation
 /// engines. Family-specific owners choose the outcome; this type supplies one
 /// localized vocabulary to every surface.
-package enum PresentationPreparationError: LocalizedError, Equatable {
+package enum PresentationPreparationError: LocalizedError, Equatable, PresentationDiagnosticCodeProviding {
     case unreadable
     case unsupported
     case renderingFailed
@@ -32,6 +32,25 @@ package enum PresentationPreparationError: LocalizedError, Equatable {
                 Int64(actualBytes),
                 Int64(maximumBytes)
             )
+        }
+    }
+
+    package var presentationDiagnosticCode: String {
+        switch self {
+        case .unreadable:
+            "source_unreadable"
+        case .unsupported:
+            "unsupported_format"
+        case .renderingFailed:
+            "rendering_failed"
+        case .timedOut:
+            "presentation_timed_out"
+        case .passwordProtected:
+            "password_protected"
+        case .sourceChangedDuringPreparation:
+            "source_changed_during_preparation"
+        case .resourceLimitExceeded:
+            "resource_limit_exceeded"
         }
     }
 }

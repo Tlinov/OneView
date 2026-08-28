@@ -58,7 +58,9 @@ package final class TextPresentationController: ObservableObject {
         firstFrameProof: TextDocumentPresentationSurface.FirstFrameProof? = nil,
         referenceNavigator: DocumentReferenceNavigator = DocumentReferenceNavigator(),
         shellProvider: @escaping () throws -> String = TextDocumentHTML.shell,
-        webEnvironment: TextDocumentWebEnvironment = TextDocumentWebEnvironment()
+        webEnvironment: TextDocumentWebEnvironment = TextDocumentWebEnvironment(),
+        failureReporter: @escaping PresentationFailureReporter = PresentationInstrumentation
+            .recordFailure
     ) {
         document = nil
         surface = TextDocumentPresentationSurface(
@@ -69,7 +71,8 @@ package final class TextPresentationController: ObservableObject {
             firstFrameProof: firstFrameProof,
             referenceNavigator: referenceNavigator,
             shellProvider: shellProvider,
-            webEnvironment: webEnvironment
+            webEnvironment: webEnvironment,
+            failureReporter: failureReporter
         )
         surface.onRuntimeFailure { [weak self] error in
             self?.reportTerminalFailure(error)

@@ -11,7 +11,9 @@ extension TextDocumentBridgeCoordinator {
             receiveRuntimeReady(body, in: message.webView)
         case "runtimeFailed":
             finishRuntimeFailure(TextDocumentBridgeError.failed(
-                code: body["code"] as? String ?? "runtime_failed"
+                code: TextDocumentBridge.stableDiagnosticCode(
+                    body["code"] as? String ?? "runtime_failed"
+                )
             ))
         case "sourceChanged":
             receiveSourceChange(body, in: message.webView)

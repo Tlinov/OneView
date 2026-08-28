@@ -108,7 +108,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
             deadline: deadline
         )
         guard receipt.status == "prepared" else {
-            throw TextDocumentBridgeError.failed(code: "prepare_\(receipt.status)")
+            throw TextDocumentBridgeError.failed(code: "prepare_status_mismatch")
         }
         return receipt
     }
@@ -126,7 +126,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
         )
         guard receipt.status == "installed",
               receipt.visibleDocumentID == candidate.document.documentID
-        else { throw TextDocumentBridgeError.failed(code: "install_\(receipt.status)") }
+        else { throw TextDocumentBridgeError.failed(code: "install_status_mismatch") }
         return receipt
     }
 
@@ -143,7 +143,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
         )
         guard receipt.status == "committed",
               receipt.visibleDocumentID == candidate.document.documentID
-        else { throw TextDocumentBridgeError.failed(code: "acknowledge_\(receipt.status)") }
+        else { throw TextDocumentBridgeError.failed(code: "acknowledge_status_mismatch") }
     }
 
     func finalizeInstalled(
@@ -159,7 +159,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
         )
         guard receipt.status == "finalized",
               receipt.visibleDocumentID == candidate.document.documentID
-        else { throw TextDocumentBridgeError.failed(code: "finalize_\(receipt.status)") }
+        else { throw TextDocumentBridgeError.failed(code: "finalize_status_mismatch") }
     }
 
     func activate(
@@ -183,7 +183,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
         )
         guard receipt.status == "rolledBack",
               receipt.visibleDocumentID == activeDocumentID
-        else { throw TextDocumentBridgeError.failed(code: "rollback_\(receipt.status)") }
+        else { throw TextDocumentBridgeError.failed(code: "rollback_status_mismatch") }
         retainedCandidateIDs.remove(candidate.document.documentID)
         viewportTransition.discard(documentID: candidate.document.documentID)
         retainDocumentResources()
@@ -204,7 +204,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
                 deadline: deadline
             )
             guard outcome.status == "discarded" || outcome.status == "rolledBack" else {
-                throw TextDocumentBridgeError.failed(code: "discard_\(outcome.status)")
+                throw TextDocumentBridgeError.failed(code: "discard_status_mismatch")
             }
             receipt = outcome
         }
@@ -304,8 +304,10 @@ extension TextDocumentBridgeCoordinator {
             guard shellNavigation != nil else {
                 throw TextDocumentBridgeError.failed(code: "shell_navigation_missing")
             }
-        } catch {
+        } catch let error as TextDocumentBridgeError {
             finishRuntimeFailure(error)
+        } catch {
+            finishRuntimeFailure(TextDocumentBridgeError.failed(code: "shell_load_failed"))
         }
     }
 
@@ -368,7 +370,7 @@ extension TextDocumentBridgeCoordinator {
         }
         guard envelope["ok"] as? Bool == true else {
             throw TextDocumentBridgeError.failed(
-                code: envelope["errorCode"] as? String ?? "bridge_internal"
+                code: TextDocumentBridge.stableDiagnosticCode(envelope["errorCode"] as? String)
             )
         }
         guard let result = envelope["result"] as? [String: Any],

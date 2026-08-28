@@ -8,6 +8,7 @@ import Testing
 @Suite(.serialized)
 struct TextPresentationCommitFaultTests {
     @Test func acknowledgementTimeoutRollsBackBeforeCoverRetirementAndIgnoresLateReceipt() async throws {
+        let diagnostics = PresentationFailureRecorder()
         let faults = TextAsyncJavaScriptFaults(
             withheld: .init(operation: "acknowledgeCommit", occurrence: 2)
         )
@@ -19,7 +20,8 @@ struct TextPresentationCommitFaultTests {
                 firstExactFrameTimeout: .seconds(5),
                 rollbackTimeout: .milliseconds(750)
             ),
-            firstFrameProof: { _ in }
+            firstFrameProof: { _ in },
+            failureReporter: diagnostics.record
         )
         let window = mount(presentation)
         defer {
@@ -58,15 +60,24 @@ struct TextPresentationCommitFaultTests {
         #expect(presentation.document === first)
         #expect(afterLateReceipt.source == "# Exact A")
         #expect(afterLateReceipt.commitCount == 1)
+        #expect(diagnostics.values == [
+            PresentationFailureDiagnostic(
+                code: "bridge_timed_out",
+                family: .text,
+                phase: .commit,
+                recoveryOutcome: .restored
+            ),
+        ])
     }
 
     @Test func preparationTimeoutDiscardsBAndIgnoresItsLateReceipt() async throws {
+        let diagnostics = PresentationFailureRecorder()
         let faults = TextAsyncJavaScriptFaults(
             withheld: .init(operation: "prepareDocument", occurrence: 2)
         )
         let presentation = makePresentation(frameProbe: WebKitFrameProbe(
             asyncJavaScriptStarter: faults.start
-        ))
+        ), failureReporter: diagnostics.record)
         let window = mount(presentation)
         defer {
             presentation.invalidate()
@@ -90,15 +101,26 @@ struct TextPresentationCommitFaultTests {
         #expect(state.source == "# Exact A")
         #expect(!state.pending)
         #expect(!presentation.surface.hasTransitionCover)
+        #expect(diagnostics.values == [
+            PresentationFailureDiagnostic(
+                code: "bridge_timed_out",
+                family: .text,
+                phase: .prepare,
+                recoveryOutcome: .restored
+            ),
+        ])
+        #expect(!diagnostics.renderedFields.contains(rejected.url.path))
+        #expect(!diagnostics.renderedFields.contains(rejected.source))
     }
 
     @Test func firstFrameTimeoutProvesRollbackBeforeIgnoringTheLateFrameReceipt() async throws {
+        let diagnostics = PresentationFailureRecorder()
         let faults = TextAsyncJavaScriptFaults(
             withheld: .init(operation: nil, occurrence: 2)
         )
         let presentation = makePresentation(frameProbe: WebKitFrameProbe(
             asyncJavaScriptStarter: faults.start
-        ))
+        ), failureReporter: diagnostics.record)
         let window = mount(presentation)
         defer {
             presentation.invalidate()
@@ -122,9 +144,18 @@ struct TextPresentationCommitFaultTests {
         #expect(state.source == "# Exact A")
         #expect(!state.pending)
         #expect(!presentation.surface.hasTransitionCover)
+        #expect(diagnostics.values == [
+            PresentationFailureDiagnostic(
+                code: "presentation_timed_out",
+                family: .text,
+                phase: .firstFrame,
+                recoveryOutcome: .restored
+            ),
+        ])
     }
 
     @Test func rollbackFailureRetiresTheCoverAndReportsOneTerminalSessionFailure() async throws {
+        let diagnostics = PresentationFailureRecorder()
         let faults = TextAsyncJavaScriptFaults(
             withheld: .init(operation: "acknowledgeCommit", occurrence: 2),
             failures: [
@@ -133,7 +164,7 @@ struct TextPresentationCommitFaultTests {
         )
         let presentation = makePresentation(frameProbe: WebKitFrameProbe(
             asyncJavaScriptStarter: faults.start
-        ))
+        ), failureReporter: diagnostics.record)
         var failures: [Error] = []
         presentation.onSessionFailure { failures.append($0) }
         let window = mount(presentation)
@@ -163,10 +194,19 @@ struct TextPresentationCommitFaultTests {
         try await Task.sleep(for: .milliseconds(30))
         #expect(failures.count == 1)
         #expect(!presentation.surface.hasTransitionCover)
+        #expect(diagnostics.values == [
+            PresentationFailureDiagnostic(
+                code: "bridge_timed_out",
+                family: .text,
+                phase: .commit,
+                recoveryOutcome: .terminal
+            ),
+        ])
     }
 
     @Test func processTerminationDuringPendingCommitRetiresOneCoverAndFailsOnce() async throws {
-        let presentation = makePresentation()
+        let diagnostics = PresentationFailureRecorder()
+        let presentation = makePresentation(failureReporter: diagnostics.record)
         var failures: [Error] = []
         presentation.onSessionFailure { failures.append($0) }
         let window = mount(presentation)
@@ -194,6 +234,14 @@ struct TextPresentationCommitFaultTests {
         }
         #expect(failures.count == 1)
         #expect(!presentation.surface.hasTransitionCover)
+        #expect(diagnostics.values == [
+            PresentationFailureDiagnostic(
+                code: "web_process_terminated",
+                family: .text,
+                phase: .recovery,
+                recoveryOutcome: .terminal
+            ),
+        ])
     }
 
     private func makeDocument(name: String, source: String) -> EditableTextDocument {
@@ -207,7 +255,9 @@ struct TextPresentationCommitFaultTests {
 
     private func makePresentation(
         frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
-        rollbackTimeout: Duration = .seconds(3)
+        rollbackTimeout: Duration = .seconds(3),
+        failureReporter: @escaping PresentationFailureReporter = PresentationInstrumentation
+            .recordFailure
     ) -> TextPresentationController {
         TextPresentationController(
             frameProbe: frameProbe,
@@ -215,7 +265,8 @@ struct TextPresentationCommitFaultTests {
                 preparationTimeout: .seconds(5),
                 firstExactFrameTimeout: .seconds(5),
                 rollbackTimeout: rollbackTimeout
-            )
+            ),
+            failureReporter: failureReporter
         )
     }
 
@@ -257,6 +308,22 @@ struct TextPresentationCommitFaultTests {
         window.contentView = host
         NativeTestApplication.present(window)
         return window
+    }
+}
+
+@MainActor
+private final class PresentationFailureRecorder {
+    private(set) var values: [PresentationFailureDiagnostic] = []
+
+    var renderedFields: String {
+        values.map {
+            [$0.code, $0.family.rawValue, $0.phase.rawValue, $0.recoveryOutcome.rawValue]
+                .joined(separator: "|")
+        }.joined(separator: "\n")
+    }
+
+    func record(_ diagnostic: PresentationFailureDiagnostic) {
+        values.append(diagnostic)
     }
 }
 

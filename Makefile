@@ -156,7 +156,7 @@ diagram-renderer-build:
 	cd scripts/diagram-renderer && npm ci && npm run build && npm run verify
 
 diagram-renderer-verify:
-	cd scripts/diagram-renderer && npm run verify
+	cd scripts/diagram-renderer && npm ci && npm run verify
 
 verify: lint architecture-verify concurrency-verify trace-tools-verify release-tools-verify test app diagram-renderer-verify
 	plutil -lint Build/OneView.app/Contents/Info.plist

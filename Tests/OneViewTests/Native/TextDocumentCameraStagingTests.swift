@@ -117,7 +117,8 @@ extension TextPresentationStagingTests {
     }
 
     @Test func returningDocumentStagesItsOwnRememberedReadingPosition() async throws {
-        let presentation = TextPresentationController()
+        let viewportMemory = TextDocumentViewportMemory()
+        let presentation = TextPresentationController(viewportMemory: viewportMemory)
         let window = mount(presentation)
         defer {
             presentation.invalidate()
@@ -140,9 +141,12 @@ extension TextPresentationStagingTests {
             webView,
             "document.querySelector('.cm-scroller').scrollTop = 900; 'positioned'"
         )
-        let rememberedCamera = try await stagedCamera(in: webView)
+        let positionedCamera = try await stagedCamera(in: webView)
+        #expect(positionedCamera.scrollTop > 0)
 
         try await presentation.prepareReplacement(shortDocument)
+        let rememberedScrollTop = viewportMemory.offset(for: longDocument.url)
+        #expect(rememberedScrollTop > 0)
         let shortCamera = try await stagedCamera(in: webView)
         #expect(shortCamera.scrollTop <= 1)
         try await presentation.commitPreparedReplacement(shortDocument)
@@ -152,6 +156,6 @@ extension TextPresentationStagingTests {
         #expect(presentation.document === shortDocument)
         #expect(presentation.hasPrepared(longDocument))
         #expect(presentation.surface.hasTransitionCover)
-        #expect(abs(returningCamera.scrollTop - rememberedCamera.scrollTop) <= 1)
+        #expect(abs(returningCamera.scrollTop - rememberedScrollTop) <= 1)
     }
 }

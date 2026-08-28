@@ -43,3 +43,17 @@
 - Ускорение CI не теряет process isolation, historical fault detection и диагностическую точность.
 - Новый target запрещает доказанное вредное ребро; diagnostics имеет реального читателя.
 - GREEN-результат удаляет вопрос из очереди вместо создания вечного precautionary слоя.
+
+## Квитанция GUI-130: held viewport callback и failed finalize
+
+**Вердикт: RED → GREEN.** Входом был `d636a6c69d4eff6733c7c28f7148ec70b2b9a15a`, а принятым исправлением стал `e8ac024133c284c37825b8d1e26dcd6413008aec`. Опыт выполнен на arm64, macOS 27.0 (26A5421a), Xcode 27.0 (27A5237l), Swift 6.4. Управляемый `WebKitFrameProbe` удерживал точный prepare/commit callback и отдавал поздний receipt по команде теста; отдельный Bridge fault удерживал или отклонял finalize. Фиксированные задержки и оценка памяти WebKit в court не использовались.
+
+На входном механизме held prepare не имел собственного конечного срока, held commit мог оставить уже изменённое native-окно без доказанного восстановления, а единственный failed finalize поглощался без новой попытки освобождения предыдущего `EditorState`. Это различимый отказ: следующий пользовательский zoom мог ждать старого callback, native frame и камера CodeMirror могли разойтись, а завершённая замена документа могла удерживать retired state.
+
+`TextDocumentViewportController` теперь выдаёт запросу один forward deadline и один terminal deadline с заранее оставленным recovery slice. До native mutation отказ отклоняет непринятое намерение; после mutation более новая recovery revision возвращает точный исходный frame, viewport и камеру, а поздний callback старой revision остаётся инертным. Если такое восстановление доказать нельзя, surface получает один terminal `viewport_recovery_failed`. Window scaler слабо держит окно и WebView и при retirement становится инертным. Finalize одного уже установленного revision идемпотентен и получает ровно одну повторную попытку с новым cleanup deadline.
+
+Узкие courts на принятом SHA прошли: `PresentationReadinessDeadlineTests` — 6/6, `TextDocumentViewportRetirementTests` — 9/9, `TextPresentationCommitFaultTests` — 7/7, `TextDocumentWindowZoomIntegrationTests` — 14/14. Повторные проверки fault/lifetime дали 27/27, а текущий window-zoom court прошёл ещё 28 повторов. Один ранний неканонический нагруженный прогон window-zoom показал расхождение 113 px; тот же case сразу прошёл изолированно, затем прошёл полный suite, 20 повторов на исправлении и 10 повторов на исходном SHA. Это наблюдение не приписано исправлению и остаётся входом для измерения test-runner jitter в GUI-132.
+
+Канонический `ONEVIEW_EXPECT_SOURCE_COMMIT=e8ac024133c284c37825b8d1e26dcd6413008aec make verify` выполнен из чистого detached worktree и прошёл с первой попытки: core 185/185, application 91/91, все изолированные native suites, strict lint/concurrency/architecture, release-tool self-tests, development package, codesign, English/Russian runtime journey и diagram renderer protocol 7. Исходный audit journal после проверки сохранил SHA-256 `380578966f1004299739f15fdda0c070acd366225008e962da00a8d29e27c3d2`.
+
+Приёмка защищает одно простое следствие: завершившийся zoom либо целиком принят, либо целиком возвращён; следующая команда всегда принадлежит живому состоянию. Завершившаяся замена документа сохраняет новый active state и освобождает предыдущий state в ограниченное время.

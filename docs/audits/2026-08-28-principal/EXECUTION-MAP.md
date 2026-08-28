@@ -8,7 +8,7 @@
 
 ## Живое состояние
 
-[Linear-проект OneView](https://linear.app/main-cluster/project/oneview-55b5971dc913) владеет текущим порядком, зависимостями и статусом исполнения. Milestone «Закрытие principal-аудита · без известных багов и техдолга» содержит задачи `GUI-124`…`GUI-134`: `GUI-124` закрепила зелёную базу, `GUI-125` вернула файловую правду, `GUI-126` закрепила SVG/parser boundary, `GUI-130` на `e8ac024…` доказала bounded viewport recovery и bounded finalize, а `GUI-131` на `39d6a35…` сохранила privacy-safe identity текстовых отказов в существующем OSLog. `GUI-134` выполняет финальный residual audit. Этот файл владеет причинной картой и контрактами; оперативные статусы здесь повторно не ведутся.
+[Linear-проект OneView](https://linear.app/main-cluster/project/oneview-55b5971dc913) владеет текущим порядком, зависимостями и статусом исполнения. Milestone «Закрытие principal-аудита · без известных багов и техдолга» содержит задачи `GUI-124`…`GUI-134`: `GUI-124` закрепила зелёную базу, `GUI-125` вернула файловую правду, `GUI-126` закрепила SVG/parser boundary, `GUI-130` на `e8ac024…` доказала bounded viewport recovery и bounded finalize, `GUI-131` на `39d6a35…` сохранила privacy-safe identity текстовых отказов в существующем OSLog, а `GUI-132` на `8e71767…` закрыла efficiency/modularity hypotheses и сократила native feedback без потери process isolation. `GUI-134` выполняет финальный residual audit. Этот файл владеет причинной картой и контрактами; оперативные статусы здесь повторно не ведутся.
 
 ## Критический путь
 
@@ -20,7 +20,7 @@
 | A | выполнен | [Файловая правда](owners/FILE-TRUTH.md) | immutable green SHA | `61cd246…`: меню, chrome и файловое действие принадлежат последней принятой поверхности |
 | C | выполнен | [Безопасность](owners/SECURITY.md) | зелёные product journeys | `be4c93f…`: явный parser threat contract, packaged isolation и bounded recovery с сохранённым UX |
 | D | начат | [Выпуск](owners/RELEASE.md) | exact green SHA и готовая parser boundary | provenance/evidence court, затем подписанный bootstrap и реальное stable-обновление теми же байтами |
-| B/E | условный | [Эксперименты](owners/CONDITIONAL-EXPERIMENTS.md) | отдельная гипотеза и фиксированный workload | измеренный RED с малым исправлением либо GREEN без нового механизма |
+| B/E | принятые courts выполнены | [Эксперименты](owners/CONDITIONAL-EXPERIMENTS.md) | отдельная гипотеза и фиксированный workload | GUI-130/131/132: измеренный RED с малым исправлением либо GREEN без нового механизма |
 
 ## Механизм движения
 

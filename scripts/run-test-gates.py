@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import shutil
 import subprocess
@@ -25,6 +27,13 @@ TARGETS = {
 
 class GateError(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class NativeTestRuntime:
+    helper: Path
+    executable: Path
+    environment: dict[str, str]
 
 
 def load_manifest(path: Path = MANIFEST) -> tuple[str, list[str]]:
@@ -101,6 +110,24 @@ def run(arguments: list[str], environment: dict[str, str]) -> None:
         raise GateError("command failed: " + " ".join(arguments))
 
 
+def command_output(
+    arguments: list[str],
+    environment: dict[str, str] | None = None,
+) -> str:
+    result = subprocess.run(
+        arguments,
+        cwd=ROOT,
+        env=environment,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    if result.returncode != 0:
+        sys.stdout.write(result.stdout)
+        raise GateError("command failed: " + " ".join(arguments))
+    return result.stdout.strip()
+
+
 def test_list(sanitize: bool) -> list[str]:
     environment, directory = isolated_environment("test-list")
     try:
@@ -138,19 +165,135 @@ def run_target(target: str, sanitize: bool, parallel: bool) -> None:
         shutil.rmtree(directory, ignore_errors=True)
 
 
-def run_native_suite(target: str, suite: str, sanitize: bool) -> None:
-    environment, directory = isolated_environment(suite)
+def native_test_runtime(
+    target: str,
+    sanitize: bool,
+) -> NativeTestRuntime:
+    environment, directory = isolated_environment("native-test-runtime")
     try:
-        run(
-            swift_test_arguments(sanitize)
-            + [
-                "--skip-build",
-                "--no-parallel",
-                "--filter",
-                rf"^{re.escape(target)}\.{re.escape(suite)}/",
-            ],
-            environment,
+        show_bin_arguments = [
+            "swift",
+            "build",
+            "--disable-sandbox",
+            "--show-bin-path",
+            "--build-tests",
+        ]
+        if sanitize:
+            show_bin_arguments.append("--sanitize=thread")
+        lines = command_output(show_bin_arguments, environment).splitlines()
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+    if not lines:
+        raise GateError("SwiftPM returned no test product directory")
+
+    product_directory = Path(lines[-1])
+    bundle = product_directory / f"{target}.xctest"
+    info_path = bundle / "Contents" / "Info.plist"
+    if not info_path.is_file():
+        raise GateError(f"missing built test bundle: {bundle}")
+    with info_path.open("rb") as stream:
+        executable_name = plistlib.load(stream).get("CFBundleExecutable")
+    if not isinstance(executable_name, str) or not executable_name:
+        raise GateError(f"test bundle has no executable: {bundle}")
+    executable = bundle / "Contents" / "MacOS" / executable_name
+    if not executable.is_file():
+        raise GateError(f"missing test bundle executable: {executable}")
+
+    swift = Path(command_output(["/usr/bin/xcrun", "--find", "swift"]))
+    toolchain_usr = swift.parent.parent
+    helper = toolchain_usr / "libexec" / "swift" / "pm" / "swiftpm-testing-helper"
+    if not helper.is_file():
+        raise GateError(f"missing SwiftPM testing helper: {helper}")
+    platform = Path(command_output(["/usr/bin/xcrun", "--show-sdk-platform-path"]))
+    runtime_environment = {
+        "DYLD_FRAMEWORK_PATH": ":".join(
+            str(path)
+            for path in (
+                platform / "Developer" / "Library" / "Frameworks",
+                platform / "Developer" / "Library" / "PrivateFrameworks",
+            )
+        ),
+        "DYLD_LIBRARY_PATH": ":".join(
+            str(path)
+            for path in (
+                product_directory,
+                platform / "Developer" / "usr" / "lib",
+            )
+        ),
+    }
+    if sanitize:
+        thread_sanitizer = (
+            toolchain_usr
+            / "lib"
+            / "swift"
+            / "clang"
+            / "lib"
+            / "darwin"
+            / "libclang_rt.tsan_osx_dynamic.dylib"
         )
+        if not thread_sanitizer.is_file():
+            raise GateError(f"missing Thread Sanitizer runtime: {thread_sanitizer}")
+        runtime_environment["DYLD_INSERT_LIBRARIES"] = str(thread_sanitizer)
+    return NativeTestRuntime(helper, executable, runtime_environment)
+
+
+def native_suite_arguments(
+    helper: Path,
+    executable: Path,
+    target: str,
+    suite: str,
+) -> list[str]:
+    return [
+        str(helper),
+        "--test-bundle-path",
+        str(executable),
+        "--disable-sandbox",
+        "--skip-build",
+        "--no-parallel",
+        "--filter",
+        rf"^{re.escape(target)}\.{re.escape(suite)}/",
+        str(executable),
+        "--testing-library",
+        "swift-testing",
+    ]
+
+
+def selected_suite_reported(output: str, suite: str) -> bool:
+    return re.search(
+        rf"(?:Suite|Test Suite)[^\n]*\b{re.escape(suite)}\b"
+        rf"[^\n]*(?:started|passed|failed|skipped)",
+        output,
+    ) is not None
+
+
+def run_native_suite(
+    runtime: NativeTestRuntime,
+    target: str,
+    suite: str,
+) -> None:
+    environment, directory = isolated_environment(suite)
+    environment.update(runtime.environment)
+    arguments = native_suite_arguments(
+        runtime.helper,
+        runtime.executable,
+        target,
+        suite,
+    )
+    try:
+        result = subprocess.run(
+            arguments,
+            cwd=ROOT,
+            env=environment,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        sys.stdout.write(result.stdout)
+        sys.stdout.flush()
+        if result.returncode != 0:
+            raise GateError("command failed: " + " ".join(arguments))
+        if not selected_suite_reported(result.stdout, suite):
+            raise GateError(f"test selector ran no matching suite: {suite}")
     finally:
         shutil.rmtree(directory, ignore_errors=True)
 
@@ -184,6 +327,22 @@ def self_test() -> None:
         or "--parallel" in application_arguments
     ):
         raise GateError("self-test allowed concurrent application suites")
+    helper = Path("/toolchain/swiftpm-testing-helper")
+    executable = Path("/products/NativeTests")
+    native_arguments = native_suite_arguments(
+        helper,
+        executable,
+        TARGETS["native"],
+        "SVGTests",
+    )
+    if native_arguments[0] != str(helper) or native_arguments[-1] != "swift-testing":
+        raise GateError("self-test lost the SwiftPM test runtime")
+    if native_arguments.count(str(executable)) != 2:
+        raise GateError("self-test lost the built native test executable")
+    if not selected_suite_reported("◇ Suite SVGTests started.", "SVGTests"):
+        raise GateError("self-test rejected a selected native suite")
+    if selected_suite_reported("✔ Test run passed.", "SVGTests"):
+        raise GateError("self-test accepted an empty native selection")
     print("Native presentation test gate self-test passed")
 
 
@@ -217,11 +376,12 @@ def main() -> None:
     if arguments.lane in ("all", "application"):
         run_target(TARGETS["application"], arguments.sanitize, parallel=False)
     if arguments.lane in ("all", "native"):
+        runtime = native_test_runtime(target, arguments.sanitize)
         failures = []
         for suite in selected_suites:
             print(f"=== isolated native suite: {suite} ===", flush=True)
             try:
-                run_native_suite(target, suite, arguments.sanitize)
+                run_native_suite(runtime, target, suite)
             except GateError as error:
                 failures.append(suite)
                 print(f"=== failed native suite: {suite}: {error} ===", file=sys.stderr)

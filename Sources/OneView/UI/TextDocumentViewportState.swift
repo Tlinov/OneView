@@ -4,6 +4,11 @@ import AppKit
 /// logical page and accumulates zoom input while a WebKit transaction is in flight.
 @MainActor
 final class TextDocumentViewportState {
+    struct Checkpoint {
+        let logicalPageWidth: CGFloat?
+        let desiredMagnification: CGFloat?
+    }
+
     private static let maximumMagnification: CGFloat = 16
 
     private(set) var logicalPageWidth: CGFloat?
@@ -14,6 +19,19 @@ final class TextDocumentViewportState {
         logicalPageWidth = nil
         isApplyingZoom = false
         desiredMagnification = 1
+    }
+
+    func checkpoint() -> Checkpoint {
+        Checkpoint(
+            logicalPageWidth: logicalPageWidth,
+            desiredMagnification: desiredMagnification
+        )
+    }
+
+    func restore(_ checkpoint: Checkpoint) {
+        logicalPageWidth = checkpoint.logicalPageWidth
+        desiredMagnification = checkpoint.desiredMagnification
+        isApplyingZoom = false
     }
 
     @discardableResult

@@ -58,16 +58,19 @@ struct MarkdownViewportMemoryTests {
             "document.querySelector('.cm-scroller').scrollTop = 0"
         )
         let returningTransition = TextDocumentViewportTransition(memory: memory)
-        returningTransition.prepare(
+        let restoredOffset = returningTransition.prepare(
             documentID: "return",
             arriving: url,
-            leaving: nil,
-            in: webView
+            leaving: nil
+        )
+        try await webView.stageDocumentViewport(
+            scrollOffset: restoredOffset,
+            deadline: PresentationReadinessClock.continuous.deadline(after: .seconds(3))
         )
         returningTransition.acceptCommit(documentID: "return")
         try await waitUntil { webView.isDocumentViewportSettled }
-        let restoredOffset = await webView.captureViewport()?.scrollOffset.y ?? 0
-        #expect(restoredOffset >= 899)
+        let visibleOffset = await webView.captureViewport()?.scrollOffset.y ?? 0
+        #expect(visibleOffset >= 899)
     }
 
     @MainActor

@@ -24,7 +24,7 @@ package final class TextDocumentWebView: WKWebView {
     private var arbitrationSequence: UInt64 = 0
     private var pendingArbitration: PendingArbitration?
     private var suppressesNavigatedGestureTail = false
-    private var viewportController = TextDocumentViewportController()
+    private(set) var viewportController = TextDocumentViewportController()
     package var navigationArbitrationTimeout: TimeInterval = 0.25
 
     override package var isOpaque: Bool {
@@ -84,10 +84,6 @@ package final class TextDocumentWebView: WKWebView {
 
     func represents(documentID: String) -> Bool {
         !documentID.isEmpty && representedDocumentID == documentID
-    }
-
-    func acceptDocumentViewportCommit(scrollOffset: CGFloat) {
-        viewportController.reset(in: self, restoredScrollTop: scrollOffset)
     }
 
     override package func viewDidMoveToWindow() {

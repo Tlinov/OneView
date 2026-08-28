@@ -1,6 +1,6 @@
 import { TextDocumentEditor } from "./TextDocumentEditor.js";
 
-const BRIDGE_VERSION = 6;
+const BRIDGE_VERSION = 7;
 const root = document.getElementById("document-editor");
 const assets = Object.freeze({
   beautifulWorkerURL: new URL("./beautiful-mermaid-worker.min.js", import.meta.url).href,

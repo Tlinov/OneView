@@ -52,7 +52,7 @@
     "w3c-keyname": "2.2.8"
   },
   "runtime": {
-    "protocolVersion": 6,
+    "protocolVersion": 7,
     "entry": "text-document-runtime.min.js",
     "format": "esm",
     "splitting": true,
@@ -184,8 +184,8 @@
       },
       {
         "artifact": "text-document-runtime.min.js",
-        "bytes": 131026,
-        "sha256": "154a50573f5996547a70c3df8d599f891019c1909c7d1ea7ce3a33f57000eac1",
+        "bytes": 131439,
+        "sha256": "ee9d48fd25dbc98509b5e0bb64e7c9b7c79b54eed1ce422754f8c379621d336e",
         "entryPoint": "scripts/diagram-renderer/src/TextDocumentRuntime.js",
         "imports": [
           "text-document-chunk-TDXWEYRB.js",
@@ -376,12 +376,12 @@
     {
       "artifact": "scripts/diagram-renderer/build.mjs",
       "bytes": 10805,
-      "sha256": "2e7cb3320893a97ac20e3d7d9c8feff7dec56f579a882a14516cc20ab256979a"
+      "sha256": "5c976ee82649b1ce2739af3e53dcc728177ee0d72c9824e33487bfdcee3cdea5"
     },
     {
       "artifact": "scripts/diagram-renderer/verify.mjs",
       "bytes": 18998,
-      "sha256": "fcdec4b4367451f7bc0ae8d2e809e995bb7999fe29f0b6a2a0d22a8722d03722"
+      "sha256": "c5e49f53f98c1549ad9f29a1b07f2b83a48f1adcfd3c045639f5882473ecbe2b"
     },
     {
       "artifact": "scripts/diagram-renderer/package.json",
@@ -455,8 +455,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentEditorSupport.js",
-      "bytes": 2888,
-      "sha256": "3fdedbc699c04072bce6017f44e3d678f3ddb0ce42a91864060a23d6d8c48030"
+      "bytes": 3386,
+      "sha256": "da93f1cdc52f554f07f796bb53bf19610b7c309cddaafa2057aa2849cb2bd49b"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentEditingLifecycle.js",
@@ -481,7 +481,7 @@
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentRuntime.js",
       "bytes": 7225,
-      "sha256": "8c3786de5b1d8da7a50655a3839d90ff9115a9c13437172b38239032a36c1c61"
+      "sha256": "b611f6a883eb96987264df952c89257ae1e4dabd00b09a5c39780ad347087cfd"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentShell.html",
@@ -495,8 +495,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentViewportLifecycle.js",
-      "bytes": 10211,
-      "sha256": "a4af15fda244830c48a29f066ecc685a497bce7f4a70e46f94f7f18d35ad633d"
+      "bytes": 10540,
+      "sha256": "fbc91dc7b02fb779afac2ba7faede9e93ec8b2da160eeb08ba55a1d012257c40"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextLanguageRegistry.js",

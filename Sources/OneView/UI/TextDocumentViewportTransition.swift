@@ -24,8 +24,8 @@ package final class TextDocumentViewportMemory {
 final class TextDocumentViewportTransition {
     private let memory: TextDocumentViewportMemory
     private var pendingDocumentID: String?
-    private var pendingRestoreOffset: CGFloat = 0
-    private weak var webView: WKWebView?
+    private var pendingArrivingURL: URL?
+    private var pendingLeavingURL: URL?
     private var captureRevision: UInt64 = 0
     private var captureTask: Task<Void, Never>?
     private var isInvalidated = false
@@ -37,15 +37,22 @@ final class TextDocumentViewportTransition {
     func prepare(
         documentID: String,
         arriving documentURL: URL,
-        leaving previousURL: URL?,
-        in webView: WKWebView
-    ) {
-        guard !isInvalidated else { return }
+        leaving previousURL: URL?
+    ) -> CGFloat {
+        guard !isInvalidated else { return 0 }
         pendingDocumentID = documentID
-        pendingRestoreOffset = memory.offset(for: documentURL)
-        self.webView = webView
-        guard let previousURL else { return }
-        capture(documentURL: previousURL, in: webView)
+        pendingArrivingURL = documentURL.standardizedFileURL
+        pendingLeavingURL = previousURL?.standardizedFileURL
+        return memory.offset(for: documentURL)
+    }
+
+    func captureDeparture(documentID: String, scrollTop: CGFloat) -> CGFloat? {
+        guard !isInvalidated, pendingDocumentID == documentID else { return nil }
+        if let pendingLeavingURL {
+            memory.remember(scrollTop, for: pendingLeavingURL)
+        }
+        pendingLeavingURL = nil
+        return pendingArrivingURL.map(memory.offset)
     }
 
     func capture(documentURL: URL, in webView: WKWebView) {
@@ -73,21 +80,16 @@ final class TextDocumentViewportTransition {
         guard !isInvalidated else { return }
         guard pendingDocumentID == documentID else { return }
         pendingDocumentID = nil
-        let offset = pendingRestoreOffset
-        pendingRestoreOffset = 0
-        if let webView = webView as? TextDocumentWebView {
-            webView.acceptDocumentViewportCommit(scrollOffset: offset)
-        } else {
-            webView?.setMagnification(1, centeredAt: .zero)
-        }
+        pendingArrivingURL = nil
+        pendingLeavingURL = nil
     }
 
     func discard(documentID: String) {
         guard !isInvalidated else { return }
         guard pendingDocumentID == documentID else { return }
         pendingDocumentID = nil
-        pendingRestoreOffset = 0
-        webView = nil
+        pendingArrivingURL = nil
+        pendingLeavingURL = nil
     }
 
     func invalidate() {
@@ -97,7 +99,7 @@ final class TextDocumentViewportTransition {
         captureTask?.cancel()
         captureTask = nil
         pendingDocumentID = nil
-        pendingRestoreOffset = 0
-        webView = nil
+        pendingArrivingURL = nil
+        pendingLeavingURL = nil
     }
 }

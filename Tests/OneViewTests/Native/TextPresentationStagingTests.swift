@@ -148,50 +148,14 @@ struct TextPresentationStagingTests {
         #expect(state.editorCount == 1)
     }
 
-    @Test func failedReplacementRestoresThePreviousExactEditorState() async throws {
-        let proof = TextFailingSecondProof()
-        let presentation = TextPresentationController(
-            readinessPolicy: TextPresentationReadinessPolicy(
-                preparationTimeout: .seconds(8),
-                firstExactFrameTimeout: .seconds(2),
-                rollbackTimeout: .seconds(2)
-            ),
-            firstFrameProof: { webView in try await proof.prove(webView) }
-        )
-        let window = mount(presentation)
-        defer {
-            presentation.invalidate()
-            window.orderOut(nil)
-        }
-        let first = makeDocument(name: "rollback-A.md", source: "# Exact A")
-        let rejected = makeDocument(name: "rollback-B.md", source: "# Rejected B")
-
-        try await presentation.prepareReplacement(first)
-        try await presentation.commitPreparedReplacement(first)
-        do {
-            try await presentation.prepareReplacement(rejected)
-            Issue.record("A replacement with no exact frame unexpectedly prepared")
-        } catch PresentationPreparationError.renderingFailed {
-            // The installed B state was rolled back under the exact A cover.
-        }
-
-        let state = try await MermaidDiagramIntegrationHarness.waitForState(
-            presentation.surface.renderingView,
-            description: "the rolled-back exact document"
-        ) { $0.source == "# Exact A" && !$0.pending }
-        #expect(presentation.document === first)
-        #expect(state.preparedDocumentID.isEmpty)
-        #expect(state.installedDocumentID.isEmpty)
-        #expect(!presentation.surface.hasTransitionCover)
-    }
-
     @Test func reloadingTheSameTextURLReplacesStateInsideOneController() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-text-reload-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("document.md")
-        try Data("# Before reload".utf8).write(to: url)
+        try Data(("# Before reload\n\n" + String(repeating: "Keep this reload line.\n\n", count: 120)).utf8)
+            .write(to: url)
         let viewer = ViewerModel()
         let window = makeViewerWindow(viewer: viewer)
         window.orderFrontRegardless()
@@ -207,14 +171,20 @@ struct TextPresentationStagingTests {
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
             description: "the first source"
-        ) { $0.source == "# Before reload" && !$0.pending }
+        ) { $0.source.hasPrefix("# Before reload") && !$0.pending }
+        _ = try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            "document.querySelector('.cm-scroller').scrollTop = 400; 'positioned'"
+        )
 
-        try Data("# After reload".utf8).write(to: url, options: .atomic)
+        let replacementSource = "# After reload\n\n"
+            + String(repeating: "Keep this replacement line.\n\n", count: 120)
+        try Data(replacementSource.utf8).write(to: url, options: .atomic)
         viewer.open(url)
 
         try await waitUntil("the replacement text session") {
             guard let document = viewer.currentTextDocument else { return false }
-            return document !== firstDocument && document.source == "# After reload"
+            return document !== firstDocument && document.source == replacementSource
         }
         let replacement = try #require(viewer.currentTextDocument)
         #expect(viewer.currentTextPresentation === presentation)
@@ -222,14 +192,40 @@ struct TextPresentationStagingTests {
         let visible = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
             description: "the reloaded source"
-        ) { $0.source == "# After reload" && !$0.pending }
-        #expect(visible.source == "# After reload")
+        ) { $0.source == replacementSource && !$0.pending }
+        #expect(visible.source == replacementSource)
+        try await waitUntil("the reloaded reading position") {
+            (webView as? TextDocumentWebView)?.isDocumentViewportSettled == true
+        }
+        let reloadedCamera = try await stagedCamera(in: webView)
+        #expect(reloadedCamera.scrollTop >= 399)
         let contentView = try #require(window.contentView)
         #expect(findWebView(in: contentView) === webView)
         #expect(visible.editorCount == 1)
     }
 
-    private func makeDocument(name: String, source: String) -> EditableTextDocument {
+    func stagedCamera(in webView: WKWebView) async throws -> StagedTextCamera {
+        let json = try await MermaidDiagramIntegrationHarness.evaluate(
+            webView,
+            """
+            JSON.stringify((() => {
+              const bridge = window.OneViewDocumentBridge;
+              const viewport = bridge.viewportState();
+              return {
+                documentID: bridge.inspect().visibleDocumentID,
+                scrollLeft: viewport.scrollLeft,
+                scrollTop: viewport.scrollTop,
+                cameraX: viewport.scrollRemainderX,
+                cameraY: viewport.scrollRemainderY
+              };
+            })())
+            """
+        )
+        let data = try #require(json.data(using: .utf8))
+        return try JSONDecoder().decode(StagedTextCamera.self, from: data)
+    }
+
+    func makeDocument(name: String, source: String) -> EditableTextDocument {
         EditableTextDocument(
             url: FileManager.default.temporaryDirectory.appendingPathComponent(name),
             format: .markdown,
@@ -238,7 +234,7 @@ struct TextPresentationStagingTests {
         )
     }
 
-    private func mount(_ presentation: TextPresentationController) -> NSWindow {
+    func mount(_ presentation: TextPresentationController) -> NSWindow {
         let host = PresentationPreparationHostView(
             frame: CGRect(x: 0, y: 0, width: 720, height: 520)
         )
@@ -293,7 +289,7 @@ struct TextPresentationStagingTests {
         (view as? WKWebView).map { [$0] } ?? view.subviews.flatMap(findWebViews)
     }
 
-    private func waitUntil(
+    func waitUntil(
         _ description: String,
         timeout: Duration = .seconds(5),
         condition: () async -> Bool
@@ -306,6 +302,14 @@ struct TextPresentationStagingTests {
         }
         Issue.record("Timed out waiting for \(description)")
     }
+}
+
+struct StagedTextCamera: Decodable {
+    let documentID: String
+    let scrollLeft: Double
+    let scrollTop: Double
+    let cameraX: Double
+    let cameraY: Double
 }
 
 @MainActor
@@ -370,7 +374,7 @@ private final class TextSequencedProof {
 }
 
 @MainActor
-private final class TextFailingSecondProof {
+final class TextFailingSecondProof {
     private var callCount = 0
 
     func prove(_: TextDocumentWebView) async throws {

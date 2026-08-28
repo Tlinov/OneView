@@ -20,7 +20,9 @@ extension TextDocumentViewportController {
                 ),
                 screenAnchor: camera.screenAnchor,
                 resetsCamera: camera.resetsCamera,
-                restoredScrollTop: camera.restoredScrollTop
+                restoredScrollLeft: camera.restoredScrollLeft,
+                restoredScrollTop: camera.restoredScrollTop,
+                restoredCameraRemainder: camera.restoredCameraRemainder
             ),
             windowScaler: windowScaler,
             retryCount: retryCount
@@ -37,6 +39,7 @@ extension TextDocumentViewportController {
             if !isInvalidated, pendingRequest != nil {
                 startDriver(in: webView)
             }
+            resolveSettlementWaitersIfSettled()
         }
     }
 
@@ -145,7 +148,9 @@ extension TextDocumentViewportController {
             viewportSize: logicalViewport,
             anchor: request.camera.anchor,
             resetsCamera: request.camera.resetsCamera,
-            restoredScrollTop: request.camera.restoredScrollTop
+            restoredScrollLeft: request.camera.restoredScrollLeft,
+            restoredScrollTop: request.camera.restoredScrollTop,
+            restoredCameraRemainder: request.camera.restoredCameraRemainder
         )
     }
 

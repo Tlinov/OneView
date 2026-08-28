@@ -3,12 +3,6 @@ import Foundation
 @preconcurrency import WebKit
 
 @MainActor
-struct TextDocumentBridgeCandidate {
-    let document: TextDocumentBridgeDocument
-    let update: TextDocumentSurfaceUpdate
-}
-
-@MainActor
 final class TextDocumentBridgeCoordinator: NSObject {
     static let messageHandlerName = "oneviewDocument"
 
@@ -58,10 +52,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
         if let terminalRuntimeFailure { handler(terminalRuntimeFailure) }
     }
 
-    func makeCandidate(
-        _ update: TextDocumentSurfaceUpdate,
-        in webView: TextDocumentWebView
-    ) -> TextDocumentBridgeCandidate {
+    func makeCandidate(_ update: TextDocumentSurfaceUpdate) -> TextDocumentBridgeCandidate {
         revisionHighWatermark += 1
         let documentID = UUID().uuidString
         let documentRoot = update.documentURL.standardizedFileURL.deletingLastPathComponent()
@@ -71,11 +62,10 @@ final class TextDocumentBridgeCoordinator: NSObject {
         )
         registeredDocumentIDs.insert(documentID)
         retainedCandidateIDs.insert(documentID)
-        viewportTransition.prepare(
+        let initialScrollTop = viewportTransition.prepare(
             documentID: documentID,
             arriving: update.documentURL,
-            leaving: loadedDocumentURL,
-            in: webView
+            leaving: loadedDocumentURL
         )
         retainDocumentResources()
         return TextDocumentBridgeCandidate(
@@ -88,7 +78,23 @@ final class TextDocumentBridgeCoordinator: NSObject {
                 resourceBaseURL: resourceBaseURL,
                 isEditable: update.isEditable
             ),
-            update: update
+            update: update,
+            initialScrollTop: initialScrollTop,
+            viewportCheckpoint: nil
+        )
+    }
+
+    func captureDeparture(
+        for candidate: TextDocumentBridgeCandidate,
+        checkpoint: TextDocumentViewportCheckpoint
+    ) -> TextDocumentBridgeCandidate {
+        let initialScrollTop = viewportTransition.captureDeparture(
+            documentID: candidate.document.documentID,
+            scrollTop: checkpoint.renderer.scrollOffset.y
+        )
+        return candidate.retainingViewport(
+            checkpoint,
+            initialScrollTop: initialScrollTop ?? candidate.initialScrollTop
         )
     }
 

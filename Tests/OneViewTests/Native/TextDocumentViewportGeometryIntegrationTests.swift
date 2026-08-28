@@ -53,6 +53,11 @@ extension TextDocumentWindowZoomIntegrationTests {
         #expect(surface.backgroundColor == "rgba(0, 0, 0, 0)")
         #expect(surface.bodyBackgroundColor == "rgba(0, 0, 0, 0)")
         #expect(surface.backgroundImage == "none")
+        let geometry = try await viewportGeometry(in: webView)
+        #expect(geometry.pageIntersectsViewport)
+        #expect(geometry.horizontalScrollRange <= 1)
+        #expect(abs(geometry.scrollRemainderX) < 1)
+        #expect(abs(geometry.scrollRemainderY) < 1)
     }
 
     @MainActor
@@ -98,6 +103,10 @@ extension TextDocumentWindowZoomIntegrationTests {
         #expect(
             abs(viewport.editorViewportSize.height - expected.height) * physicalScale <= 1
         )
+        let geometry = try await viewportGeometry(in: webView)
+        #expect(geometry.pageIntersectsViewport)
+        #expect(abs(geometry.scrollRemainderX) < 1)
+        #expect(abs(geometry.scrollRemainderY) < 1)
     }
 
     @MainActor

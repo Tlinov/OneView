@@ -176,7 +176,7 @@ const metadata = {
   upstream,
   packageVersions,
   runtime: {
-    protocolVersion: 6,
+    protocolVersion: 7,
     entry: 'text-document-runtime.min.js',
     format: 'esm',
     splitting: true,

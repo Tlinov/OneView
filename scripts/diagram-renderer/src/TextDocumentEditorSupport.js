@@ -12,7 +12,7 @@ export function validateProfile(profile) {
 }
 
 export function validateViewportPayload(payload) {
-  if (!payload || payload.version !== 6) {
+  if (!payload || payload.version !== 7) {
     throw new TypeError("Unsupported viewport protocol version");
   }
   const numbers = [
@@ -28,8 +28,14 @@ export function validateViewportPayload(payload) {
       || payload.pageWidth <= 0 || payload.viewportWidth <= 0 || payload.viewportHeight <= 0
       || payload.anchorX < 0 || payload.anchorX > 1
       || payload.anchorY < 0 || payload.anchorY > 1
+      || (payload.restoredScrollLeft !== undefined
+          && (!Number.isFinite(payload.restoredScrollLeft) || payload.restoredScrollLeft < 0))
       || (payload.restoredScrollTop !== undefined
-          && (!Number.isFinite(payload.restoredScrollTop) || payload.restoredScrollTop < 0))) {
+          && (!Number.isFinite(payload.restoredScrollTop) || payload.restoredScrollTop < 0))
+      || (payload.restoredCameraX !== undefined
+          && !Number.isFinite(payload.restoredCameraX))
+      || (payload.restoredCameraY !== undefined
+          && !Number.isFinite(payload.restoredCameraY))) {
     throw new TypeError("Viewport payload is invalid");
   }
   return {
@@ -40,7 +46,10 @@ export function validateViewportPayload(payload) {
     anchorX: payload.anchorX,
     anchorY: payload.anchorY,
     resetsCamera: payload.resetsCamera === true,
+    restoredScrollLeft: payload.restoredScrollLeft,
     restoredScrollTop: payload.restoredScrollTop,
+    restoredCameraX: payload.restoredCameraX,
+    restoredCameraY: payload.restoredCameraY,
   };
 }
 

@@ -3,7 +3,9 @@ import WebKit
 
 /// Owns the ordered native transaction for one text viewport. The window sizer
 /// plans and commits only NSWindow geometry; CodeMirror applies the prepared
-/// logical viewport and is the only owner of document scroll offsets.
+/// logical viewport and is the only owner of document scroll offsets. Document
+/// replacement checkpoints this transaction, stages the arriving camera under
+/// the exact cover, and restores the checkpoint if that candidate is rejected.
 @MainActor
 final class TextDocumentViewportController {
     typealias PrepareViewportOperation = @MainActor (
@@ -15,7 +17,9 @@ final class TextDocumentViewportController {
         let anchor: CGPoint
         let screenAnchor: CGPoint?
         let resetsCamera: Bool
+        let restoredScrollLeft: CGFloat?
         let restoredScrollTop: CGFloat?
+        let restoredCameraRemainder: CGPoint?
     }
 
     struct Request {
@@ -46,6 +50,7 @@ final class TextDocumentViewportController {
     var needsFrameReconciliation = false
     var isActive = false
     var isInvalidated = false
+    var settlementWaiters: [UUID: TextDocumentViewportSettlementWaiter] = [:]
 
     var isApplyingZoom: Bool {
         viewportState.isApplyingZoom
@@ -84,29 +89,7 @@ final class TextDocumentViewportController {
         managedFrameSize = nil
         needsFrameReconciliation = false
         viewportState.reset()
-    }
-
-    func reset(in webView: TextDocumentWebView, restoredScrollTop: CGFloat = 0) {
-        guard isActive, !isInvalidated else { return }
-        input.reset()
-        transitionTask?.cancel()
-        pendingRequest = nil
-        managedFrameSize = nil
-        needsFrameReconciliation = false
-        viewportState.reset()
-        _ = viewportState.prepare(viewportWidth: webView.bounds.width, magnification: 1)
-        guard let magnification = viewportState.requestMagnification(1) else { return }
-        enqueue(
-            magnification: magnification,
-            camera: Camera(
-                anchor: CGPoint(x: 0.5, y: 0.5),
-                screenAnchor: nil,
-                resetsCamera: true,
-                restoredScrollTop: restoredScrollTop
-            ),
-            windowScaler: webView.windowScaler,
-            in: webView
-        )
+        resolveSettlementWaiters(.failure(CancellationError()))
     }
 
     func prepareDocumentLayout(in webView: TextDocumentWebView) {
@@ -122,7 +105,9 @@ final class TextDocumentViewportController {
                 anchor: CGPoint(x: 0.5, y: 0.5),
                 screenAnchor: nil,
                 resetsCamera: transitionRevision == 0,
-                restoredScrollTop: transitionRevision == 0 ? 0 : nil
+                restoredScrollLeft: nil,
+                restoredScrollTop: transitionRevision == 0 ? 0 : nil,
+                restoredCameraRemainder: nil
             ),
             windowScaler: .inert,
             in: webView
@@ -165,7 +150,9 @@ final class TextDocumentViewportController {
                 anchor: CGPoint(x: 0.5, y: 0.5),
                 screenAnchor: nil,
                 resetsCamera: false,
-                restoredScrollTop: nil
+                restoredScrollLeft: nil,
+                restoredScrollTop: nil,
+                restoredCameraRemainder: nil
             ),
             windowScaler: .inert,
             in: webView
@@ -271,7 +258,9 @@ final class TextDocumentViewportController {
                 anchor: viewportAnchor,
                 screenAnchor: screenAnchor,
                 resetsCamera: false,
-                restoredScrollTop: nil
+                restoredScrollLeft: nil,
+                restoredScrollTop: nil,
+                restoredCameraRemainder: nil
             ),
             windowScaler: windowScaler,
             in: webView
@@ -296,7 +285,9 @@ final class TextDocumentViewportController {
                 anchor: viewportAnchor,
                 screenAnchor: screenAnchor,
                 resetsCamera: false,
-                restoredScrollTop: nil
+                restoredScrollLeft: nil,
+                restoredScrollTop: nil,
+                restoredCameraRemainder: nil
             ),
             windowScaler: windowScaler,
             in: webView

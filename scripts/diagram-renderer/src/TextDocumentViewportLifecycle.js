@@ -18,9 +18,8 @@ class TextDocumentViewportMethods {
     const content = this.view.contentDOM;
     const scrollerRect = scroller.getBoundingClientRect();
     const contentRect = content.getBoundingClientRect();
-    const visualViewport = globalThis.visualViewport;
-    const viewportWidth = visualViewport?.width || scrollerRect.width;
-    const viewportHeight = visualViewport?.height || scrollerRect.height;
+    const viewportWidth = scrollerRect.width;
+    const viewportHeight = scrollerRect.height;
     const contentLeft = contentRect.left - scrollerRect.left + scroller.scrollLeft;
     const contentTop = contentRect.top - scrollerRect.top + scroller.scrollTop;
     const prepared = {
@@ -110,7 +109,12 @@ class TextDocumentViewportMethods {
     root.style.setProperty("--oneview-page-width", `${prepared.pageWidth}px`);
     root.classList.toggle("oneview-compact-page", prepared.pageWidth <= 620);
     this.setViewportSurfaceSize(prepared.viewportWidth, prepared.viewportHeight);
-    if (prepared.resetsCamera) this.setCameraRemainder(0, 0);
+    if (prepared.resetsCamera) {
+      this.setCameraRemainder(
+        prepared.restoredCameraX ?? 0,
+        prepared.restoredCameraY ?? 0,
+      );
+    }
   }
 
   measurePreparedViewport(prepared) {
@@ -125,8 +129,9 @@ class TextDocumentViewportMethods {
         const contentTop = contentRect.top - scrollerRect.top + scroller.scrollTop;
         if (prepared.resetsCamera) {
           return {
-            left: contentLeft + content.offsetWidth / 2 - scrollerRect.width / 2,
-            top: prepared.restoredScrollTop || 0,
+            left: prepared.restoredScrollLeft
+              ?? contentLeft + content.offsetWidth / 2 - scrollerRect.width / 2,
+            top: prepared.restoredScrollTop ?? 0,
           };
         }
         return {
@@ -222,8 +227,8 @@ class TextDocumentViewportMethods {
       Math.max(0, scroller.scrollHeight - scroller.clientHeight),
     );
     this.setCameraRemainder(
-      candidateX + scroller.scrollLeft - previousScrollLeft,
-      candidateY + scroller.scrollTop - previousScrollTop,
+      subpixelRemainder(candidateX + scroller.scrollLeft - previousScrollLeft),
+      subpixelRemainder(candidateY + scroller.scrollTop - previousScrollTop),
     );
   }
 
@@ -252,4 +257,10 @@ function extensionMethods(type) {
   const descriptors = Object.getOwnPropertyDescriptors(type.prototype);
   delete descriptors.constructor;
   return descriptors;
+}
+
+function subpixelRemainder(value) {
+  // A content edge can make the requested anchor displacement impossible.
+  // Scroll owns every reachable whole pixel; CSS retains only quantization.
+  return Number.isFinite(value) ? value - Math.round(value) : 0;
 }

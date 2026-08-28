@@ -184,7 +184,7 @@ final class TextDocumentPresentationSurface {
         try Task.checkCancellation()
         _ = try preparationDeadline.remaining(timedOutAs: TextDocumentBridgeError.timedOut)
         ensureRenderableBounds()
-        let candidate = coordinator.makeCandidate(update, in: webView)
+        var candidate = coordinator.makeCandidate(update)
         var installed = false
         do {
             _ = try await coordinator.prepare(
@@ -196,6 +196,10 @@ final class TextDocumentPresentationSurface {
             let firstFrameDeadline = readinessPolicy.firstExactFrameDeadline(
                 using: readinessClock
             )
+            candidate = try await checkpointCandidateViewport(
+                candidate,
+                deadline: firstFrameDeadline
+            )
             if protectsCommittedFrame {
                 try await installExactCover(deadline: firstFrameDeadline)
             }
@@ -205,6 +209,7 @@ final class TextDocumentPresentationSurface {
                 deadline: firstFrameDeadline
             )
             installed = true
+            try await stageCandidateViewport(candidate, deadline: firstFrameDeadline)
             try await proveFirstExactFrame(
                 matching: receipt,
                 deadline: firstFrameDeadline
@@ -213,7 +218,10 @@ final class TextDocumentPresentationSurface {
             return candidate
         } catch {
             do {
-                try await restoreAfterFailedPreparation(candidate, installed: installed)
+                try await restoreAfterFailedPreparation(
+                    candidate,
+                    installed: installed
+                )
             } catch {
                 retireCover()
                 throw TextDocumentBridgeError.failed(code: "rollback_failed")
@@ -284,6 +292,12 @@ final class TextDocumentPresentationSurface {
             in: webView,
             deadline: deadline
         )
+        if let checkpoint = candidate.viewportCheckpoint {
+            try await webView.restoreDocumentViewport(
+                checkpoint,
+                deadline: deadline
+            )
+        }
         try await proveExactFrame(
             documentID: receipt.visibleDocumentID,
             generation: receipt.visibleGeneration,

@@ -4,11 +4,11 @@
 
 ## Точка отсчёта
 
-Исходная красная точка карты сохранена в неподвижном аудите. Принятая зелёная база теперь — `d9303ce4c14951dfc49cb5e7958f3190e382f92e`: локальный `make verify` и GitHub Actions run [33170225926](https://github.com/AmirTlinov/OneView/actions/runs/33170225926) прошли на этом exact SHA. FileTruth строится поверх этой базы отдельным вертикальным срезом.
+Исходная красная точка карты сохранена в неподвижном аудите. Принятая зелёная база теперь — `61cd246032d64865a8fe15d07f21a3bc72d98c7a`: локальный `make verify` и GitHub Actions run [33178702620](https://github.com/AmirTlinov/OneView/actions/runs/33178702620) прошли на этом exact SHA. Этот commit включает завершённую файловую правду и служит входом security court.
 
 ## Живое состояние
 
-[Linear-проект OneView](https://linear.app/main-cluster/project/oneview-55b5971dc913) владеет текущим порядком, зависимостями и статусом исполнения. Milestone «Закрытие principal-аудита · без известных багов и техдолга» содержит задачи `GUI-124`…`GUI-134`: `GUI-124` закрепила зелёную базу, `GUI-125` исправляет файловую правду, а `GUI-134` выполняет финальный residual audit. Этот файл владеет причинной картой и контрактами; оперативные статусы здесь повторно не ведутся.
+[Linear-проект OneView](https://linear.app/main-cluster/project/oneview-55b5971dc913) владеет текущим порядком, зависимостями и статусом исполнения. Milestone «Закрытие principal-аудита · без известных багов и техдолга» содержит задачи `GUI-124`…`GUI-134`: `GUI-124` закрепила зелёную базу, `GUI-125` вернула файловую правду, `GUI-126` закрепляет SVG/parser boundary, а `GUI-134` выполняет финальный residual audit. Этот файл владеет причинной картой и контрактами; оперативные статусы здесь повторно не ведутся.
 
 ## Критический путь
 
@@ -17,8 +17,8 @@
 | Порядок | Состояние | Владелец результата | Вход | Выход |
 |---|---|---|---|---|
 | 0 | выполнен | [Зелёная база](owners/GREEN-BASELINE.md) | чистый commit с завершённой viewport-работой | `d9303ce…`, зелёный локально и в CI без повторного запуска |
-| A | в проверке | [Файловая правда](owners/FILE-TRUTH.md) | immutable green SHA | меню, chrome и файловое действие принадлежат последней принятой поверхности |
-| C | ожидает A | [Безопасность](owners/SECURITY.md) | зелёные product journeys | явный parser/release threat contract с сохранённым UX |
+| A | выполнен | [Файловая правда](owners/FILE-TRUTH.md) | immutable green SHA | `61cd246…`: меню, chrome и файловое действие принадлежат последней принятой поверхности |
+| C | в проверке | [Безопасность](owners/SECURITY.md) | зелёные product journeys | явный parser/release threat contract с сохранённым UX |
 | D | ожидает C | [Выпуск](owners/RELEASE.md) | exact green SHA и готовая trust boundary | подписанный bootstrap и реальное stable-обновление теми же байтами |
 | B/E | условный | [Эксперименты](owners/CONDITIONAL-EXPERIMENTS.md) | отдельная гипотеза и фиксированный workload | измеренный RED с малым исправлением либо GREEN без нового механизма |
 
@@ -30,8 +30,8 @@
 
 ## Действия
 
-1. Использовать закреплённую [зелёную базу](owners/GREEN-BASELINE.md) `d9303ce…` как вход каждого следующего court.
-2. Завершить [FileTruthCourt](owners/FILE-TRUTH.md) отдельным вертикальным срезом и принять его exact commit через CI.
+1. Использовать закреплённую [зелёную базу](owners/GREEN-BASELINE.md) `61cd246…` как вход security court.
+2. Сохранять завершённый [FileTruthCourt](owners/FILE-TRUTH.md) зелёным в каждом следующем canonical gate.
 3. Закрепить выбранные [границы безопасности](owners/SECURITY.md) packaged journey, а не отдельной тестовой системой.
 4. Провести [выпуск](owners/RELEASE.md) как D1 control plane, D2 bootstrap и D3 stable update. D2 физически создаёт predecessor receipt, поэтому D3 нельзя доказать заранее.
 5. Запускать [условный эксперимент](owners/CONDITIONAL-EXPERIMENTS.md) только с вопросом, который имеет два различимых исхода и заранее записанное правило остановки.

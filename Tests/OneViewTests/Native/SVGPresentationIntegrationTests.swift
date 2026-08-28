@@ -3,7 +3,6 @@ import Foundation
 @testable import OneView
 import Testing
 import UniformTypeIdentifiers
-@preconcurrency import WebKit
 
 @Suite(.serialized)
 struct SVGPresentationIntegrationTests {
@@ -24,21 +23,6 @@ struct SVGPresentationIntegrationTests {
         try await presentation.prepare()
         #expect(presentation.hasAnimation)
         #expect(presentation.capabilitySnapshot.playback == .authored)
-        _ = try await presentation.evaluateInSVGDocument(
-            """
-            window.__oneviewNetworkResult = 'pending';
-            fetch('https://example.invalid/blocked')
-              .then(() => { window.__oneviewNetworkResult = 'loaded'; })
-              .catch(() => { window.__oneviewNetworkResult = 'blocked'; });
-            true
-            """
-        )
-        try await waitUntil("SVG network isolation") {
-            let value = try? await presentation.evaluateInSVGDocument(
-                "window.__oneviewNetworkResult"
-            )
-            return value as? String == "blocked"
-        }
 
         let first = try await sample(presentation)
         try await Task.sleep(for: .milliseconds(250))

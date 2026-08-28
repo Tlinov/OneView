@@ -175,7 +175,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         )
     }
 
-    func evaluateInSVGDocument(_ expression: String) async throws -> Any? {
+    package func evaluateInSVGDocument(_ expression: String) async throws -> Any? {
         try await runtimeBridge.evaluateInDocument(
             expression,
             timeout: readinessPolicy.firstFrameTimeout

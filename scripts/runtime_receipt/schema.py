@@ -37,6 +37,7 @@ LOCALIZED_KEYS = MENU_KEYS | HELP_KEYS | {
 COLD_FAILURE = "runtime-cold-failure.png"
 COMMITTED = "runtime-committed.png"
 HOT_FAILURE = "runtime-hot-failure.png"
+SVG_SECURITY = "runtime-interactive.svg"
 GENERIC_ROLES = {"AXGroup", "AXGenericElement", "AXScrollArea"}
 
 

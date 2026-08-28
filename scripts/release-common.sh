@@ -33,6 +33,64 @@ is_sha256() {
     [[ ${#1} == 64 && "$1" != *[^0-9a-f]* ]]
 }
 
+validate_svg_security_contract() {
+    local distribution javascript network navigation data_store background
+    distribution="$(manifest_value svgSecurityContract.distributionBoundary string)"
+    javascript="$(manifest_value svgSecurityContract.authoredJavaScriptPolicy string)"
+    network="$(manifest_value svgSecurityContract.networkRequestPolicy string)"
+    navigation="$(manifest_value svgSecurityContract.topLevelNavigationPolicy string)"
+    data_store="$(manifest_value svgSecurityContract.websiteDataStore string)"
+    background="$(manifest_value svgSecurityContract.webKitBackgroundCompatibility string)"
+
+    [[ "$distribution" == developerIDWithoutAppSandbox ]] || {
+        print -u2 "unsupported SVG distribution boundary: $distribution"
+        return 1
+    }
+    [[ "$javascript" == enabled ]] || {
+        print -u2 "unsupported authored SVG JavaScript policy: $javascript"
+        return 1
+    }
+    [[ "$network" == blocked ]] || {
+        print -u2 "unsupported SVG network policy: $network"
+        return 1
+    }
+    [[ "$navigation" == isolatedDocumentOnly ]] || {
+        print -u2 "unsupported SVG top-level navigation policy: $navigation"
+        return 1
+    }
+    [[ "$data_store" == nonPersistent ]] || {
+        print -u2 "unsupported SVG website data store: $data_store"
+        return 1
+    }
+    [[ "$background" == drawsBackgroundKVC ]] || {
+        print -u2 "unsupported WebKit background compatibility path: $background"
+        return 1
+    }
+
+    local -a expected_triggers=(
+        minimumSystemVersionChanged
+        webKitSDKChanged
+        appSandboxRequired
+        authoredSVGJavaScriptPolicyChanged
+        releaseTrustBoundaryChanged
+    )
+    local index=0 trigger actual
+    for trigger in "${expected_triggers[@]}"; do
+        actual="$(manifest_value "svgSecurityContract.reviewTriggers.$index" string)"
+        [[ "$actual" == "$trigger" ]] || {
+            print -u2 "unexpected SVG security review trigger at $index: $actual"
+            return 1
+        }
+        index=$((index + 1))
+    done
+    if /usr/bin/plutil -extract "svgSecurityContract.reviewTriggers.$index" raw \
+        "$ONEVIEW_RELEASE_MANIFEST" >/dev/null 2>&1; then
+        print -u2 "SVG security review triggers contain an unowned value"
+        return 1
+    fi
+    return 0
+}
+
 validate_release_manifest() {
     [[ -f "$ONEVIEW_RELEASE_MANIFEST" ]] || {
         print -u2 "ReleaseManifest not found: $ONEVIEW_RELEASE_MANIFEST"
@@ -79,6 +137,7 @@ validate_release_manifest() {
         print -u2 "unexpected release repository: $repository"
         return 1
     }
+    validate_svg_security_contract || return 1
     [[ -f "$notes" && -s "$notes" ]] || {
         print -u2 "release notes are missing for $tag: $notes"
         return 1

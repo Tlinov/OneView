@@ -10,14 +10,16 @@ Source admission фиксирует bytes и hash, открывает локал
 
 Unsandboxed Developer ID сохраняет существующие sibling navigation, Finder/open и drag-and-drop journeys. Это ограниченная модель угроз, а не обещание отсутствия уязвимостей. JavaScript сохраняет интерактивные authored SVG, пока isolation и bounded recovery доказаны. App Sandbox или отключение JavaScript становятся изменением продукта и требуют compatibility court до включения.
 
-Для solo release обычный push/tag не открывает keys, а владелец вручную подтверждает exact green SHA. Компрометация GitHub owner session находится вне этой границы. Когда появляется второй writer/bot, несколько сред, значимая installed base или требование защищаться от owner-session compromise, approval и credentials переходят в независимый trust domain.
+`Resources/ReleaseManifest.json` хранит выбранную границу как `svgSecurityContract`. `validate_svg_security_contract` принимает только её точные значения и пять явных причин пересмотра; отрицательные self-tests доказывают, что другая граница не пройдёт сборку молча. Installed-app receipt schema 4 сначала загружает CORS-readable ответ с живого loopback-сервера в контрольном WebKit, затем наблюдает sibling CSS, authored script и click через настоящий `ViewerModel` и требует, чтобы тот же адрес был заблокирован в SVG при сохранённом `oneview-svg:` top-level origin. Этот путь повторяется на английском и русском запусках.
+
+Release trust boundary остаётся красной до `GUI-128`: текущий tag workflow сам запускает privileged jobs. Целевой solo release сначала проверяет exact green SHA и только затем получает ручное подтверждение владельца; обычный push/tag release values не получает. Когда появляется второй writer/bot, несколько сред, значимая installed base или требование защищаться от owner-session compromise, approval и credentials переходят в независимый trust domain.
 
 ## Действия
 
-1. Записать accepted unsandboxed/parser risk в release manifest/runbook вместе с triggers пересмотра.
-2. Добавить heavy/infinite-script responsiveness и recovery case к существующему family/packaged journey: тот же source hash, bounded отказ, рабочая следующая презентация.
-3. Сохранить network/top-navigation/resource-isolation assertions и проверить их внутри подписанного приложения.
-4. Проверить публичный `WKWebView.underPageBackgroundColor` путь на минимальной поддерживаемой macOS и новой SDK. Удалить KVC `drawsBackground` только при визуальном паритете light, dark и material.
+1. Валидировать `svgSecurityContract` при каждой сборке приложения и отвергать незаписанное изменение границы.
+2. Запускать `SVGSourceRecoveryIntegrationTests` и `SVGUnresponsiveScriptIntegrationTests` разными процессами: первый доказывает повторную загрузку принятых bytes/hash после изменения пути, второй — bounded retirement и рабочий следующий SVG после бесконечного script.
+3. Проверять network, top-level navigation, sibling resource и authored interaction внутри упакованного приложения через schema 4 receipt.
+4. Сохранять `drawsBackground` KVC, пока физический light/dark snapshot court видит прозрачный пиксель только с ним. Смена минимальной macOS или WebKit SDK запускает повторный court.
 5. Перед Sandbox, отключением authored JS или переносом trust domain пройти отдельный compatibility/migration court, который сохраняет текущий пользовательский путь.
 
 ## Приёмка
@@ -27,6 +29,8 @@ Unsandboxed Developer ID сохраняет существующие sibling nav
 - Heavy/infinite script получает bounded recovery; после него открывается следующий файл, а recovery использует исходные принятые bytes/hash.
 - Обычный push/tag не получает release values. Manual promotion связан с exact green `origin/main` SHA.
 - Public WebKit background API принимается только при визуальном паритете; иначе KVC остаётся временным OS/SDK compatibility risk с явным trigger.
+
+На текущей macOS 27 beta закрытие окна с WebKit после бесконечного authored script падает внутри системного `objc_release`. Изолированный court удерживает только своё уже скрытое тестовое окно до выхода отдельного процесса; продукт этого обхода не содержит. macOS 26 CI закрывает окно обычным путём и служит различающей границей между дефектом beta WebKit и нашей регрессией.
 
 ## Защищаемые от регрессий свойства
 

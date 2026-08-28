@@ -9,6 +9,7 @@ from .schema import (
     HOT_FAILURE,
     LOCALIZED_KEYS,
     MENU_KEYS,
+    SVG_SECURITY,
     localized,
     require_accessibility,
     require_committed_size,
@@ -20,7 +21,7 @@ from .schema import (
 def validate(receipt_path: Path, catalog_path: Path, language: str) -> None:
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))["strings"]
-    if receipt.get("schemaVersion") != 3 or receipt.get("language") != language:
+    if receipt.get("schemaVersion") != 4 or receipt.get("language") != language:
         raise ValueError("runtime interface receipt has another schema or language")
 
     expected = {key: localized(catalog, key, language) for key in LOCALIZED_KEYS}
@@ -125,6 +126,31 @@ def validate(receipt_path: Path, catalog_path: Path, language: str) -> None:
         {HOT_FAILURE, failure_message},
         "hot replacement failure",
     )
+
+    svg = receipt.get("svgSecurity")
+    if not isinstance(svg, dict) or svg.get("fileName") != SVG_SECURITY:
+        raise ValueError("packaged SVG security journey is missing")
+    require_model(
+        svg.get("model"),
+        {
+            "state": "presented",
+            "visibleAsset": SVG_SECURITY,
+            "pendingAsset": None,
+            "replacementFailureAsset": None,
+            "message": None,
+        },
+        "SVG security journey",
+    )
+    if (
+        svg.get("siblingStyle") != "rgb(17, 101, 203)"
+        or svg.get("authoredScript") != "executed"
+        or svg.get("interactionCount") != 1
+        or svg.get("networkControlResult") != "loaded"
+        or svg.get("networkResult") != "blocked"
+        or svg.get("topLevelProtocol") != "oneview-svg:"
+    ):
+        raise ValueError("packaged SVG security contract was not observed")
+    require_viewer_window(svg, SVG_SECURITY, "SVG security journey")
 
     tabs = receipt.get("settingsTabs")
     if not isinstance(tabs, list) or [tab.get("name") for tab in tabs] != ["viewing", "files"]:

@@ -166,8 +166,21 @@ extension OneViewRuntimeVerification {
         let language: String
         let menuTitles: [String]
         let viewerStages: [ViewerStageEvidence]
+        let svgSecurity: SVGSecurityEvidence
         let settingsTabs: [SettingsTabEvidence]
         let help: InterfaceEvidence
+    }
+
+    struct SVGSecurityEvidence: Encodable {
+        let fileName: String
+        let model: ModelEvidence
+        let siblingStyle: String
+        let authoredScript: String
+        let interactionCount: Int
+        let networkControlResult: String
+        let networkResult: String
+        let topLevelProtocol: String
+        let windowAccessibility: AccessibilityElementEvidence
     }
 
     struct ViewerStageEvidence: Encodable {

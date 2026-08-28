@@ -106,6 +106,8 @@ struct VideoCanvasTests {
         )
         #expect(scrollView.documentView === playback.canvasView)
         #expect(scrollView.imagePointSize == expectedPointSize)
+        #expect(scrollView.contentScalingMode == .documentResize)
+        #expect(abs(scrollView.magnification - 1) < 0.001)
         #expect(scrollView.allowsMagnification)
         #expect(scrollView.horizontalNavigationEnabled)
         #expect(!scrollView.verticalPageNavigationEnabled)
@@ -115,6 +117,56 @@ struct VideoCanvasTests {
         scrollView.changeMagnification(by: 1.25)
         #expect(scrollView.presentationMagnification > fitted)
         #expect(scrollView.allowsScrollPanning)
+    }
+
+    @MainActor
+    @Test func tinyVideoFitsALargeViewportByResizingItsNativeSurface() async throws {
+        let url = URL(fileURLWithPath: "/tmp/tiny-video.mov")
+        let playback = makePlayback(url: url, size: CGSize(width: 64, height: 48))
+        defer { playback.invalidate() }
+        let canvas = ZoomableVideoCanvas(
+            presentation: playback,
+            presentationID: MediaPresentationID(asset: ImageAsset(url: url)),
+            command: nil,
+            windowScaler: .inert,
+            fitWindow: { _, _ in nil },
+            navigateHorizontally: { _ in },
+            canNavigateHorizontally: { _ in true },
+            horizontalNavigationEnabled: true,
+            singleClick: {},
+            accessibilityName: "tiny-video.mov"
+        )
+        let hosting = NSHostingController(rootView: canvas)
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = hosting
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(30))
+        window.setContentSize(CGSize(width: 2400, height: 1350))
+        try await Task.sleep(for: .milliseconds(30))
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        let scrollView = try #require(window.contentView.flatMap(findScrollView))
+        let nativeSize = playback.canvasView.frame.size
+
+        #expect(scrollView.contentScalingMode == .documentResize)
+        #expect(scrollView.presentationMagnification > 16)
+        #expect(abs(scrollView.magnification - 1) < 0.001)
+        #expect(abs(
+            nativeSize.width
+                - scrollView.imagePointSize.width * scrollView.presentationMagnification
+        ) < 0.5)
+        #expect(abs(
+            nativeSize.height
+                - scrollView.imagePointSize.height * scrollView.presentationMagnification
+        ) < 0.5)
+        #expect(playback.canvasView.playbackView.frame == playback.canvasView.bounds)
+        #expect(playback.canvasView.inputSurface.frame == playback.canvasView.bounds)
     }
 
     @MainActor

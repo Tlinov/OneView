@@ -57,6 +57,10 @@ package final class VideoCanvasView: NSView {
 
     override package func layout() {
         super.layout()
+        synchronizeNativeViewport()
+    }
+
+    private func synchronizeNativeViewport() {
         playbackView.frame = bounds
         inputSurface.frame = bounds
     }
@@ -117,6 +121,14 @@ package final class VideoCanvasView: NSView {
         inputSurface.setAccessibilityRole(.image)
         inputSurface.setAccessibilityIdentifier("viewer.presentation.video")
         addSubview(inputSurface)
+    }
+}
+
+extension VideoCanvasView: ImageCanvasDocumentScaling {
+    func imageCanvasSetMagnification(_ magnification: CGFloat, centeredAt _: CGPoint) {
+        guard magnification.isFinite, magnification > 0 else { return }
+        synchronizeNativeViewport()
+        playbackView.layoutSubtreeIfNeeded()
     }
 }
 

@@ -112,7 +112,7 @@ package struct ZoomableVideoCanvas: NSViewRepresentable {
     }
 
     private func configure(_ scrollView: ImageCanvasScrollView) {
-        scrollView.contentScalingMode = .scrollViewMagnification
+        scrollView.contentScalingMode = .documentResize
         scrollView.windowScaler = windowScaler
         scrollView.navigateHorizontally = navigateHorizontally
         scrollView.canNavigateHorizontally = canNavigateHorizontally

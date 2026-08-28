@@ -57,7 +57,7 @@ struct SVGUnresponsiveScriptIntegrationTests {
         presentation.invalidate()
         #expect(retirementStarted.duration(to: clock.now) < .milliseconds(500))
         window.orderOut(nil)
-        retireHostileWindow(window)
+        HostileWebKitCourtQuarantine.shared.retainUntilProcessExit(window)
 
         try await proveNextDocument(replacement, in: environment)
     }
@@ -90,15 +90,6 @@ struct SVGUnresponsiveScriptIntegrationTests {
         #expect(scriptResult as? String == "executed")
         guard nextState.ready else {
             throw SVGScriptContainmentCourtError.nextDocumentWasNotReady
-        }
-    }
-
-    @MainActor
-    private func retireHostileWindow(_ window: NSWindow) {
-        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 {
-            MacOS27BetaWebKitCourtQuarantine.shared.retain(window)
-        } else {
-            window.close()
         }
     }
 }
@@ -153,11 +144,14 @@ private enum SVGScriptContainmentCourtError: Error {
 }
 
 @MainActor
-private final class MacOS27BetaWebKitCourtQuarantine {
-    static let shared = MacOS27BetaWebKitCourtQuarantine()
+private final class HostileWebKitCourtQuarantine {
+    static let shared = HostileWebKitCourtQuarantine()
     private var windows: [NSWindow] = []
 
-    func retain(_ window: NSWindow) {
+    /// WebKit can crash its host while releasing a view whose content process
+    /// still runs the deliberate infinite loop. This suite owns a separate
+    /// process, so it keeps only that hostile window alive until process exit.
+    func retainUntilProcessExit(_ window: NSWindow) {
         windows.append(window)
     }
 }

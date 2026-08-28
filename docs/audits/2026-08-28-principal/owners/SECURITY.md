@@ -30,7 +30,7 @@ Release trust boundary остаётся красной до `GUI-128`: теку�
 - Обычный push/tag не получает release values. Manual promotion связан с exact green `origin/main` SHA.
 - Public WebKit background API принимается только при визуальном паритете; иначе KVC остаётся временным OS/SDK compatibility risk с явным trigger.
 
-На текущей macOS 27 beta закрытие окна с WebKit после бесконечного authored script падает внутри системного `objc_release`. Изолированный court удерживает только своё уже скрытое тестовое окно до выхода отдельного процесса; продукт этого обхода не содержит. macOS 26 CI закрывает окно обычным путём и служит различающей границей между дефектом beta WebKit и нашей регрессией.
+И macOS 26 CI, и текущая macOS 27 beta падают внутри системного `objc_release`, если test harness освобождает `WKWebView`, чей WebContent ещё исполняет намеренно бесконечный script. Изолированный court поэтому скрывает и удерживает только своё hostile test window до выхода отдельного suite-процесса. Продукт продолжает обычный bounded `invalidate`; удержание принадлежит только физическому court и сохраняет его способность проверить следующий SVG.
 
 ## Защищаемые от регрессий свойства
 

@@ -34,14 +34,6 @@ struct MediaPlaybackChrome<Controls: View>: View {
     }
 }
 
-extension MediaPlaybackChrome where Controls == EmptyView {
-    init(asset: ImageAsset, presentation: PreparedPresentation) {
-        self.init(asset: asset, presentation: presentation) {
-            EmptyView()
-        }
-    }
-}
-
 struct AnimatedRasterViewerChrome: View {
     let asset: ImageAsset
     let presentation: RasterPresentation
@@ -56,6 +48,17 @@ struct AnimatedRasterViewerChrome: View {
                 select: select,
                 togglePlayback: togglePlayback
             )
+        }
+    }
+}
+
+struct ContinuousVideoViewerChrome: View {
+    let asset: ImageAsset
+    @ObservedObject var presentation: VideoPlaybackController
+
+    var body: some View {
+        MediaPlaybackChrome(asset: asset, presentation: .video(presentation)) {
+            ContinuousVideoNavigator(presentation: presentation)
         }
     }
 }
@@ -146,6 +149,168 @@ struct AnimatedFrameNavigator: View {
 
     private var displayedFrame: Int {
         scrubPosition.map { Int($0.rounded()) } ?? selection
+    }
+}
+
+struct ContinuousVideoNavigator: View {
+    @ObservedObject var presentation: VideoPlaybackController
+
+    @State private var scrubPosition: Double?
+    @State private var isScrubbing = false
+    @State private var resumesPlaybackAfterScrub = false
+
+    var body: some View {
+        PlaybackControlCapsule(maxWidth: 720) {
+            ViewThatFits(in: .horizontal) {
+                fullControls
+                compactControls
+            }
+        }
+    }
+
+    private var fullControls: some View {
+        HStack(spacing: 10) {
+            playbackToggle
+            currentTimeLabel
+            timeline(minimumWidth: 180)
+            durationLabel
+            muteToggle
+        }
+    }
+
+    private var compactControls: some View {
+        HStack(spacing: 10) {
+            playbackToggle
+            timeline(minimumWidth: 150)
+            Text("\(formattedDisplayedTime) / \(formattedDuration)")
+                .font(playbackTimeFont)
+                .frame(minWidth: 76, alignment: .trailing)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var playbackToggle: some View {
+        PlaybackToggleButton(
+            isPlaying: presentation.isPlaying,
+            action: presentation.togglePlayback,
+            accessibilityLabel: OneViewL10n.string(
+                presentation.isPlaying ? "viewer.pause" : "viewer.play"
+            )
+        )
+    }
+
+    private var currentTimeLabel: some View {
+        Text(formattedDisplayedTime)
+            .font(playbackTimeFont)
+            .frame(minWidth: 42, alignment: .trailing)
+            .accessibilityHidden(true)
+    }
+
+    private var durationLabel: some View {
+        Text(formattedDuration)
+            .font(playbackTimeFont)
+            .frame(minWidth: 42, alignment: .leading)
+            .accessibilityHidden(true)
+    }
+
+    private var playbackTimeFont: Font {
+        .system(size: 11, weight: .medium, design: .rounded).monospacedDigit()
+    }
+
+    private func timeline(minimumWidth: CGFloat) -> some View {
+        Slider(
+            value: Binding(
+                get: { displayedTime },
+                set: { scrub(to: $0) }
+            ),
+            in: 0 ... max(presentation.duration, 0.001),
+            onEditingChanged: { editing in
+                if editing {
+                    beginScrubbing()
+                } else {
+                    endScrubbing()
+                }
+            }
+        )
+        .controlSize(.regular)
+        .tint(.white.opacity(0.92))
+        .frame(minWidth: minimumWidth)
+        .accessibilityLabel(OneViewL10n.string("viewer.video_position"))
+        .accessibilityValue(OneViewL10n.string(
+            "viewer.video_position_of",
+            formattedDisplayedTime,
+            formattedDuration
+        ))
+        .accessibilityIdentifier("viewer.playback.position")
+    }
+
+    private var muteToggle: some View {
+        Button(action: presentation.toggleMuted) {
+            Image(systemName: presentation.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: 28, height: 28)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(OneViewL10n.string(
+            presentation.isMuted ? "viewer.unmute" : "viewer.mute"
+        ))
+        .accessibilityIdentifier("viewer.playback.mute")
+    }
+
+    private var displayedTime: TimeInterval {
+        scrubPosition ?? presentation.currentTime
+    }
+
+    private var formattedDisplayedTime: String {
+        PlaybackTimeFormatter.string(seconds: displayedTime)
+    }
+
+    private var formattedDuration: String {
+        PlaybackTimeFormatter.string(seconds: presentation.duration)
+    }
+
+    private func beginScrubbing() {
+        guard !isScrubbing else { return }
+        isScrubbing = true
+        resumesPlaybackAfterScrub = presentation.isPlaying
+        scrubPosition = presentation.currentTime
+        if presentation.isPlaying {
+            presentation.pause()
+        }
+    }
+
+    private func scrub(to time: TimeInterval) {
+        beginScrubbing()
+        let target = min(max(time, 0), presentation.duration)
+        scrubPosition = target
+        presentation.seek(to: target)
+    }
+
+    private func endScrubbing() {
+        guard isScrubbing else { return }
+        let target = scrubPosition ?? presentation.currentTime
+        let shouldResume = resumesPlaybackAfterScrub
+        isScrubbing = false
+        resumesPlaybackAfterScrub = false
+        scrubPosition = nil
+        presentation.seek(to: target)
+        if shouldResume {
+            presentation.play()
+        }
+    }
+}
+
+enum PlaybackTimeFormatter {
+    static func string(seconds: TimeInterval) -> String {
+        let totalSeconds = max(Int(seconds.isFinite ? seconds.rounded(.down) : 0), 0)
+        let hours = totalSeconds / 3600
+        let minutes = (totalSeconds % 3600) / 60
+        let seconds = totalSeconds % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
+        }
+        return String(format: "%d:%02d", minutes, seconds)
     }
 }
 

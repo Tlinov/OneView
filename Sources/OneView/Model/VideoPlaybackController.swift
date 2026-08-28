@@ -6,12 +6,12 @@ import Foundation
 @MainActor
 package final class VideoPlaybackController: ObservableObject {
     typealias FirstFrameReadiness = @MainActor (
-        VideoSurfaceView,
+        VideoCanvasView,
         Duration
     ) async throws -> Void
 
     package let player: AVPlayer
-    package let canvasView: VideoSurfaceView
+    package let canvasView: VideoCanvasView
     package let pixelSize: CGSize
     package let duration: TimeInterval
 
@@ -19,11 +19,13 @@ package final class VideoPlaybackController: ObservableObject {
     private let sourceFingerprint: String
     @Published package private(set) var currentTime: TimeInterval = 0
     @Published package private(set) var isPlaying = false
+    @Published package private(set) var isMuted = false
 
     private var timeObserver: VideoObserverToken?
     private var endObserver: VideoObserverToken?
     private var interruptionObservers: [VideoObserverToken] = []
     private var timeControlObserver: NSKeyValueObservation?
+    private var muteObserver: NSKeyValueObservation?
     private var preparationTask: Task<Void, Error>?
     private let firstFrameReadiness: FirstFrameReadiness
     private var isPrepared = false
@@ -56,7 +58,7 @@ package final class VideoPlaybackController: ObservableObject {
         firstFrameReadiness: @escaping FirstFrameReadiness
     ) {
         player = AVPlayer(playerItem: playerItem)
-        canvasView = VideoSurfaceView()
+        canvasView = VideoCanvasView()
         self.sourceURL = sourceURL
         self.sourceFingerprint = sourceFingerprint
         self.pixelSize = pixelSize
@@ -101,6 +103,8 @@ package final class VideoPlaybackController: ObservableObject {
         interruptionObservers.removeAll()
         timeControlObserver?.invalidate()
         timeControlObserver = nil
+        muteObserver?.invalidate()
+        muteObserver = nil
         canvasView.invalidate()
     }
 
@@ -149,6 +153,10 @@ package final class VideoPlaybackController: ObservableObject {
         player.pause()
     }
 
+    package func toggleMuted() {
+        player.isMuted.toggle()
+    }
+
     package func seek(to time: TimeInterval) {
         performSeek(to: constrainedTime(time), tolerance: .zero)
     }
@@ -169,6 +177,10 @@ package final class VideoPlaybackController: ObservableObject {
 
     package func acceptPlaybackInterruption() {
         isPlaying = false
+    }
+
+    package func acceptMuted(_ isMuted: Bool) {
+        self.isMuted = isMuted
     }
 
     private func performSeek(to target: TimeInterval, tolerance: CMTime) {
@@ -227,6 +239,14 @@ package final class VideoPlaybackController: ObservableObject {
                 self?.acceptPlaybackStatus(player.timeControlStatus)
             }
         }
+        muteObserver = player.observe(
+            \.isMuted,
+            options: [.initial, .new]
+        ) { [weak self] player, _ in
+            Task { @MainActor [weak self] in
+                self?.acceptMuted(player.isMuted)
+            }
+        }
         player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
@@ -261,7 +281,7 @@ package final class VideoPlaybackController: ObservableObject {
 private enum VideoFirstFrameProbe {
     @MainActor
     static func wait(
-        for canvasView: VideoSurfaceView,
+        for canvasView: VideoCanvasView,
         timeout: Duration
     ) async throws {
         guard canvasView.bounds.width > 0, canvasView.bounds.height > 0 else {

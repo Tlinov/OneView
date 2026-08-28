@@ -189,11 +189,7 @@ private extension EmbeddedPresentationRenderer {
             scrollView.fitImage()
             return Surface(view: scrollView, hostedController: nil)
         case let .video(controller):
-            controller.canvasView.singleClick = { [weak controller] in
-                controller?.togglePlayback()
-            }
-            controller.canvasView.updateAccessibility(name: asset.name)
-            return Surface(view: controller.canvasView, hostedController: nil)
+            return makeVideoSurface(controller, asset: asset)
         case let .text(controller):
             controller.update(allowsEditing: allowsEditing, behavior: .staging)
             let hosting = NSHostingController(
@@ -208,6 +204,27 @@ private extension EmbeddedPresentationRenderer {
             scrollView.fitImage()
             return Surface(view: scrollView, hostedController: nil)
         }
+    }
+
+    func makeVideoSurface(
+        _ controller: VideoPlaybackController,
+        asset: ImageAsset
+    ) -> Surface {
+        let scrollView = imageScrollView()
+        controller.canvasView.singleClick = { [weak controller] in
+            controller?.togglePlayback()
+        }
+        controller.canvasView.inputSurface.performWindowDrag = { _ in }
+        controller.canvasView.updateAccessibility(name: asset.name)
+        scrollView.documentView = controller.canvasView
+        let geometry = ImageSourceGeometry.pixels(controller.pixelSize)
+        scrollView.updateImagePointSize(geometry.naturalPointSize(
+            backingScale: scrollView.window?.backingScaleFactor
+                ?? NSScreen.main?.backingScaleFactor
+                ?? 1
+        ))
+        scrollView.fitImage()
+        return Surface(view: scrollView, hostedController: nil)
     }
 
     func textView(

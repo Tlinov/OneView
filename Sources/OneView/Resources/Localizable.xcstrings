@@ -3401,6 +3401,23 @@
         }
       }
     },
+    "viewer.mute": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mute"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выключить звук"
+          }
+        }
+      }
+    },
     "viewer.next_frame": {
       "extractionState": "manual",
       "localizations": {
@@ -3673,6 +3690,23 @@
         }
       }
     },
+    "viewer.unmute": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unmute"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включить звук"
+          }
+        }
+      }
+    },
     "viewer.video_position": {
       "extractionState": "manual",
       "localizations": {
@@ -3686,6 +3720,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Позиция видео"
+          }
+        }
+      }
+    },
+    "viewer.video_position_of": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ of %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ из %@"
           }
         }
       }

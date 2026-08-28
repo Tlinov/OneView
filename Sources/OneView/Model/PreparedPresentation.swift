@@ -80,7 +80,7 @@ package enum PreparedPresentation {
         case let .video(playback):
             return PresentationCapabilities(
                 geometry: .pixels(playback.pixelSize),
-                zoom: .none,
+                zoom: .pixel,
                 pagination: nil,
                 playback: .continuous,
                 editing: nil,
@@ -158,7 +158,6 @@ package struct PresentationCapabilities: Equatable {
 }
 
 package enum PresentationZoomCapability: Equatable {
-    case none
     case pixel
     case vector
     case document

@@ -43,7 +43,7 @@ extension ViewerWindowCoordinator {
                     display: display,
                     force: force
                 )
-            case .raster, .pdf, .svg, .systemPreview:
+            case .raster, .pdf, .svg, .video, .systemPreview:
                 guard force, let geometry = presentation.capabilities.geometry else { break }
                 presentationGeometry.fit(
                     window: window,
@@ -53,17 +53,6 @@ extension ViewerWindowCoordinator {
                     sourceGeometry: geometry,
                     display: display,
                     force: true
-                )
-            case .video:
-                guard let geometry = presentation.capabilities.geometry else { break }
-                presentationGeometry.fit(
-                    window: window,
-                    assetID: asset.id,
-                    presentationSessionID: asset.presentationSessionID,
-                    browsingSessionID: viewer.browsingSessionID,
-                    sourceGeometry: geometry,
-                    display: display,
-                    force: force
                 )
             }
         case let .failed(asset, _):

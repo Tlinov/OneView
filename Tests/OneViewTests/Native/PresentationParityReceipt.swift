@@ -127,7 +127,6 @@ extension PresentationParityCapabilities {
 private extension PresentationParityCapabilities {
     static func name(of zoom: PresentationZoomCapability) -> String {
         switch zoom {
-        case .none: "none"
         case .pixel: "pixel"
         case .vector: "vector"
         case .document: "document"
@@ -245,7 +244,7 @@ private extension PresentationParityCapabilities {
                 && copyRepresentations == PresentationCopyRepresentations.svgSource.union(.file).rawValue
         case .video:
             geometry?.kind == .pixels
-                && zoom == "none"
+                && zoom == "pixel"
                 && paginationCount == nil
                 && playback == "continuous"
                 && editing == nil

@@ -21,6 +21,9 @@ struct VideoPlaybackControllerTests {
         #expect(playback.duration >= 0.19)
         playback.seek(to: 0.1)
         #expect(abs(playback.currentTime - 0.1) < 0.001)
+        playback.toggleMuted()
+        try await waitUntil { playback.isMuted }
+        #expect(playback.player.isMuted)
         playback.acceptObservedTime(0.02)
         #expect(abs(playback.currentTime - 0.02) < 0.001)
         playback.acceptPlaybackEnded()

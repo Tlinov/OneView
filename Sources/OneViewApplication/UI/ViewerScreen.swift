@@ -132,19 +132,11 @@ struct ViewerScreen: View {
         case let .svg(svg):
             svgContent(asset: asset, presentation: svg, presentationDidMount: didMount)
         case let .video(playback):
-            HorizontalMediaNavigationSurface(
-                navigate: navigateHorizontally,
-                isEnabled: preferences.horizontalSwipeNavigation,
-                canNavigate: canNavigateHorizontally
-            ) {
-                VideoCanvas(
-                    surface: playback.canvasView,
-                    accessibilityName: asset.name,
-                    singleClick: viewer.handlePrimaryMediaClick,
-                    presentationDidMount: didMount
-                )
-            }
-            .id(asset.presentationSessionID)
+            videoContent(
+                asset: asset,
+                presentation: playback,
+                presentationDidMount: didMount
+            )
         case let .text(presentation):
             TextDocumentCanvas(
                 presentation: presentation,
@@ -315,6 +307,29 @@ struct ViewerScreen: View {
             .padding(18)
             .allowsHitTesting(false)
             .transition(.opacity)
+    }
+}
+
+private extension ViewerScreen {
+    func videoContent(
+        asset: ImageAsset,
+        presentation: VideoPlaybackController,
+        presentationDidMount: @escaping () -> Void
+    ) -> some View {
+        ZoomableVideoCanvas(
+            presentation: presentation,
+            presentationID: MediaPresentationID(asset: asset),
+            command: controls.command,
+            windowScaler: presentationGeometry?.windowScaler ?? .inert,
+            fitWindow: fitWindow,
+            navigateHorizontally: navigateHorizontally,
+            canNavigateHorizontally: canNavigateHorizontally,
+            horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
+            singleClick: viewer.handlePrimaryMediaClick,
+            accessibilityName: asset.name,
+            presentationDidMount: presentationDidMount
+        )
+        .id(asset.presentationSessionID)
     }
 }
 

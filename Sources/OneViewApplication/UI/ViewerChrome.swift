@@ -29,8 +29,11 @@ struct ViewerChrome: View {
                             presentation: svg,
                             togglePlayback: viewer.togglePlayback
                         )
-                    case let (.video(video)?, .nativeSurface):
-                        MediaPlaybackChrome(asset: asset, presentation: .video(video))
+                    case let (.video(video)?, .playbackOverlay):
+                        ContinuousVideoViewerChrome(
+                            asset: asset,
+                            presentation: video
+                        )
                     default:
                         ViewerBottomChrome(asset: asset, presentation: presentation)
                     }
@@ -110,7 +113,7 @@ private struct SVGViewerChrome: View {
                 presentation: presentation,
                 togglePlayback: togglePlayback
             )
-        case .bottomBar, .nativeSurface:
+        case .bottomBar:
             ViewerBottomChrome(asset: asset, presentation: preparedPresentation)
         }
     }
@@ -133,7 +136,6 @@ private struct ViewerBottomChrome: View {
 enum ViewerPlaybackChromePlacement: Equatable {
     case bottomBar
     case playbackOverlay
-    case nativeSurface
 }
 
 enum ViewerPlaybackChromePolicy {
@@ -141,8 +143,7 @@ enum ViewerPlaybackChromePolicy {
         for playback: PresentationPlaybackCapability?
     ) -> ViewerPlaybackChromePlacement {
         switch playback {
-        case .discreteFrames?, .authored?: .playbackOverlay
-        case .continuous?: .nativeSurface
+        case .discreteFrames?, .authored?, .continuous?: .playbackOverlay
         case nil: .bottomBar
         }
     }

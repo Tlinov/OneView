@@ -32,7 +32,14 @@ struct ViewerChromeTests {
             for: .discreteFrames(count: 2)
         ) == .playbackOverlay)
         #expect(ViewerPlaybackChromePolicy.placement(for: .authored) == .playbackOverlay)
-        #expect(ViewerPlaybackChromePolicy.placement(for: .continuous) == .nativeSurface)
+        #expect(ViewerPlaybackChromePolicy.placement(for: .continuous) == .playbackOverlay)
         #expect(ViewerPlaybackChromePolicy.placement(for: nil) == .bottomBar)
+    }
+
+    @Test func videoTimeFormattingKeepsAStableClockShape() {
+        #expect(PlaybackTimeFormatter.string(seconds: 0) == "0:00")
+        #expect(PlaybackTimeFormatter.string(seconds: 82.9) == "1:22")
+        #expect(PlaybackTimeFormatter.string(seconds: 3661) == "1:01:01")
+        #expect(PlaybackTimeFormatter.string(seconds: .nan) == "0:00")
     }
 }

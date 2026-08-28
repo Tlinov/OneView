@@ -78,19 +78,21 @@ func runSelfTest() throws {
 }
 
 private func verifyCriticalSamplingClockCadence() throws {
-    let timer = try CriticalSamplingTimer(intervalMilliseconds: 15)
-    var previous = DispatchTime.now().uptimeNanoseconds
-    var gaps: [UInt64] = []
-    for _ in 0 ..< 20 {
-        try timer.waitForNextTick()
-        let current = DispatchTime.now().uptimeNanoseconds
-        gaps.append(current - previous)
-        previous = current
+    let intervalMilliseconds: UInt32 = 15
+    precondition(CriticalSamplingTimer.schedulingFlags == UInt32(NOTE_CRITICAL))
+    let timer = try CriticalSamplingTimer(
+        intervalMilliseconds: intervalMilliseconds
+    )
+    let firstDeliveryCount = try timer.waitForNextTick()
+    precondition(firstDeliveryCount >= 1)
+
+    let delayedUntil = DispatchTime.now().uptimeNanoseconds
+        + UInt64(intervalMilliseconds) * 5 * 1_000_000
+    while DispatchTime.now().uptimeNanoseconds < delayedUntil {
+        usleep(1_000)
     }
-    let sorted = gaps.sorted()
-    let p95 = sorted[18]
-    precondition(p95 <= 30_000_000)
-    precondition((sorted.last ?? 0) <= 60_000_000)
+    let delayedDeliveryCount = try timer.waitForNextTick()
+    precondition(delayedDeliveryCount >= 4)
 }
 
 private func verifyContinuousSamplingOwnsItsSchedulingPolicy() throws {

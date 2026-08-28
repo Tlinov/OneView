@@ -274,7 +274,7 @@ extension ViewerGeometryControllerTests {
     }
 
     @MainActor
-    @Test func textDocumentZoomKeepsItsFittedA4ShapeAtTheScreenBoundary() {
+    @Test func textDocumentWindowZoomUsesTheOrdinaryScreenBoundary() {
         let window = makeWindow()
         let sizer = ViewerPresentationGeometryController()
         let display = ViewerDisplayContext(
@@ -286,23 +286,17 @@ extension ViewerGeometryControllerTests {
             assetID: URL(fileURLWithPath: "/tmp/ratio.md"),
             display: display
         )
-        let fittedContent = window.contentRect(forFrameRect: window.frame).size
-
         var transitions = 0
         while scaleViewerWindow(sizer, window: window, factor: 1.25, display: display) != nil {
             transitions += 1
         }
 
-        let maximumContent = window.contentRect(forFrameRect: window.frame).size
         #expect(transitions > 0)
-        #expect(abs(maximumContent.width / maximumContent.height
-                - fittedContent.width / fittedContent.height) < 0.001)
-        #expect(window.frame.height == display.visibleFrame.height)
-        #expect(window.frame.width < display.visibleFrame.width)
+        #expect(window.frame == display.visibleFrame)
     }
 
     @MainActor
-    @Test func textDocumentScaleHandsDetailZoomToTheRendererAndSaturatesAtReadableFloor() throws {
+    @Test func textDocumentWindowScaleUsesTheSharedMaximumAndMinimumBounds() throws {
         let window = makeWindow()
         let sizer = ViewerPresentationGeometryController()
         let display = ViewerDisplayContext(
@@ -316,54 +310,45 @@ extension ViewerGeometryControllerTests {
         )
         let fittedFrame = window.frame
 
-        let detailedPlan = try #require(sizer.planTextDocumentScale(
+        let maximumMagnification = try #require(sizer.resolveWindowMagnification(
             window: window,
-            magnification: 1.8,
+            requestedMagnification: 16,
+            display: display
+        ))
+        let maximumPlan = try #require(sizer.planWindowScale(
+            window: window,
+            magnification: maximumMagnification,
             display: display
         ))
         #expect(window.frame == fittedFrame)
-        let detailed = try #require(sizer.commitTextDocumentScale(
+        _ = try #require(sizer.commitWindowZoom(
             window: window,
-            plan: detailedPlan,
-            display: display
+            plan: maximumPlan
         ))
-        #expect(detailed.documentMagnification == 1.8)
-        #expect(detailed.windowMagnification < detailed.documentMagnification)
-        #expect(window.frame.height == display.visibleFrame.height)
+        #expect(window.frame == display.visibleFrame)
 
-        let reducedPlan = try #require(sizer.planTextDocumentScale(
+        let minimumMagnification = try #require(sizer.resolveWindowMagnification(
             window: window,
-            magnification: 0.25,
+            requestedMagnification: 0.01,
             display: display
         ))
-        let reduced = try #require(sizer.commitTextDocumentScale(
+        let minimumPlan = try #require(sizer.planWindowScale(
             window: window,
-            plan: reducedPlan,
+            magnification: minimumMagnification,
             display: display
         ))
-        #expect(reduced.documentMagnification > 0.25)
-        #expect(reduced.windowMagnification == reduced.documentMagnification)
-        #expect(
-            sizer.resolveTextDocumentMagnification(
-                window: window,
-                requestedMagnification: 0.25,
-                display: display
-            ) == reduced.documentMagnification
-        )
-        #expect(abs(window.frame.width / fittedFrame.width - reduced.documentMagnification) < 0.001)
+        _ = try #require(sizer.commitWindowZoom(window: window, plan: minimumPlan))
+        #expect(abs(window.frame.width / fittedFrame.width - minimumMagnification) < 0.001)
 
-        let restoredPlan = try #require(sizer.planTextDocumentScale(
+        let restoredPlan = try #require(sizer.planWindowScale(
             window: window,
             magnification: 1,
             display: display
         ))
-        let restored = try #require(sizer.commitTextDocumentScale(
+        _ = try #require(sizer.commitWindowZoom(
             window: window,
-            plan: restoredPlan,
-            display: display
+            plan: restoredPlan
         ))
-        #expect(restored.documentMagnification == 1)
-        #expect(restored.windowMagnification == 1)
         #expect(window.frame == fittedFrame)
     }
 

@@ -111,7 +111,6 @@ struct TextDocumentViewportSnapshot: Equatable {
 /// Exact native and CodeMirror camera state owned by the visible document.
 /// A staged replacement carries it until commit or proves its restoration.
 struct TextDocumentViewportCheckpoint {
-    let magnification: CGFloat
     let renderer: TextDocumentViewportSnapshot
     let controller: TextDocumentViewportState.Checkpoint
 }

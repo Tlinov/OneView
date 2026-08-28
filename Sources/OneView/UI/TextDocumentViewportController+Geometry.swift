@@ -3,7 +3,7 @@ import WebKit
 
 extension TextDocumentViewportController {
     func projectedNativeViewportSize(
-        for plan: TextDocumentWindowScalePlan?,
+        for plan: ViewerWindowZoomPlan?,
         in webView: TextDocumentWebView
     ) -> CGSize {
         let currentSize = nativeViewportSize(in: webView)
@@ -16,7 +16,7 @@ extension TextDocumentViewportController {
     }
 
     func projectedWebViewFrameSize(
-        for plan: TextDocumentWindowScalePlan?,
+        for plan: ViewerWindowZoomPlan?,
         in webView: TextDocumentWebView
     ) -> CGSize? {
         guard let plan, plan.targetFrame != plan.sourceFrame,
@@ -31,8 +31,8 @@ extension TextDocumentViewportController {
 
     func achievedNativeViewportSize(
         _ projectedViewportSize: CGSize,
-        for plan: TextDocumentWindowScalePlan?,
-        committedScale: TextDocumentWindowScale?
+        for plan: ViewerWindowZoomPlan?,
+        committedScale: ViewerWindowZoomTransition?
     ) -> CGSize {
         guard let plan, let committedScale else { return projectedViewportSize }
         return CGSize(
@@ -51,8 +51,8 @@ extension TextDocumentViewportController {
 
     func achievedWebViewFrameSize(
         _ projectedFrameSize: CGSize?,
-        for plan: TextDocumentWindowScalePlan?,
-        committedScale: TextDocumentWindowScale?
+        for plan: ViewerWindowZoomPlan?,
+        committedScale: ViewerWindowZoomTransition?
     ) -> CGSize? {
         guard let projectedFrameSize, let plan, let committedScale else { return nil }
         return CGSize(
@@ -71,18 +71,13 @@ extension TextDocumentViewportController {
 
     func achievedLogicalViewport(
         _ projectedViewportSize: CGSize,
-        for plan: TextDocumentWindowScalePlan?,
-        committedScale: TextDocumentWindowScale?,
-        magnification: CGFloat
+        for plan: ViewerWindowZoomPlan?,
+        committedScale: ViewerWindowZoomTransition?
     ) -> CGSize {
-        let viewport = achievedNativeViewportSize(
+        achievedNativeViewportSize(
             projectedViewportSize,
             for: plan,
             committedScale: committedScale
-        )
-        return CGSize(
-            width: viewport.width / max(magnification, 0.01),
-            height: viewport.height / max(magnification, 0.01)
         )
     }
 

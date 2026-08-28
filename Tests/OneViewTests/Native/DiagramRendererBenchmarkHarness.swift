@@ -178,7 +178,7 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
         let before = await webView.captureViewport()?.appliedRevision ?? 0
         let expectedMagnification = webView.magnification * factor
         let started = DispatchTime.now().uptimeNanoseconds
-        webView.zoomDocument(by: factor, viewportAnchor: CGPoint(x: 0.43, y: 0.47))
+        webView.zoomDocument(by: factor)
         try await waitForViewport(after: before, magnification: expectedMagnification)
         return Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
     }

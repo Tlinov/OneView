@@ -21,7 +21,6 @@ extension TextDocumentViewportController {
               let renderer = await webView.captureViewport()
         else { throw PresentationPreparationError.renderingFailed }
         let checkpoint = TextDocumentViewportCheckpoint(
-            magnification: webView.magnification,
             renderer: renderer,
             controller: viewportState.checkpoint()
         )
@@ -45,15 +44,13 @@ extension TextDocumentViewportController {
         managedFrameSize = nil
         needsFrameReconciliation = false
         viewportState.reset()
-        _ = viewportState.prepare(viewportWidth: webView.bounds.width, magnification: 1)
-        guard let magnification = viewportState.requestMagnification(1) else {
+        viewportState.prepare(windowMagnification: 1)
+        guard let magnification = viewportState.requestWindowMagnification(1) else {
             throw PresentationPreparationError.renderingFailed
         }
         enqueue(
-            magnification: magnification,
+            windowMagnification: magnification,
             camera: Camera(
-                anchor: CGPoint(x: 0.5, y: 0.5),
-                screenAnchor: nil,
                 resetsCamera: true,
                 restoredScrollLeft: nil,
                 restoredScrollTop: restoredScrollTop,
@@ -83,18 +80,14 @@ extension TextDocumentViewportController {
         managedFrameSize = nil
         needsFrameReconciliation = false
         viewportState.restore(checkpoint.controller)
-        _ = viewportState.prepare(
-            viewportWidth: webView.bounds.width,
-            magnification: checkpoint.magnification
-        )
-        guard let magnification = viewportState.requestMagnification(checkpoint.magnification) else {
+        viewportState.prepare(windowMagnification: 1)
+        let restoredMagnification = viewportState.intendedWindowMagnification(fallback: 1)
+        guard let magnification = viewportState.requestWindowMagnification(restoredMagnification) else {
             throw PresentationPreparationError.renderingFailed
         }
         enqueue(
-            magnification: magnification,
+            windowMagnification: magnification,
             camera: Camera(
-                anchor: CGPoint(x: 0.5, y: 0.5),
-                screenAnchor: nil,
                 resetsCamera: true,
                 restoredScrollLeft: checkpoint.renderer.scrollOffset.x,
                 restoredScrollTop: checkpoint.renderer.scrollOffset.y,
@@ -106,7 +99,7 @@ extension TextDocumentViewportController {
         try await waitForSettlement(timeout: deadline.remaining())
         try await validateDocumentCamera(
             in: webView,
-            magnification: checkpoint.magnification,
+            magnification: 1,
             checkpoint: checkpoint.renderer
         )
         try deadline.check()

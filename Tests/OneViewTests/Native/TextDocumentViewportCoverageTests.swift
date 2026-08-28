@@ -17,13 +17,14 @@ extension TextDocumentWindowZoomIntegrationTests {
             webView,
             description: "painted minimum-window document"
         ) { $0.commitCount >= 1 }
+        let fittedFrame = fixture.window.frame
 
         for _ in 0 ..< 20 {
-            fixture.controls.perform(.zoomOut)
-            try await Task.sleep(for: .milliseconds(20))
+            webView.zoomDocument(by: 0.8)
         }
         try await waitUntil("painted minimum-window viewport") {
-            webView.isDocumentViewportSettled && webView.magnification < 0.999
+            webView.isDocumentViewportSettled
+                && fixture.window.frame.width < fittedFrame.width
         }
         _ = try await MermaidDiagramIntegrationHarness.evaluate(
             webView,
@@ -32,6 +33,7 @@ extension TextDocumentWindowZoomIntegrationTests {
         try await Task.sleep(for: .milliseconds(100))
 
         let surface = try await viewportSurfaceGeometry(in: webView)
+        #expect(abs(webView.magnification - 1) < 0.000_001)
         #expect(surface.rootCoversSurface)
         #expect(surface.bodyCoversSurface)
         let snapshot = try await textViewportSnapshot(webView)

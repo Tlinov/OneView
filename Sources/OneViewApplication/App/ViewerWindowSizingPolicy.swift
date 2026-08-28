@@ -82,58 +82,6 @@ struct ViewerWindowSizingPolicy {
         )
     }
 
-    func zoomedFrame(
-        for request: TextDocumentWindowScaleRequest,
-        fittedFrameSize: CGSize,
-        visibleFrame: CGRect,
-        minimumFrameSize: CGSize
-    ) -> CGRect {
-        guard request.magnification.isFinite, request.magnification > 0,
-              let screenAnchor = request.screenAnchor,
-              fittedFrameSize.width > 0, fittedFrameSize.height > 0,
-              visibleFrame.width > 0, visibleFrame.height > 0
-        else { return .zero }
-
-        let minimumWidth = min(max(1, minimumFrameSize.width), visibleFrame.width)
-        let minimumHeight = min(max(1, minimumFrameSize.height), visibleFrame.height)
-        let minimumWindowMagnification = minimumMagnification(
-            fittedFrameSize: fittedFrameSize,
-            minimumFrameSize: CGSize(width: minimumWidth, height: minimumHeight)
-        )
-        let effectiveMagnification = max(request.magnification, minimumWindowMagnification)
-        let anchoredMaximum = maximumMagnification(
-            preserving: normalized(request.viewportAnchor),
-            at: screenAnchor,
-            viewportInsets: request.viewportInsets,
-            fittedFrameSize: fittedFrameSize,
-            visibleFrame: visibleFrame
-        )
-        let anchoredMagnification = max(
-            minimumWindowMagnification,
-            min(effectiveMagnification, anchoredMaximum)
-        )
-        let targetSize = CGSize(
-            width: min(fittedFrameSize.width * anchoredMagnification, visibleFrame.width),
-            height: min(fittedFrameSize.height * anchoredMagnification, visibleFrame.height)
-        )
-        let unitAnchor = normalized(request.viewportAnchor)
-        let insets = request.viewportInsets
-        let viewportWidth = max(1, targetSize.width - insets.left - insets.right)
-        let viewportHeight = max(1, targetSize.height - insets.top - insets.bottom)
-        let frameMaxY = screenAnchor.y
-            + insets.top
-            + unitAnchor.y * viewportHeight
-        return constrainedFrame(
-            CGRect(
-                x: screenAnchor.x - insets.left - unitAnchor.x * viewportWidth,
-                y: frameMaxY - targetSize.height,
-                width: targetSize.width,
-                height: targetSize.height
-            ),
-            visibleFrame: visibleFrame
-        )
-    }
-
     func minimumMagnification(fittedFrameSize: CGSize, minimumFrameSize: CGSize) -> CGFloat {
         guard fittedFrameSize.width > 0, fittedFrameSize.height > 0 else { return 1 }
         return max(
@@ -147,16 +95,6 @@ struct ViewerWindowSizingPolicy {
               maximumFrameSize.width > 0, maximumFrameSize.height > 0
         else { return 1 }
         return max(
-            maximumFrameSize.width / fittedFrameSize.width,
-            maximumFrameSize.height / fittedFrameSize.height
-        )
-    }
-
-    func maximumContainedMagnification(fittedFrameSize: CGSize, maximumFrameSize: CGSize) -> CGFloat {
-        guard fittedFrameSize.width > 0, fittedFrameSize.height > 0,
-              maximumFrameSize.width > 0, maximumFrameSize.height > 0
-        else { return 1 }
-        return min(
             maximumFrameSize.width / fittedFrameSize.width,
             maximumFrameSize.height / fittedFrameSize.height
         )
@@ -224,56 +162,5 @@ struct ViewerWindowSizingPolicy {
             )
         )
         return CGRect(origin: origin, size: frame.size)
-    }
-
-    private func normalized(_ point: CGPoint) -> CGPoint {
-        CGPoint(
-            x: min(max(point.x, 0), 1),
-            y: min(max(point.y, 0), 1)
-        )
-    }
-
-    private func maximumMagnification(
-        preserving viewportAnchor: CGPoint,
-        at screenAnchor: CGPoint,
-        viewportInsets: TextDocumentViewportInsets,
-        fittedFrameSize: CGSize,
-        visibleFrame: CGRect
-    ) -> CGFloat {
-        let horizontalInsets = viewportInsets.left + viewportInsets.right
-        let verticalInsets = viewportInsets.top + viewportInsets.bottom
-        var limits = [
-            visibleFrame.width / fittedFrameSize.width,
-            visibleFrame.height / fittedFrameSize.height,
-        ]
-        if viewportAnchor.x > 0 {
-            limits.append(
-                (screenAnchor.x - viewportInsets.left - visibleFrame.minX
-                    + viewportAnchor.x * horizontalInsets)
-                    / (viewportAnchor.x * fittedFrameSize.width)
-            )
-        }
-        if viewportAnchor.x < 1 {
-            limits.append(
-                (visibleFrame.maxX - screenAnchor.x + viewportInsets.left
-                    - viewportAnchor.x * horizontalInsets)
-                    / ((1 - viewportAnchor.x) * fittedFrameSize.width)
-            )
-        }
-        if viewportAnchor.y > 0 {
-            limits.append(
-                (visibleFrame.maxY - screenAnchor.y - viewportInsets.top
-                    + viewportAnchor.y * verticalInsets)
-                    / (viewportAnchor.y * fittedFrameSize.height)
-            )
-        }
-        if viewportAnchor.y < 1 {
-            limits.append(
-                (screenAnchor.y + viewportInsets.top
-                    - viewportAnchor.y * verticalInsets - visibleFrame.minY)
-                    / ((1 - viewportAnchor.y) * fittedFrameSize.height)
-            )
-        }
-        return limits.filter(\.isFinite).min() ?? 0
     }
 }

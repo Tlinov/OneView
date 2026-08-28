@@ -117,7 +117,7 @@ struct ViewerGeometryBehaviorTests {
             display: display
         )
         let textFrame = window.frame
-        #expect(controller.planTextDocumentScale(
+        #expect(controller.planWindowScale(
             window: window,
             magnification: 1.25,
             display: display

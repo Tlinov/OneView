@@ -2,7 +2,7 @@ import AppKit
 
 extension TextDocumentViewportController {
     func enqueue(
-        magnification: CGFloat,
+        windowMagnification: CGFloat,
         camera: Camera,
         windowScaler: TextDocumentWindowScaler,
         retryCount: Int = 0,
@@ -12,18 +12,8 @@ extension TextDocumentViewportController {
         transitionRevision += 1
         pendingRequest = Request(
             revision: transitionRevision,
-            magnification: magnification,
-            camera: Camera(
-                anchor: CGPoint(
-                    x: min(max(camera.anchor.x, 0), 1),
-                    y: min(max(camera.anchor.y, 0), 1)
-                ),
-                screenAnchor: camera.screenAnchor,
-                resetsCamera: camera.resetsCamera,
-                restoredScrollLeft: camera.restoredScrollLeft,
-                restoredScrollTop: camera.restoredScrollTop,
-                restoredCameraRemainder: camera.restoredCameraRemainder
-            ),
+            windowMagnification: windowMagnification,
+            camera: camera,
             windowScaler: windowScaler,
             retryCount: retryCount
         )
@@ -56,22 +46,12 @@ extension TextDocumentViewportController {
         in webView: TextDocumentWebView
     ) async -> PreparedTransaction? {
         guard !isInvalidated, !Task.isCancelled else { return nil }
-        guard let pageWidth = viewportState.logicalPageWidth else { return nil }
-        let plan = request.windowScaler.plan(TextDocumentWindowScaleRequest(
-            magnification: request.magnification,
-            viewportAnchor: request.camera.anchor,
-            screenAnchor: request.camera.screenAnchor,
-            viewportInsets: TextDocumentViewportInsets(webView.safeAreaInsets)
-        ))
+        let plan = request.windowScaler.plan(request.windowMagnification)
         let projectedViewportSize = projectedNativeViewportSize(for: plan, in: webView)
-        let documentMagnification = plan?.documentMagnification ?? request.magnification
-        let logicalViewport = CGSize(
-            width: projectedViewportSize.width / max(documentMagnification, 0.01),
-            height: projectedViewportSize.height / max(documentMagnification, 0.01)
-        )
+        let logicalViewport = projectedViewportSize
         let update = viewportUpdate(
             for: request,
-            pageWidth: pageWidth,
+            pageWidth: logicalViewport.width,
             logicalViewport: logicalViewport
         )
         guard await prepareViewportOperation(webView, update), isCurrent(request) else { return nil }
@@ -80,7 +60,6 @@ extension TextDocumentViewportController {
             plan: plan,
             projectedViewportSize: projectedViewportSize,
             projectedFrameSize: projectedWebViewFrameSize(for: plan, in: webView),
-            documentMagnification: documentMagnification,
             logicalViewport: logicalViewport,
             update: update
         )
@@ -102,13 +81,10 @@ extension TextDocumentViewportController {
         }
 
         webView.window?.contentView?.layoutSubtreeIfNeeded()
-        let magnification = committedScale?.documentMagnification
-            ?? transaction.documentMagnification
         var logicalViewport = achievedLogicalViewport(
             transaction.projectedViewportSize,
             for: transaction.plan,
-            committedScale: committedScale,
-            magnification: magnification
+            committedScale: committedScale
         )
         managedFrameSize = achievedWebViewFrameSize(
             transaction.projectedFrameSize,
@@ -128,7 +104,7 @@ extension TextDocumentViewportController {
             logicalViewport = transaction.logicalViewport
         }
         guard canFinishCommittedTransaction else { return }
-        apply(magnification: magnification, to: webView)
+        applyTrueScale(to: webView)
         let committedViewport = await webView.commitViewport(revision: request.revision)
         guard canFinishCommittedTransaction else { return }
         guard committedViewport.map({ viewportMatches($0, expected: logicalViewport) }) == true else {
@@ -136,7 +112,9 @@ extension TextDocumentViewportController {
             return
         }
         if request.revision == transitionRevision {
-            viewportState.acceptCommittedMagnification(magnification)
+            viewportState.acceptCommittedWindowMagnification(
+                transaction.plan?.magnification ?? request.windowMagnification
+            )
         }
     }
 
@@ -149,7 +127,7 @@ extension TextDocumentViewportController {
             revision: request.revision,
             pageWidth: pageWidth,
             viewportSize: logicalViewport,
-            anchor: request.camera.anchor,
+            anchor: .zero,
             resetsCamera: request.camera.resetsCamera,
             restoredScrollLeft: request.camera.restoredScrollLeft,
             restoredScrollTop: request.camera.restoredScrollTop,
@@ -164,7 +142,7 @@ extension TextDocumentViewportController {
     ) async -> Bool {
         let update = viewportUpdate(
             for: transaction.request,
-            pageWidth: transaction.update.pageWidth,
+            pageWidth: logicalViewport.width,
             logicalViewport: logicalViewport
         )
         return await webView.prepareViewport(update) && canFinishCommittedTransaction
@@ -178,15 +156,15 @@ extension TextDocumentViewportController {
         !isInvalidated && !Task.isCancelled
     }
 
-    private func apply(magnification: CGFloat, to webView: TextDocumentWebView) {
-        guard abs(webView.magnification - magnification) > 0.000_001 else { return }
-        webView.setMagnification(magnification, centeredAt: .zero)
+    private func applyTrueScale(to webView: TextDocumentWebView) {
+        guard abs(webView.magnification - 1) > 0.000_001 else { return }
+        webView.setMagnification(1, centeredAt: .zero)
     }
 
     private func retry(_ request: Request, in webView: TextDocumentWebView) {
         guard request.retryCount == 0, request.revision == transitionRevision else { return }
         enqueue(
-            magnification: request.magnification,
+            windowMagnification: request.windowMagnification,
             camera: request.camera,
             windowScaler: request.windowScaler,
             retryCount: 1,

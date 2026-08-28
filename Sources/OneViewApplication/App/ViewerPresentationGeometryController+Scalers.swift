@@ -34,27 +34,24 @@ extension ViewerPresentationGeometryController {
     ) -> TextDocumentWindowScaler {
         TextDocumentWindowScaler(
             resolveMagnification: { [weak self] requestedMagnification in
-                guard let self else { return requestedMagnification }
-                return resolveTextDocumentMagnification(
+                guard let self else { return nil }
+                return resolveWindowMagnification(
                     window: window,
                     requestedMagnification: requestedMagnification,
                     display: display
-                ) ?? requestedMagnification
+                )
             },
-            plan: { [weak self] request in
+            plan: { [weak self] magnification in
                 guard let self else { return nil }
-                return planTextDocumentScale(
+                return planWindowScale(
                     window: window,
-                    magnification: request.magnification,
-                    viewportAnchor: request.viewportAnchor,
-                    screenAnchor: request.screenAnchor,
-                    viewportInsets: request.viewportInsets,
+                    magnification: magnification,
                     display: display
                 )
             },
             commit: { [weak self] plan in
                 guard let self else { return nil }
-                return commitTextDocumentScale(window: window, plan: plan, display: display)
+                return commitWindowZoom(window: window, plan: plan)
             }
         )
     }

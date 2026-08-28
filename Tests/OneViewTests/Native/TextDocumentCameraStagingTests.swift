@@ -29,10 +29,6 @@ extension TextPresentationStagingTests {
         try await presentation.commitPreparedReplacement(first)
         let webView = presentation.surface.renderingView
         try await waitUntil("the rollback source viewport") { webView.isDocumentViewportSettled }
-        webView.zoomDocument(by: 2, viewportAnchor: CGPoint(x: 0.74, y: 0.58))
-        try await waitUntil("the retained detail camera") {
-            webView.isDocumentViewportSettled && webView.magnification > 1.9
-        }
         _ = try await MermaidDiagramIntegrationHarness.evaluate(
             webView,
             """
@@ -94,10 +90,6 @@ extension TextPresentationStagingTests {
         ) { $0.source.hasPrefix("# A") && !$0.pending }
         try await waitUntil("the first settled camera") { webView.isDocumentViewportSettled }
 
-        webView.zoomDocument(by: 2, viewportAnchor: CGPoint(x: 0.82, y: 0.5))
-        try await waitUntil("the previous document detail viewport") {
-            webView.isDocumentViewportSettled && webView.magnification > 1.9
-        }
         _ = try await MermaidDiagramIntegrationHarness.evaluate(
             webView,
             """
@@ -148,6 +140,7 @@ extension TextPresentationStagingTests {
             webView,
             "document.querySelector('.cm-scroller').scrollTop = 900; 'positioned'"
         )
+        let rememberedCamera = try await stagedCamera(in: webView)
 
         try await presentation.prepareReplacement(shortDocument)
         let shortCamera = try await stagedCamera(in: webView)
@@ -159,6 +152,6 @@ extension TextPresentationStagingTests {
         #expect(presentation.document === shortDocument)
         #expect(presentation.hasPrepared(longDocument))
         #expect(presentation.surface.hasTransitionCover)
-        #expect(returningCamera.scrollTop >= 899)
+        #expect(abs(returningCamera.scrollTop - rememberedCamera.scrollTop) <= 1)
     }
 }

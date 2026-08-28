@@ -5,7 +5,7 @@ import Testing
 
 extension ViewerGeometryControllerTests {
     @MainActor
-    @Test func fullScreenKeepsTheReadableTextFloorWhileAppKitOwnsTheWindowFrame() throws {
+    @Test func fullScreenLeavesTextWindowGeometryEntirelyToAppKit() {
         let window = TextScaleFullScreenTestWindow(
             contentRect: CGRect(x: 200, y: 200, width: 800, height: 500),
             styleMask: [.titled, .resizable, .fullSizeContentView],
@@ -22,39 +22,21 @@ extension ViewerGeometryControllerTests {
             assetID: URL(fileURLWithPath: "/tmp/full-screen-floor.md"),
             display: display
         )
-        let minimumMagnification = try #require(sizer.resolveTextDocumentMagnification(
-            window: window,
-            requestedMagnification: 0.1,
-            display: display
-        ))
         window.setFrame(display.visibleFrame, display: false)
         window.reportsFullScreen = true
         let fullScreenFrame = window.frame
 
-        let plan = try #require(sizer.planTextDocumentScale(
+        #expect(sizer.resolveWindowMagnification(
+            window: window,
+            requestedMagnification: 0.1,
+            display: display
+        ) == nil)
+        #expect(sizer.planWindowScale(
             window: window,
             magnification: 0.1,
             display: display
-        ))
-        #expect(plan.sourceFrame == fullScreenFrame)
-        #expect(plan.targetFrame == fullScreenFrame)
-        #expect(plan.documentMagnification == minimumMagnification)
-        #expect(plan.appKitOwnsWindowFrame)
-
-        let committed = try #require(sizer.commitTextDocumentScale(
-            window: window,
-            plan: plan,
-            display: display
-        ))
-        #expect(window.frame == fullScreenFrame)
-        #expect(committed.documentMagnification == minimumMagnification)
-
-        window.reportsFullScreen = false
-        #expect(sizer.commitTextDocumentScale(
-            window: window,
-            plan: plan,
-            display: display
         ) == nil)
+        #expect(window.frame == fullScreenFrame)
     }
 }
 

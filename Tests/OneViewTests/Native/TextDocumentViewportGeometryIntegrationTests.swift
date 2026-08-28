@@ -7,266 +7,195 @@ import WebKit
 
 extension TextDocumentWindowZoomIntegrationTests {
     @MainActor
-    @Test func repeatedZoomOutSaturatesAtReadableFloorAndNextZoomInRespondsImmediately() async throws {
+    @Test func repeatedZoomOutSaturatesTheWindowWhileTextStaysAtTrueScale() async throws {
         let fixture = makeFixture(
             format: .source(.plain),
-            source: String(repeating: "The minimum viewport must remain fully covered.\n", count: 80)
+            source: String(repeating: "The minimum true-size viewport remains complete.\n", count: 120)
         )
         defer { fixture.window.orderOut(nil) }
         let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
-            description: "minimum-window document"
+            description: "minimum true-size document"
         ) { $0.commitCount >= 1 }
         let fittedFrame = fixture.window.frame
 
         for _ in 0 ..< 20 {
-            fixture.controls.perform(.zoomOut)
-            try await Task.sleep(for: .milliseconds(20))
+            webView.zoomDocument(by: 0.8)
         }
-        try await waitUntil("minimum-window viewport") {
-            webView.isDocumentViewportSettled && webView.magnification < 0.999
+        try await waitUntil("minimum true-size window") {
+            webView.isDocumentViewportSettled
+                && fixture.window.frame.width < fittedFrame.width
         }
-        try await Task.sleep(for: .milliseconds(250))
-
-        let evidence = try await minimumWindowEvidence(
-            in: webView,
-            fixture: fixture,
-            fittedFrame: fittedFrame
-        )
-
+        try await Task.sleep(for: .milliseconds(100))
+        let minimumFrame = fixture.window.frame
+        let rendererRevision = try await viewportGeometry(in: webView).appliedRevision
         let nativeRevision = webView.viewportController.transitionRevision
+
         webView.zoomDocument(by: 0.8)
         await Task.yield()
         #expect(webView.viewportController.transitionRevision == nativeRevision)
-        #expect(try await viewportGeometry(in: webView).appliedRevision == evidence.rendererRevision)
+        #expect(try await viewportGeometry(in: webView).appliedRevision == rendererRevision)
 
         webView.zoomDocument(by: 1.25)
-        try await waitForSettledViewport(
-            in: webView,
-            magnification: evidence.minimumMagnification * 1.25,
-            description: "first zoom-in after minimum-window saturation"
-        )
+        try await waitUntil("first growth after minimum true-size window") {
+            fixture.window.frame.width > minimumFrame.width
+                && webView.isDocumentViewportSettled
+        }
+        #expect(abs(webView.magnification - 1) < 0.000_001)
     }
 
     @MainActor
-    @Test func rapidBoundaryReversalUsesTheAchievedFloorInsteadOfHiddenUndershoot() async throws {
+    @Test func rapidBoundaryReversalStartsFromTheAchievedWindowFloor() async throws {
         let fixture = makeFixture(
             format: .markdown,
-            source: String(repeating: "The latest direction owns the visible scale.\n\n", count: 80)
+            source: String(repeating: "The latest direction owns the true-size window.\n\n", count: 120)
         )
         defer { fixture.window.orderOut(nil) }
         let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
-            description: "boundary-reversal document"
+            description: "true-size boundary reversal"
         ) { $0.commitCount >= 1 }
         let fittedFrame = fixture.window.frame
-        let minimumFrameSize = fixture.window.frameRect(
-            forContentRect: CGRect(origin: .zero, size: fixture.window.contentMinSize)
-        ).size
-        let minimumMagnification = max(
-            minimumFrameSize.width / fittedFrame.width,
-            minimumFrameSize.height / fittedFrame.height
-        )
 
         for _ in 0 ..< 8 {
             webView.zoomDocument(by: 0.8)
         }
         webView.zoomDocument(by: 1.25)
+        try await waitUntil("reversed true-size window") {
+            webView.isDocumentViewportSettled
+                && fixture.window.frame.width < fittedFrame.width
+        }
+        let minimumFrameSize = fixture.window.frameRect(
+            forContentRect: CGRect(origin: .zero, size: fixture.window.contentMinSize)
+        ).size
 
-        try await waitForSettledViewport(
-            in: webView,
-            magnification: minimumMagnification * 1.25,
-            description: "rapid reversal from the readable floor"
-        )
+        #expect(fixture.window.frame.width > minimumFrameSize.width)
+        #expect(abs(webView.magnification - 1) < 0.000_001)
     }
 
     @MainActor
-    @Test func zoomOutKeepsTheEditorCoupledToTheNativeWebViewAfterWebKitSettles() async throws {
-        let fixture = makeFixture(
-            format: .source(.plain),
-            source: String(repeating: "The whole viewport must remain visible after zooming out.\n", count: 80),
-            display: ViewerDisplayContext(
-                visibleFrame: CGRect(x: 0, y: 25, width: 520, height: 736),
-                backingScale: 2
-            )
-        )
-        defer { fixture.window.orderOut(nil) }
-        let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
-        _ = try await MermaidDiagramIntegrationHarness.waitForState(
-            webView,
-            description: "delayed WebKit zoom document"
-        ) { $0.commitCount >= 1 }
-
-        webView.zoomDocument(by: 1.625)
-        try await waitUntil("detail zoom-in viewport") {
-            webView.isDocumentViewportSettled
-                && abs(webView.magnification - 1.625) < 0.000_01
-        }
-
-        webView.zoomDocument(by: 0.8)
-        try await waitUntil("zoom-out viewport") {
-            webView.isDocumentViewportSettled
-                && abs(webView.magnification - 1.3) < 0.000_01
-        }
-        try await Task.sleep(for: .milliseconds(250))
-
-        let viewport = try #require(await webView.captureViewport())
-        let insets = webView.safeAreaInsets
-        let expected = CGSize(
-            width: (webView.bounds.width - insets.left - insets.right) / webView.magnification,
-            height: (webView.bounds.height - insets.top - insets.bottom) / webView.magnification
-        )
-        let physicalScale = webView.magnification * fixture.window.backingScaleFactor
-        #expect(
-            abs(viewport.editorViewportSize.width - expected.width) * physicalScale <= 1
-        )
-        #expect(
-            abs(viewport.editorViewportSize.height - expected.height) * physicalScale <= 1
-        )
-        let geometry = try await viewportGeometry(in: webView)
-        #expect(geometry.pageIntersectsViewport)
-        #expect(abs(geometry.scrollRemainderX) < 1)
-        #expect(abs(geometry.scrollRemainderY) < 1)
-    }
-
-    @MainActor
-    @Test func resizeInsideViewportCommitKeepsTheNewestZoom() async throws {
+    @Test func resizeInsideViewportCommitKeepsTheNewestWindowScale() async throws {
         let fixture = makeFixture(
             format: .markdown,
-            source: String(repeating: "Every word must remain reachable after resize.\n\n", count: 80)
+            source: String(repeating: "Every word remains reachable after resize.\n\n", count: 120)
         )
         defer { fixture.window.orderOut(nil) }
         let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
-            description: "resize-during-commit document"
+            description: "resize-during-commit true-size document"
         ) { $0.commitCount >= 1 }
-        let display = ViewerDisplayContext(
-            visibleFrame: CGRect(x: 0, y: 25, width: 1800, height: 1400),
-            backingScale: 2
-        )
-        let sizer = ViewerPresentationGeometryController()
-        sizer.fitTextDocument(
-            window: fixture.window,
-            assetID: URL(fileURLWithPath: "/tmp/resize-during-commit.md"),
-            display: display,
-            force: true
-        )
         var didResizeInsideCommit = false
-        let windowScaler = sizer.textWindowScaler(for: fixture.window, display: display)
+        let windowScaler = webView.windowScaler
         webView.windowScaler = TextDocumentWindowScaler(
             resolveMagnification: windowScaler.resolveMagnification,
             plan: windowScaler.plan,
             commit: { plan in
-                let scale = windowScaler.commit(plan)
+                let transition = windowScaler.commit(plan)
                 if !didResizeInsideCommit {
                     didResizeInsideCommit = true
                     let size = fixture.window.contentRect(forFrameRect: fixture.window.frame).size
                     fixture.window.setContentSize(CGSize(width: size.width + 120, height: size.height))
                     webView.zoomDocument(by: 1.25)
                 }
-                return scale
+                return transition
             }
         )
 
         webView.zoomDocument(by: 1.25)
-        try await waitUntil("resize-during-commit viewport") {
-            guard abs(webView.magnification - 1.5625) < 0.001,
+        try await waitUntil("newest true-size window after in-flight resize") {
+            guard didResizeInsideCommit, webView.isDocumentViewportSettled,
                   let viewport = await webView.captureViewport()
             else { return false }
-            let physicalScale = webView.magnification * fixture.window.backingScaleFactor
-            return viewport.appliedRevision > 0
-                && abs(viewport.editorViewportSize.width - viewport.visualViewportSize.width)
-                * physicalScale <= 1
+            return abs(viewport.editorViewportSize.width - viewport.visualViewportSize.width) <= 0.5
         }
+
+        #expect(abs(webView.magnification - 1) < 0.000_001)
     }
 
     @MainActor
-    @Test func sixPointerAnchoredZoomsKeepOnePageAndARealCodeMirrorViewport() async throws {
-        let anchorToken = "ANCHOR-TEXT-UNDER-POINTER"
-        let beforeAnchor = String(repeating: "Readable paragraph before the anchor.\n\n", count: 12)
+    @Test func anAdjustedWindowCommitReflowsToTheAchievedTrueSizeViewport() async throws {
         let fixture = makeFixture(
-            format: .markdown,
-            source: "# Stable anchor\n\n" + beforeAnchor + anchorToken + " stays fixed.\n\n"
-                + String(repeating: "Readable paragraph after the anchor.\n\n", count: 140)
+            format: .source(.plain),
+            source: String(repeating: "The achieved window owns this line width.\n", count: 120)
         )
         defer { fixture.window.orderOut(nil) }
         let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
-            description: "strict viewport zoom document"
+            description: "adjusted true-size document"
         ) { $0.commitCount >= 1 }
-        try await waitForSettledViewport(
-            in: webView,
-            magnification: 1,
-            description: "initial strict viewport"
+        let windowScaler = webView.windowScaler
+        webView.windowScaler = TextDocumentWindowScaler(
+            resolveMagnification: windowScaler.resolveMagnification,
+            plan: windowScaler.plan,
+            commit: { plan in
+                let contentSize = CGSize(
+                    width: max(fixture.window.contentMinSize.width, plan.contentSize.width - 140),
+                    height: max(fixture.window.contentMinSize.height, plan.contentSize.height - 100)
+                )
+                let frameSize = fixture.window.frameRect(
+                    forContentRect: CGRect(origin: .zero, size: contentSize)
+                ).size
+                fixture.window.setFrame(
+                    CGRect(
+                        x: plan.targetFrame.midX - frameSize.width / 2,
+                        y: plan.targetFrame.midY - frameSize.height / 2,
+                        width: frameSize.width,
+                        height: frameSize.height
+                    ),
+                    display: false
+                )
+                return ViewerWindowZoomTransition(contentSize: contentSize)
+            }
         )
-        _ = try await MermaidDiagramIntegrationHarness.evaluate(
-            webView,
-            "document.querySelector('.cm-scroller').scrollTop = 200; 'scrolled'"
-        )
-        try await waitUntil("anchor text is visible") {
-            await (try? textPoint(anchorToken, in: webView))?.isInsideViewport == true
+
+        webView.zoomDocument(by: 1.25)
+        try await waitUntil("adjusted true-size viewport") {
+            webView.isDocumentViewportSettled
         }
+        let geometry = try await viewportGeometry(in: webView)
 
-        let initial = try await viewportGeometry(in: webView)
-        let pageWidth = initial.pageWidth
-        var expectedMagnification: CGFloat = 1
-
-        for step in 0 ..< 6 {
-            let before = try await textPoint(anchorToken, in: webView)
-            let anchor = CGPoint(
-                x: before.screenX / before.viewportWidth,
-                y: before.screenY / before.viewportHeight
-            )
-            expectedMagnification *= 1.25
-            webView.zoomDocument(by: 1.25, viewportAnchor: anchor)
-            try await waitForSettledViewport(
-                in: webView,
-                magnification: expectedMagnification,
-                description: "strict zoom step \(step + 1)"
-            )
-
-            let geometry = try await viewportGeometry(in: webView)
-            let after = try await textPoint(anchorToken, in: webView)
-            let physicalScale = Double(webView.magnification * fixture.window.backingScaleFactor)
-            expectStableGeometry(geometry, pageWidth: pageWidth, physicalScale: physicalScale)
-            #expect(after.isInsideViewport)
-            #expect(after.physicalAnchorError(from: before, anchor: anchor, scale: physicalScale) <= 1)
-        }
-
-        let detail = try await viewportGeometry(in: webView)
-        #expect(detail.scrollWidth > detail.clientWidth)
-        #expect(detail.horizontalScrollRange > 0)
+        #expect(abs(geometry.scrollerWidth - geometry.visualWidth) <= 1)
+        #expect(abs(geometry.pageWidth - geometry.scrollerWidth) <= 1)
+        #expect(abs(webView.magnification - 1) < 0.000_001)
     }
 
     @MainActor
-    @Test func oneHundredRapidZoomEventsCommitOnlyTheNewestViewport() async throws {
+    @Test func oneHundredRapidZoomEventsCommitOnlyTheNewestWindowViewport() async throws {
         let fixture = makeFixture(
             format: .markdown,
-            source: String(repeating: "Rapid zoom keeps this text visible.\n\n", count: 120)
+            source: String(repeating: "Rapid true-size resize keeps this text visible.\n\n", count: 160)
         )
         defer { fixture.window.orderOut(nil) }
         let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
-            description: "rapid viewport revision document"
+            description: "rapid true-size viewport"
         ) { $0.commitCount >= 1 }
-
         let factor: CGFloat = 1.002
-        for _ in 0 ..< 100 {
-            webView.zoomDocument(by: factor, viewportAnchor: CGPoint(x: 0.37, y: 0.44))
-        }
-        let expectedMagnification = CGFloat(Darwin.pow(Double(factor), 100))
-        try await waitForSettledViewport(
-            in: webView,
-            magnification: expectedMagnification,
-            description: "newest of 100 viewport revisions"
-        )
-        let settled = try await viewportGeometry(in: webView)
+        let targetMagnification = CGFloat(Darwin.pow(Double(factor), 100))
+        let targetFrame = try #require(fixture.geometryController.planWindowScale(
+            window: fixture.window,
+            magnification: targetMagnification
+        )?.targetFrame)
 
+        for _ in 0 ..< 100 {
+            webView.zoomDocument(by: factor)
+        }
+        try await waitUntil("newest of 100 true-size viewport revisions") {
+            webView.isDocumentViewportSettled
+        }
+        let maximumFrameError = max(
+            abs(fixture.window.frame.minX - targetFrame.minX),
+            abs(fixture.window.frame.minY - targetFrame.minY),
+            abs(fixture.window.frame.width - targetFrame.width),
+            abs(fixture.window.frame.height - targetFrame.height)
+        ) * fixture.window.backingScaleFactor
+        #expect(maximumFrameError <= 1)
+        let settled = try await viewportGeometry(in: webView)
         let stale = try await MermaidDiagramIntegrationHarness.callAsync(
             webView,
             """
@@ -277,29 +206,24 @@ extension TextDocumentWindowZoomIntegrationTests {
               pageWidth: current.pageWidth * 0.5,
               viewportWidth: current.viewportWidth * 0.5,
               viewportHeight: current.viewportHeight * 0.5,
-              anchorX: 0.5,
-              anchorY: 0.5,
+              anchorX: 0,
+              anchorY: 0,
               resetsCamera: false
             });
             return JSON.stringify(result);
             """
         )
-        let afterStale = try await viewportGeometry(in: webView)
+
         #expect(stale.contains("stale"))
-        #expect(afterStale == settled)
+        #expect(try await viewportGeometry(in: webView) == settled)
+        #expect(abs(webView.magnification - 1) < 0.000_001)
     }
 
     @MainActor
-    @Test func jsonAndLongCodeUseTheSameStableUnwrappedViewport() async throws {
+    @Test func jsonAndLongCodeReflowThroughTheSameTrueSizeViewport() async throws {
         let cases: [(TextDocumentFormat, String)] = [
-            (
-                .source(.json),
-                "{\"items\":[\"" + String(repeating: "json-value-", count: 180) + "\"]}"
-            ),
-            (
-                .source(.swift),
-                "let longLine = \"" + String(repeating: "swift-value-", count: 180) + "\""
-            ),
+            (.source(.json), "{\"items\":[\"" + String(repeating: "json-value-", count: 180) + "\"]}"),
+            (.source(.swift), "let longLine = \"" + String(repeating: "swift-value-", count: 180) + "\""),
         ]
 
         for (format, source) in cases {
@@ -308,18 +232,16 @@ extension TextDocumentWindowZoomIntegrationTests {
             let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
             _ = try await MermaidDiagramIntegrationHarness.waitForState(
                 webView,
-                description: "unwrapped \(format.displayName) viewport"
+                description: "unwrapped true-size \(format.displayName) viewport"
             ) { $0.commitCount >= 1 }
             let initial = try await viewportGeometry(in: webView)
 
-            for _ in 0 ..< 4 {
-                webView.zoomDocument(by: 1.25, viewportAnchor: CGPoint(x: 0.5, y: 0.5))
+            webView.zoomDocument(by: 1.25)
+            try await waitUntil("larger true-size \(format.displayName) viewport") {
+                guard webView.isDocumentViewportSettled else { return false }
+                return await (try? self.viewportGeometry(in: webView))?.pageWidth
+                    != initial.pageWidth
             }
-            try await waitForSettledViewport(
-                in: webView,
-                magnification: CGFloat(Darwin.pow(1.25, 4)),
-                description: "unwrapped \(format.displayName) zoom"
-            )
             let zoomed = try await viewportGeometry(in: webView)
             let wrapsLines = try await MermaidDiagramIntegrationHarness.evaluate(
                 webView,
@@ -327,81 +249,10 @@ extension TextDocumentWindowZoomIntegrationTests {
             )
 
             #expect(wrapsLines == "false")
-            #expect(abs(zoomed.pageWidth - initial.pageWidth) < 0.01)
+            #expect(zoomed.pageWidth > initial.pageWidth)
             #expect(zoomed.pageIntersectsViewport)
             #expect(zoomed.scrollWidth > zoomed.clientWidth)
+            #expect(abs(webView.magnification - 1) < 0.000_001)
         }
-    }
-
-    private func expectStableGeometry(
-        _ geometry: TextViewportGeometry,
-        pageWidth: Double,
-        physicalScale: Double
-    ) {
-        #expect(abs(geometry.scrollerWidth - geometry.visualWidth) * physicalScale <= 1)
-        #expect(abs(geometry.scrollerHeight - geometry.visualHeight) * physicalScale <= 1)
-        #expect(abs(geometry.pageWidth - pageWidth) < 0.01)
-        #expect(geometry.pageIntersectsViewport)
-        #expect(abs(geometry.scrollRemainderX) < 1)
-        #expect(abs(geometry.scrollRemainderY) < 1)
-    }
-
-    @MainActor
-    private func minimumWindowEvidence(
-        in webView: TextDocumentWebView,
-        fixture: TextZoomFixture,
-        fittedFrame: CGRect
-    ) async throws -> (minimumMagnification: CGFloat, rendererRevision: Int) {
-        let viewport = try #require(await webView.captureViewport())
-        let insets = webView.safeAreaInsets
-        let expected = CGSize(
-            width: (webView.bounds.width - insets.left - insets.right) / webView.magnification,
-            height: (webView.bounds.height - insets.top - insets.bottom) / webView.magnification
-        )
-        let backingScale = fixture.window.backingScaleFactor
-        let physicalScale = webView.magnification * backingScale
-        #expect(abs(viewport.editorViewportSize.width - expected.width) * physicalScale <= 1)
-        #expect(abs(viewport.editorViewportSize.height - expected.height) * physicalScale <= 1)
-
-        let webViewFrame = webView.convert(webView.bounds, to: fixture.window.contentView)
-        let contentBounds = try #require(fixture.window.contentView?.bounds)
-        #expect(abs(webViewFrame.minX - contentBounds.minX) * backingScale <= 1)
-        #expect(abs(webViewFrame.minY - contentBounds.minY) * backingScale <= 1)
-        #expect(abs(webViewFrame.width - contentBounds.width) * backingScale <= 1)
-        #expect(abs(webViewFrame.height - contentBounds.height) * backingScale <= 1)
-
-        let surface = try await viewportSurfaceGeometry(in: webView)
-        #expect(abs(surface.width - surface.editorWidth) * physicalScale <= 1)
-        #expect(abs(surface.height - surface.editorHeight) * physicalScale <= 1)
-        #expect(surface.backgroundColor == "rgba(0, 0, 0, 0)")
-        #expect(surface.bodyBackgroundColor == "rgba(0, 0, 0, 0)")
-        #expect(surface.backgroundImage == "none")
-
-        let geometry = try await viewportGeometry(in: webView)
-        let minimumMagnification = min(
-            fixture.window.frame.width / fittedFrame.width,
-            fixture.window.frame.height / fittedFrame.height
-        )
-        #expect(abs(webView.magnification - minimumMagnification) < 0.001)
-        #expect(
-            abs(geometry.pageWidth * Double(webView.magnification)
-                - Double(webView.bounds.width)) * backingScale <= 1
-        )
-        #expect(geometry.pageIntersectsViewport)
-        #expect(geometry.horizontalScrollRange <= 1)
-        #expect(abs(geometry.scrollRemainderX) < 1)
-        #expect(abs(geometry.scrollRemainderY) < 1)
-        return (minimumMagnification, geometry.appliedRevision)
-    }
-}
-
-private extension TextViewportPoint {
-    func physicalAnchorError(from previous: Self, anchor: CGPoint, scale: Double) -> Double {
-        let preservedX = screenX + previous.documentX - documentX
-        let preservedY = screenY + previous.documentY - documentY
-        return hypot(
-            preservedX - Double(anchor.x) * viewportWidth,
-            preservedY - Double(anchor.y) * viewportHeight
-        ) * scale
     }
 }

@@ -248,10 +248,17 @@ final class TextDocumentViewportController {
             viewportWidth: webView.bounds.width,
             magnification: webView.magnification
         )
-        guard let requested = viewportState.requestZoom(
+        guard let proposed = viewportState.proposedMagnification(
             currentMagnification: webView.magnification,
             factor: factor
         ) else { return }
+        let resolved = windowScaler.resolveMagnification(proposed)
+        let intended = viewportState.intendedMagnification(
+            fallback: webView.magnification
+        )
+        guard abs(resolved - intended) > 0.000_001,
+              let requested = viewportState.requestMagnification(resolved)
+        else { return }
         enqueue(
             magnification: requested,
             camera: Camera(
@@ -278,7 +285,8 @@ final class TextDocumentViewportController {
             viewportWidth: webView.bounds.width,
             magnification: webView.magnification
         )
-        guard let requested = viewportState.requestMagnification(magnification) else { return }
+        let resolved = windowScaler.resolveMagnification(magnification)
+        guard let requested = viewportState.requestMagnification(resolved) else { return }
         enqueue(
             magnification: requested,
             camera: Camera(

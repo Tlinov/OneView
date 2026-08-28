@@ -7,7 +7,7 @@ import WebKit
 
 extension TextDocumentWindowZoomIntegrationTests {
     @MainActor
-    @Test func maximumZoomOutKeepsTheEditorCoupledToTheMinimumWindow() async throws {
+    @Test func repeatedZoomOutSaturatesAtReadableFloorAndNextZoomInRespondsImmediately() async throws {
         let fixture = makeFixture(
             format: .source(.plain),
             source: String(repeating: "The minimum viewport must remain fully covered.\n", count: 80)
@@ -18,46 +18,68 @@ extension TextDocumentWindowZoomIntegrationTests {
             webView,
             description: "minimum-window document"
         ) { $0.commitCount >= 1 }
+        let fittedFrame = fixture.window.frame
 
-        for _ in 0 ..< 8 {
+        for _ in 0 ..< 20 {
             fixture.controls.perform(.zoomOut)
-            try await Task.sleep(for: .milliseconds(40))
+            try await Task.sleep(for: .milliseconds(20))
         }
         try await waitUntil("minimum-window viewport") {
             webView.isDocumentViewportSettled && webView.magnification < 0.999
         }
         try await Task.sleep(for: .milliseconds(250))
 
-        let viewport = try #require(await webView.captureViewport())
-        let insets = webView.safeAreaInsets
-        let expected = CGSize(
-            width: (webView.bounds.width - insets.left - insets.right) / webView.magnification,
-            height: (webView.bounds.height - insets.top - insets.bottom) / webView.magnification
+        let evidence = try await minimumWindowEvidence(
+            in: webView,
+            fixture: fixture,
+            fittedFrame: fittedFrame
         )
-        let physicalScale = webView.magnification * fixture.window.backingScaleFactor
-        #expect(
-            abs(viewport.editorViewportSize.width - expected.width) * physicalScale <= 1
+
+        let nativeRevision = webView.viewportController.transitionRevision
+        webView.zoomDocument(by: 0.8)
+        await Task.yield()
+        #expect(webView.viewportController.transitionRevision == nativeRevision)
+        #expect(try await viewportGeometry(in: webView).appliedRevision == evidence.rendererRevision)
+
+        webView.zoomDocument(by: 1.25)
+        try await waitForSettledViewport(
+            in: webView,
+            magnification: evidence.minimumMagnification * 1.25,
+            description: "first zoom-in after minimum-window saturation"
         )
-        #expect(
-            abs(viewport.editorViewportSize.height - expected.height) * physicalScale <= 1
+    }
+
+    @MainActor
+    @Test func rapidBoundaryReversalUsesTheAchievedFloorInsteadOfHiddenUndershoot() async throws {
+        let fixture = makeFixture(
+            format: .markdown,
+            source: String(repeating: "The latest direction owns the visible scale.\n\n", count: 80)
         )
-        let webViewFrame = webView.convert(webView.bounds, to: fixture.window.contentView)
-        let contentBounds = try #require(fixture.window.contentView?.bounds)
-        #expect(abs(webViewFrame.minX - contentBounds.minX) * fixture.window.backingScaleFactor <= 1)
-        #expect(abs(webViewFrame.minY - contentBounds.minY) * fixture.window.backingScaleFactor <= 1)
-        #expect(abs(webViewFrame.width - contentBounds.width) * fixture.window.backingScaleFactor <= 1)
-        #expect(abs(webViewFrame.height - contentBounds.height) * fixture.window.backingScaleFactor <= 1)
-        let surface = try await viewportSurfaceGeometry(in: webView)
-        #expect(abs(surface.width - surface.editorWidth) * physicalScale <= 1)
-        #expect(abs(surface.height - surface.editorHeight) * physicalScale <= 1)
-        #expect(surface.backgroundColor == "rgba(0, 0, 0, 0)")
-        #expect(surface.bodyBackgroundColor == "rgba(0, 0, 0, 0)")
-        #expect(surface.backgroundImage == "none")
-        let geometry = try await viewportGeometry(in: webView)
-        #expect(geometry.pageIntersectsViewport)
-        #expect(geometry.horizontalScrollRange <= 1)
-        #expect(abs(geometry.scrollRemainderX) < 1)
-        #expect(abs(geometry.scrollRemainderY) < 1)
+        defer { fixture.window.orderOut(nil) }
+        let webView = try await waitForSubview(TextDocumentWebView.self, in: fixture.window)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "boundary-reversal document"
+        ) { $0.commitCount >= 1 }
+        let fittedFrame = fixture.window.frame
+        let minimumFrameSize = fixture.window.frameRect(
+            forContentRect: CGRect(origin: .zero, size: fixture.window.contentMinSize)
+        ).size
+        let minimumMagnification = max(
+            minimumFrameSize.width / fittedFrame.width,
+            minimumFrameSize.height / fittedFrame.height
+        )
+
+        for _ in 0 ..< 8 {
+            webView.zoomDocument(by: 0.8)
+        }
+        webView.zoomDocument(by: 1.25)
+
+        try await waitForSettledViewport(
+            in: webView,
+            magnification: minimumMagnification * 1.25,
+            description: "rapid reversal from the readable floor"
+        )
     }
 
     @MainActor
@@ -133,23 +155,12 @@ extension TextDocumentWindowZoomIntegrationTests {
             force: true
         )
         var didResizeInsideCommit = false
+        let windowScaler = sizer.textWindowScaler(for: fixture.window, display: display)
         webView.windowScaler = TextDocumentWindowScaler(
-            plan: { request in
-                sizer.planTextDocumentScale(
-                    window: fixture.window,
-                    magnification: request.magnification,
-                    viewportAnchor: request.viewportAnchor,
-                    screenAnchor: request.screenAnchor,
-                    viewportInsets: request.viewportInsets,
-                    display: display
-                )
-            },
+            resolveMagnification: windowScaler.resolveMagnification,
+            plan: windowScaler.plan,
             commit: { plan in
-                let scale = sizer.commitTextDocumentScale(
-                    window: fixture.window,
-                    plan: plan,
-                    display: display
-                )
+                let scale = windowScaler.commit(plan)
                 if !didResizeInsideCommit {
                     didResizeInsideCommit = true
                     let size = fixture.window.contentRect(forFrameRect: fixture.window.frame).size
@@ -333,6 +344,54 @@ extension TextDocumentWindowZoomIntegrationTests {
         #expect(geometry.pageIntersectsViewport)
         #expect(abs(geometry.scrollRemainderX) < 1)
         #expect(abs(geometry.scrollRemainderY) < 1)
+    }
+
+    @MainActor
+    private func minimumWindowEvidence(
+        in webView: TextDocumentWebView,
+        fixture: TextZoomFixture,
+        fittedFrame: CGRect
+    ) async throws -> (minimumMagnification: CGFloat, rendererRevision: Int) {
+        let viewport = try #require(await webView.captureViewport())
+        let insets = webView.safeAreaInsets
+        let expected = CGSize(
+            width: (webView.bounds.width - insets.left - insets.right) / webView.magnification,
+            height: (webView.bounds.height - insets.top - insets.bottom) / webView.magnification
+        )
+        let backingScale = fixture.window.backingScaleFactor
+        let physicalScale = webView.magnification * backingScale
+        #expect(abs(viewport.editorViewportSize.width - expected.width) * physicalScale <= 1)
+        #expect(abs(viewport.editorViewportSize.height - expected.height) * physicalScale <= 1)
+
+        let webViewFrame = webView.convert(webView.bounds, to: fixture.window.contentView)
+        let contentBounds = try #require(fixture.window.contentView?.bounds)
+        #expect(abs(webViewFrame.minX - contentBounds.minX) * backingScale <= 1)
+        #expect(abs(webViewFrame.minY - contentBounds.minY) * backingScale <= 1)
+        #expect(abs(webViewFrame.width - contentBounds.width) * backingScale <= 1)
+        #expect(abs(webViewFrame.height - contentBounds.height) * backingScale <= 1)
+
+        let surface = try await viewportSurfaceGeometry(in: webView)
+        #expect(abs(surface.width - surface.editorWidth) * physicalScale <= 1)
+        #expect(abs(surface.height - surface.editorHeight) * physicalScale <= 1)
+        #expect(surface.backgroundColor == "rgba(0, 0, 0, 0)")
+        #expect(surface.bodyBackgroundColor == "rgba(0, 0, 0, 0)")
+        #expect(surface.backgroundImage == "none")
+
+        let geometry = try await viewportGeometry(in: webView)
+        let minimumMagnification = min(
+            fixture.window.frame.width / fittedFrame.width,
+            fixture.window.frame.height / fittedFrame.height
+        )
+        #expect(abs(webView.magnification - minimumMagnification) < 0.001)
+        #expect(
+            abs(geometry.pageWidth * Double(webView.magnification)
+                - Double(webView.bounds.width)) * backingScale <= 1
+        )
+        #expect(geometry.pageIntersectsViewport)
+        #expect(geometry.horizontalScrollRange <= 1)
+        #expect(abs(geometry.scrollRemainderX) < 1)
+        #expect(abs(geometry.scrollRemainderY) < 1)
+        return (minimumMagnification, geometry.appliedRevision)
     }
 }
 

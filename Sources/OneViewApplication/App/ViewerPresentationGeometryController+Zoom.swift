@@ -1,6 +1,12 @@
 import AppKit
 import OneView
 
+private struct TextDocumentWindowTarget {
+    let frame: CGRect
+    let magnification: CGFloat
+    let appKitOwnsFrame: Bool
+}
+
 extension ViewerPresentationGeometryController {
     func planWindowZoom(
         window: NSWindow,
@@ -89,17 +95,20 @@ extension ViewerPresentationGeometryController {
         viewportInsets: TextDocumentViewportInsets = .zero,
         display: ViewerDisplayContext? = nil
     ) -> TextDocumentWindowScalePlan? {
-        guard preferences.zoomBehavior == .windowThenCanvas,
-              fittedRequest?.subject.isTextDocument == true,
-              !window.styleMask.contains(.fullScreen),
-              requestedMagnification.isFinite, requestedMagnification > 0,
-              let display = display ?? fittedDisplayContext ?? ViewerDisplayContext(window: window)
-        else { return nil }
+        guard let context = textDocumentScaleContext(
+            window: window,
+            requestedMagnification: requestedMagnification,
+            display: display
+        ) else { return nil }
 
-        let bounds = zoomBounds(window: window, display: display)
-        let documentMagnification = requestedMagnification
+        let display = context.display
+        let bounds = context.bounds
+        let documentMagnification = max(
+            requestedMagnification,
+            bounds.minimumMagnification
+        )
         let windowMagnification = min(
-            max(documentMagnification, bounds.minimumMagnification),
+            documentMagnification,
             bounds.maximumMagnification
         )
         let pixelTolerance = 0.5 / max(display.backingScale, 1)
@@ -108,42 +117,28 @@ extension ViewerPresentationGeometryController {
         let anchor = requestedScreenAnchor
             ?? trackedState?.anchor
             ?? CGPoint(x: currentFrame.midX, y: currentFrame.midY)
-        let targetFrame: CGRect
-        let committedWindowMagnification: CGFloat
-        if requestedScreenAnchor != nil {
-            targetFrame = policy.zoomedFrame(
-                for: TextDocumentWindowScaleRequest(
-                    magnification: windowMagnification,
-                    viewportAnchor: viewportAnchor,
-                    screenAnchor: requestedScreenAnchor,
-                    viewportInsets: viewportInsets
-                ),
-                fittedFrameSize: fittedFrameSize,
-                visibleFrame: display.visibleFrame,
-                minimumFrameSize: bounds.minimumFrameSize
-            )
-            committedWindowMagnification = min(
-                targetFrame.width / fittedFrameSize.width,
-                targetFrame.height / fittedFrameSize.height
-            )
-        } else {
-            targetFrame = policy.zoomedFrame(
-                around: anchor,
-                fittedFrameSize: fittedFrameSize,
-                visibleFrame: display.visibleFrame,
-                minimumFrameSize: bounds.minimumFrameSize,
-                magnification: windowMagnification
-            )
-            committedWindowMagnification = windowMagnification
-        }
+        let request = TextDocumentWindowScaleRequest(
+            magnification: windowMagnification,
+            viewportAnchor: viewportAnchor,
+            screenAnchor: requestedScreenAnchor,
+            viewportInsets: viewportInsets
+        )
+        let target = textDocumentWindowTarget(
+            window: window,
+            request: request,
+            anchor: anchor,
+            bounds: bounds,
+            display: display
+        )
 
         return TextDocumentWindowScalePlan(
             sourceFrame: currentFrame,
-            targetFrame: targetFrame,
-            contentSize: window.contentRect(forFrameRect: targetFrame).size,
+            targetFrame: target.frame,
+            contentSize: window.contentRect(forFrameRect: target.frame).size,
             documentMagnification: documentMagnification,
-            windowMagnification: committedWindowMagnification,
-            anchor: anchor
+            windowMagnification: target.magnification,
+            anchor: anchor,
+            appKitOwnsWindowFrame: target.appKitOwnsFrame
         )
     }
 
@@ -154,7 +149,6 @@ extension ViewerPresentationGeometryController {
     ) -> TextDocumentWindowScale? {
         guard preferences.zoomBehavior == .windowThenCanvas,
               fittedRequest?.subject.isTextDocument == true,
-              !window.styleMask.contains(.fullScreen),
               let display = display ?? fittedDisplayContext ?? ViewerDisplayContext(window: window)
         else { return nil }
 
@@ -162,19 +156,95 @@ extension ViewerPresentationGeometryController {
         guard framesMatch(window.frame, plan.sourceFrame, tolerance: pixelTolerance) else {
             return nil
         }
-        if plan.targetFrame != plan.sourceFrame {
-            window.setFrame(plan.targetFrame, display: false)
+        let isFullScreen = window.styleMask.contains(.fullScreen)
+        guard isFullScreen == plan.appKitOwnsWindowFrame else { return nil }
+        if !isFullScreen {
+            if plan.targetFrame != plan.sourceFrame {
+                window.setFrame(plan.targetFrame, display: false)
+            }
+            zoomState = ViewerWindowZoomState(
+                magnification: plan.windowMagnification,
+                frame: window.frame,
+                anchor: plan.anchor
+            )
         }
         let actualFrame = window.frame
-        zoomState = ViewerWindowZoomState(
-            magnification: plan.windowMagnification,
-            frame: actualFrame,
-            anchor: plan.anchor
-        )
         return TextDocumentWindowScale(
             contentSize: window.contentRect(forFrameRect: actualFrame).size,
             documentMagnification: plan.documentMagnification,
             windowMagnification: plan.windowMagnification
+        )
+    }
+
+    func resolveTextDocumentMagnification(
+        window: NSWindow,
+        requestedMagnification: CGFloat,
+        display: ViewerDisplayContext? = nil
+    ) -> CGFloat? {
+        guard let context = textDocumentScaleContext(
+            window: window,
+            requestedMagnification: requestedMagnification,
+            display: display
+        ) else { return nil }
+        return max(requestedMagnification, context.bounds.minimumMagnification)
+    }
+
+    private func textDocumentScaleContext(
+        window: NSWindow,
+        requestedMagnification: CGFloat,
+        display: ViewerDisplayContext?
+    ) -> (display: ViewerDisplayContext, bounds: ViewerWindowZoomBounds)? {
+        guard preferences.zoomBehavior == .windowThenCanvas,
+              fittedRequest?.subject.isTextDocument == true,
+              requestedMagnification.isFinite, requestedMagnification > 0,
+              let display = display ?? fittedDisplayContext ?? ViewerDisplayContext(window: window)
+        else { return nil }
+        return (display, zoomBounds(window: window, display: display))
+    }
+
+    private func textDocumentWindowTarget(
+        window: NSWindow,
+        request: TextDocumentWindowScaleRequest,
+        anchor: CGPoint,
+        bounds: ViewerWindowZoomBounds,
+        display: ViewerDisplayContext
+    ) -> TextDocumentWindowTarget {
+        if window.styleMask.contains(.fullScreen) {
+            return TextDocumentWindowTarget(
+                frame: window.frame,
+                magnification: constrainedMagnification(
+                    zoomState?.magnification ?? 1,
+                    bounds: bounds
+                ),
+                appKitOwnsFrame: true
+            )
+        }
+        if request.screenAnchor != nil {
+            let frame = policy.zoomedFrame(
+                for: request,
+                fittedFrameSize: fittedFrameSize,
+                visibleFrame: display.visibleFrame,
+                minimumFrameSize: bounds.minimumFrameSize
+            )
+            return TextDocumentWindowTarget(
+                frame: frame,
+                magnification: min(
+                    frame.width / fittedFrameSize.width,
+                    frame.height / fittedFrameSize.height
+                ),
+                appKitOwnsFrame: false
+            )
+        }
+        return TextDocumentWindowTarget(
+            frame: policy.zoomedFrame(
+                around: anchor,
+                fittedFrameSize: fittedFrameSize,
+                visibleFrame: display.visibleFrame,
+                minimumFrameSize: bounds.minimumFrameSize,
+                magnification: request.magnification
+            ),
+            magnification: request.magnification,
+            appKitOwnsFrame: false
         )
     }
 

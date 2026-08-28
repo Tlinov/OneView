@@ -135,6 +135,9 @@ extension TextDocumentViewportController {
             retry(request, in: webView)
             return
         }
+        if request.revision == transitionRevision {
+            viewportState.acceptCommittedMagnification(magnification)
+        }
     }
 
     private func viewportUpdate(

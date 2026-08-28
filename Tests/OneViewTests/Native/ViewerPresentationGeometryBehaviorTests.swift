@@ -302,7 +302,7 @@ extension ViewerGeometryControllerTests {
     }
 
     @MainActor
-    @Test func textDocumentAbsoluteScaleCrossesTheWindowBoundaryWithoutLosingFactor() throws {
+    @Test func textDocumentScaleHandsDetailZoomToTheRendererAndSaturatesAtReadableFloor() throws {
         let window = makeWindow()
         let sizer = ViewerPresentationGeometryController()
         let display = ViewerDisplayContext(
@@ -341,8 +341,16 @@ extension ViewerGeometryControllerTests {
             plan: reducedPlan,
             display: display
         ))
-        #expect(reduced.documentMagnification == 0.25)
-        #expect(reduced.windowMagnification > reduced.documentMagnification)
+        #expect(reduced.documentMagnification > 0.25)
+        #expect(reduced.windowMagnification == reduced.documentMagnification)
+        #expect(
+            sizer.resolveTextDocumentMagnification(
+                window: window,
+                requestedMagnification: 0.25,
+                display: display
+            ) == reduced.documentMagnification
+        )
+        #expect(abs(window.frame.width / fittedFrame.width - reduced.documentMagnification) < 0.001)
 
         let restoredPlan = try #require(sizer.planTextDocumentScale(
             window: window,

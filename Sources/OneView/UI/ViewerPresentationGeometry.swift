@@ -72,6 +72,7 @@ package struct TextDocumentWindowScalePlan: Equatable {
     package let documentMagnification: CGFloat
     package let windowMagnification: CGFloat
     package let anchor: CGPoint
+    package let appKitOwnsWindowFrame: Bool
 
     package init(
         sourceFrame: CGRect,
@@ -79,7 +80,8 @@ package struct TextDocumentWindowScalePlan: Equatable {
         contentSize: CGSize,
         documentMagnification: CGFloat,
         windowMagnification: CGFloat,
-        anchor: CGPoint
+        anchor: CGPoint,
+        appKitOwnsWindowFrame: Bool
     ) {
         self.sourceFrame = sourceFrame
         self.targetFrame = targetFrame
@@ -87,6 +89,7 @@ package struct TextDocumentWindowScalePlan: Equatable {
         self.documentMagnification = documentMagnification
         self.windowMagnification = windowMagnification
         self.anchor = anchor
+        self.appKitOwnsWindowFrame = appKitOwnsWindowFrame
     }
 }
 
@@ -136,17 +139,24 @@ package struct TextDocumentWindowScaleRequest {
 
 @MainActor
 package struct TextDocumentWindowScaler {
+    package let resolveMagnification: (_ requestedMagnification: CGFloat) -> CGFloat
     package let plan: (_ request: TextDocumentWindowScaleRequest) -> TextDocumentWindowScalePlan?
     package let commit: (_ plan: TextDocumentWindowScalePlan) -> TextDocumentWindowScale?
 
-    package static let inert = Self(plan: { _ in nil }, commit: { _ in nil })
+    package static let inert = Self(
+        resolveMagnification: { $0 },
+        plan: { _ in nil },
+        commit: { _ in nil }
+    )
 
     package init(
+        resolveMagnification: @escaping (_ requestedMagnification: CGFloat) -> CGFloat,
         plan: @escaping (
             _ request: TextDocumentWindowScaleRequest
         ) -> TextDocumentWindowScalePlan?,
         commit: @escaping (_ plan: TextDocumentWindowScalePlan) -> TextDocumentWindowScale?
     ) {
+        self.resolveMagnification = resolveMagnification
         self.plan = plan
         self.commit = commit
     }

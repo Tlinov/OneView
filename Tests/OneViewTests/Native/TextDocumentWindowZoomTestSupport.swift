@@ -31,25 +31,7 @@ extension TextDocumentWindowZoomIntegrationTests {
             defer: false
         )
         let sizer = ViewerPresentationGeometryController()
-        let windowScaler = TextDocumentWindowScaler(
-            plan: { request in
-                sizer.planTextDocumentScale(
-                    window: window,
-                    magnification: request.magnification,
-                    viewportAnchor: request.viewportAnchor,
-                    screenAnchor: request.screenAnchor,
-                    viewportInsets: request.viewportInsets,
-                    display: display
-                )
-            },
-            commit: { plan in
-                sizer.commitTextDocumentScale(
-                    window: window,
-                    plan: plan,
-                    display: display
-                )
-            }
-        )
+        let windowScaler = sizer.textWindowScaler(for: window, display: display)
         let hostingView = NSHostingView(rootView: TextZoomHarness(
             document: document,
             controls: controls,
@@ -68,7 +50,11 @@ extension TextDocumentWindowZoomIntegrationTests {
             force: true
         )
         NativeEvidenceApplication.present(window)
-        return TextZoomFixture(window: window, controls: controls)
+        return TextZoomFixture(
+            window: window,
+            controls: controls,
+            geometryController: sizer
+        )
     }
 
     @MainActor
@@ -320,6 +306,7 @@ struct MarkdownLayoutMetrics: Equatable {
 struct TextZoomFixture {
     let window: NSWindow
     let controls: ViewerControls
+    let geometryController: ViewerPresentationGeometryController
 }
 
 private struct TextZoomHarness: View {

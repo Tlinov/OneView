@@ -57,14 +57,14 @@ final class TextDocumentViewportState {
         return logicalPageWidth
     }
 
-    func requestZoom(
+    func proposedMagnification(
         currentMagnification: CGFloat,
         factor: CGFloat
     ) -> CGFloat? {
         guard factor.isFinite, factor > 0, factor != 1 else { return nil }
-        return requestMagnification(
-            (desiredMagnification ?? currentMagnification) * factor
-        )
+        let proposed = (desiredMagnification ?? currentMagnification) * factor
+        guard proposed.isFinite, proposed > 0 else { return nil }
+        return min(proposed, Self.maximumMagnification)
     }
 
     func requestMagnification(_ requestedMagnification: CGFloat) -> CGFloat? {
@@ -72,6 +72,11 @@ final class TextDocumentViewportState {
         let requested = min(requestedMagnification, Self.maximumMagnification)
         desiredMagnification = requested
         return requested
+    }
+
+    func acceptCommittedMagnification(_ committedMagnification: CGFloat) {
+        guard committedMagnification.isFinite, committedMagnification > 0 else { return }
+        desiredMagnification = min(committedMagnification, Self.maximumMagnification)
     }
 
     func intendedMagnification(fallback: CGFloat) -> CGFloat {

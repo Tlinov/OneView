@@ -51,24 +51,9 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
             display: display,
             force: true
         )
-        webView.windowScaler = TextDocumentWindowScaler(
-            plan: { request in
-                windowSizer.planTextDocumentScale(
-                    window: benchmarkWindow,
-                    magnification: request.magnification,
-                    viewportAnchor: request.viewportAnchor,
-                    screenAnchor: request.screenAnchor,
-                    viewportInsets: request.viewportInsets,
-                    display: display
-                )
-            },
-            commit: { plan in
-                windowSizer.commitTextDocumentScale(
-                    window: benchmarkWindow,
-                    plan: plan,
-                    display: display
-                )
-            }
+        webView.windowScaler = windowSizer.textWindowScaler(
+            for: benchmarkWindow,
+            display: display
         )
         NativeEvidenceApplication.present(benchmarkWindow)
     }

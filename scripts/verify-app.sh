@@ -67,6 +67,22 @@ verify_expected_source_identity() {
     }
     [[ "$(/usr/bin/plutil -extract sourceDirty raw "$receipt")" == false ]] || {
         print -u2 "BuildReceipt was produced from a dirty source tree"
+        /usr/bin/git -C "$ROOT" status --short >&2
+        return 1
+    }
+}
+
+verify_app_icon() {
+    local actual="$1"
+    local expected_directory
+    expected_directory="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/oneview-app-icon.XXXXXX")"
+    (
+        trap '/bin/rm -rf "$expected_directory"' EXIT
+        /usr/bin/swift "$ROOT/scripts/generate-app-icon.swift" \
+            "$expected_directory/AppIcon.icns" >/dev/null
+        /usr/bin/cmp -s "$actual" "$expected_directory/AppIcon.icns"
+    ) || {
+        print -u2 "packaged app icon does not match Resources/AppIcon.svg"
         return 1
     }
 }
@@ -341,7 +357,7 @@ done
     "$ROOT/Sources/OneView/Resources/SupportedFormats.json"
 /usr/bin/cmp -s "$MODULE_RESOURCES/ReleasePerformanceBudgets.json" \
     "$ROOT/Sources/OneView/Resources/ReleasePerformanceBudgets.json"
-/usr/bin/cmp -s "$APP/Contents/Resources/AppIcon.icns" "$ROOT/Resources/AppIcon.icns"
+verify_app_icon "$APP/Contents/Resources/AppIcon.icns"
 /usr/bin/cmp -s "$MODULE_RESOURCES/Licenses/Sparkle.txt" "$ROOT/Vendor/Sparkle/LICENSE"
 "$ROOT/scripts/verify-localizations.swift" \
     "$ROOT/Sources/OneView/Resources/Localizable.xcstrings" \

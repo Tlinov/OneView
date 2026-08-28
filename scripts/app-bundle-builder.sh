@@ -213,7 +213,6 @@ build_bundle() {
     swiftpm_build_arguments "$configuration" "$architecture" "$policy"
     swiftpm_arguments=("${reply[@]}")
     /usr/bin/swift "${swiftpm_arguments[@]}"
-    /usr/bin/swift "$ROOT/scripts/generate-app-icon.swift"
     bin_path="$(/usr/bin/swift "${swiftpm_arguments[@]}" --show-bin-path)"
     package_resources="$bin_path/OneView_OneView.bundle"
     validate_compiled_resources "$package_resources" "$ROOT/Sources/OneView/Resources"
@@ -227,6 +226,8 @@ build_bundle() {
 
     /bin/rm -rf "$staging"
     /bin/mkdir -p "$macos" "$resources" "$frameworks" "$module_resources"
+    /usr/bin/swift "$ROOT/scripts/generate-app-icon.swift" \
+        "$resources/AppIcon.icns"
     /usr/bin/ditto "$bin_path/OneView" "$macos/OneView"
     /usr/bin/ditto "$package_resource_root/DocumentRenderer" \
         "$module_resources/DocumentRenderer"
@@ -251,8 +252,6 @@ build_bundle() {
         "$ROOT/Sources/OneView/Resources/Localizable.xcstrings" \
         "$contents/Info.plist" \
         "$resources"
-    /usr/bin/ditto "$ROOT/Resources/AppIcon.icns" "$resources/AppIcon.icns"
-
     local plist="$contents/Info.plist"
     plist_set_string "$plist" CFBundleShortVersionString "$(manifest_value marketingVersion string)"
     plist_set_string "$plist" CFBundleVersion "$(manifest_value buildNumber integer)"

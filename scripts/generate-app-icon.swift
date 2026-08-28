@@ -10,7 +10,11 @@ let root = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent()
     .deletingLastPathComponent()
 let source = root.appendingPathComponent("Resources/AppIcon.svg")
-let output = root.appendingPathComponent("Resources/AppIcon.icns")
+guard CommandLine.arguments.count == 2 else {
+    throw AppIconError.usage
+}
+
+let output = URL(fileURLWithPath: CommandLine.arguments[1])
 let workspace = FileManager.default.temporaryDirectory
     .appendingPathComponent("OneView-AppIcon-\(UUID().uuidString)", isDirectory: true)
 let stagedOutput = workspace.appendingPathComponent("AppIcon.icns")
@@ -105,6 +109,7 @@ func render(_ sourceImage: NSImage, pixels: Int) throws -> CGImage {
 }
 
 enum AppIconError: Error, CustomStringConvertible {
+    case usage
     case unreadableSource(String)
     case bitmapContext(Int)
     case bitmapImage(Int)
@@ -113,6 +118,8 @@ enum AppIconError: Error, CustomStringConvertible {
 
     var description: String {
         switch self {
+        case .usage:
+            "Usage: generate-app-icon.swift OUTPUT.icns"
         case let .unreadableSource(path):
             "App icon SVG is unreadable: \(path)"
         case let .bitmapContext(pixels):

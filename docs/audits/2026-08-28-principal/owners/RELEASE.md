@@ -4,7 +4,7 @@
 
 `Resources/ReleaseManifest.json` владеет идентичностью выпуска и predecessor. `.github/workflows/release.yml` владеет promotion control plane. Скрипты сборки, подписи, проверки и публикации владеют превращением exact source SHA в exact ZIP и публичные receipts. GitHub Environment `production-release` владеет доступом privileged jobs к восьми release inputs.
 
-Source и security gates зелёные на `be4c93f…`, но проект ещё не готов к выпуску: настоящего bootstrap → stable update receipt нет, а access boundary восьми release inputs ещё не проверена и не перенесена в `production-release`.
+Source-механизм D1 реализован на `d636a6c…`, а exact application source `8035c41…` прошёл clean local dry run и полный release-evidence court. Проект ещё не готов к выпуску: в `production-release` находятся только два Sparkle inputs из восьми, шесть остальных ещё не переданы, четыре старые repo-level copies ещё существуют, а GitHub Actions budget останавливает cloud jobs до начала steps. Поэтому пока нет принятого privileged rehearsal, подписанного и нотарифицированного bootstrap или настоящего bootstrap → stable update receipt.
 
 ## Механизм
 
@@ -21,6 +21,14 @@ Release evidence packaging связывает существующие family re
 Bootstrap становится монотонной последовательностью `v0.9.0-bootstrap.N`: неудачный N остаётся неизменным свидетельством, а исправление получает N+1, новый build, SHA и bytes. Stable manifest указывает один точный проверенный predecessor через role, version, build, tag и `archiveSHA256`.
 
 Текущая ZIP update-chain зависит от Sparkle private key и `SUVerifyUpdateBeforeExtraction=true`. До bootstrap восстановленная offline-копия должна реально подписать тестовый ZIP. Потеря ключа разрывает эту цепь; альтернативный переход на signed DMG требует отдельного заранее доказанного migration path.
+
+## Полученные свидетельства
+
+На clean detached worktree exact `8035c41eded91fb941e452b9e81657529b7311e3` команда `make release-dry-run` прошла за 228,32 секунды. Она построила bootstrap predecessor `v0.9.0-bootstrap.1`, повторно проверила распакованный архив и сохранила `sourceDirty=false`; SHA-256 ZIP равен `e9da597ba875f2763e11d240a3aa7161e9fd8dfb225d522d8ad52201c964ed72`, SHA-256 полного лога — `bd0c468af0156901dfd47fdcd5bcd371bb2ead7284fe525f260a37b6b0d881ff`.
+
+На том же exact SHA команда `make release-verify` прошла за 614,56 секунды. Она заново собрала tracked renderer с exact byte parity, выполнила полный canonical gate, проверила raster, diagram, text, native, parity, fidelity и physical presentation trace, затем повторно приняла packaged receipts их собственными validators. Все семь verdicts имеют `passed=true` и `sourceCommit=8035c41…`; SHA-256 manifest schema 2 равен `d63076928887b0f3b257a0b8495936cdf69c4fc03c46ae684559a4d76a08d580`, SHA-256 полного лога — `8c985c42048bc96577e9cebe7086c461d7eda662b57de0f5d03ea7caf068baa9`. Trace увидел 20 commits, 0 hitches, 0 potential hangs и 0,0% p95 CPU у paused SVG и video.
+
+Это свидетельство принимает локальную причинную цепь «исходник → сборка → измерения → упакованные receipts». Оно ещё не принимает цепь «Environment → подпись → notarization → публикация → установленное обновление»: cloud court заблокирован бюджетом Actions, шесть Environment inputs отсутствуют, а локальная попытка использовать сохранённый Sparkle private key остановилась на явном системном подтверждении Keychain. Подтверждение владельца, notary credentials и узкий token репозитория выпусков остаются реальными входами D2, а не данными, которые можно безопасно угадать или обойти.
 
 ## Действия
 

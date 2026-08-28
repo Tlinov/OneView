@@ -50,11 +50,11 @@ struct AnimatedFrameNavigator: View {
     }
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             Button(action: togglePlayback) {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 17, weight: .semibold))
-                    .frame(width: 36, height: 36)
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(width: 28, height: 28)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -78,7 +78,7 @@ struct AnimatedFrameNavigator: View {
                     }
                 }
             )
-            .controlSize(.large)
+            .controlSize(.regular)
             .tint(.white.opacity(0.92))
             .frame(minWidth: 160)
             .accessibilityLabel(OneViewL10n.string("viewer.frame"))
@@ -89,13 +89,13 @@ struct AnimatedFrameNavigator: View {
             ))
 
             Text("\(displayedFrame + 1)/\(count)")
-                .font(.system(size: 12, weight: .medium, design: .rounded).monospacedDigit())
+                .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
                 .foregroundStyle(.white.opacity(0.74))
-                .frame(minWidth: 52)
+                .frame(minWidth: 48)
         }
         .foregroundStyle(.white.opacity(0.94))
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
         .frame(maxWidth: 620)
         .glassEffect(.regular.interactive(), in: Capsule())
         .allowsWindowActivationEvents()

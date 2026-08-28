@@ -3,6 +3,7 @@
 	native-presentation-benchmark presentation-parity presentation-fidelity \
 	presentation-trace presentation-trace-evidence release-evidence-gates \
 	trace-tools-verify diagram-renderer-build diagram-renderer-verify \
+	diagram-renderer-reproducibility \
 	release-tools-verify verify release-dry-run notarize release release-verify
 
 RELEASE_EVIDENCE_GATES := benchmark diagram-benchmark text-benchmark \
@@ -158,6 +159,9 @@ diagram-renderer-build:
 diagram-renderer-verify:
 	cd scripts/diagram-renderer && npm ci && npm run verify
 
+diagram-renderer-reproducibility:
+	./scripts/verify-diagram-renderer-provenance.sh
+
 verify: lint architecture-verify concurrency-verify trace-tools-verify release-tools-verify test app diagram-renderer-verify
 	plutil -lint Build/OneView.app/Contents/Info.plist
 	./scripts/verify-app.sh --policy=development Build/OneView.app
@@ -172,5 +176,5 @@ notarize:
 release: notarize
 	./scripts/publish-release.sh --dry-run
 
-release-verify: verify release-evidence-gates
+release-verify: diagram-renderer-reproducibility verify release-evidence-gates
 	./scripts/package-release-evidence.sh collect

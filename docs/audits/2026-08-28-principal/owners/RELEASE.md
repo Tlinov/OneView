@@ -4,13 +4,17 @@
 
 `Resources/ReleaseManifest.json` владеет идентичностью выпуска и predecessor. `.github/workflows/release.yml` владеет promotion control plane. Скрипты сборки, подписи, проверки и публикации владеют превращением exact source SHA в exact ZIP и публичные receipts. GitHub Environment `production-release` владеет доступом privileged jobs к восьми release inputs.
 
-Текущий проект ещё не готов к выпуску: canonical CI красный, настоящего bootstrap → stable update receipt нет, а исходный аудит обнаружил только четыре из восьми нужных repo-level values. Отсутствуют notary p8, key ID, issuer ID и token целевого release repository.
+Source и security gates зелёные на `be4c93f…`, но проект ещё не готов к выпуску: настоящего bootstrap → stable update receipt нет, а access boundary восьми release inputs ещё не проверена и не перенесена в `production-release`.
 
 ## Механизм
 
 Promotion запускается вручную только с `main` и принимает один `PROMOTION_SHA`, равный `origin/main`. Обычные push и tag проверяют код, но не открывают signing keys. Каждый `uses:` в `release.yml`, включая непривилегированный gate, закреплён полным commit SHA. Signing job заново строит приложение из promotion SHA и доказывает source receipt, Team ID, Hardened Runtime, подпись и notarization.
 
 Все восемь inputs — P12/password, notary p8/key ID/issuer ID, Sparkle private/public key и release-repository token — атомарно переезжают в `production-release`; repo-level copies удаляются до первого privileged rehearsal. Fine-grained token видит только repository публикации. Offline recovery copy ключей остаётся вне GitHub.
+
+Tracked renderer проходит отдельный provenance court только в clean CI и release candidate: `npm ci` пересобирает runtime из reviewed source, существующий verifier проверяет metadata/checksums, а `git diff HEAD` вместе с untracked-artifact check требует точного byte parity. Обычный локальный `make verify` сохраняет быстрый verify-only путь.
+
+Release evidence packaging связывает существующие family receipts, а смысл измерений остаётся у их Swift/trace validators. Manifest schema 2 требует для каждой семьи минимальные `version`, `family`, `passed`, `sourceCommit`, receipt hash, corpus hash и budget hash; сам пакет содержит точные budget, fidelity corpus и trace corpus bytes. И при сборе, и перед signing packaging повторно запускает family validators на этих packaged receipts и inputs.
 
 Bootstrap становится монотонной последовательностью `v0.9.0-bootstrap.N`: неудачный N остаётся неизменным свидетельством, а исправление получает N+1, новый build, SHA и bytes. Stable manifest указывает один точный проверенный predecessor через role, version, build, tag и `archiveSHA256`.
 
@@ -23,7 +27,7 @@ Bootstrap становится монотонной последовательн
 1. Перевести workflow на manual dispatch `main`, exact `PROMOTION_SHA`, resumable draft identity и один concurrency lock `production-release`.
 2. Pin-ить все actions полными SHA и разрешить `bootstrap.N` с точным stable predecessor.
 3. Перенести восемь inputs в branch-restricted Environment и удалить repo-level copies.
-4. Пройти malformed-receipt/provenance courts и canonical gate exact SHA.
+4. Пройти renderer rebuild, malformed-receipt/family-verdict courts и canonical gate exact SHA.
 
 ### D2 — bootstrap
 
@@ -41,6 +45,8 @@ Bootstrap становится монотонной последовательн
 
 - Обычный push/tag не обращается к Environment и не получает secrets.
 - Dispatch принимает только `PROMOTION_SHA == origin/main`; scripts приходят из того же SHA.
+- Clean rebuild exact SHA не меняет tracked renderer bytes и не создаёт untracked artifact; существующий verifier приложения сверяет `BuildReceipt.sourceCommit` с ожидаемым SHA и требует `sourceDirty=false`.
+- Каждый packaged family verdict имеет `passed=true`, принадлежит source SHA и повторно принят своим validator до signing.
 - Один ZIP SHA-256 совпадает на GitHub release, versioned Pages, update и latest.
 - Bootstrap проходит clean install/launch без predecessor. Stable отдельно проходит clean install/launch и настоящий Sparkle update из manifest-declared bootstrap.
 - Установленное приложение доказывает version, build, source receipt, Team ID, signature и code identity; ZIP отдельно доказывает hash.

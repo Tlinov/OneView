@@ -56,6 +56,9 @@ fi
     .github/workflows/release.yml
 /usr/bin/grep -Fq 'SWIFTFORMAT_VERSION="0.60.1"' scripts/install-source-check-tools.sh
 /usr/bin/grep -Fq 'SWIFTLINT_VERSION="0.63.2"' scripts/install-source-check-tools.sh
+/usr/bin/grep -Fq 'run: make diagram-renderer-reproducibility' .github/workflows/ci.yml
+[[ "$(/usr/bin/grep -Fc 'ONEVIEW_EXPECT_SOURCE_COMMIT="$GITHUB_SHA" make' \
+    .github/workflows/ci.yml)" == 2 ]]
 [[ "$(/usr/bin/grep -Rh -c './scripts/install-source-check-tools.sh' \
     .github/workflows/ci.yml .github/workflows/release.yml | \
     /usr/bin/awk -F: '{ total += $NF } END { print total }')" == 3 ]]
@@ -64,7 +67,9 @@ zsh -n scripts/release-common.sh scripts/package-app.sh scripts/app-bundle-build
     scripts/install-app.sh scripts/notarize-app.sh scripts/release-app.sh scripts/publish-release.sh \
     scripts/verify-app-runtime.sh scripts/verify-build-host.sh scripts/install-source-check-tools.sh \
     scripts/verify-oneviewkit-boundary.sh scripts/verify-sparkle-update-integration.sh \
-    scripts/package-release-evidence.sh scripts/generate-presentation-fidelity-fixtures.sh \
+    scripts/verify-diagram-renderer-provenance.sh \
+    scripts/package-release-evidence.sh scripts/verify-release-evidence-families.sh \
+    scripts/generate-presentation-fidelity-fixtures.sh \
     scripts/run-presentation-fidelity-corpus.sh
 
 DRAFT_LINE="$(/usr/bin/grep -n '^ensure_exact_github_release$' scripts/publish-release.sh | \
@@ -99,6 +104,7 @@ scripts/verify-app.sh --self-test
     SWIFTPM_MODULECACHE_OVERRIDE="${SWIFTPM_MODULECACHE_OVERRIDE:-$ROOT/.build/module-cache}" \
     scripts/install-app.sh --self-test
 scripts/publish-release.sh --self-test
+scripts/verify-diagram-renderer-provenance.sh --self-test
 scripts/package-release-evidence.sh --self-test
 scripts/run-presentation-fidelity-corpus.sh --self-test
 scripts/verify-sparkle-update-integration.sh --self-test

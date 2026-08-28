@@ -52,6 +52,25 @@ verify_architecture_contract() {
     }
 }
 
+verify_expected_source_identity() {
+    local receipt="$1"
+    local expected_commit="$2"
+    [[ (${#expected_commit} == 40 || ${#expected_commit} == 64) && \
+        "$expected_commit" != *[^0-9a-fA-F]* ]] || {
+        print -u2 "expected source commit is invalid"
+        return 1
+    }
+    [[ "$(/usr/bin/plutil -extract sourceCommit raw "$receipt")" == \
+        "${expected_commit:l}" ]] || {
+        print -u2 "BuildReceipt belongs to another source commit"
+        return 1
+    }
+    [[ "$(/usr/bin/plutil -extract sourceDirty raw "$receipt")" == false ]] || {
+        print -u2 "BuildReceipt was produced from a dirty source tree"
+        return 1
+    }
+}
+
 verify_stapled_ticket() {
     local app="$1"
     /usr/bin/xcrun stapler validate "$app" || {
@@ -151,7 +170,21 @@ self_test() {
     /usr/bin/plutil -insert architectures -array "$receipt"
     /usr/bin/plutil -insert architectures.0 -string \
         "$(manifest_value architecture string)" "$receipt"
+    /usr/bin/plutil -insert sourceCommit -string \
+        aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "$receipt"
+    /usr/bin/plutil -insert sourceDirty -bool false "$receipt"
     verify_version_contract "$plist" "$receipt"
+    verify_expected_source_identity \
+        "$receipt" AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+
+    /usr/bin/plutil -replace sourceDirty -bool true "$receipt"
+    expect_failure "dirty source receipt was accepted" \
+        verify_expected_source_identity \
+        "$receipt" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    /usr/bin/plutil -replace sourceDirty -bool false "$receipt"
+    expect_failure "receipt from another source commit was accepted" \
+        verify_expected_source_identity \
+        "$receipt" bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 
     /usr/bin/plutil -replace CFBundleShortVersionString -string 9.9.9 "$plist"
     expect_failure "wrong marketing version was accepted" \
@@ -286,6 +319,9 @@ verify_version_contract "$PLIST" "$RECEIPT"
 [[ -n "$(/usr/bin/plutil -extract toolchain.swift raw "$RECEIPT")" ]]
 [[ -n "$(/usr/bin/plutil -extract toolchain.xcode raw "$RECEIPT")" ]]
 [[ -n "$(/usr/bin/plutil -extract toolchain.sdk raw "$RECEIPT")" ]]
+if [[ -n "${ONEVIEW_EXPECT_SOURCE_COMMIT:-}" ]]; then
+    verify_expected_source_identity "$RECEIPT" "$ONEVIEW_EXPECT_SOURCE_COMMIT"
+fi
 
 [[ -x "$EXECUTABLE" ]] || { print -u2 "missing OneView executable"; exit 1; }
 [[ -d "$SPARKLE" ]] || { print -u2 "missing embedded Sparkle.framework"; exit 1; }

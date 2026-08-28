@@ -352,3 +352,23 @@ func write(_ receipt: PresentationTraceReceipt, to url: URL) throws {
     )
     try encoder.encode(receipt).write(to: url, options: .atomic)
 }
+
+func verifyPresentationTraceReceipt(
+    at receiptURL: URL,
+    budgetURL: URL,
+    corpusDirectory: URL,
+    currentCommit: String
+) throws {
+    let receipt = try JSONDecoder().decode(
+        PresentationTraceReceipt.self,
+        from: Data(contentsOf: receiptURL, options: .mappedIfSafe)
+    )
+    try receipt.validate(
+        budget: TraceBudgetCatalog.load(from: budgetURL),
+        currentCommit: currentCommit
+    )
+    let packagedCorpusHash = try corpusHash(directory: corpusDirectory)
+    guard receipt.identity.corpusHash == packagedCorpusHash else {
+        throw TraceAnalysisError.corpusIdentity
+    }
+}

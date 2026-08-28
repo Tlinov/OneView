@@ -4,11 +4,11 @@
 
 ## Точка отсчёта
 
-Исходная красная точка карты сохранена в неподвижном аудите. Принятая зелёная база теперь — `61cd246032d64865a8fe15d07f21a3bc72d98c7a`: локальный `make verify` и GitHub Actions run [33178702620](https://github.com/AmirTlinov/OneView/actions/runs/33178702620) прошли на этом exact SHA. Этот commit включает завершённую файловую правду и служит входом security court.
+Исходная красная точка карты сохранена в неподвижном аудите. Файловая база `61cd246032d64865a8fe15d07f21a3bc72d98c7a` прошла локальный `make verify` и GitHub Actions run [33178702620](https://github.com/AmirTlinov/OneView/actions/runs/33178702620). Security contract затем принят на `be4c93fcc1c7a3defd3e5bdffa5468e21676e391`: тот же canonical gate и macOS 26 run [33187688918](https://github.com/AmirTlinov/OneView/actions/runs/33187688918) зелёные на exact SHA.
 
 ## Живое состояние
 
-[Linear-проект OneView](https://linear.app/main-cluster/project/oneview-55b5971dc913) владеет текущим порядком, зависимостями и статусом исполнения. Milestone «Закрытие principal-аудита · без известных багов и техдолга» содержит задачи `GUI-124`…`GUI-134`: `GUI-124` закрепила зелёную базу, `GUI-125` вернула файловую правду, `GUI-126` закрепляет SVG/parser boundary, а `GUI-134` выполняет финальный residual audit. Этот файл владеет причинной картой и контрактами; оперативные статусы здесь повторно не ведутся.
+[Linear-проект OneView](https://linear.app/main-cluster/project/oneview-55b5971dc913) владеет текущим порядком, зависимостями и статусом исполнения. Milestone «Закрытие principal-аудита · без известных багов и техдолга» содержит задачи `GUI-124`…`GUI-134`: `GUI-124` закрепила зелёную базу, `GUI-125` вернула файловую правду, `GUI-126` закрепила SVG/parser boundary, а `GUI-134` выполняет финальный residual audit. Этот файл владеет причинной картой и контрактами; оперативные статусы здесь повторно не ведутся.
 
 ## Критический путь
 
@@ -18,8 +18,8 @@
 |---|---|---|---|---|
 | 0 | выполнен | [Зелёная база](owners/GREEN-BASELINE.md) | чистый commit с завершённой viewport-работой | `d9303ce…`, зелёный локально и в CI без повторного запуска |
 | A | выполнен | [Файловая правда](owners/FILE-TRUTH.md) | immutable green SHA | `61cd246…`: меню, chrome и файловое действие принадлежат последней принятой поверхности |
-| C | в проверке | [Безопасность](owners/SECURITY.md) | зелёные product journeys | явный parser/release threat contract с сохранённым UX |
-| D | ожидает C | [Выпуск](owners/RELEASE.md) | exact green SHA и готовая trust boundary | подписанный bootstrap и реальное stable-обновление теми же байтами |
+| C | выполнен | [Безопасность](owners/SECURITY.md) | зелёные product journeys | `be4c93f…`: явный parser threat contract, packaged isolation и bounded recovery с сохранённым UX |
+| D | начат | [Выпуск](owners/RELEASE.md) | exact green SHA и готовая parser boundary | provenance/evidence court, затем подписанный bootstrap и реальное stable-обновление теми же байтами |
 | B/E | условный | [Эксперименты](owners/CONDITIONAL-EXPERIMENTS.md) | отдельная гипотеза и фиксированный workload | измеренный RED с малым исправлением либо GREEN без нового механизма |
 
 ## Механизм движения

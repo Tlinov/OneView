@@ -18,8 +18,10 @@ jobs:
         run: ./scripts/verify-build-host.sh
       - name: Install source check tools
         run: ./scripts/install-source-check-tools.sh >> "$GITHUB_PATH"
+      - name: Rebuild tracked renderer from reviewed source
+        run: make diagram-renderer-reproducibility
       - name: Verify source and packaged development app
-        run: make verify
+        run: ONEVIEW_EXPECT_SOURCE_COMMIT="$GITHUB_SHA" make verify
 
   thread-sanitizer:
     if: >-
@@ -45,7 +47,7 @@ jobs:
       - name: Install source check tools
         run: ./scripts/install-source-check-tools.sh >> "$GITHUB_PATH"
       - name: Produce release evidence from this commit
-        run: make release-verify
+        run: ONEVIEW_EXPECT_SOURCE_COMMIT="$GITHUB_SHA" make release-verify
       - name: Preserve exact performance evidence
         if: always()
         uses: actions/upload-artifact@v7

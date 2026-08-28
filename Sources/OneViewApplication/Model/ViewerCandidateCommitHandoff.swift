@@ -95,7 +95,7 @@ extension ViewerModel {
             publishPendingCandidate(nil)
             if case let .presented(_, retiringPresentation) = handoff.previousState {
                 if !retiringPresentation.sharesLifecycleOwner(with: presentation) {
-                    retiringPresentation.invalidate()
+                    presentationRetirement.retireAfterDisplayHandoff(retiringPresentation)
                 }
             }
             if let refinementDemand = handoff.refinementDemand {

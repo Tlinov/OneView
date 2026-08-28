@@ -305,7 +305,7 @@
           "id": "audio-sync"
         },
         {
-          "evidenceSelector": "VideoPresentationIntegrationTests.pendingVideoWaitsForOneExactPlayerLayerFrame",
+          "evidenceSelector": "VideoPresentationIntegrationTests.pendingVideoWaitsForTheExactNativePlayerViewFrame",
           "expectedContract": "The pending AVPlayerLayer commits only after it owns a drawable exact frame.",
           "fixture": "embedded:video-playback.mov-v1",
           "id": "first-frame-readiness"

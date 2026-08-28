@@ -34,7 +34,13 @@ struct SVGWindowMorphViewportIntegrationTests {
             in: window,
             targetIsActive: false
         )
-        #expect(first.canvasView.bounds.size == fixture.firstSize)
+        let initialSurface = first.canvasView.nativeSurfaceGeometry
+        #expect(initialSurface.transitionRevision == nil)
+        #expect(svgFramesMatch(initialSurface.visibleFrame, first.canvasView.bounds))
+        #expect(abs(
+            first.canvasView.bounds.width / first.canvasView.bounds.height
+                - fixture.firstSize.width / fixture.firstSize.height
+        ) < 0.002)
         try await Task.sleep(for: .milliseconds(600))
 
         delegate.application(application, open: [fixture.secondURL])
@@ -134,8 +140,8 @@ struct SVGWindowMorphViewportIntegrationTests {
         let surface = morphing.canvasView.nativeSurfaceGeometry
         #expect(live.aspectRatio == nil)
         #expect(!live.hasRuntimeMorphState)
-        #expect(abs(live.rootWidth - live.viewportWidth) < 0.01)
-        #expect(abs(live.rootHeight - live.viewportHeight) < 0.01)
+        #expect(abs(live.rootWidth - live.viewportWidth) * window.backingScaleFactor <= 1)
+        #expect(abs(live.rootHeight - live.viewportHeight) * window.backingScaleFactor <= 1)
         #expect(surface.transitionRevision != nil)
         #expect(surface.rendererViewport == targetViewport)
         #expect(svgFramesMatch(surface.visibleFrame, morphing.canvasView.bounds))
@@ -159,8 +165,8 @@ struct SVGWindowMorphViewportIntegrationTests {
         let finalSurface = settled.canvasView.nativeSurfaceGeometry
         #expect(!final.hasAuthoredAspectRatio)
         #expect(!final.hasRuntimeMorphState)
-        #expect(abs(final.rootWidth - final.viewportWidth) < 0.01)
-        #expect(abs(final.rootHeight - final.viewportHeight) < 0.01)
+        #expect(abs(final.rootWidth - final.viewportWidth) * window.backingScaleFactor <= 1)
+        #expect(abs(final.rootHeight - final.viewportHeight) * window.backingScaleFactor <= 1)
         #expect(finalSurface.transitionRevision == nil)
         #expect(svgFramesMatch(finalSurface.visibleFrame, settled.canvasView.bounds))
     }

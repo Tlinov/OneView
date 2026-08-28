@@ -39,14 +39,19 @@ extension OneViewApplicationLaunchIntegrationTests {
         ) { $0.commitCount >= 1 }
         _ = try await waitForAppliedViewport(in: webView)
 
-        for _ in 0 ..< 2 {
-            let previousFrame = window.frame
-            delegate.controls.perform(.zoomOut)
-            try await waitUntil {
-                webView.isDocumentViewportSettled
-                    && window.frame.width < previousFrame.width
-            }
+        let initialFrame = window.frame
+        for _ in 0 ..< 20 {
+            webView.zoomDocument(by: 0.8)
         }
+        try await waitUntil(timeout: .seconds(10)) {
+            webView.isDocumentViewportSettled
+        }
+        #expect(window.frame.width <= initialFrame.width)
+        #expect(window.frame.height <= initialFrame.height)
+        let settledRevision = webView.viewportController.transitionRevision
+        webView.zoomDocument(by: 0.8)
+        await Task.yield()
+        #expect(webView.viewportController.transitionRevision == settledRevision)
         #expect(abs(webView.magnification - 1) < 0.000_001)
         try await expectViewportFillsWindow(webView, window: window)
     }

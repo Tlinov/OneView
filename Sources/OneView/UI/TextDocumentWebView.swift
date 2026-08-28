@@ -25,6 +25,7 @@ package final class TextDocumentWebView: WKWebView {
     private var pendingArbitration: PendingArbitration?
     private var suppressesNavigatedGestureTail = false
     private(set) var viewportController = TextDocumentViewportController()
+    private var documentViewportFailureHandler: (@MainActor (Error) -> Void)?
     package var navigationArbitrationTimeout: TimeInterval = 0.25
 
     override package var isOpaque: Bool {
@@ -51,6 +52,16 @@ package final class TextDocumentWebView: WKWebView {
 
     func invalidateDocumentViewport() {
         viewportController.invalidate()
+        windowScaler = .inert
+        documentViewportFailureHandler = nil
+    }
+
+    func onDocumentViewportFailure(_ handler: @escaping @MainActor (Error) -> Void) {
+        documentViewportFailureHandler = handler
+    }
+
+    func reportDocumentViewportFailure(_ error: Error) {
+        documentViewportFailureHandler?(error)
     }
 
     override package func setFrameSize(_ newSize: NSSize) {
@@ -323,33 +334,42 @@ package final class TextDocumentWebView: WKWebView {
 }
 
 extension TextDocumentWebView {
-    func prepareViewport(_ update: TextDocumentViewportUpdate) async -> Bool {
+    func prepareViewport(
+        _ update: TextDocumentViewportUpdate,
+        frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
+        timeout: Duration = TextDocumentViewportTimingPolicy.production.forwardTimeout
+    ) async -> TextDocumentViewportSnapshot? {
         do {
             try Task.checkCancellation()
-            let value = try await callAsyncJavaScript(
+            let value = try await frameProbe.callAsyncJavaScript(
                 TextDocumentViewportUpdate.prepareScript,
                 arguments: ["payload": update.bridgePayload],
-                in: nil,
-                contentWorld: .page
+                in: self,
+                timeout: timeout
             )
             try Task.checkCancellation()
             guard let result = value as? [String: Any],
                   let status = result["status"] as? String
-            else { return false }
-            return status == "prepared" || status == "applied"
+            else { return nil }
+            guard status == "prepared" || status == "applied" else { return nil }
+            return TextDocumentViewportSnapshot(bridgeValue: result)
         } catch {
-            return false
+            return nil
         }
     }
 
-    func commitViewport(revision: Int) async -> TextDocumentViewportSnapshot? {
+    func commitViewport(
+        revision: Int,
+        frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
+        timeout: Duration = TextDocumentViewportTimingPolicy.production.forwardTimeout
+    ) async -> TextDocumentViewportSnapshot? {
         do {
             try Task.checkCancellation()
-            let value = try await callAsyncJavaScript(
+            let value = try await frameProbe.callAsyncJavaScript(
                 TextDocumentViewportUpdate.commitScript,
                 arguments: ["revision": revision],
-                in: nil,
-                contentWorld: .page
+                in: self,
+                timeout: timeout
             )
             try Task.checkCancellation()
             guard (value as? [String: Any])?["status"] as? String == "applied" else {
@@ -361,14 +381,17 @@ extension TextDocumentWebView {
         }
     }
 
-    func captureViewport() async -> TextDocumentViewportSnapshot? {
+    func captureViewport(
+        frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
+        timeout: Duration = TextDocumentViewportTimingPolicy.production.forwardTimeout
+    ) async -> TextDocumentViewportSnapshot? {
         do {
             try Task.checkCancellation()
-            let value = try await callAsyncJavaScript(
+            let value = try await frameProbe.callAsyncJavaScript(
                 TextDocumentViewportUpdate.stateScript,
                 arguments: [:],
-                in: nil,
-                contentWorld: .page
+                in: self,
+                timeout: timeout
             )
             try Task.checkCancellation()
             return TextDocumentViewportSnapshot(bridgeValue: value)

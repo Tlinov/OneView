@@ -75,7 +75,14 @@ class TextDocumentTransactionMethods {
   }
 
   finalizeCommit(revision) {
-    const installed = this.requireInstalled(revision);
+    const installed = this.installedDocument;
+    if (!installed) {
+      if (revision === this.committedRevision) return this.result("finalized");
+      throw bridgeError("install_missing", "Installed document is unavailable");
+    }
+    if (installed.candidate.payload.revision !== revision) {
+      throw bridgeError("install_missing", "Installed document is unavailable");
+    }
     if (!installed.acknowledged) {
       throw bridgeError("commit_unacknowledged", "Installed document has no commit receipt");
     }

@@ -78,6 +78,13 @@ struct TextPresentationReadinessPolicy {
     }
 
     @MainActor
+    func cleanupDeadline(
+        using clock: PresentationReadinessClock
+    ) -> PresentationReadinessDeadline {
+        clock.deadline(after: rollbackTimeout)
+    }
+
+    @MainActor
     func rollbackDeadline(
         using clock: PresentationReadinessClock
     ) -> PresentationReadinessDeadline {
@@ -142,6 +149,9 @@ final class TextDocumentPresentationSurface {
         )
         self.webView = webView
         webView.navigationDelegate = coordinator
+        webView.onDocumentViewportFailure { [weak coordinator] error in
+            coordinator?.finishRuntimeFailure(error)
+        }
         webView.allowsMagnification = true
         webView.revealHostWindowMaterial()
 
@@ -263,14 +273,26 @@ final class TextDocumentPresentationSurface {
         retireCover()
         let coordinator = coordinator
         let webView = webView
+        let readinessPolicy = readinessPolicy
+        let readinessClock = readinessClock
         let deadline = readinessPolicy.acknowledgementDeadline(using: readinessClock)
         commitFinalizationTask?.cancel()
         commitFinalizationTask = Task { @MainActor [weak self] in
-            _ = try? await coordinator.finalizeInstalled(
-                candidate,
-                in: webView,
-                deadline: deadline
-            )
+            do {
+                try await coordinator.finalizeInstalled(
+                    candidate,
+                    in: webView,
+                    deadline: deadline
+                )
+            } catch {
+                guard !Task.isCancelled else { return }
+                let retryDeadline = readinessPolicy.cleanupDeadline(using: readinessClock)
+                _ = try? await coordinator.finalizeInstalled(
+                    candidate,
+                    in: webView,
+                    deadline: retryDeadline
+                )
+            }
             guard let self, !Task.isCancelled else { return }
             commitFinalizationTask = nil
         }

@@ -184,8 +184,8 @@
       },
       {
         "artifact": "text-document-runtime.min.js",
-        "bytes": 131515,
-        "sha256": "147e3902de827677b3291779a9c0e46081ac71ad7bf46f4246e92f5f8fc339de",
+        "bytes": 131754,
+        "sha256": "059e73357f480e2b43c0b5a389fdf390f11299e6aaa36f480a8657acd165fc13",
         "entryPoint": "scripts/diagram-renderer/src/TextDocumentRuntime.js",
         "imports": [
           "text-document-chunk-TDXWEYRB.js",
@@ -490,8 +490,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentTransactionLifecycle.js",
-      "bytes": 7930,
-      "sha256": "7a29c2890542ff1d3b98152b7de0e14a1fc196e93037b179b2c51af44af14900"
+      "bytes": 8258,
+      "sha256": "2e412abcc24040ccab0b8cdf65336f75df3c5f0562e60de82dc4cd3197334589"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentViewportLifecycle.js",

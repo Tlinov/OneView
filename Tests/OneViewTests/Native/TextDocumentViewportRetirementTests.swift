@@ -7,10 +7,10 @@ import WebKit
 struct TextDocumentViewportRetirementTests {
     @Test func pendingMountResizeCannotLaunchWebKitBeforeTheRuntimeReceipt() async {
         var invocationCount = 0
-        let controller = TextDocumentViewportController { _, _ in
+        let controller = TextDocumentViewportController(bridge: viewportBridge { _, _, _ in
             invocationCount += 1
-            return false
-        }
+            return nil
+        })
         let webView = textWebView()
 
         controller.rebaseDocumentLayoutAfterExternalResize(in: webView)
@@ -23,10 +23,10 @@ struct TextDocumentViewportRetirementTests {
 
     @Test func retirementCancelsQueuedWorkBeforeItCanReachWebKit() async {
         var invocationCount = 0
-        let controller = TextDocumentViewportController { _, _ in
+        let controller = TextDocumentViewportController(bridge: viewportBridge { _, _, _ in
             invocationCount += 1
-            return false
-        }
+            return nil
+        })
         let webView = textWebView()
 
         controller.prepareDocumentLayout(in: webView)
@@ -42,15 +42,15 @@ struct TextDocumentViewportRetirementTests {
 
     @Test func anInFlightRetiredDriverCannotRestartOrAcceptLateCompletion() async throws {
         let probe = ViewportPrepareProbe()
-        let controller = TextDocumentViewportController { _, _ in
+        let controller = TextDocumentViewportController(bridge: viewportBridge { _, _, _ in
             await probe.wait()
-        }
+        })
         let webView = textWebView()
 
         controller.prepareDocumentLayout(in: webView)
         try await waitUntil { probe.invocationCount == 1 }
         controller.invalidate()
-        probe.release(false)
+        probe.release()
         await Task.yield()
         controller.prepareDocumentLayout(in: webView)
         await Task.yield()
@@ -68,6 +68,16 @@ struct TextDocumentViewportRetirementTests {
         return webView
     }
 
+    private func viewportBridge(
+        prepare: @escaping TextDocumentViewportBridge.Prepare
+    ) -> TextDocumentViewportBridge {
+        TextDocumentViewportBridge(
+            prepare: prepare,
+            commit: { _, _, _ in nil },
+            capture: { _, _ in nil }
+        )
+    }
+
     private func waitUntil(_ condition: @escaping @MainActor () -> Bool) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(1))
@@ -81,17 +91,17 @@ struct TextDocumentViewportRetirementTests {
 @MainActor
 private final class ViewportPrepareProbe {
     private(set) var invocationCount = 0
-    private var continuation: CheckedContinuation<Bool, Never>?
+    private var continuation: CheckedContinuation<TextDocumentViewportSnapshot?, Never>?
 
-    func wait() async -> Bool {
+    func wait() async -> TextDocumentViewportSnapshot? {
         invocationCount += 1
         return await withCheckedContinuation { continuation in
             self.continuation = continuation
         }
     }
 
-    func release(_ value: Bool) {
-        continuation?.resume(returning: value)
+    func release() {
+        continuation?.resume(returning: nil)
         continuation = nil
     }
 }

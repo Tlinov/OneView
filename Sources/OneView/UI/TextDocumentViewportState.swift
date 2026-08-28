@@ -6,24 +6,31 @@ import AppKit
 final class TextDocumentViewportState {
     struct Checkpoint {
         let desiredWindowMagnification: CGFloat?
+        let acceptedWindowMagnification: CGFloat?
     }
 
     private static let maximumMagnification: CGFloat = 16
 
     private(set) var isApplyingZoom = false
     private var desiredWindowMagnification: CGFloat?
+    private var acceptedWindowMagnification: CGFloat?
 
     func reset() {
         isApplyingZoom = false
         desiredWindowMagnification = 1
+        acceptedWindowMagnification = 1
     }
 
     func checkpoint() -> Checkpoint {
-        Checkpoint(desiredWindowMagnification: desiredWindowMagnification)
+        Checkpoint(
+            desiredWindowMagnification: desiredWindowMagnification,
+            acceptedWindowMagnification: acceptedWindowMagnification
+        )
     }
 
     func restore(_ checkpoint: Checkpoint) {
         desiredWindowMagnification = checkpoint.desiredWindowMagnification
+        acceptedWindowMagnification = checkpoint.acceptedWindowMagnification
         isApplyingZoom = false
     }
 
@@ -36,6 +43,7 @@ final class TextDocumentViewportState {
     func rebaseAfterExternalResize() {
         guard !isApplyingZoom else { return }
         desiredWindowMagnification = 1
+        acceptedWindowMagnification = 1
     }
 
     func proposedWindowMagnification(
@@ -55,13 +63,28 @@ final class TextDocumentViewportState {
         return requested
     }
 
-    func acceptCommittedWindowMagnification(_ committedMagnification: CGFloat) {
+    func acceptCommittedWindowMagnification(
+        _ committedMagnification: CGFloat,
+        updatesIntent: Bool = true
+    ) {
         guard committedMagnification.isFinite, committedMagnification > 0 else { return }
-        desiredWindowMagnification = min(committedMagnification, Self.maximumMagnification)
+        let accepted = min(committedMagnification, Self.maximumMagnification)
+        acceptedWindowMagnification = accepted
+        if updatesIntent {
+            desiredWindowMagnification = accepted
+        }
     }
 
     func intendedWindowMagnification(fallback: CGFloat) -> CGFloat {
         desiredWindowMagnification ?? fallback
+    }
+
+    func lastAcceptedWindowMagnification(fallback: CGFloat) -> CGFloat {
+        acceptedWindowMagnification ?? fallback
+    }
+
+    func rejectOutstandingIntent() {
+        desiredWindowMagnification = acceptedWindowMagnification
     }
 
     func beginApplyingZoom() {

@@ -18,7 +18,8 @@ extension TextDocumentViewportController {
         try await waitForSettlement(timeout: deadline.remaining())
         try Task.checkCancellation()
         guard isActive, !isInvalidated,
-              let renderer = await webView.captureViewport()
+              let timeout = try? deadline.remaining(),
+              let renderer = await bridge.capture(webView, timeout)
         else { throw PresentationPreparationError.renderingFailed }
         let checkpoint = TextDocumentViewportCheckpoint(
             renderer: renderer,
@@ -48,7 +49,7 @@ extension TextDocumentViewportController {
         guard let magnification = viewportState.requestWindowMagnification(1) else {
             throw PresentationPreparationError.renderingFailed
         }
-        enqueue(
+        try enqueue(
             windowMagnification: magnification,
             camera: Camera(
                 resetsCamera: true,
@@ -57,10 +58,18 @@ extension TextDocumentViewportController {
                 restoredCameraRemainder: nil
             ),
             windowScaler: webView.windowScaler,
+            deadlines: timingPolicy.deadlines(
+                using: readinessClock,
+                boundedBy: deadline
+            ),
             in: webView
         )
         try await waitForSettlement(timeout: deadline.remaining())
-        try await validateDocumentCamera(in: webView, magnification: 1)
+        try await validateDocumentCamera(
+            in: webView,
+            magnification: 1,
+            deadline: deadline
+        )
         try deadline.check()
     }
 
@@ -85,7 +94,7 @@ extension TextDocumentViewportController {
         guard let magnification = viewportState.requestWindowMagnification(restoredMagnification) else {
             throw PresentationPreparationError.renderingFailed
         }
-        enqueue(
+        try enqueue(
             windowMagnification: magnification,
             camera: Camera(
                 resetsCamera: true,
@@ -94,13 +103,18 @@ extension TextDocumentViewportController {
                 restoredCameraRemainder: checkpoint.renderer.cameraRemainder
             ),
             windowScaler: webView.windowScaler,
+            deadlines: timingPolicy.deadlines(
+                using: readinessClock,
+                boundedBy: deadline
+            ),
             in: webView
         )
         try await waitForSettlement(timeout: deadline.remaining())
         try await validateDocumentCamera(
             in: webView,
             magnification: 1,
-            checkpoint: checkpoint.renderer
+            checkpoint: checkpoint.renderer,
+            deadline: deadline
         )
         try deadline.check()
     }
@@ -159,10 +173,12 @@ extension TextDocumentViewportController {
     private func validateDocumentCamera(
         in webView: TextDocumentWebView,
         magnification: CGFloat,
-        checkpoint: TextDocumentViewportSnapshot? = nil
+        checkpoint: TextDocumentViewportSnapshot? = nil,
+        deadline: PresentationReadinessDeadline
     ) async throws {
+        let timeout = try deadline.remaining()
         guard abs(webView.magnification - magnification) < 0.000_01,
-              let viewport = await webView.captureViewport(),
+              let viewport = await bridge.capture(webView, timeout),
               abs(viewport.cameraRemainder.x) < 1,
               abs(viewport.cameraRemainder.y) < 1
         else { throw PresentationPreparationError.renderingFailed }

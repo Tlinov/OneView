@@ -1,6 +1,86 @@
 import AppKit
 import WebKit
 
+@MainActor
+struct TextDocumentViewportTimingPolicy {
+    let forwardTimeout: Duration
+    let recoveryTimeout: Duration
+
+    static let production = Self(
+        forwardTimeout: .milliseconds(2250),
+        recoveryTimeout: .milliseconds(750)
+    )
+
+    func deadlines(using clock: PresentationReadinessClock) -> TextDocumentViewportDeadlines {
+        TextDocumentViewportDeadlines(
+            forward: clock.deadline(after: forwardTimeout),
+            terminal: clock.deadline(after: forwardTimeout + recoveryTimeout)
+        )
+    }
+
+    func deadlines(
+        using clock: PresentationReadinessClock,
+        boundedBy terminalDeadline: PresentationReadinessDeadline
+    ) throws -> TextDocumentViewportDeadlines {
+        let remaining = try terminalDeadline.remaining()
+        let reservedRecovery = min(
+            recoveryTimeout,
+            max(remaining - .milliseconds(1), .zero)
+        )
+        return TextDocumentViewportDeadlines(
+            forward: clock.deadline(
+                after: min(forwardTimeout, max(remaining - reservedRecovery, .zero))
+            ),
+            terminal: terminalDeadline
+        )
+    }
+}
+
+struct TextDocumentViewportDeadlines {
+    let forward: PresentationReadinessDeadline
+    let terminal: PresentationReadinessDeadline
+}
+
+@MainActor
+struct TextDocumentViewportBridge {
+    typealias Prepare = @MainActor (
+        TextDocumentWebView,
+        TextDocumentViewportUpdate,
+        Duration
+    ) async -> TextDocumentViewportSnapshot?
+    typealias Commit = @MainActor (
+        TextDocumentWebView,
+        Int,
+        Duration
+    ) async -> TextDocumentViewportSnapshot?
+    typealias Capture = @MainActor (
+        TextDocumentWebView,
+        Duration
+    ) async -> TextDocumentViewportSnapshot?
+
+    let prepare: Prepare
+    let commit: Commit
+    let capture: Capture
+
+    static func live(frameProbe: WebKitFrameProbe = WebKitFrameProbe()) -> Self {
+        Self(
+            prepare: { webView, update, timeout in
+                await webView.prepareViewport(update, frameProbe: frameProbe, timeout: timeout)
+            },
+            commit: { webView, revision, timeout in
+                await webView.commitViewport(
+                    revision: revision,
+                    frameProbe: frameProbe,
+                    timeout: timeout
+                )
+            },
+            capture: { webView, timeout in
+                await webView.captureViewport(frameProbe: frameProbe, timeout: timeout)
+            }
+        )
+    }
+}
+
 /// Owns the ordered native transaction for one text viewport. The window sizer
 /// plans and commits only NSWindow geometry; CodeMirror applies the prepared
 /// logical viewport and is the only owner of document scroll offsets. Document
@@ -8,11 +88,6 @@ import WebKit
 /// the exact cover, and restores the checkpoint if that candidate is rejected.
 @MainActor
 final class TextDocumentViewportController {
-    typealias PrepareViewportOperation = @MainActor (
-        _ webView: TextDocumentWebView,
-        _ update: TextDocumentViewportUpdate
-    ) async -> Bool
-
     struct Camera {
         let resetsCamera: Bool
         let restoredScrollLeft: CGFloat?
@@ -26,6 +101,7 @@ final class TextDocumentViewportController {
         let camera: Camera
         let windowScaler: TextDocumentWindowScaler
         let retryCount: Int
+        let deadlines: TextDocumentViewportDeadlines
     }
 
     struct PreparedTransaction {
@@ -35,11 +111,16 @@ final class TextDocumentViewportController {
         let projectedFrameSize: CGSize?
         let logicalViewport: CGSize
         let update: TextDocumentViewportUpdate
+        let baselineViewport: TextDocumentViewportSnapshot
+        let baselineWindowMagnification: CGFloat
+        let sourceWebViewFrameSize: CGSize
     }
 
     let input: TextZoomInputController
     let viewportState = TextDocumentViewportState()
-    let prepareViewportOperation: PrepareViewportOperation
+    let bridge: TextDocumentViewportBridge
+    let timingPolicy: TextDocumentViewportTimingPolicy
+    let readinessClock: PresentationReadinessClock
     var transitionRevision = 0
     var pendingRequest: Request?
     var transitionTask: Task<Void, Never>?
@@ -62,12 +143,14 @@ final class TextDocumentViewportController {
 
     init(
         lastCommandID: UUID? = nil,
-        prepareViewport: @escaping PrepareViewportOperation = { webView, update in
-            await webView.prepareViewport(update)
-        }
+        bridge: TextDocumentViewportBridge = .live(),
+        timingPolicy: TextDocumentViewportTimingPolicy = .production,
+        readinessClock: PresentationReadinessClock = .continuous
     ) {
         input = TextZoomInputController(lastCommandID: lastCommandID)
-        prepareViewportOperation = prepareViewport
+        self.bridge = bridge
+        self.timingPolicy = timingPolicy
+        self.readinessClock = readinessClock
     }
 
     func seedCommandID(_ commandID: UUID?) {
@@ -87,6 +170,21 @@ final class TextDocumentViewportController {
         needsFrameReconciliation = false
         viewportState.reset()
         resolveSettlementWaiters(.failure(CancellationError()))
+    }
+
+    func failTerminally(_ error: Error, in webView: TextDocumentWebView) {
+        guard !isInvalidated else { return }
+        isInvalidated = true
+        isActive = false
+        transitionRevision += 1
+        transitionTask?.cancel()
+        transitionTask = nil
+        pendingRequest = nil
+        managedFrameSize = nil
+        needsFrameReconciliation = false
+        viewportState.reset()
+        resolveSettlementWaiters(.failure(error))
+        webView.reportDocumentViewportFailure(error)
     }
 
     func prepareDocumentLayout(in webView: TextDocumentWebView) {

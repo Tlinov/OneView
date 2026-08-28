@@ -72,6 +72,48 @@ struct PresentationReadinessDeadlineTests {
             _ = try deadline.remaining(timedOutAs: TextDocumentBridgeError.timedOut)
         }
     }
+
+    @Test func viewportPolicyReservesRecoveryInsideOneTerminalBudget() throws {
+        let manualClock = ManualPresentationReadinessClock()
+        let policy = TextDocumentViewportTimingPolicy(
+            forwardTimeout: .milliseconds(2250),
+            recoveryTimeout: .milliseconds(750)
+        )
+        let deadlines = policy.deadlines(using: manualClock.clock)
+
+        #expect(try deadlines.forward.remaining() == .milliseconds(2250))
+        #expect(try deadlines.terminal.remaining() == .seconds(3))
+        manualClock.advance(by: .milliseconds(2250))
+        #expect(throws: PresentationPreparationError.timedOut) {
+            _ = try deadlines.forward.remaining()
+        }
+        #expect(try deadlines.terminal.remaining() == .milliseconds(750))
+        manualClock.advance(by: .milliseconds(750))
+        #expect(throws: PresentationPreparationError.timedOut) {
+            _ = try deadlines.terminal.remaining()
+        }
+    }
+
+    @Test func viewportPolicyReservesRecoveryWithinAnOuterDeadline() throws {
+        let manualClock = ManualPresentationReadinessClock()
+        let policy = TextDocumentViewportTimingPolicy(
+            forwardTimeout: .milliseconds(2250),
+            recoveryTimeout: .milliseconds(750)
+        )
+        let outerDeadline = manualClock.clock.deadline(after: .seconds(2))
+        let deadlines = try policy.deadlines(
+            using: manualClock.clock,
+            boundedBy: outerDeadline
+        )
+
+        #expect(try deadlines.forward.remaining() == .milliseconds(1250))
+        #expect(try deadlines.terminal.remaining() == .seconds(2))
+        manualClock.advance(by: .milliseconds(1250))
+        #expect(throws: PresentationPreparationError.timedOut) {
+            _ = try deadlines.forward.remaining()
+        }
+        #expect(try deadlines.terminal.remaining() == .milliseconds(750))
+    }
 }
 
 @MainActor

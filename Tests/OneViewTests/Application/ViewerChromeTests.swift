@@ -19,32 +19,20 @@ struct ViewerChromeTests {
     @MainActor
     @Test func oneResponsiveChromeTreeSelectsEachWidthMode() {
         #expect(ViewerBottomBarLayoutPolicy.mode(
-            availableWidth: ViewerBottomBarLayoutPolicy.namedPlaybackMinimum,
-            hasInnerNavigation: true
+            availableWidth: ViewerBottomBarLayoutPolicy.namedFileMinimum
         ) == .named)
         #expect(ViewerBottomBarLayoutPolicy.mode(
-            availableWidth: ViewerBottomBarLayoutPolicy.namedPlaybackMinimum - 1,
-            hasInnerNavigation: true
+            availableWidth: ViewerBottomBarLayoutPolicy.namedFileMinimum - 1
         ) == .compact)
-        #expect(ViewerBottomBarLayoutPolicy.mode(
-            availableWidth: 0,
-            hasInnerNavigation: true
-        ) == .compact)
-        #expect(ViewerBottomBarLayoutPolicy.mode(
-            availableWidth: ViewerBottomBarLayoutPolicy.namedFileMinimum,
-            hasInnerNavigation: false
-        ) == .named)
-        #expect(ViewerBottomBarLayoutPolicy.mode(
-            availableWidth: ViewerBottomBarLayoutPolicy.namedFileMinimum - 1,
-            hasInnerNavigation: false
-        ) == .compact)
+        #expect(ViewerBottomBarLayoutPolicy.mode(availableWidth: 0) == .compact)
     }
 
-    @MainActor
-    @Test func continuousAndFramePlaybackStayOutsideTheGenericBottomBar() {
-        #expect(!ViewerBottomBar.hasCustomPlaybackControls(.discreteFrames(count: 2)))
-        #expect(ViewerBottomBar.hasCustomPlaybackControls(.authored))
-        #expect(!ViewerBottomBar.hasCustomPlaybackControls(.continuous))
-        #expect(!ViewerBottomBar.hasCustomPlaybackControls(nil))
+    @Test func playbackCapabilitiesChooseTheirOwningChrome() {
+        #expect(ViewerPlaybackChromePolicy.placement(
+            for: .discreteFrames(count: 2)
+        ) == .playbackOverlay)
+        #expect(ViewerPlaybackChromePolicy.placement(for: .authored) == .playbackOverlay)
+        #expect(ViewerPlaybackChromePolicy.placement(for: .continuous) == .nativeSurface)
+        #expect(ViewerPlaybackChromePolicy.placement(for: nil) == .bottomBar)
     }
 }

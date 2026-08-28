@@ -3,7 +3,7 @@ import SwiftUI
 
 struct ViewerBottomBar: View {
     @EnvironmentObject private var viewer: ViewerModel
-    @State private var availableWidth = ViewerBottomBarLayoutPolicy.namedPlaybackMinimum
+    @State private var availableWidth = ViewerBottomBarLayoutPolicy.namedFileMinimum
 
     let asset: ImageAsset
     let presentation: PreparedPresentation?
@@ -17,7 +17,6 @@ struct ViewerBottomBar: View {
                 controls(showFileName: false)
             }
         }
-        .buttonStyle(ChromeIconButtonStyle())
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
         .glassEffect(.regular.interactive(), in: Capsule())
@@ -30,10 +29,7 @@ struct ViewerBottomBar: View {
     }
 
     private var layoutMode: ViewerBottomBarLayoutMode {
-        ViewerBottomBarLayoutPolicy.mode(
-            availableWidth: availableWidth,
-            hasInnerNavigation: hasInnerMediaNavigation
-        )
+        ViewerBottomBarLayoutPolicy.mode(availableWidth: availableWidth)
     }
 
     private func controls(showFileName: Bool) -> some View {
@@ -43,11 +39,6 @@ struct ViewerBottomBar: View {
                 separator
             }
             filePosition
-
-            if hasInnerMediaNavigation {
-                separator
-                innerMediaNavigation
-            }
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -67,16 +58,6 @@ struct ViewerBottomBar: View {
             .frame(minWidth: 34)
     }
 
-    @ViewBuilder
-    private var innerMediaNavigation: some View {
-        switch (presentation, presentation?.capabilities.playback) {
-        case let (.svg(svg)?, .authored?):
-            SVGPlaybackButton(presentation: svg, togglePlayback: viewer.togglePlayback)
-        default:
-            EmptyView()
-        }
-    }
-
     private var separator: some View {
         Rectangle()
             .fill(Color.primary.opacity(0.12))
@@ -92,19 +73,6 @@ struct ViewerBottomBar: View {
         guard let selectedIndex, selectedIndex >= 0, selectedIndex < count else { return "—" }
         return "\(selectedIndex + 1)/\(count)"
     }
-
-    private var hasInnerMediaNavigation: Bool {
-        Self.hasCustomPlaybackControls(presentation?.capabilities.playback)
-    }
-
-    static func hasCustomPlaybackControls(
-        _ playback: PresentationPlaybackCapability?
-    ) -> Bool {
-        switch playback {
-        case .authored?: true
-        case .continuous?, .discreteFrames?, nil: false
-        }
-    }
 }
 
 enum ViewerBottomBarLayoutMode: Equatable {
@@ -116,44 +84,12 @@ enum ViewerBottomBarLayoutPolicy {
     private static let outerPadding: CGFloat = 16
     private static let fileNameAllocation: CGFloat = 220
     private static let filePositionAllocation: CGFloat = 46
-    private static let playbackAllocation: CGFloat = 46
 
     static let namedFileMinimum = outerPadding
         + fileNameAllocation
         + filePositionAllocation
-    static let namedPlaybackMinimum = namedFileMinimum + playbackAllocation
 
-    static func mode(
-        availableWidth: CGFloat,
-        hasInnerNavigation: Bool
-    ) -> ViewerBottomBarLayoutMode {
-        let namedMinimum = hasInnerNavigation ? namedPlaybackMinimum : namedFileMinimum
-        return availableWidth >= namedMinimum ? .named : .compact
-    }
-}
-
-private struct SVGPlaybackButton: View {
-    @ObservedObject var presentation: SVGPresentationController
-    let togglePlayback: () -> Void
-
-    var body: some View {
-        Button(action: togglePlayback) {
-            Image(systemName: presentation.isPlaying ? "pause.fill" : "play.fill")
-        }
-        .accessibilityLabel(OneViewL10n.string(
-            presentation.isPlaying ? "viewer.pause_animation" : "viewer.play_animation"
-        ))
-    }
-}
-
-private struct ChromeIconButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(.primary)
-            .opacity(isEnabled ? (configuration.isPressed ? 0.55 : 0.82) : 0.24)
-            .frame(minWidth: 26, minHeight: 26)
-            .contentShape(Rectangle())
+    static func mode(availableWidth: CGFloat) -> ViewerBottomBarLayoutMode {
+        availableWidth >= namedFileMinimum ? .named : .compact
     }
 }

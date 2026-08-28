@@ -10,34 +10,29 @@ struct ViewerChrome: View {
         Group {
             if viewer.showsChrome {
                 ZStack {
-                    switch presentation {
-                    case let .text(textPresentation)?:
+                    switch (presentation, playbackChromePlacement) {
+                    case let (.text(textPresentation)?, _):
                         TextDocumentViewerChrome(
                             presentation: textPresentation,
                             asset: asset
                         )
-                    case let .raster(raster)? where raster.container.isAnimated:
+                    case let (.raster(raster)?, .playbackOverlay):
                         AnimatedRasterViewerChrome(
                             asset: asset,
                             presentation: raster,
                             select: { viewer.showFrame(at: $0) },
                             togglePlayback: viewer.togglePlayback
                         )
-                    case .video?:
-                        VStack(spacing: 0) {
-                            ViewerCenteredFileTitle(
-                                asset: asset,
-                                presentation: presentation
-                            )
-                            Spacer(minLength: 0)
-                        }
+                    case let (.svg(svg)?, _):
+                        SVGViewerChrome(
+                            asset: asset,
+                            presentation: svg,
+                            togglePlayback: viewer.togglePlayback
+                        )
+                    case let (.video(video)?, .nativeSurface):
+                        MediaPlaybackChrome(asset: asset, presentation: .video(video))
                     default:
-                        VStack {
-                            Spacer()
-                            ViewerBottomBar(asset: asset, presentation: presentation)
-                        }
-                        .padding(.horizontal, 18)
-                        .padding(.bottom, 14)
+                        ViewerBottomChrome(asset: asset, presentation: presentation)
                     }
 
                     documentPageRail
@@ -82,5 +77,73 @@ struct ViewerChrome: View {
 
     private var paginationContext: PresentationPaginationCapability? {
         presentation?.capabilities.pagination
+    }
+
+    private var playbackChromePlacement: ViewerPlaybackChromePlacement {
+        ViewerPlaybackChromePolicy.placement(for: presentation?.capabilities.playback)
+    }
+}
+
+private struct SVGViewerChrome: View {
+    @ObservedObject var presentation: SVGPresentationController
+    let asset: ImageAsset
+    let togglePlayback: () -> Void
+
+    init(
+        asset: ImageAsset,
+        presentation: SVGPresentationController,
+        togglePlayback: @escaping () -> Void
+    ) {
+        self.asset = asset
+        self.presentation = presentation
+        self.togglePlayback = togglePlayback
+    }
+
+    var body: some View {
+        let preparedPresentation = PreparedPresentation.svg(presentation)
+        switch ViewerPlaybackChromePolicy.placement(
+            for: preparedPresentation.capabilities.playback
+        ) {
+        case .playbackOverlay:
+            AuthoredSVGViewerChrome(
+                asset: asset,
+                presentation: presentation,
+                togglePlayback: togglePlayback
+            )
+        case .bottomBar, .nativeSurface:
+            ViewerBottomChrome(asset: asset, presentation: preparedPresentation)
+        }
+    }
+}
+
+private struct ViewerBottomChrome: View {
+    let asset: ImageAsset
+    let presentation: PreparedPresentation?
+
+    var body: some View {
+        VStack {
+            Spacer()
+            ViewerBottomBar(asset: asset, presentation: presentation)
+        }
+        .padding(.horizontal, 18)
+        .padding(.bottom, 14)
+    }
+}
+
+enum ViewerPlaybackChromePlacement: Equatable {
+    case bottomBar
+    case playbackOverlay
+    case nativeSurface
+}
+
+enum ViewerPlaybackChromePolicy {
+    static func placement(
+        for playback: PresentationPlaybackCapability?
+    ) -> ViewerPlaybackChromePlacement {
+        switch playback {
+        case .discreteFrames?, .authored?: .playbackOverlay
+        case .continuous?: .nativeSurface
+        case nil: .bottomBar
+        }
     }
 }

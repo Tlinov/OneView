@@ -8,6 +8,7 @@
     "DiagramBenchmarkReceiptTests",
     "DiagramRendererBenchmarkTests",
     "DocumentReferenceNavigatorTests",
+    "FileTruthInstalledTextCourtTests",
     "FrozenTextNavigationTests",
     "ImageCanvasScrollNavigationTests",
     "ImageCanvasScrollViewTests",

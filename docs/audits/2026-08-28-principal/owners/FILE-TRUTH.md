@@ -28,10 +28,14 @@ Rename A retarget-ит ту же session и active controller, сохраняя 
 
 Court отдельно доказывает barrier discard, handoff removal, отсутствие late commit и переключение всей файловой правды только на принятом mount receipt. После move память и Recent знают A₂; после remove в них нет известного мёртвого A. При ошибке файловой системы модель, память и Recent не меняются.
 
+## Полученные свидетельства
+
+`FileTruthCourtTests` управляемыми continuations доказал slow, failed и accepted B, Rename A, Trash A до commit, во время handoff и после результата, folder refresh, новую browsing session и barrier retirement. `FileTruthInstalledTextCourtTests` поместил реальный B `EditorState` под точный cover A и доказал, что Rename всё ещё меняет A, сохраняет подготовленный B и затем принимает B без второго load. `MediaFileActionControllerTests` и `RecentDocumentsStoreTests` закрепили точную цель команды, filesystem-failure boundary и fan-out результата. Полный `make verify` дополнительно собирает эти courts вместе со strict concurrency, release tooling, подписанным приложением и English/Russian runtime journey.
+
 ## Защищаемые от регрессий свойства
 
 - Команда действует на файл, который был виден в момент нажатия.
-- Имя, ordinal, window title, accessibility label и доступность menu всегда говорят об одном URL.
+- В обычном content state имя, ordinal, window title, accessibility label и доступность menu говорят об одном URL. Hot-replacement error отдельно называет отклонённый B, пока title и поверхность продолжают принадлежать A.
 - Медленный или повреждённый B не делает A неуправляемым и не получает команду раньше mount receipt.
 - Rename сохраняет reading position, session identity, active controller и полезную подготовку B.
 - Trash не публикует удалённый A и не допускает late resurrection.

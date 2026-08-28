@@ -66,12 +66,12 @@ struct ViewerBottomBar: View {
     }
 
     private var positionLabel: String {
-        Self.positionLabel(selectedIndex: viewer.selectedIndex, count: viewer.catalog.count)
+        Self.positionLabel(context: viewer.visibleFileContext)
     }
 
-    static func positionLabel(selectedIndex: Int?, count: Int) -> String {
-        guard let selectedIndex, selectedIndex >= 0, selectedIndex < count else { return "—" }
-        return "\(selectedIndex + 1)/\(count)"
+    static func positionLabel(context: ViewerModel.VisibleFileContext?) -> String {
+        guard let context, let position = context.position else { return "—" }
+        return "\(position)/\(context.catalogCount)"
     }
 }
 

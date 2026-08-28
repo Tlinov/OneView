@@ -330,6 +330,11 @@ final class TextDocumentPresentationSurface {
         return requiresRendererUpdate
     }
 
+    func acceptRenamedURL(from previousURL: URL, to renamedURL: URL) {
+        guard !isInvalidated else { return }
+        coordinator.acceptRenamedURL(from: previousURL, to: renamedURL)
+    }
+
     func retireCover() {
         coverView?.removeFromSuperview()
         coverView = nil

@@ -136,7 +136,7 @@ extension ViewerModel {
         presentation: LoadPresentation = .navigation
     ) {
         guard catalog.indices.contains(index) else { return }
-        selectedIndex = index
+        publishSelectedIndex(index)
         neighborPrefetch.prepareVisibleLoad(of: catalog[index].id)
         resetFrames()
         restoreRememberedPage(for: catalog[index].id)

@@ -30,7 +30,7 @@ struct ViewerScreen: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            switch viewer.state {
+            switch viewer.visibleFileState {
             case let .presented(asset, presentation):
                 ViewerChrome(asset: asset, presentation: presentation)
                     .transition(.opacity)
@@ -70,7 +70,7 @@ struct ViewerScreen: View {
 
     @ViewBuilder
     private var viewerBackground: some View {
-        switch viewer.state {
+        switch viewer.visibleFileState {
         case .presented(_, .text):
             TextViewerWindowBackground()
         default:

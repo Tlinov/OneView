@@ -5,17 +5,15 @@ import Foundation
 @MainActor
 final class TextDocumentBridgeCoordinator: NSObject {
     static let messageHandlerName = "oneviewDocument"
-
     var replaceSource: @MainActor (String) -> Bool
     let resourceSchemeHandler: DocumentResourceSchemeHandler
-
     private let shellProvider: () throws -> String
     let frameProbe: WebKitFrameProbe
-    private let viewportTransition: TextDocumentViewportTransition
+    let viewportTransition: TextDocumentViewportTransition
     let editingGate = TextDocumentEditingGate()
     let diagramActions = DiagramSVGActionController()
     let referenceNavigator: DocumentReferenceNavigator
-    private var loadedDocumentURL: URL?
+    var loadedDocumentURL: URL?
     var loadedBaseURL: URL?
     var activeDocumentID = ""
     var lastSeenSourceRevision = -1
@@ -30,7 +28,6 @@ final class TextDocumentBridgeCoordinator: NSObject {
     private var hasLoadedShell = false
     private var terminalRuntimeFailure: Error?
     private var runtimeFailureHandler: (@MainActor (Error) -> Void)?
-
     init(
         replaceSource: @escaping @MainActor (String) -> Bool,
         viewportMemory: TextDocumentViewportMemory = TextDocumentViewportMemory(),

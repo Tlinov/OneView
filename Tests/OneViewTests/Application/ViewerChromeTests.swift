@@ -1,14 +1,35 @@
+import Foundation
 @testable import OneView
 @testable import OneViewApplication
 import Testing
 
 struct ViewerChromeTests {
     @MainActor
-    @Test func positionLabelFollowsTheSelectionImmediately() {
-        #expect(ViewerBottomBar.positionLabel(selectedIndex: 0, count: 2) == "1/2")
-        #expect(ViewerBottomBar.positionLabel(selectedIndex: 1, count: 2) == "2/2")
-        #expect(ViewerBottomBar.positionLabel(selectedIndex: nil, count: 2) == "—")
-        #expect(ViewerBottomBar.positionLabel(selectedIndex: 5, count: 2) == "—")
+    @Test func positionLabelUsesTheAcceptedFileContext() {
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/accepted.png"))
+        let first = ViewerModel.VisibleFileContext(
+            asset: asset,
+            browsingSessionID: UUID(),
+            catalogIndex: 0,
+            catalogCount: 2
+        )
+        let second = ViewerModel.VisibleFileContext(
+            asset: asset,
+            browsingSessionID: UUID(),
+            catalogIndex: 1,
+            catalogCount: 2
+        )
+        let unresolved = ViewerModel.VisibleFileContext(
+            asset: asset,
+            browsingSessionID: UUID(),
+            catalogIndex: nil,
+            catalogCount: 2
+        )
+
+        #expect(ViewerBottomBar.positionLabel(context: first) == "1/2")
+        #expect(ViewerBottomBar.positionLabel(context: second) == "2/2")
+        #expect(ViewerBottomBar.positionLabel(context: unresolved) == "—")
+        #expect(ViewerBottomBar.positionLabel(context: nil) == "—")
     }
 
     @Test func textChromeCountsVisibleWords() {

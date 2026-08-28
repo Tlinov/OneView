@@ -41,9 +41,21 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
             .store(in: &observations)
 
         viewer.$state.combineLatest(viewer.$pendingAsset, viewer.$pendingCandidate)
-            .sink { [weak window] state, pendingAsset, pendingCandidate in
-                window?.title = Self.windowTitle(state: state, pendingAsset: pendingAsset)
+            .sink { state, pendingAsset, pendingCandidate in
                 presentationStateDidChange(state, pendingAsset, pendingCandidate)
+            }
+            .store(in: &observations)
+
+        viewer.$state.combineLatest(viewer.$presentationHandoff, viewer.$pendingAsset)
+            .sink { [weak viewer, weak window] state, handoff, pendingAsset in
+                window?.title = Self.windowTitle(
+                    visibleContext: viewer?.visibleFileContext(
+                        state: state,
+                        presentationHandoff: handoff
+                    ),
+                    state: state,
+                    pendingAsset: pendingAsset
+                )
             }
             .store(in: &observations)
 
@@ -128,17 +140,25 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
     }
 
     private func bindAccessibility(to hostingView: NSView) {
-        viewer.$state.combineLatest(viewer.$pendingAsset, viewer.$replacementFailure)
-            .sink { [weak hostingView] state, pendingAsset, replacementFailure in
-                guard let hostingView else { return }
-                Self.applyAccessibility(
+        viewer.$state.combineLatest(
+            viewer.$presentationHandoff,
+            viewer.$pendingAsset,
+            viewer.$replacementFailure
+        )
+        .sink { [weak viewer, weak hostingView] state, handoff, pendingAsset, replacementFailure in
+            guard let hostingView else { return }
+            Self.applyAccessibility(
+                visibleContext: viewer?.visibleFileContext(
                     state: state,
-                    pendingAsset: pendingAsset,
-                    replacementFailure: replacementFailure,
-                    to: hostingView
-                )
-            }
-            .store(in: &observations)
+                    presentationHandoff: handoff
+                ),
+                state: state,
+                pendingAsset: pendingAsset,
+                replacementFailure: replacementFailure,
+                to: hostingView
+            )
+        }
+        .store(in: &observations)
     }
 
     private static func applyChromeVisibility(_ isVisible: Bool, to window: NSWindow) {
@@ -152,6 +172,7 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
     }
 
     private static func applyAccessibility(
+        visibleContext: ViewerModel.VisibleFileContext?,
         state: ViewerModel.State,
         pendingAsset: ImageAsset?,
         replacementFailure: ViewerModel.ReplacementFailure?,
@@ -164,6 +185,17 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
             identifier = "viewer.hotReplacementFailure"
             label = replacementFailure.asset.name
             value = replacementFailure.message
+        } else if let visibleContext {
+            switch state {
+            case let .failed(_, message):
+                identifier = "viewer.coldFailure"
+                label = visibleContext.asset.name
+                value = message
+            case .empty, .presented:
+                identifier = "viewer.content"
+                label = visibleContext.asset.name
+                value = nil
+            }
         } else {
             switch state {
             case .empty:
@@ -193,10 +225,12 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
     }
 
     private static func windowTitle(
+        visibleContext: ViewerModel.VisibleFileContext?,
         state: ViewerModel.State,
         pendingAsset: ImageAsset?
     ) -> String {
-        switch state {
+        if let visibleContext { return visibleContext.asset.name }
+        return switch state {
         case .empty:
             pendingAsset?.name ?? "OneView"
         case let .presented(asset, _), let .failed(asset, _):

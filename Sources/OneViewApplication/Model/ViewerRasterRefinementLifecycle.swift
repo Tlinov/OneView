@@ -23,7 +23,7 @@ extension ViewerModel {
         renderMaxPixelSize = demand
         if var handoff = presentationHandoff {
             handoff.refinementDemand = max(handoff.refinementDemand ?? 0, demand)
-            presentationHandoff = handoff
+            publishPresentationHandoff(handoff)
             return
         }
         guard case let .presented(committedAsset, .raster(presentation)) = state,

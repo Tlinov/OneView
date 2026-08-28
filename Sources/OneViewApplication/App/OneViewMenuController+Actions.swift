@@ -84,17 +84,17 @@ extension OneViewMenuController {
     }
 
     @objc func revealInFinder() {
-        guard let asset = viewer.selectedAsset else { return }
+        guard let asset = viewer.visibleFileContext?.asset else { return }
         MediaFileActionController.shared.reveal(asset)
     }
 
     @objc func renameFile() {
-        guard let asset = viewer.selectedAsset else { return }
+        guard let asset = viewer.visibleFileContext?.asset else { return }
         MediaFileActionController.shared.requestRename(asset, viewer: viewer)
     }
 
     @objc func moveFileToTrash() {
-        guard let asset = viewer.selectedAsset else { return }
+        guard let asset = viewer.visibleFileContext?.asset else { return }
         MediaFileActionController.shared.moveToTrash(asset, viewer: viewer)
     }
 

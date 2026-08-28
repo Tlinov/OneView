@@ -62,9 +62,15 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         case #selector(save): viewer.canSaveTextDocument
         case #selector(checkForUpdates): updates.canCheckForUpdates
         case #selector(revealInFinder), #selector(renameFile), #selector(moveFileToTrash):
-            viewer.selectedAsset != nil
+            validateFileAction(menuItem.action)
         default: true
         }
+    }
+
+    private func validateFileAction(_ action: Selector?) -> Bool {
+        action == #selector(revealInFinder)
+            ? viewer.visibleFileContext != nil
+            : viewer.visibleFileContext?.allowsMutation == true
     }
 
     private func applicationMenu() -> NSMenu {

@@ -15,6 +15,16 @@ package final class TextDocumentViewportMemory {
     func remember(_ offset: CGFloat, for documentURL: URL) {
         offsets[documentURL.standardizedFileURL] = max(offset, 0)
     }
+
+    package func rename(from previousURL: URL, to renamedURL: URL) {
+        offsets[renamedURL.standardizedFileURL] = offsets.removeValue(
+            forKey: previousURL.standardizedFileURL
+        )
+    }
+
+    package func forget(_ documentURL: URL) {
+        offsets[documentURL.standardizedFileURL] = nil
+    }
 }
 
 /// Сохраняет viewport видимого документа, пока его атомарная замена не готова.
@@ -90,6 +100,14 @@ final class TextDocumentViewportTransition {
         pendingDocumentID = nil
         pendingArrivingURL = nil
         pendingLeavingURL = nil
+    }
+
+    func acceptRenamedURL(from previousURL: URL, to renamedURL: URL) {
+        guard !isInvalidated else { return }
+        let previousURL = previousURL.standardizedFileURL
+        let renamedURL = renamedURL.standardizedFileURL
+        if pendingArrivingURL == previousURL { pendingArrivingURL = renamedURL }
+        if pendingLeavingURL == previousURL { pendingLeavingURL = renamedURL }
     }
 
     func invalidate() {

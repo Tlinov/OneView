@@ -337,6 +337,24 @@ package final class TextPresentationController: ObservableObject {
     }
 }
 
+package extension TextPresentationController {
+    func prepareForFileMutation() async -> Bool {
+        guard let document, !isInvalidated else { return false }
+        if !editTransitionIsActive {
+            guard await synchronizeActiveEdits() else { return false }
+        }
+        return await document.flush()
+    }
+
+    func acceptRenamedURL(_ renamedURL: URL) {
+        guard let document, !isInvalidated else { return }
+        let previousURL = document.url
+        document.acceptRenamedURL(renamedURL)
+        surface.acceptRenamedURL(from: previousURL, to: renamedURL)
+        applyActiveDocumentUpdate()
+    }
+}
+
 /// Transfers an exact installed bridge candidate from an asynchronous surface
 /// task to its controller. Until validation succeeds, the surface still owns
 /// the candidate and must restore the prior exact frame on every exit.

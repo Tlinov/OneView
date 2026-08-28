@@ -4,9 +4,7 @@
 
 Вердиктом исходного кода владеет canonical команда `make verify`. Она собирает результаты существующих форматных, нативных и release-проверок, но не забирает у них смысл. Принятыми window/scale/viewport владеет AppKit-геометрия и `ViewerPresentationGeometryController`; фактическими text camera и renderer receipts — `TextDocumentViewportController`; фоновым процессом нативных тестов — `NativeTestApplication`.
 
-На точке создания документа commit `1b64c7e…` ещё красный в CI run [33164431036](https://github.com/AmirTlinov/OneView/actions/runs/33164431036). Незакоммиченная true-scale работа остаётся рабочей гипотезой до чистого SHA и полного gate.
-
-Эта WIP меняет сам zoom-контракт: вместо audited readable-floor/renderer-magnification пути она предлагает true `1×` text rendering, reflow и общий window-scale plan. Зелёной базой становится один явно выбранный контракт на clean SHA. Его court должен показать, какое прежнее поведение он сохраняет, а какое намеренно заменяет более сильным пользовательским результатом.
+Зелёная база закреплена commit `d9303ce4c14951dfc49cb5e7958f3190e382f92e`. На нём true `1×` text rendering, reflow и общий window-scale plan стали принятым контрактом, локальный `make verify` прошёл целиком, а GitHub Actions run [33170225926](https://github.com/AmirTlinov/OneView/actions/runs/33170225926) завершился зелёным без повторного запуска.
 
 ## Механизм
 
@@ -29,6 +27,10 @@ Terminal-отказ завершает транзакцию: после двух
 - Исторические failure cases проходят без `sleep`, расширения tolerance и ослабления проверяемого содержания.
 - Four-run последовательность ключевого text window/zoom court зелёная, а закрытие surface освобождает окно и WebView.
 - Renderer rebuild, когда он нужен, даёт byte parity и `sourceDirty=false`.
+
+## Полученные свидетельства
+
+Три исходно красных владельца — application text launch, SVG window/viewport и text camera staging — зелёные внутри канонического gate. Four-run text window/zoom court, physical-geometry assertions, strict concurrency, release tooling, signed development bundle и English/Russian runtime journey прошли на одном clean SHA. Эта точка теперь служит входом для FileTruth, а не рабочей гипотезой.
 
 ## Защищаемые от регрессий свойства
 

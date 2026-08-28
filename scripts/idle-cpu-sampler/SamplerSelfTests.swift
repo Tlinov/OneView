@@ -89,7 +89,7 @@ private func verifyCriticalSamplingClockCadence() throws {
     let delayedUntil = DispatchTime.now().uptimeNanoseconds
         + UInt64(intervalMilliseconds) * 5 * 1_000_000
     while DispatchTime.now().uptimeNanoseconds < delayedUntil {
-        usleep(1_000)
+        usleep(1000)
     }
     let delayedDeliveryCount = try timer.waitForNextTick()
     precondition(delayedDeliveryCount >= 4)

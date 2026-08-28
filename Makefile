@@ -17,6 +17,7 @@ format:
 lint:
 	swiftformat --lint --swift-version 6.0 Sources Tests scripts/*.swift scripts/idle-cpu-sampler/*.swift scripts/presentation-trace-analyzer/*.swift Package.swift
 	swiftlint lint --strict --quiet --cache-path .build/swiftlint-cache Sources Tests
+	actionlint
 
 architecture-verify:
 	/usr/bin/python3 scripts/verify-architecture-boundaries.py --self-test

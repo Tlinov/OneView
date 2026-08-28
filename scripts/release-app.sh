@@ -31,9 +31,10 @@ case "$MODE" in
             print -u2 "release source tree must be clean"
             exit 2
         }
-        EXPECTED_TAG="$(release_tag)"
-        ACTUAL_TAG="$(git -C "$ROOT" describe --tags --exact-match HEAD 2>/dev/null || true)"
-        assert_release_tag "$ACTUAL_TAG"
+        PROMOTION_SHA="${ONEVIEW_EXPECT_SOURCE_COMMIT:-$(
+            git -C "$ROOT" rev-parse --verify HEAD
+        )}"
+        "$ROOT/scripts/reserve-release-tag.sh" verify "$PROMOTION_SHA"
         "$ROOT/scripts/package-app.sh" release distribution
         "$ROOT/scripts/notarize-app.sh" "$ROOT/Build/OneView.app"
         ;;

@@ -91,7 +91,8 @@ fi
     print -u2 "release source tree must be clean"
     exit 2
 }
-assert_release_tag "$(git -C "$ROOT" describe --tags --exact-match HEAD 2>/dev/null || true)"
+PROMOTION_SHA="${ONEVIEW_EXPECT_SOURCE_COMMIT:-$CURRENT_COMMIT}"
+"$ROOT/scripts/reserve-release-tag.sh" verify "$PROMOTION_SHA"
 : "${GH_TOKEN:?GH_TOKEN must be scoped only to the public release repository}"
 : "${SPARKLE_GENERATE_APPCAST:?path to Sparkle 2.9.6 generate_appcast is required}"
 : "${ONEVIEW_SPARKLE_PRIVATE_KEY:?Sparkle EdDSA private key is required}"

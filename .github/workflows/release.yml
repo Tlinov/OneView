@@ -1,8 +1,14 @@
 name: Release
 
 on:
-  push:
-    tags: ['v*.*.*']
+  workflow_dispatch:
+
+env:
+  PROMOTION_SHA: ${{ github.sha }}
+
+concurrency:
+  group: production-release
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -11,9 +17,12 @@ jobs:
   gate:
     runs-on: macos-26-xlarge
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          ref: ${{ env.PROMOTION_SHA }}
+      - name: Bind promotion to current main
+        run: ./scripts/verify-promotion-checkout.sh main "$PROMOTION_SHA"
       - name: Verify macOS 26 arm64 performance host
         run: ./scripts/verify-build-host.sh --performance
       - name: Verify exact manifest release identity
@@ -21,15 +30,15 @@ jobs:
         run: |
           source scripts/release-common.sh
           validate_release_publication_contract
-          assert_release_tag "$GITHUB_REF_NAME"
       - name: Install source check tools
         run: ./scripts/install-source-check-tools.sh >> "$GITHUB_PATH"
-      - run: make release-verify
+      - name: Verify exact source and release evidence
+        run: ONEVIEW_EXPECT_SOURCE_COMMIT="$PROMOTION_SHA" make release-verify
       - name: Preserve exact performance evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: OneView-${{ github.sha }}-release-evidence
+          name: OneView-${{ env.PROMOTION_SHA }}-release-evidence
           path: |
             Build/ReleaseEvidence
             Build/Benchmarks/*.json
@@ -40,44 +49,86 @@ jobs:
   thread-sanitizer:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          ref: ${{ env.PROMOTION_SHA }}
+      - name: Verify exact promotion checkout
+        run: ./scripts/verify-promotion-checkout.sh exact "$PROMOTION_SHA"
       - name: Verify macOS 26 arm64 host
         run: ./scripts/verify-build-host.sh
       - run: make test-tsan
 
-  sign-notarize:
+  reserve-release-tag:
     needs: [gate, thread-sanitizer]
     runs-on: macos-26
     permissions:
       contents: write
-    outputs:
-      version: ${{ steps.release-metadata.outputs.version }}
-      tag: ${{ steps.release-metadata.outputs.tag }}
-      role: ${{ steps.release-metadata.outputs.role }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          ref: ${{ env.PROMOTION_SHA }}
+      - name: Rebind promotion to current main before reserving identity
+        run: ./scripts/verify-promotion-checkout.sh main "$PROMOTION_SHA"
+      - name: Reserve manifest tag at promotion SHA
+        run: ./scripts/reserve-release-tag.sh reserve "$PROMOTION_SHA"
+
+  sign-notarize:
+    needs: reserve-release-tag
+    runs-on: macos-26
+    environment: production-release
+    steps:
+      - name: Require the complete privileged input set
+        shell: zsh {0}
+        env:
+          ONEVIEW_DEVELOPER_ID_P12_BASE64: ${{ secrets.ONEVIEW_DEVELOPER_ID_P12_BASE64 }}
+          ONEVIEW_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.ONEVIEW_DEVELOPER_ID_P12_PASSWORD }}
+          ONEVIEW_NOTARY_API_KEY_BASE64: ${{ secrets.ONEVIEW_NOTARY_API_KEY_BASE64 }}
+          ONEVIEW_NOTARY_KEY_ID: ${{ secrets.ONEVIEW_NOTARY_KEY_ID }}
+          ONEVIEW_NOTARY_ISSUER_ID: ${{ secrets.ONEVIEW_NOTARY_ISSUER_ID }}
+          ONEVIEW_SPARKLE_PRIVATE_KEY: ${{ secrets.ONEVIEW_SPARKLE_PRIVATE_KEY }}
+          ONEVIEW_SPARKLE_PUBLIC_KEY: ${{ secrets.ONEVIEW_SPARKLE_PUBLIC_KEY }}
+          ONEVIEW_RELEASE_REPOSITORY_TOKEN: ${{ secrets.ONEVIEW_RELEASE_REPOSITORY_TOKEN }}
+        run: |
+          missing=()
+          for name in \
+            ONEVIEW_DEVELOPER_ID_P12_BASE64 \
+            ONEVIEW_DEVELOPER_ID_P12_PASSWORD \
+            ONEVIEW_NOTARY_API_KEY_BASE64 \
+            ONEVIEW_NOTARY_KEY_ID \
+            ONEVIEW_NOTARY_ISSUER_ID \
+            ONEVIEW_SPARKLE_PRIVATE_KEY \
+            ONEVIEW_SPARKLE_PUBLIC_KEY \
+            ONEVIEW_RELEASE_REPOSITORY_TOKEN; do
+              [[ -n "${(P)name}" ]] || missing+=("$name")
+          done
+          (( ${#missing} == 0 )) || {
+            print -u2 "production-release is missing: ${missing[*]}"
+            exit 1
+          }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          ref: ${{ env.PROMOTION_SHA }}
+      - name: Verify exact promotion checkout and tag
+        run: |
+          ./scripts/verify-promotion-checkout.sh exact "$PROMOTION_SHA"
+          ./scripts/reserve-release-tag.sh verify "$PROMOTION_SHA"
       - name: Verify macOS 26 arm64 host
         run: ./scripts/verify-build-host.sh
       - name: Restore exact performance evidence
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          name: OneView-${{ github.sha }}-release-evidence
+          name: OneView-${{ env.PROMOTION_SHA }}-release-evidence
           path: Build
       - name: Verify performance evidence identity
         run: ./scripts/package_release_evidence.py verify
-      - id: release-metadata
+      - name: Verify exact manifest release identity
         shell: zsh {0}
         run: |
           source scripts/release-common.sh
           validate_release_publication_contract
-          assert_release_tag "$GITHUB_REF_NAME"
-          echo "version=$(manifest_value marketingVersion string)" >> "$GITHUB_OUTPUT"
-          echo "tag=$(release_tag)" >> "$GITHUB_OUTPUT"
-          echo "role=$(release_role)" >> "$GITHUB_OUTPUT"
       - name: Import exact Developer ID certificate
         env:
           CERTIFICATE_BASE64: ${{ secrets.ONEVIEW_DEVELOPER_ID_P12_BASE64 }}
@@ -99,57 +150,58 @@ jobs:
       - name: Materialize notarization key
         env:
           NOTARY_KEY_BASE64: ${{ secrets.ONEVIEW_NOTARY_API_KEY_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.ONEVIEW_NOTARY_KEY_ID }}
         run: |
-          KEY="$RUNNER_TEMP/AuthKey_${{ secrets.ONEVIEW_NOTARY_KEY_ID }}.p8"
+          KEY="$RUNNER_TEMP/AuthKey_${NOTARY_KEY_ID}.p8"
           printf '%s' "$NOTARY_KEY_BASE64" | base64 --decode > "$KEY"
           chmod 600 "$KEY"
           echo "ONEVIEW_NOTARY_KEY_PATH=$KEY" >> "$GITHUB_ENV"
       - name: Build, sign, notarize and verify exact archive
         env:
+          ONEVIEW_EXPECT_SOURCE_COMMIT: ${{ env.PROMOTION_SHA }}
           ONEVIEW_SPARKLE_PUBLIC_KEY: ${{ secrets.ONEVIEW_SPARKLE_PUBLIC_KEY }}
           ONEVIEW_NOTARY_KEY_ID: ${{ secrets.ONEVIEW_NOTARY_KEY_ID }}
           ONEVIEW_NOTARY_ISSUER_ID: ${{ secrets.ONEVIEW_NOTARY_ISSUER_ID }}
         run: ./scripts/release-app.sh --notarize
       - name: Preserve matching symbols and internal receipts
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           BIN_PATH="$(swift build -c release --arch arm64 --show-bin-path)"
           test "$(dwarfdump --uuid Build/OneView.app/Contents/MacOS/OneView | awk '{print $2}')" = \
             "$(dwarfdump --uuid "$BIN_PATH/OneView.dSYM" | awk '{print $2}')"
           ditto -c -k --keepParent "$BIN_PATH/OneView.dSYM" Build/Releases/OneView.dSYM.zip
           ditto -c -k --keepParent Build/ReleaseEvidence Build/Releases/OneView-Release-Evidence.zip
-          gh release create "$GITHUB_REF_NAME" \
-            Build/Releases/OneView.dSYM.zip \
-            Build/Releases/OneView-Release-Evidence.zip \
-            Build/Releases/notary-result.json \
-            Build/Releases/notary-log.json \
-            Build/Releases/ReleaseReceipt.json \
-            --repo "$GITHUB_REPOSITORY" --title "OneView ${{ steps.release-metadata.outputs.version }} internal receipts" \
-            --notes "Private symbols and notarization evidence for the exact ${{ steps.release-metadata.outputs.role }} candidate."
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: OneView-${{ steps.release-metadata.outputs.tag }}-distribution
+          name: OneView-${{ env.PROMOTION_SHA }}-distribution
           path: Build/Releases
+          if-no-files-found: error
           retention-days: 90
 
   publish:
     needs: sign-notarize
     runs-on: macos-26
+    environment: production-release
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          ref: ${{ env.PROMOTION_SHA }}
+      - name: Verify exact promotion checkout and tag
+        run: |
+          ./scripts/verify-promotion-checkout.sh exact "$PROMOTION_SHA"
+          ./scripts/reserve-release-tag.sh verify "$PROMOTION_SHA"
       - name: Verify macOS 26 arm64 host
         run: ./scripts/verify-build-host.sh
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          name: OneView-${{ needs.sign-notarize.outputs.tag }}-distribution
+          name: OneView-${{ env.PROMOTION_SHA }}-distribution
           path: Build/Releases
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: AmirTlinov/OneView-Releases
           token: ${{ secrets.ONEVIEW_RELEASE_REPOSITORY_TOKEN }}
+          ref: main
+          fetch-depth: 0
           path: Build/PublicReleaseSite
       - name: Restore exact notarized candidate
         run: ditto -x -k Build/Releases/OneView-arm64.zip Build
@@ -165,6 +217,7 @@ jobs:
       - name: Publish immutable binary release and signed appcast
         env:
           GH_TOKEN: ${{ secrets.ONEVIEW_RELEASE_REPOSITORY_TOKEN }}
+          ONEVIEW_EXPECT_SOURCE_COMMIT: ${{ env.PROMOTION_SHA }}
           ONEVIEW_SPARKLE_PRIVATE_KEY: ${{ secrets.ONEVIEW_SPARKLE_PRIVATE_KEY }}
           ONEVIEW_RELEASE_SITE_CHECKOUT: ${{ github.workspace }}/Build/PublicReleaseSite
         run: ./scripts/publish-release.sh --execute

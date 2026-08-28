@@ -41,14 +41,13 @@ fi
 /usr/bin/grep -Fq \
     "(github.event_name == 'push' && github.ref == 'refs/heads/main') ||" \
     .github/workflows/ci.yml
-/usr/bin/grep -Fq "tags: ['v*.*.*']" .github/workflows/release.yml
-/usr/bin/grep -Fq 'assert_release_tag "$GITHUB_REF_NAME"' .github/workflows/release.yml
-/usr/bin/grep -Fq 'role=$(release_role)' .github/workflows/release.yml
+scripts/verify-release-workflow.py --self-test
+scripts/verify-release-workflow.py
 [[ "$(/usr/bin/grep -c 'validate_release_publication_contract' \
     .github/workflows/release.yml)" == 2 ]]
 CONFIRMATION_KEY='ONEVIEW_CONFIRM'_PUBLISH
 if /usr/bin/grep -Rq "$CONFIRMATION_KEY" .github scripts; then
-    print -u2 "the release tag is the publication approval; a second confirmation is not allowed"
+    print -u2 "manual exact-SHA promotion owns approval; a second confirmation is not allowed"
     exit 1
 fi
 /usr/bin/grep -Fq \
@@ -56,6 +55,7 @@ fi
     .github/workflows/release.yml
 /usr/bin/grep -Fq 'SWIFTFORMAT_VERSION="0.60.1"' scripts/install-source-check-tools.sh
 /usr/bin/grep -Fq 'SWIFTLINT_VERSION="0.63.2"' scripts/install-source-check-tools.sh
+/usr/bin/grep -Fq 'ACTIONLINT_VERSION="1.7.12"' scripts/install-source-check-tools.sh
 /usr/bin/grep -Fq 'run: make diagram-renderer-reproducibility' .github/workflows/ci.yml
 [[ "$(/usr/bin/grep -Fc 'ONEVIEW_EXPECT_SOURCE_COMMIT="$GITHUB_SHA" make' \
     .github/workflows/ci.yml)" == 2 ]]
@@ -66,9 +66,9 @@ zsh -n scripts/release-common.sh scripts/package-app.sh scripts/app-bundle-build
     scripts/app-bundle-signer.sh scripts/verify-app.sh \
     scripts/install-app.sh scripts/notarize-app.sh scripts/release-app.sh scripts/publish-release.sh \
     scripts/verify-app-runtime.sh scripts/verify-build-host.sh scripts/install-source-check-tools.sh \
+    scripts/verify-promotion-checkout.sh scripts/reserve-release-tag.sh \
     scripts/verify-oneviewkit-boundary.sh scripts/verify-sparkle-update-integration.sh \
-    scripts/verify-diagram-renderer-provenance.sh \
-    scripts/verify-release-evidence-families.sh \
+    scripts/verify-diagram-renderer-provenance.sh scripts/verify-release-evidence-families.sh \
     scripts/generate-presentation-fidelity-fixtures.sh \
     scripts/run-presentation-fidelity-corpus.sh
 
@@ -104,6 +104,8 @@ scripts/verify-app.sh --self-test
     SWIFTPM_MODULECACHE_OVERRIDE="${SWIFTPM_MODULECACHE_OVERRIDE:-$ROOT/.build/module-cache}" \
     scripts/install-app.sh --self-test
 scripts/publish-release.sh --self-test
+scripts/verify-promotion-checkout.sh --self-test
+scripts/reserve-release-tag.sh --self-test
 scripts/verify-diagram-renderer-provenance.sh --self-test
 scripts/package_release_evidence.py --self-test
 scripts/run-presentation-fidelity-corpus.sh --self-test

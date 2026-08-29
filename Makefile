@@ -1,4 +1,4 @@
-.PHONY: format lint architecture-verify concurrency-verify test test-tsan build app \
+.PHONY: format lint source-preflight architecture-verify concurrency-verify test test-tsan build app \
 	distribution-app install default benchmark diagram-benchmark text-benchmark \
 	native-presentation-benchmark presentation-parity presentation-fidelity \
 	presentation-trace presentation-trace-evidence release-evidence-gates \
@@ -24,6 +24,14 @@ architecture-verify:
 	/usr/bin/python3 scripts/verify-architecture-boundaries.py
 	/usr/bin/python3 scripts/run-isolated-swift-test.py --self-test
 	zsh -n scripts/publish-release.sh scripts/release-publisher/*.sh
+
+source-preflight:
+	/usr/bin/env python3 scripts/verify-source-preflight.py --self-test
+	/usr/bin/env python3 scripts/verify-source-preflight.py
+	/usr/bin/env python3 scripts/verify-ci-workflow.py --self-test
+	/usr/bin/env python3 scripts/verify-ci-workflow.py
+	/usr/bin/env python3 scripts/verify-release-workflow.py --self-test
+	/usr/bin/env python3 scripts/verify-release-workflow.py
 
 concurrency-verify:
 	mkdir -p .build/ModuleCache .build/ConcurrencyHome
@@ -163,7 +171,7 @@ diagram-renderer-verify:
 diagram-renderer-reproducibility:
 	./scripts/verify-diagram-renderer-provenance.sh
 
-verify: lint architecture-verify concurrency-verify trace-tools-verify release-tools-verify test app diagram-renderer-verify
+verify: lint source-preflight architecture-verify concurrency-verify trace-tools-verify release-tools-verify test app diagram-renderer-verify
 	plutil -lint Build/OneView.app/Contents/Info.plist
 	./scripts/verify-app.sh --policy=development Build/OneView.app
 	./scripts/verify-app-runtime.sh Build/OneView.app

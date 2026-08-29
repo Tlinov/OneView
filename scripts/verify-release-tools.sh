@@ -33,14 +33,8 @@ TREE_LINK="$(directory_tree_sha256 "$TREE_FIXTURE")"
 }
 /bin/rm -rf "$TREE_FIXTURE"
 trap - EXIT
-/usr/bin/grep -Fq 'push:' .github/workflows/ci.yml
-if /usr/bin/grep -Fq 'branches: [main]' .github/workflows/ci.yml; then
-    print -u2 "source CI must run for pushes to every branch"
-    exit 1
-fi
-/usr/bin/grep -Fq \
-    "(github.event_name == 'push' && github.ref == 'refs/heads/main') ||" \
-    .github/workflows/ci.yml
+scripts/verify-ci-workflow.py --self-test
+scripts/verify-ci-workflow.py
 scripts/verify-release-workflow.py --self-test
 scripts/verify-release-workflow.py
 [[ "$(/usr/bin/grep -c 'validate_release_publication_contract' \

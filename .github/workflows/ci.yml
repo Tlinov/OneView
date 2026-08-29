@@ -4,16 +4,40 @@ on:
   pull_request:
   push:
   workflow_dispatch:
+    inputs:
+      lane:
+        description: Choose source proof or release evidence
+        required: true
+        default: source
+        type: choice
+        options:
+          - source
+          - release
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ github.event.inputs.lane || 'event' }}
   cancel-in-progress: true
 
 jobs:
+  branch-preflight:
+    if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Verify portable source contracts
+        run: make source-preflight
+
   source-gate:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && inputs.lane == 'source')
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Verify macOS 26 arm64 host
         run: ./scripts/verify-build-host.sh
       - name: Install source check tools
@@ -26,20 +50,20 @@ jobs:
   thread-sanitizer:
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      github.event_name == 'workflow_dispatch'
+      (github.event_name == 'workflow_dispatch' && inputs.lane == 'release')
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Verify macOS 26 arm64 host
         run: ./scripts/verify-build-host.sh
       - name: Run concurrency gate
         run: make test-tsan
 
   release-evidence:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.lane == 'release'
     runs-on: macos-26-xlarge
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Verify macOS 26 arm64 performance host
@@ -50,7 +74,7 @@ jobs:
         run: ONEVIEW_EXPECT_SOURCE_COMMIT="$GITHUB_SHA" make release-verify
       - name: Preserve exact performance evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: OneView-${{ github.sha }}-release-evidence
           path: |

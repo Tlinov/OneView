@@ -45,6 +45,15 @@ make verify
 open Build/OneView.app
 ```
 
+`make verify` остаётся полным продуктовым вердиктом. `make source-preflight` —
+короткая переносимая проверка синтаксиса исходных контрактов, неизменности
+исходного аудита и маршрутов GitHub Actions; она не собирает приложение и не
+подменяет продуктовый вердикт. Поэтому обычный push ветки запускает preflight на
+Linux, pull request и push в `main` запускают полный `make verify` на macOS, а
+ручной запуск отдельно выбирает source proof или release evidence. Только
+release lane добавляет Thread Sanitizer и измеряемый `make release-verify` на
+фиксированном performance runner.
+
 Чтобы установить стабильную копию в `/Applications` и назначить OneView
 системным приложением по умолчанию для всех объявленных media- и
 текстовых форматов:

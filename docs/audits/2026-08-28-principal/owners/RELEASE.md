@@ -4,15 +4,17 @@
 
 `Resources/ReleaseManifest.json` владеет идентичностью выпуска и predecessor. `.github/workflows/release.yml` владеет promotion control plane. Скрипты сборки, подписи, проверки и публикации владеют превращением exact source SHA в exact ZIP и публичные receipts. GitHub Environment `production-release` владеет доступом privileged jobs к восьми release inputs.
 
-Source-механизм D1 реализован на `d636a6c…`, а exact application source `8035c41…` прошёл clean local dry run и полный release-evidence court. Проект ещё не готов к выпуску: в `production-release` находятся только два Sparkle inputs из восьми, шесть остальных ещё не переданы, четыре старые repo-level copies ещё существуют, а GitHub Actions budget останавливает cloud jobs до начала steps. Поэтому пока нет принятого privileged rehearsal, подписанного и нотарифицированного bootstrap или настоящего bootstrap → stable update receipt.
+Source-механизм D1 реализован на `d636a6c…`, а exact application source `8035c41…` прошёл clean local dry run и полный release-evidence court. Платный лимит GitHub Actions снова допускает узкое доказательное окно, но проект ещё не готов к выпуску: в `production-release` находятся только два Sparkle inputs из восьми, шесть остальных ещё не переданы, а четыре старые repo-level copies ещё существуют. Поэтому пока нет принятого privileged rehearsal, подписанного и нотарифицированного bootstrap или настоящего bootstrap → stable update receipt.
 
 ## Механизм
 
 Promotion запускается вручную только с `main` и принимает один `PROMOTION_SHA`, равный `origin/main`. Обычные push и tag проверяют код, но не открывают signing keys. Каждый `uses:` в `release.yml`, включая непривилегированный gate, закреплён полным commit SHA. Signing job заново строит приложение из promotion SHA и доказывает source receipt, Team ID, Hardened Runtime, подпись и notarization.
 
+Обычный CI отделяет ручной source proof от ручного release evidence. Release lane один добавляет Thread Sanitizer и XLarge `release-verify`; параллельный source gate не покупается, потому что `release-verify` уже включает полный `make verify`. `.github/workflows/release.yml` остаётся единственным promotion control plane и единственным путём к `production-release`.
+
 Все восемь inputs — P12/password, notary p8/key ID/issuer ID, Sparkle private/public key и release-repository token — атомарно переезжают в `production-release`; repo-level copies удаляются до первого privileged rehearsal. Fine-grained token видит только repository публикации. Offline recovery copy ключей остаётся вне GitHub.
 
-Tracked renderer проходит отдельный provenance court только в clean CI и release candidate: `npm ci` пересобирает runtime из reviewed source, существующий verifier проверяет metadata/checksums, а `git diff HEAD` вместе с untracked-artifact check требует точного byte parity. Обычный локальный `make verify` сохраняет быстрый verify-only путь.
+Tracked renderer проходит отдельный provenance court только в canonical macOS CI и release candidate: `npm ci` пересобирает runtime из reviewed source, существующий verifier проверяет metadata/checksums, а `git diff HEAD` вместе с untracked-artifact check требует точного byte parity. Обычный локальный `make verify` сохраняет быстрый verify-only путь.
 
 Иконка приложения строится из единственного tracked `Resources/AppIcon.svg` прямо внутри staging bundle. Verifier повторяет это преобразование на том же release host и сравнивает exact ICNS bytes; упаковка больше не переписывает source tree и не маскирует `sourceDirty` различиями системного SVG rasterizer.
 
@@ -32,7 +34,7 @@ Bootstrap становится монотонной последовательн
 
 Отдельный clean worktree exact `d8e76a347b8ecfefa15d1d196a5ea32640b91f7b` собрал distribution app и подписал приложение вместе со всеми компонентами Sparkle существующим `Developer ID Application: FINLEY KIWM Q (M94V58FCVP)`. Строгая проверка получила Team ID `M94V58FCVP`, Hardened Runtime, secure timestamp, CDHash `3c2b1cb62bcd3fb1cf21430e8d321579420d2bc0`, `sourceDirty=false` и тот же public-key hash. `stapler validate` вернул exit 65, потому что ticket ещё отсутствует. Локальный Gatekeeper отключён и поэтому принимает app с явным `source=Unnotarized Developer ID`; это окружение не может подменять notarization receipt.
 
-Полученные свидетельства принимают локальную причинную цепь «исходник → сборка → измерения → упакованные receipts → Sparkle-подпись точных байтов → Developer ID signature». Они ещё не принимают цепь «Environment → notarization → публикация → установленное обновление»: cloud court заблокирован бюджетом Actions, шесть Environment inputs отсутствуют, а offline recovery copy, notary credentials и узкий token репозитория выпусков ещё не получили физические receipts. Эти входы остаются действиями D2, а не данными, которые можно безопасно угадать или обойти.
+Полученные свидетельства принимают локальную причинную цепь «исходник → сборка → измерения → упакованные receipts → Sparkle-подпись точных байтов → Developer ID signature». Они ещё не принимают цепь «Environment → notarization → публикация → установленное обновление»: платный лимит больше не является первым blocker, но шесть Environment inputs отсутствуют, а offline recovery copy, notary credentials и узкий token репозитория выпусков ещё не получили физические receipts. Эти входы остаются действиями D2, а не данными, которые можно безопасно угадать или обойти.
 
 ## Действия
 

@@ -8,6 +8,29 @@ protocol ImageCanvasZoomTransactionParticipant: AnyObject {
     func imageCanvasMagnificationDidEnd()
 }
 
+struct ImageCanvasMagnificationAnchor {
+    let screenPoint: CGPoint?
+    let documentPoint: CGPoint
+}
+
+typealias ImageCanvasMagnificationStep = @MainActor (
+    _ factor: CGFloat,
+    _ anchor: ImageCanvasMagnificationAnchor
+) -> Void
+
+/// A renderer whose viewport crosses a process boundary can admit only one
+/// complete window + canvas + renderer step at a time. Raw trackpad packets are
+/// coalesced behind that visible-frame receipt instead of queuing conflicting
+/// geometry in two processes.
+@MainActor
+protocol ImageCanvasMagnificationStepScheduling: AnyObject {
+    func imageCanvasScheduleMagnificationStep(
+        factor: CGFloat,
+        anchor: ImageCanvasMagnificationAnchor,
+        perform: @escaping ImageCanvasMagnificationStep
+    )
+}
+
 struct ImageCanvasMagnificationTransactionState {
     var isActive = false
     var owner: ObjectIdentifier?
@@ -16,6 +39,10 @@ struct ImageCanvasMagnificationTransactionState {
 extension ImageCanvasScrollView {
     var magnificationTransactionParticipant: ImageCanvasZoomTransactionParticipant? {
         documentView as? ImageCanvasZoomTransactionParticipant
+    }
+
+    var magnificationStepScheduler: ImageCanvasMagnificationStepScheduling? {
+        documentView as? ImageCanvasMagnificationStepScheduling
     }
 
     func synchronizeMagnificationTransactionOwner() {

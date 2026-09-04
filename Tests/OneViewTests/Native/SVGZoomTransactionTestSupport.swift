@@ -157,6 +157,19 @@ final class SVGZoomHarness {
         return false
     }
 
+    func waitForSettlement(timeout: Duration = .seconds(3)) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while ContinuousClock.now < deadline {
+            let isSettled = presentation.canvasView.magnificationIsSettled
+                && !presentation.canvasView.hasMagnificationRecoveryCover
+            if isSettled {
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        return false
+    }
+
     func viewportMetrics() async throws -> (width: CGFloat, height: CGFloat) {
         let value = try await presentation.evaluateInSVGDocument(
             """

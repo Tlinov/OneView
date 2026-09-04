@@ -43,11 +43,9 @@ extension ImageCanvasScrollView {
 
     func updateDocumentFrameForWindowTransition() {
         guard let documentView, imagePointSize.width > 0, imagePointSize.height > 0 else { return }
-        synchronizeDeferredLayoutOwner()
         let frameSize: CGSize
         if contentScalingMode == .documentResize {
             let followsWindowTarget = windowTarget != nil
-                && !deferredMagnificationState.isLiveTransformActive
                 && contentSize.width > 0
                 && contentSize.height > 0
             if followsWindowTarget {
@@ -58,14 +56,9 @@ extension ImageCanvasScrollView {
                     contentSize
                 }
             } else {
-                let layoutMagnification = deferredDocumentScaling == nil
-                    ? presentationMagnification
-                    : deferredMagnificationState.layoutMagnification
-                    ?? deferredDocumentScaling?.imageCanvasLayoutMagnification
-                    ?? presentationMagnification
                 frameSize = CGSize(
-                    width: imagePointSize.width * layoutMagnification,
-                    height: imagePointSize.height * layoutMagnification
+                    width: imagePointSize.width * presentationMagnification,
+                    height: imagePointSize.height * presentationMagnification
                 )
             }
         } else if windowTarget != nil, contentSize.width > 0, contentSize.height > 0 {

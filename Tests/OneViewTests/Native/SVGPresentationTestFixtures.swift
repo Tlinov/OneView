@@ -68,6 +68,40 @@ struct StaticStyledSVGFixture {
     }
 }
 
+struct VectorDetailSVGFixture {
+    let directory: URL
+    let url: URL
+
+    init() throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-vector-detail-svg-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        url = directory.appendingPathComponent("vector-detail.svg")
+        try Data(
+            """
+            <svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 400 200">
+              <rect width="400" height="200" fill="white"/>
+              <path d="M18 18 L164 178 Q116 94 32 152"
+                    fill="none" stroke="#111" stroke-width="0.75"/>
+              <path d="M238 164 C268 22 344 24 384 148"
+                    fill="none" stroke="#111" stroke-width="0.75"/>
+              <circle cx="318" cy="96" r="42.5"
+                      fill="none" stroke="#111" stroke-width="0.75"/>
+              <line x1="200" y1="28" x2="200" y2="172"
+                    stroke="#111" stroke-width="0.75"/>
+              <text x="24" y="96" font-family="sans-serif" font-size="8" fill="#111">
+                vector detail 0123456789
+              </text>
+            </svg>
+            """.utf8
+        ).write(to: url)
+    }
+
+    func cleanUp() {
+        try? FileManager.default.removeItem(at: directory)
+    }
+}
+
 struct RelativeStylesheetSVGFixture {
     let directory: URL
     let url: URL

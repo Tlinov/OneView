@@ -5,50 +5,27 @@ import Testing
 @preconcurrency import WebKit
 
 @MainActor
-final class SVGViewportTransactionHarness {
-    let webView: WKWebView
-    let canvasView: SVGCanvasView
-    let transaction: SVGViewportTransaction
-
-    init(
-        frameProbe: WebKitFrameProbe,
-        readinessPolicy: SVGReadinessPolicy
-    ) {
-        webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 240, height: 120))
-        canvasView = SVGCanvasView(webView: webView)
-        canvasView.frame = CGRect(x: 0, y: 0, width: 240, height: 120)
-        canvasView.layoutSubtreeIfNeeded()
-        transaction = SVGViewportTransaction(
-            webView: webView,
-            canvasView: canvasView,
-            frameProbe: frameProbe,
-            readinessPolicy: readinessPolicy
-        )
-    }
-}
-
-@MainActor
 final class SVGZoomHarness {
     let viewport = CGSize(width: 400, height: 200)
-    let fixture: LiveSVGFixture
     let presentation: SVGPresentationController
     let scrollView: ImageCanvasScrollView
     let window: NSWindow
+    private let fixtureCleanup: () -> Void
 
     var physicalPixelTolerance: CGFloat {
         1 / max(window.backingScaleFactor, 1) + 0.001
     }
 
     private init(
-        fixture: LiveSVGFixture,
         presentation: SVGPresentationController,
         scrollView: ImageCanvasScrollView,
-        window: NSWindow
+        window: NSWindow,
+        fixtureCleanup: @escaping () -> Void
     ) {
-        self.fixture = fixture
         self.presentation = presentation
         self.scrollView = scrollView
         self.window = window
+        self.fixtureCleanup = fixtureCleanup
     }
 
     static func make(
@@ -56,8 +33,34 @@ final class SVGZoomHarness {
         readinessPolicy: SVGReadinessPolicy = .production
     ) async throws -> SVGZoomHarness {
         let fixture = try LiveSVGFixture()
+        return try await make(
+            sourceURL: fixture.url,
+            autoplay: autoplay,
+            readinessPolicy: readinessPolicy,
+            fixtureCleanup: fixture.cleanUp
+        )
+    }
+
+    static func makeVectorDetail(
+        readinessPolicy: SVGReadinessPolicy = .production
+    ) async throws -> SVGZoomHarness {
+        let fixture = try VectorDetailSVGFixture()
+        return try await make(
+            sourceURL: fixture.url,
+            autoplay: false,
+            readinessPolicy: readinessPolicy,
+            fixtureCleanup: fixture.cleanUp
+        )
+    }
+
+    private static func make(
+        sourceURL: URL,
+        autoplay: Bool,
+        readinessPolicy: SVGReadinessPolicy,
+        fixtureCleanup: @escaping () -> Void
+    ) async throws -> SVGZoomHarness {
         let presentation = try SVGPresentationController(
-            source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
+            source: SVGPreparedSourceLoader.loadSynchronously(sourceURL),
             autoplay: autoplay,
             readinessPolicy: readinessPolicy
         )
@@ -78,17 +81,17 @@ final class SVGZoomHarness {
         scrollView.layoutSubtreeIfNeeded()
         scrollView.fitImage()
         return SVGZoomHarness(
-            fixture: fixture,
             presentation: presentation,
             scrollView: scrollView,
-            window: window
+            window: window,
+            fixtureCleanup: fixtureCleanup
         )
     }
 
     func cleanUp() {
         presentation.invalidate()
         window.orderOut(nil)
-        fixture.cleanUp()
+        fixtureCleanup()
     }
 
     func pinch(_ phase: NSEvent.Phase, magnification: CGFloat, anchor: CGPoint) {
@@ -123,18 +126,23 @@ final class SVGZoomHarness {
         #expect(renderedSize.height - viewport.height <= physicalPixelTolerance)
     }
 
-    func expectStableLiveCompositor() async throws {
-        let metrics = try await viewportMetrics()
-        #expect(presentation.canvasView.frame.size == viewport)
-        #expect(abs(presentation.canvasView.renderingMagnification - 1) < 0.001)
-        #expect(abs(metrics.width - 400) < 0.01)
-        #expect(abs(metrics.height - 200) < 0.01)
-        #expect(abs(scrollView.magnification - scrollView.presentationMagnification) < 0.001)
-    }
-
-    func observeBufferAndExactTarget(_ target: CGFloat) async -> Bool {
-        await waitForExactTarget(target)
-            && presentation.canvasView.lastZoomRefinementUsedBuffer
+    func expectLiveVectorTarget(_ target: CGFloat) async throws {
+        let expectedSize = CGSize(width: 400 * target, height: 200 * target)
+        #expect(abs(presentation.canvasView.frame.width - expectedSize.width) < 0.001)
+        #expect(abs(presentation.canvasView.frame.height - expectedSize.height) < 0.001)
+        #expect(abs(presentation.canvasView.renderingMagnification - target) < 0.001)
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(500))
+        var metrics = try await viewportMetrics()
+        while ContinuousClock.now < deadline {
+            guard abs(metrics.width - 400) >= 1 || abs(metrics.height - 200) >= 1 else { break }
+            try await Task.sleep(for: .milliseconds(2))
+            metrics = try await viewportMetrics()
+        }
+        #expect(abs(metrics.width - 400) < 1)
+        #expect(abs(metrics.height - 200) < 1)
+        #expect(abs(scrollView.magnification - 1) < 0.001)
+        #expect(!presentation.canvasView.hasMagnificationRecoveryCover)
+        #expect(presentation.canvasView.renderingView.layer?.affineTransform().isIdentity == true)
     }
 
     func waitForExactTarget(
@@ -174,9 +182,76 @@ final class SVGZoomHarness {
         return try #require(value as? NSNumber).doubleValue
     }
 
+    func visibleSnapshot() async throws -> NSImage {
+        let webView = presentation.canvasView.renderingView
+        let visibleCanvasRect = presentation.canvasView.visibleRect.isEmpty
+            ? presentation.canvasView.bounds
+            : presentation.canvasView.visibleRect
+        let configuration = WKSnapshotConfiguration()
+        configuration.rect = webView.convert(
+            visibleCanvasRect,
+            from: presentation.canvasView
+        ).intersection(webView.bounds)
+        configuration.afterScreenUpdates = true
+        return try await WebKitFrameProbe().snapshot(
+            of: webView,
+            configuration: configuration,
+            timeout: .seconds(2)
+        )
+    }
+
     private func isExactTarget(_ target: CGFloat) -> Bool {
         abs(presentation.canvasView.renderingMagnification - target) < 0.001
             && abs(scrollView.magnification - 1) < 0.001
-            && !presentation.canvasView.hasMagnificationTransitionBuffer
+            && !presentation.canvasView.hasMagnificationRecoveryCover
+            && presentation.canvasView.magnificationIsSettled
     }
+}
+
+func svgSnapshotDifference(_ lhs: NSImage, _ rhs: NSImage) throws -> (mean: Double, max: Int) {
+    var lhsRect = CGRect(origin: .zero, size: lhs.size)
+    var rhsRect = CGRect(origin: .zero, size: rhs.size)
+    let lhsImage = try #require(lhs.cgImage(forProposedRect: &lhsRect, context: nil, hints: nil))
+    let rhsImage = try #require(rhs.cgImage(forProposedRect: &rhsRect, context: nil, hints: nil))
+    #expect(lhsImage.width == rhsImage.width)
+    #expect(lhsImage.height == rhsImage.height)
+    #expect(lhsImage.bytesPerRow == rhsImage.bytesPerRow)
+    let lhsData = try #require(lhsImage.dataProvider?.data as Data?)
+    let rhsData = try #require(rhsImage.dataProvider?.data as Data?)
+    #expect(lhsData.count == rhsData.count)
+    guard lhsData.count == rhsData.count, !lhsData.isEmpty else { return (.infinity, 255) }
+    var total = 0
+    var maximum = 0
+    for (left, right) in zip(lhsData, rhsData) {
+        let delta = abs(Int(left) - Int(right))
+        total += delta
+        maximum = max(maximum, delta)
+    }
+    return (Double(total) / Double(lhsData.count), maximum)
+}
+
+func svgEdgeTransitionWidth(_ image: NSImage) throws -> Double {
+    var imageRect = CGRect(origin: .zero, size: image.size)
+    let cgImage = try #require(image.cgImage(forProposedRect: &imageRect, context: nil, hints: nil))
+    let bitmap = NSBitmapImageRep(cgImage: cgImage)
+    let centerX = bitmap.pixelsWide / 2
+    let centerY = bitmap.pixelsHigh / 2
+    let xRange = max(centerX - 12, 0) ... min(centerX + 12, bitmap.pixelsWide - 1)
+    let yRange = max(centerY - 2, 0) ... min(centerY + 2, bitmap.pixelsHigh - 1)
+    var transition = 0.0
+    var rows = 0
+    for pixelY in yRange {
+        rows += 1
+        for pixelX in xRange {
+            guard let color = bitmap.colorAt(x: pixelX, y: pixelY)?.usingColorSpace(.deviceRGB) else {
+                continue
+            }
+            let luminance = 0.2126 * color.redComponent
+                + 0.7152 * color.greenComponent
+                + 0.0722 * color.blueComponent
+            let coverage = 1 - luminance
+            transition += 4 * coverage * (1 - coverage)
+        }
+    }
+    return transition / Double(max(rows, 1))
 }

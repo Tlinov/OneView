@@ -32,14 +32,14 @@ package final class SVGPresentationController: NSObject, ObservableObject {
     private var navigationReceipt: WebKitFrameProbe.NavigationReceipt?
     private var isPrepared = false
     private var isInvalidated = false
-    private lazy var viewportTransaction = SVGViewportTransaction(
+    private lazy var viewportController = SVGViewportController(
         webView: webView,
         canvasView: canvasView,
         frameProbe: frameProbe,
         readinessPolicy: readinessPolicy,
         readinessClock: readinessClock,
-        recoveryRequest: { [weak self] magnification in
-            self?.beginViewportRecovery(at: magnification)
+        recoveryRequest: { [weak self] in
+            self?.beginViewportRecovery()
         }
     )
 
@@ -85,7 +85,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         webView.navigationDelegate = self
         webView.allowsMagnification = false
         webView.underPageBackgroundColor = .clear
-        canvasView.viewportTransaction = viewportTransaction
+        canvasView.viewportController = viewportController
         canvasView.inputSurface.assetURL = fileURL
         canvasView.inputSurface.copyToPasteboard = { [weak self] pasteboard in
             self?.copyDocument(to: pasteboard) == true
@@ -162,7 +162,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         viewportRecoveryTask = nil
         navigationReceipt?.cancel()
         navigationReceipt = nil
-        viewportTransaction.invalidate()
+        viewportController.invalidate()
         canvasView.invalidateInteractionRouting()
         webView.stopLoading()
         webView.navigationDelegate = nil
@@ -243,15 +243,19 @@ private extension SVGPresentationController {
         }
         let configuration = WKSnapshotConfiguration()
         configuration.rect = bounds
-        _ = try await frameProbe.snapshot(
+        let image = try await frameProbe.snapshot(
             of: webView,
             configuration: configuration,
             timeout: deadline.remaining()
         )
         try deadline.check()
+        viewportController.commitInitialFrame(
+            image,
+            magnification: webView.magnification
+        )
     }
 
-    private func beginViewportRecovery(at magnification: CGFloat) {
+    private func beginViewportRecovery() {
         guard !isInvalidated, terminalSessionFailure == nil else { return }
         viewportRecoveryRevision &+= 1
         let revision = viewportRecoveryRevision
@@ -268,10 +272,7 @@ private extension SVGPresentationController {
                     x: canvasView.bounds.midX,
                     y: canvasView.bounds.midY
                 )
-                try await viewportTransaction.completeRecovery(
-                    at: magnification,
-                    centeredAt: center
-                )
+                try await viewportController.completeRecovery(centeredAt: center)
             } catch {
                 guard viewportRecoveryRevision == revision,
                       !Task.isCancelled,
@@ -296,10 +297,10 @@ private extension SVGPresentationController {
         recoveryTask = nil
         viewportRecoveryTask?.cancel()
         viewportRecoveryTask = nil
-        // A terminal session outcome retires the compositor transaction it
-        // owns. Leaving its bitmap cover mounted would create a third,
-        // ownerless presentation after ViewerModel publishes the failure.
-        viewportTransaction.invalidate()
+        // A terminal session outcome retires its recovery surface. Leaving the
+        // cover mounted would create an ownerless presentation after
+        // ViewerModel publishes the failure.
+        viewportController.invalidate()
         webView.stopLoading()
         sessionFailureHandler?(error)
     }
@@ -389,9 +390,7 @@ extension SVGPresentationController: WKNavigationDelegate {
         preparationTask = nil
         viewportRecoveryRevision &+= 1
         let revision = viewportRecoveryRevision
-        let recoveryMagnification = viewportTransaction.hasRecoveryCover
-            ? viewportTransaction.layoutMagnification
-            : nil
+        viewportController.beginExternalRecovery()
         viewportRecoveryTask?.cancel()
         viewportRecoveryTask = nil
         recoveryTask?.cancel()
@@ -408,16 +407,13 @@ extension SVGPresentationController: WKNavigationDelegate {
                 guard viewportRecoveryRevision == revision, !isInvalidated else {
                     return
                 }
-                if let recoveryMagnification {
-                    canvasView.layoutSubtreeIfNeeded()
-                    try await viewportTransaction.completeRecovery(
-                        at: recoveryMagnification,
-                        centeredAt: CGPoint(
-                            x: canvasView.bounds.midX,
-                            y: canvasView.bounds.midY
-                        )
+                canvasView.layoutSubtreeIfNeeded()
+                try await viewportController.completeRecovery(
+                    centeredAt: CGPoint(
+                        x: canvasView.bounds.midX,
+                        y: canvasView.bounds.midY
                     )
-                }
+                )
             } catch {
                 guard viewportRecoveryRevision == revision,
                       !Task.isCancelled,

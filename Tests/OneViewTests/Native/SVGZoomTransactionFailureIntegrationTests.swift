@@ -1,57 +1,11 @@
 import AppKit
-import Foundation
 @testable import OneView
 import Testing
 @preconcurrency import WebKit
 
 extension SVGZoomTransactionIntegrationTests {
     @MainActor
-    @Test func missingTransitionSnapshotLeavesTheExactViewportUnchanged() async throws {
-        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 240, height: 120))
-        let canvasView = SVGCanvasView(webView: webView)
-        canvasView.frame = CGRect(x: 0, y: 0, width: 240, height: 120)
-        canvasView.layoutSubtreeIfNeeded()
-        let probe = WebKitFrameProbe(snapshotStarter: { _, _, _ in })
-        let policy = SVGReadinessPolicy(
-            navigationTimeout: .milliseconds(50),
-            firstFrameTimeout: .milliseconds(50),
-            zoomTimeout: .milliseconds(30),
-            rollbackTimeout: .milliseconds(30)
-        )
-        let transaction = SVGViewportTransaction(
-            webView: webView,
-            canvasView: canvasView,
-            frameProbe: probe,
-            readinessPolicy: policy
-        )
-        var appliedMagnifications: [CGFloat] = []
-        var outcomes: [SVGViewportTransaction.Outcome] = []
-
-        transaction.refine(
-            to: 1.5,
-            applyGeometry: { magnification in
-                appliedMagnifications.append(magnification)
-                return CGPoint(x: 120, y: 60)
-            },
-            completion: { outcomes.append($0) }
-        )
-        try await waitForOutcome(in: outcomes)
-
-        #expect(outcomes == [.rolledBack(magnification: 1)])
-        #expect(appliedMagnifications.isEmpty)
-        #expect(transaction.layoutMagnification == 1)
-        #expect(!transaction.needsRefinement)
-        #expect(!transaction.hasTransitionBuffer)
-        #expect(!transaction.hasRecoveryCover)
-        #expect(!transaction.lastRefinementUsedBuffer)
-    }
-
-    @MainActor
-    @Test func exactTargetUsesOneAnimationFrameReceiptAndOneProofSnapshot() async throws {
-        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 240, height: 120))
-        let canvasView = SVGCanvasView(webView: webView)
-        canvasView.frame = CGRect(x: 0, y: 0, width: 240, height: 120)
-        canvasView.layoutSubtreeIfNeeded()
+    @Test func exactTargetUsesOneReceiptAndOneUndisplayedProofSnapshot() async throws {
         var snapshotCount = 0
         var receiptCount = 0
         let probe = WebKitFrameProbe(
@@ -61,49 +15,32 @@ extension SVGZoomTransactionIntegrationTests {
             },
             asyncJavaScriptStarter: { _, _, _, completion in
                 receiptCount += 1
-                completion(.success([
-                    "width": 160,
-                    "height": 80,
-                ]))
+                completion(.success(["width": 160, "height": 80]))
             }
         )
-        let transaction = SVGViewportTransaction(
-            webView: webView,
-            canvasView: canvasView,
-            frameProbe: probe,
-            readinessPolicy: shortReadinessPolicy
-        )
-        var outcomes: [SVGViewportTransaction.Outcome] = []
-        var appliedMagnifications: [CGFloat] = []
+        let harness = SVGViewportControllerHarness(frameProbe: probe)
 
-        transaction.refine(
-            to: 1.5,
-            applyGeometry: { magnification in
-                appliedMagnifications.append(magnification)
-                return CGPoint(x: 120, y: 60)
-            },
-            completion: { outcomes.append($0) }
-        )
-        try await waitForOutcome(in: outcomes)
+        harness.controller.beginMagnification()
+        harness.controller.apply(1.5, centeredAt: CGPoint(x: 120, y: 60))
+        #expect(harness.webView.magnification == 1.5)
+        #expect(!harness.controller.hasRecoveryCover)
+        harness.controller.endMagnification()
+        try await waitUntil { harness.controller.phase == .stable }
 
-        #expect(outcomes == [.committed(magnification: 1.5)])
-        #expect(appliedMagnifications == [1.5])
+        #expect(harness.controller.committedMagnification == 1.5)
         #expect(receiptCount == 1)
-        #expect(snapshotCount == 2)
-        #expect(!transaction.needsRefinement)
-        #expect(!transaction.hasTransitionBuffer)
-        #expect(!transaction.hasRecoveryCover)
+        #expect(snapshotCount == 1)
+        #expect(!harness.controller.hasRecoveryCover)
     }
 
     @MainActor
-    @Test func failedTargetProofRollsBothOwnersBackUnderTheBuffer() async throws {
-        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 240, height: 120))
-        let canvasView = SVGCanvasView(webView: webView)
-        canvasView.frame = CGRect(x: 0, y: 0, width: 240, height: 120)
-        canvasView.layoutSubtreeIfNeeded()
+    @Test func rejectedTargetUsesOnlyTheLastStableFrameDuringRecovery() async throws {
+        var snapshotCount = 0
         var receiptCount = 0
+        var recoveryRequests = 0
         let probe = WebKitFrameProbe(
             snapshotStarter: { webView, _, completion in
+                snapshotCount += 1
                 completion(.success(NSImage(size: webView.bounds.size)))
             },
             asyncJavaScriptStarter: { _, _, _, completion in
@@ -111,43 +48,68 @@ extension SVGZoomTransactionIntegrationTests {
                 if receiptCount == 1 {
                     completion(.failure(PresentationPreparationError.timedOut))
                 } else {
-                    completion(.success([
-                        "width": 240,
-                        "height": 120,
-                    ]))
+                    completion(.success(["width": 160, "height": 80]))
                 }
             }
         )
-        let transaction = SVGViewportTransaction(
-            webView: webView,
-            canvasView: canvasView,
+        let harness = SVGViewportControllerHarness(
             frameProbe: probe,
-            readinessPolicy: shortReadinessPolicy
+            recoveryRequest: { recoveryRequests += 1 }
         )
-        var outcomes: [SVGViewportTransaction.Outcome] = []
-        var appliedMagnifications: [CGFloat] = []
-
-        transaction.refine(
-            to: 1.5,
-            applyGeometry: { magnification in
-                appliedMagnifications.append(magnification)
-                return CGPoint(x: 120, y: 60)
-            },
-            completion: { outcomes.append($0) }
+        harness.controller.commitInitialFrame(
+            NSImage(size: harness.webView.bounds.size),
+            magnification: 1
         )
-        try await waitForOutcome(in: outcomes)
 
-        #expect(outcomes == [.rolledBack(magnification: 1)])
-        #expect(appliedMagnifications == [1.5, 1])
+        harness.controller.beginMagnification()
+        harness.controller.apply(1.5, centeredAt: CGPoint(x: 120, y: 60))
+        harness.controller.endMagnification()
+        try await waitUntil { harness.controller.phase == .recovering }
+
+        #expect(recoveryRequests == 1)
+        #expect(harness.controller.hasRecoveryCover)
+        #expect(harness.canvasView.subviews.count == 3)
+
+        try await harness.controller.completeRecovery(centeredAt: CGPoint(x: 120, y: 60))
+
+        #expect(harness.controller.phase == .stable)
+        #expect(harness.controller.committedMagnification == 1.5)
         #expect(receiptCount == 2)
-        #expect(transaction.layoutMagnification == 1)
-        #expect(!transaction.needsRefinement)
-        #expect(!transaction.hasTransitionBuffer)
-        #expect(!transaction.hasRecoveryCover)
+        #expect(snapshotCount == 2)
+        #expect(!harness.controller.hasRecoveryCover)
+        #expect(harness.canvasView.subviews.count == 2)
     }
 
     @MainActor
-    @Test func failedRetargetRestoresTheEarlierUncommittedMutation() async throws {
+    @Test func settlementUsesWebKitsLogicalViewportDuringAWindowMorph() async throws {
+        let probe = WebKitFrameProbe(
+            snapshotStarter: { webView, _, completion in
+                completion(.success(NSImage(size: webView.bounds.size)))
+            },
+            asyncJavaScriptStarter: { _, _, _, completion in
+                completion(.success(["width": 160, "height": 80]))
+            }
+        )
+        let harness = SVGViewportControllerHarness(frameProbe: probe)
+        harness.canvasView.imageCanvasWindowSurfaceTransitionDidChange(
+            .active(.init(revision: 1, targetViewport: CGSize(width: 240, height: 120)))
+        )
+        harness.canvasView.frame.size = CGSize(width: 300, height: 150)
+        harness.canvasView.layoutSubtreeIfNeeded()
+        #expect(harness.webView.bounds.size == CGSize(width: 240, height: 120))
+        #expect(harness.webView.layer?.affineTransform().isIdentity == false)
+
+        harness.controller.beginMagnification()
+        harness.controller.apply(1.5, centeredAt: CGPoint(x: 120, y: 60))
+        harness.controller.endMagnification()
+        try await waitUntil { harness.controller.phase == .stable }
+
+        #expect(harness.controller.committedMagnification == 1.5)
+        #expect(!harness.controller.hasRecoveryCover)
+    }
+
+    @MainActor
+    @Test func webContentTerminationRestoresTheLatestIntendedMagnification() async throws {
         var receiptCount = 0
         let probe = WebKitFrameProbe(
             snapshotStarter: { webView, _, completion in
@@ -155,123 +117,139 @@ extension SVGZoomTransactionIntegrationTests {
             },
             asyncJavaScriptStarter: { _, _, _, completion in
                 receiptCount += 1
-                if receiptCount > 1 {
-                    completion(.success([
-                        "width": 240,
-                        "height": 120,
-                    ]))
-                }
+                completion(.success(["width": 120, "height": 60]))
             }
         )
-        let harness = SVGViewportTransactionHarness(
-            frameProbe: probe,
-            readinessPolicy: shortReadinessPolicy
+        let harness = SVGViewportControllerHarness(frameProbe: probe)
+        harness.controller.commitInitialFrame(
+            NSImage(size: harness.webView.bounds.size),
+            magnification: 1
         )
-        let transaction = harness.transaction
-        var firstOutcomes: [SVGViewportTransaction.Outcome] = []
-        var secondOutcomes: [SVGViewportTransaction.Outcome] = []
-        var appliedMagnifications: [CGFloat] = []
+        harness.controller.beginMagnification()
+        harness.controller.apply(2, centeredAt: CGPoint(x: 120, y: 60))
 
-        transaction.refine(
-            to: 1.5,
-            applyGeometry: { magnification in
-                appliedMagnifications.append(magnification)
-                return CGPoint(x: 120, y: 60)
-            },
-            completion: { firstOutcomes.append($0) }
-        )
-        let clock = ContinuousClock()
-        let firstMutationDeadline = clock.now.advanced(by: .milliseconds(300))
-        while receiptCount == 0, clock.now < firstMutationDeadline {
-            try await Task.sleep(for: .milliseconds(2))
-        }
+        harness.controller.beginExternalRecovery()
+        #expect(harness.controller.phase == .recovering)
+        #expect(harness.controller.hasRecoveryCover)
+
+        try await harness.controller.completeRecovery(centeredAt: CGPoint(x: 120, y: 60))
+
         #expect(receiptCount == 1)
-        #expect(appliedMagnifications == [1.5])
-        #expect(transaction.hasTransitionBuffer)
-
-        transaction.refine(
-            to: 2,
-            applyGeometry: { magnification in
-                appliedMagnifications.append(magnification)
-                return magnification == 2 ? nil : CGPoint(x: 120, y: 60)
-            },
-            completion: { secondOutcomes.append($0) }
-        )
-        try await waitForOutcome(in: secondOutcomes)
-
-        let rolledBack = SVGViewportTransaction.Outcome.rolledBack(magnification: 1)
-        #expect(firstOutcomes == [rolledBack])
-        #expect(secondOutcomes == [rolledBack])
-        #expect(appliedMagnifications == [1.5, 2, 1])
-        #expect(receiptCount == 2)
-        #expect(transaction.layoutMagnification == 1)
-        #expect(!transaction.needsRefinement)
-        #expect(!transaction.hasTransitionBuffer)
-        #expect(!transaction.hasRecoveryCover)
+        #expect(harness.controller.phase == .stable)
+        #expect(harness.controller.committedMagnification == 2)
+        #expect(harness.webView.magnification == 2)
+        #expect(!harness.controller.hasRecoveryCover)
     }
 
     @MainActor
-    @Test func failedRollbackTransfersTheExactBufferToRecovery() async throws {
-        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 240, height: 120))
-        let canvasView = SVGCanvasView(webView: webView)
-        canvasView.frame = CGRect(x: 0, y: 0, width: 240, height: 120)
-        canvasView.layoutSubtreeIfNeeded()
+    @Test func recoveryCoverCropsLargeProofsAndDisplaysThemWithoutResampling() throws {
+        let harness = SVGViewportControllerHarness(frameProbe: WebKitFrameProbe())
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 4096,
+            pixelsHigh: 32,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        let proof = NSImage(size: CGSize(width: 2048, height: 16))
+        proof.addRepresentation(bitmap)
+        harness.controller.commitInitialFrame(proof, magnification: 1)
+
+        harness.controller.beginExternalRecovery()
+
+        let cover = try #require(harness.canvasView.subviews.compactMap { $0 as? NSImageView }
+            .first { $0 !== harness.canvasView.inputSurface })
+        var rect = try CGRect(origin: .zero, size: #require(cover.image).size)
+        let crop = try #require(cover.image?.cgImage(
+            forProposedRect: &rect,
+            context: nil,
+            hints: nil
+        ))
+        #expect(crop.width == 2048)
+        #expect(crop.height == 32)
+        #expect(cover.imageScaling == .scaleNone)
+    }
+
+    @MainActor
+    @Test func recoveryRepeatsItsProofWhenTheIntendedScaleChangesMidflight() async throws {
+        var receiptCallbacks: [WebKitFrameProbe.JavaScriptCompletion] = []
         let probe = WebKitFrameProbe(
             snapshotStarter: { webView, _, completion in
                 completion(.success(NSImage(size: webView.bounds.size)))
             },
-            asyncJavaScriptStarter: { _, _, _, _ in }
+            asyncJavaScriptStarter: { _, _, _, completion in
+                receiptCallbacks.append(completion)
+            }
         )
-        let transaction = SVGViewportTransaction(
-            webView: webView,
-            canvasView: canvasView,
-            frameProbe: probe,
-            readinessPolicy: shortReadinessPolicy
+        let harness = SVGViewportControllerHarness(frameProbe: probe)
+        harness.controller.commitInitialFrame(
+            NSImage(size: harness.webView.bounds.size),
+            magnification: 1
         )
-        var outcomes: [SVGViewportTransaction.Outcome] = []
-        var appliedMagnifications: [CGFloat] = []
+        harness.controller.beginExternalRecovery()
+        harness.controller.apply(1.5, centeredAt: CGPoint(x: 120, y: 60))
+        let recovery = Task { @MainActor in
+            try await harness.controller.completeRecovery(centeredAt: CGPoint(x: 120, y: 60))
+        }
+        try await waitUntil { receiptCallbacks.count == 1 }
 
-        transaction.refine(
-            to: 1.5,
-            applyGeometry: { magnification in
-                appliedMagnifications.append(magnification)
-                return CGPoint(x: 120, y: 60)
-            },
-            completion: { outcomes.append($0) }
-        )
-        try await waitForOutcome(in: outcomes)
+        harness.controller.apply(2, centeredAt: CGPoint(x: 120, y: 60))
+        receiptCallbacks.removeFirst()(.success(["width": 160, "height": 80]))
+        try await waitUntil { receiptCallbacks.count == 1 }
+        receiptCallbacks.removeFirst()(.success(["width": 120, "height": 60]))
+        try await recovery.value
 
-        #expect(outcomes == [.failed(magnification: 1)])
-        #expect(appliedMagnifications == [1.5, 1])
-        #expect(transaction.layoutMagnification == 1)
-        #expect(transaction.needsRefinement)
-        #expect(!transaction.hasTransitionBuffer)
-        #expect(transaction.hasRecoveryCover)
-
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(outcomes.count == 1)
-    }
-
-    private var shortReadinessPolicy: SVGReadinessPolicy {
-        SVGReadinessPolicy(
-            navigationTimeout: .milliseconds(50),
-            firstFrameTimeout: .milliseconds(50),
-            zoomTimeout: .milliseconds(30),
-            rollbackTimeout: .milliseconds(30)
-        )
+        #expect(harness.controller.committedMagnification == 2)
+        #expect(harness.webView.magnification == 2)
+        #expect(!harness.controller.hasRecoveryCover)
     }
 
     @MainActor
-    private func waitForOutcome(
-        in outcomes: @autoclosure () -> [SVGViewportTransaction.Outcome]
+    private func waitUntil(
+        timeout: Duration = .seconds(2),
+        _ condition: @escaping @MainActor () -> Bool
     ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .milliseconds(300))
-        while outcomes().isEmpty, clock.now < deadline {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while !condition(), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(2))
         }
-        if outcomes().isEmpty {
-            Issue.record("Timed out waiting for SVG viewport outcome")
+        if !condition() {
+            Issue.record("Timed out waiting for SVG viewport state")
         }
+    }
+}
+
+@MainActor
+private final class SVGViewportControllerHarness {
+    let webView: WKWebView
+    let canvasView: SVGCanvasView
+    let controller: SVGViewportController
+
+    init(
+        frameProbe: WebKitFrameProbe,
+        recoveryRequest: @escaping SVGViewportController.RecoveryRequest = {}
+    ) {
+        webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 240, height: 120))
+        canvasView = SVGCanvasView(webView: webView)
+        canvasView.frame = CGRect(x: 0, y: 0, width: 240, height: 120)
+        canvasView.layoutSubtreeIfNeeded()
+        controller = SVGViewportController(
+            webView: webView,
+            canvasView: canvasView,
+            frameProbe: frameProbe,
+            readinessPolicy: SVGReadinessPolicy(
+                navigationTimeout: .milliseconds(50),
+                firstFrameTimeout: .milliseconds(50),
+                zoomTimeout: .seconds(2),
+                rollbackTimeout: .seconds(2)
+            ),
+            recoveryRequest: recoveryRequest
+        )
+        canvasView.viewportController = controller
     }
 }

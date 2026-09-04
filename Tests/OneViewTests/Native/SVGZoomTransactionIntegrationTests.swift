@@ -7,7 +7,7 @@ import Testing
 @Suite(.serialized)
 struct SVGZoomTransactionIntegrationTests {
     @MainActor
-    @Test func livePinchUsesOneStableCompositorUntilTheExactVectorFrameCommits() async throws {
+    @Test func livePinchCommitsEveryVectorTargetWithoutAnOuterTransform() async throws {
         let harness = try await SVGZoomHarness.make(autoplay: false)
         defer { harness.cleanUp() }
         let anchor = CGPoint(x: 100, y: 50)
@@ -15,12 +15,14 @@ struct SVGZoomTransactionIntegrationTests {
         harness.pinch(.began, magnification: 0.1, anchor: anchor)
         for magnification in [CGFloat(0.03), -0.03 / 1.03, 0.03, -0.03 / 1.03] {
             harness.pinch(.changed, magnification: magnification, anchor: anchor)
-            try await harness.expectStableLiveCompositor()
+            try await harness.expectLiveVectorTarget(
+                harness.scrollView.presentationMagnification
+            )
         }
 
         let target = harness.scrollView.presentationMagnification
         harness.pinch(.ended, magnification: 0, anchor: anchor)
-        #expect(await harness.observeBufferAndExactTarget(target))
+        #expect(await harness.waitForExactTarget(target))
 
         let expectedSize = CGSize(width: 400 * target, height: 200 * target)
         #expect(abs(harness.presentation.canvasView.frame.width - expectedSize.width) < 0.001)
@@ -29,11 +31,44 @@ struct SVGZoomTransactionIntegrationTests {
             x: expectedSize.width * 0.25 - harness.viewport.width * 0.25,
             y: expectedSize.height * 0.25 - harness.viewport.height * 0.25
         )
-        #expect(abs(harness.scrollView.contentView.bounds.origin.x - expectedOrigin.x) < 0.5)
-        #expect(abs(harness.scrollView.contentView.bounds.origin.y - expectedOrigin.y) < 0.5)
+        #expect(
+            abs(harness.scrollView.contentView.bounds.origin.x - expectedOrigin.x)
+                <= harness.physicalPixelTolerance
+        )
+        #expect(
+            abs(harness.scrollView.contentView.bounds.origin.y - expectedOrigin.y)
+                <= harness.physicalPixelTolerance
+        )
         let metrics = try await harness.viewportMetrics()
         #expect(abs(metrics.width - 400) < 1)
         #expect(abs(metrics.height - 200) < 1)
+    }
+
+    @MainActor
+    @Test func liveVectorDetailMatchesTheSettledFrameAtTheSameScale() async throws {
+        let harness = try await SVGZoomHarness.makeVectorDetail()
+        defer { harness.cleanUp() }
+        let anchor = CGPoint(x: 200, y: 100)
+
+        harness.pinch(.began, magnification: 0.5, anchor: anchor)
+        let target = harness.scrollView.presentationMagnification
+        try await harness.expectLiveVectorTarget(target)
+        let liveFrame = try await harness.visibleSnapshot()
+
+        harness.pinch(.ended, magnification: 0, anchor: anchor)
+        #expect(await harness.waitForExactTarget(target))
+        let settledFrame = try await harness.visibleSnapshot()
+        let repeatedSettledFrame = try await harness.visibleSnapshot()
+        let difference = try svgSnapshotDifference(liveFrame, settledFrame)
+        let liveEdgeWidth = try svgEdgeTransitionWidth(liveFrame)
+        let settledEdgeWidth = try svgEdgeTransitionWidth(settledFrame)
+        let repeatedEdgeWidth = try svgEdgeTransitionWidth(repeatedSettledFrame)
+        let settledNoise = abs(settledEdgeWidth - repeatedEdgeWidth)
+
+        #expect(difference.mean <= 0.5)
+        #expect(difference.max <= 8)
+        #expect(abs(liveEdgeWidth - settledEdgeWidth) <= settledNoise + 0.5)
+        #expect(!harness.presentation.canvasView.hasMagnificationRecoveryCover)
     }
 
     @MainActor
@@ -67,16 +102,13 @@ struct SVGZoomTransactionIntegrationTests {
 
         harness.pinch(.began, magnification: 0.1, anchor: anchor)
         let target = harness.scrollView.presentationMagnification
-        let liveRect = harness.presentation.canvasView.convert(
-            harness.presentation.canvasView.bounds,
-            to: harness.scrollView
-        )
-        harness.expectCoversWindow(liveRect.size)
-        #expect(harness.presentation.canvasView.frame.size == harness.viewport)
-        #expect(abs(harness.presentation.canvasView.renderingMagnification - 1) < 0.001)
+        harness.expectCoversWindow(harness.presentation.canvasView.frame.size)
+        #expect(abs(harness.presentation.canvasView.renderingMagnification - target) < 0.001)
+        #expect(abs(harness.scrollView.magnification - 1) < 0.001)
+        #expect(!harness.presentation.canvasView.hasMagnificationRecoveryCover)
 
         harness.pinch(.ended, magnification: 0, anchor: anchor)
-        #expect(await harness.observeBufferAndExactTarget(target))
+        #expect(await harness.waitForExactTarget(target))
         harness.expectCoversWindow(harness.presentation.canvasView.frame.size)
     }
 
@@ -106,5 +138,6 @@ struct SVGZoomTransactionIntegrationTests {
         #expect(
             harness.presentation.canvasView.subviews.compactMap { $0 as? WKWebView }.count == 1
         )
+        #expect(!harness.presentation.canvasView.hasMagnificationRecoveryCover)
     }
 }

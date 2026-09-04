@@ -6,8 +6,8 @@ import Testing
 @Suite(.serialized)
 struct SVGViewportRecoveryIntegrationTests {
     @MainActor
-    @Test func exactReloadCompletesARejectedRollbackAndRetiresItsCover() async throws {
-        let receiptDriver = SVGRecoveryReceiptDriver(succeedsFromCall: 3)
+    @Test func exactReloadRestoresTheRejectedTargetAndRetiresItsCover() async throws {
+        let receiptDriver = SVGRecoveryReceiptDriver(succeedsFromCall: 2)
         let harness = try await SVGRecoveryHarness.make(receiptDriver: receiptDriver)
         defer { harness.cleanUp() }
         var failures: [String] = []
@@ -15,14 +15,14 @@ struct SVGViewportRecoveryIntegrationTests {
 
         harness.triggerRefinement()
         try await waitUntil {
-            receiptDriver.callCount >= 3
-                && !harness.presentation.canvasView.hasMagnificationTransitionBuffer
+            receiptDriver.callCount >= 2
+                && harness.presentation.canvasView.magnificationIsSettled
         }
 
         #expect(failures.isEmpty)
-        #expect(receiptDriver.callCount == 3)
+        #expect(receiptDriver.callCount == 2)
         #expect(!harness.presentation.canvasView.hasMagnificationRecoveryCover)
-        #expect(abs(harness.presentation.canvasView.renderingMagnification - 1) < 0.001)
+        #expect(abs(harness.presentation.canvasView.renderingMagnification - 1.2) < 0.001)
     }
 
     @MainActor
@@ -36,17 +36,17 @@ struct SVGViewportRecoveryIntegrationTests {
         harness.triggerRefinement()
         try await waitUntil { failures.count == 1 }
 
-        #expect(receiptDriver.callCount == 3)
+        #expect(receiptDriver.callCount == 2)
         #expect(!harness.presentation.canvasView.hasMagnificationRecoveryCover)
         try await Task.sleep(for: .milliseconds(80))
         #expect(failures.count == 1)
         await #expect(throws: PresentationPreparationError.timedOut) {
             try await harness.presentation.prepare()
         }
-        #expect(receiptDriver.callCount == 3)
+        #expect(receiptDriver.callCount == 2)
 
         harness.presentation.invalidate()
-        #expect(!harness.presentation.canvasView.hasMagnificationTransitionBuffer)
+        #expect(!harness.presentation.canvasView.hasMagnificationRecoveryCover)
     }
 
     @MainActor

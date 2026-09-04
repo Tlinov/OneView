@@ -9,7 +9,7 @@ struct SVGNativeSurfaceGeometry: Equatable {
 
 final class SVGCanvasView: NSView {
     let inputSurface = CanvasImageView()
-    weak var viewportTransaction: SVGViewportTransaction?
+    weak var viewportController: SVGViewportController?
 
     private let webView: WKWebView
     private(set) var presentsInteractiveDocument = false
@@ -46,7 +46,7 @@ final class SVGCanvasView: NSView {
         super.layout()
         layoutRendererSurface()
         inputSurface.frame = bounds
-        viewportTransaction?.synchronizeTransitionViewFrame()
+        viewportController?.synchronizeRecoveryCoverFrame()
     }
 
     private func layoutRendererSurface() {
@@ -94,17 +94,12 @@ final class SVGCanvasView: NSView {
         rendererIsTransformed = true
     }
 
-    var hasMagnificationTransitionBuffer: Bool {
-        viewportTransaction?.hasTransitionBuffer == true
-            || viewportTransaction?.hasRecoveryCover == true
-    }
-
     var hasMagnificationRecoveryCover: Bool {
-        viewportTransaction?.hasRecoveryCover == true
+        viewportController?.hasRecoveryCover == true
     }
 
-    var lastZoomRefinementUsedBuffer: Bool {
-        viewportTransaction?.lastRefinementUsedBuffer == true
+    var magnificationIsSettled: Bool {
+        viewportController?.phase == .stable
     }
 
     var renderingView: WKWebView {
@@ -160,7 +155,13 @@ final class SVGCanvasView: NSView {
     }
 
     private func updateInputSurfaceVisibility() {
-        inputSurface.isHidden = presentsInteractiveDocument && windowSurfaceTransition == nil
+        inputSurface.isHidden = presentsInteractiveDocument
+            && windowSurfaceTransition == nil
+            && !hasMagnificationRecoveryCover
+    }
+
+    func magnificationRecoveryCoverDidChange() {
+        updateInputSurfaceVisibility()
     }
 
     private func installInteractionMonitor() {
@@ -256,8 +257,8 @@ extension SVGCanvasView: ImageCanvasWindowTargetResponding {
 extension SVGCanvasView: ImageCanvasDocumentScaling {
     func imageCanvasSetMagnification(_ magnification: CGFloat, centeredAt point: CGPoint) {
         guard magnification.isFinite, magnification > 0 else { return }
-        if let viewportTransaction {
-            viewportTransaction.setImmediately(magnification, centeredAt: point)
+        if let viewportController {
+            viewportController.apply(magnification, centeredAt: point)
         } else {
             webView.setMagnification(magnification, centeredAt: point)
         }
@@ -268,33 +269,12 @@ extension SVGCanvasView: ImageCanvasDocumentScaling {
     }
 }
 
-extension SVGCanvasView: ImageCanvasDeferredDocumentScaling {
-    var imageCanvasLayoutMagnification: CGFloat {
-        viewportTransaction?.layoutMagnification ?? webView.magnification
+extension SVGCanvasView: ImageCanvasZoomTransactionParticipant {
+    func imageCanvasMagnificationDidBegin() {
+        viewportController?.beginMagnification()
     }
 
-    var imageCanvasNeedsMagnificationRefinement: Bool {
-        viewportTransaction?.needsRefinement == true
-    }
-
-    func imageCanvasRefineMagnification(
-        _ magnification: CGFloat,
-        applyGeometry: @escaping @MainActor (CGFloat) -> CGPoint?,
-        completion: @escaping @MainActor (SVGViewportTransaction.Outcome) -> Void
-    ) {
-        guard let viewportTransaction else {
-            if let point = applyGeometry(magnification) {
-                webView.setMagnification(magnification, centeredAt: point)
-                completion(.committed(magnification: magnification))
-            } else {
-                completion(.failed(magnification: webView.magnification))
-            }
-            return
-        }
-        viewportTransaction.refine(
-            to: magnification,
-            applyGeometry: applyGeometry,
-            completion: completion
-        )
+    func imageCanvasMagnificationDidEnd() {
+        viewportController?.endMagnification()
     }
 }

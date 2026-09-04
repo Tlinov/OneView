@@ -27,12 +27,6 @@ extension ImageCanvasScrollView {
 
     func zoom(by factor: CGFloat, centeredAt point: CGPoint? = nil) {
         guard factor.isFinite, factor > 0, factor != 1 else { return }
-        let ownsDeferredTransform = beginDeferredDocumentMagnification()
-        defer {
-            if ownsDeferredTransform {
-                endDeferredDocumentMagnification()
-            }
-        }
         let center = point ?? CGPoint(x: documentVisibleRect.midX, y: documentVisibleRect.midY)
         let coupledMagnification = ImageDisplayGeometry.coveringMagnification(
             imageSize: imagePointSize,
@@ -104,7 +98,7 @@ extension ImageCanvasScrollView {
     }
 
     func updateImagePointSize(_ size: CGSize) {
-        synchronizeDeferredLayoutOwner()
+        synchronizeMagnificationTransactionOwner()
         let safeSize = CGSize(width: max(size.width, 1), height: max(size.height, 1))
         guard imagePointSize != safeSize else { return }
         imagePointSize = safeSize
@@ -160,16 +154,28 @@ extension ImageCanvasScrollView {
     }
 
     func setCanvasMagnification(_ magnification: CGFloat, centeredAt point: CGPoint) {
+        let ownsTransaction = beginDocumentMagnificationTransaction()
+        defer {
+            if ownsTransaction {
+                endDocumentMagnificationTransaction()
+            }
+        }
         let next = constrainedMagnification(magnification)
         switch contentScalingMode {
         case .scrollViewMagnification:
             presentationMagnification = next
             setMagnification(next, centeredAt: point)
         case .documentResize:
-            if deferredMagnificationState.isLiveTransformActive, deferredDocumentScaling != nil {
-                updateDeferredDocumentMagnification(to: next, centeredAt: point)
-            } else {
+            if magnificationTransactionParticipant == nil {
                 resizeDocument(to: next, centeredAt: point)
+            } else {
+                let signposter = PresentationInstrumentation.signposter
+                let interval = signposter.beginInterval(
+                    "LiveVectorZoom",
+                    id: signposter.makeSignpostID()
+                )
+                resizeDocument(to: next, centeredAt: point)
+                signposter.endInterval("LiveVectorZoom", interval)
             }
         }
         scheduleMagnificationNotification()
@@ -232,10 +238,8 @@ extension ImageCanvasScrollView {
         )
 
         presentationMagnification = magnification
-        if deferredDocumentScaling != nil {
-            deferredMagnificationState.layoutMagnification = magnification
-        }
         updateDocumentFrameForWindowTransition()
+        documentView?.layoutSubtreeIfNeeded()
         let targetPoint = CGPoint(
             x: (documentView?.frame.width ?? oldSize.width) * sourceAnchor.x,
             y: (documentView?.frame.height ?? oldSize.height) * sourceAnchor.y
@@ -259,14 +263,6 @@ extension ImageCanvasScrollView {
             presentationMagnification,
             centeredAt: point
         )
-    }
-
-    func setDeferredPresentationMagnification(_ magnification: CGFloat) {
-        presentationMagnification = magnification
-    }
-
-    func deferredMagnificationTolerance(for reference: CGFloat) -> CGFloat {
-        magnificationTolerance(for: reference)
     }
 
     var hasActiveWindowTarget: Bool {

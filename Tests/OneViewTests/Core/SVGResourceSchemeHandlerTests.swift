@@ -27,29 +27,30 @@ struct SVGResourceSchemeHandlerTests {
         #expect(consumer.response?.mimeType == "image/svg+xml")
     }
 
-    @Test func presentationDocumentIsAStableSourceSizedObjectShell() async throws {
+    @Test func onlyTheSVGBytesOwnTheMainDocumentRoute() async throws {
         let fixture = try SVGResourceFixture()
         defer { fixture.cleanUp() }
-        try fixture.svgSource(marker: "prepared").write(to: fixture.documentURL)
+        try fixture.svgSource(marker: "direct-document").write(to: fixture.documentURL)
         let handler = try SVGResourceSchemeHandler(
             source: SVGPreparedSourceLoader.loadSynchronously(fixture.documentURL)
         )
-        let consumer = SVGResourceConsumer()
 
-        handler.startLoad(
-            request: URLRequest(url: handler.presentationURL),
-            consumer: consumer
-        )
-        try await consumer.waitUntilCompleted()
+        #expect(handler.sourceURL.path == "/document.svg")
+        let host = try #require(handler.sourceURL.host)
+        for obsoletePath in ["/presentation.html", "/source.svg"] {
+            let url = try #require(
+                URL(
+                    string: "\(SVGResourceSchemeHandler.scheme)://\(host)\(obsoletePath)"
+                )
+            )
+            let consumer = SVGResourceConsumer()
+            handler.startLoad(request: URLRequest(url: url), consumer: consumer)
+            try await consumer.waitUntilCompleted()
 
-        let document = try #require(String(data: consumer.data, encoding: .utf8))
-        #expect(consumer.finished)
-        #expect(consumer.response?.mimeType == "text/html")
-        #expect(document.contains("id=\"oneview-svg-document\""))
-        #expect(document.contains("type=\"image/svg+xml\""))
-        #expect(document.contains("data=\"source.svg\""))
-        #expect(document.contains("width: 120.0px"))
-        #expect(document.contains("height: 80.0px"))
+            #expect(!consumer.finished)
+            #expect(consumer.data.isEmpty)
+            #expect((consumer.error as? URLError)?.code == .noPermissionsToReadFile)
+        }
     }
 
     @Test func relativeResourcesStayInsideTheCurrentDocumentFolder() async throws {

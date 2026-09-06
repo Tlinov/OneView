@@ -39,7 +39,8 @@ final class ViewerPresentationGeometryController {
     func fitPresentedImage(
         _ presentationID: MediaPresentationID,
         sourceGeometry: ImageSourceGeometry,
-        browsingSessionID: UUID
+        browsingSessionID: UUID,
+        animatesWindowTransition: Bool = true
     ) -> CGSize? {
         guard let window else { return nil }
         return fit(
@@ -51,7 +52,7 @@ final class ViewerPresentationGeometryController {
                 sourceGeometry: sourceGeometry,
                 display: fittedDisplayContext,
                 force: false,
-                intent: .visibleImageChange
+                intent: animatesWindowTransition ? .visibleImageChange : .immediate
             )
         )
     }

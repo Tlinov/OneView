@@ -49,7 +49,7 @@ struct SVGResourceSchemeRouterTests {
         try await firstConsumer.waitUntilCompleted()
         try await secondConsumer.waitUntilCompleted()
 
-        #expect(first.handler.presentationURL.host != second.handler.presentationURL.host)
+        #expect(first.handler.sourceURL.host != second.handler.sourceURL.host)
         #expect(firstConsumer.data == first.source)
         #expect(secondConsumer.data == second.source)
     }

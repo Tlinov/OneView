@@ -16,6 +16,8 @@ final class SVGRuntimeBridge {
     private let frameProbe: WebKitFrameProbe
     private let allowsJavaScript: Bool
     private let hasAuthoredScript: Bool
+    private let hasDeclarativeAnimation: Bool
+    private let hasAuthoredInteraction: Bool
 
     init(
         webView: WKWebView,
@@ -27,6 +29,8 @@ final class SVGRuntimeBridge {
         self.frameProbe = frameProbe
         allowsJavaScript = scriptPolicy.allowsJavaScript
         hasAuthoredScript = source.hasAuthoredScript
+        hasDeclarativeAnimation = source.hasDeclarativeAnimation
+        hasAuthoredInteraction = source.hasAuthoredInteraction
     }
 
     func state(deadline: PresentationReadinessDeadline) async throws -> SVGRuntimeState {
@@ -54,12 +58,10 @@ final class SVGRuntimeBridge {
         let authoredScript = allowsJavaScript && hasAuthoredScript
         return """
         (() => {
-          const host = document.getElementById('oneview-svg-document');
-          const svgDocument = host?.contentDocument;
-          const svgWindow = host?.contentWindow;
-          const root = svgDocument?.documentElement;
-          if (!svgWindow
-              || svgDocument.readyState !== 'complete'
+          const svgDocument = document;
+          const svgWindow = window;
+          const root = svgDocument.documentElement;
+          if (svgDocument.readyState !== 'complete'
               || !root
               || root.localName?.toLowerCase() !== 'svg') {
             return { ready: false, hasAnimation: false, hasInteraction: false };
@@ -79,20 +81,10 @@ final class SVGRuntimeBridge {
             svgDocument.adoptedStyleSheets = [...svgDocument.adoptedStyleSheets, sheet];
             svgWindow.__oneviewViewportStyle = sheet;
           }
-          const smil = svgDocument.querySelector('animate, animateMotion, animateTransform, set');
           const animations = svgDocument.getAnimations ? svgDocument.getAnimations() : [];
-          const authoredLink = svgDocument.querySelector('[tabindex], foreignObject')
-            || Array.from(svgDocument.querySelectorAll('a')).some(link =>
-              link.hasAttribute('href')
-              || link.hasAttributeNS('http://www.w3.org/1999/xlink', 'href')
-            );
+          const declarativeAnimation = \(hasDeclarativeAnimation ? "true" : "false");
+          const authoredInteraction = \(hasAuthoredInteraction ? "true" : "false");
           const authoredScript = \(authoredScript ? "true" : "false");
-          const authoredHandler = \(allowsJavaScript ? "true" : "false")
-            && Array.from(svgDocument.querySelectorAll('*')).some(element =>
-              Array.from(element.attributes || []).some(attribute =>
-                attribute.name.toLowerCase().startsWith('on')
-              )
-            );
           const interactiveStyle = Array.from(svgDocument.styleSheets || []).some(sheet => {
             try {
               const visitsPointerState = rules => Array.from(rules || []).some(rule =>
@@ -107,9 +99,9 @@ final class SVGRuntimeBridge {
           });
           return {
             ready: true,
-            hasAnimation: Boolean(smil || animations.length),
+            hasAnimation: Boolean(declarativeAnimation || animations.length),
             hasInteraction: Boolean(
-              authoredLink || authoredScript || authoredHandler || interactiveStyle
+              authoredInteraction || authoredScript || interactiveStyle
             )
           };
         })()
@@ -117,20 +109,8 @@ final class SVGRuntimeBridge {
     }
 
     func evaluateInDocument(_ expression: String, timeout: Duration) async throws -> Any? {
-        let expressionData = try JSONSerialization.data(withJSONObject: [expression])
-        guard let expressionArray = String(bytes: expressionData, encoding: .utf8) else {
-            throw PresentationPreparationError.renderingFailed
-        }
-        let expressionJSON = String(expressionArray.dropFirst().dropLast())
-        return try await frameProbe.evaluateJavaScript(
-            """
-            (() => {
-              const host = document.getElementById('oneview-svg-document');
-              const svgWindow = host?.contentWindow;
-              if (!svgWindow) throw new Error('SVG document is not ready');
-              return svgWindow.eval(\(expressionJSON));
-            })()
-            """,
+        try await frameProbe.evaluateJavaScript(
+            expression,
             in: webView,
             timeout: timeout
         )
@@ -165,8 +145,7 @@ final class SVGRuntimeBridge {
     private func playbackScript(isPlaying: Bool) -> String {
         """
         (() => {
-          const host = document.getElementById('oneview-svg-document');
-          const svgDocument = host?.contentDocument;
+          const svgDocument = document;
           const root = svgDocument?.documentElement;
           const playing = \(isPlaying ? "true" : "false");
           if (playing) root?.unpauseAnimations?.();

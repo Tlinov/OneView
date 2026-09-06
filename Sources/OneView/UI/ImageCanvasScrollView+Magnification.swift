@@ -64,6 +64,9 @@ extension ImageCanvasScrollView {
         }
     }
 
+    /// Stages the canvas before native window growth can reveal it. A prepared
+    /// target is geometry evidence only: it never authorizes a renderer layer
+    /// deformation, and responsive SVG continues to use its exact live frame.
     func prepareWindowResize(viewport: CGSize, centeredAt point: CGPoint) {
         guard viewport.width > 0, viewport.height > 0 else { return }
         setWindowTargetViewport(viewport, kind: .preparedWindowResize)
@@ -98,7 +101,6 @@ extension ImageCanvasScrollView {
     }
 
     func updateImagePointSize(_ size: CGSize) {
-        synchronizeMagnificationTransactionOwner()
         let safeSize = CGSize(width: max(size.width, 1), height: max(size.height, 1))
         guard imagePointSize != safeSize else { return }
         imagePointSize = safeSize
@@ -154,21 +156,13 @@ extension ImageCanvasScrollView {
     }
 
     func setCanvasMagnification(_ magnification: CGFloat, centeredAt point: CGPoint) {
-        let ownsTransaction = beginDocumentMagnificationTransaction()
-        defer {
-            if ownsTransaction {
-                endDocumentMagnificationTransaction()
-            }
-        }
         let next = constrainedMagnification(magnification)
         switch contentScalingMode {
         case .scrollViewMagnification:
             presentationMagnification = next
             setMagnification(next, centeredAt: point)
         case .documentResize:
-            if magnificationTransactionParticipant == nil {
-                resizeDocument(to: next, centeredAt: point)
-            } else {
+            if documentView is SVGCanvasView {
                 let signposter = PresentationInstrumentation.signposter
                 let interval = signposter.beginInterval(
                     "LiveVectorZoom",
@@ -176,6 +170,8 @@ extension ImageCanvasScrollView {
                 )
                 resizeDocument(to: next, centeredAt: point)
                 signposter.endInterval("LiveVectorZoom", interval)
+            } else {
+                resizeDocument(to: next, centeredAt: point)
             }
         }
         scheduleMagnificationNotification()
@@ -245,7 +241,9 @@ extension ImageCanvasScrollView {
             y: (documentView?.frame.height ?? oldSize.height) * sourceAnchor.y
         )
         applyDocumentMagnification(centeredAt: targetPoint)
-        guard windowTarget == nil else { return }
+        let rendererOwnsAnActiveDeformation = windowTarget?.kind.deformsNativeSurface == true
+            && documentView is ImageCanvasWindowTargetResponding
+        guard !rendererOwnsAnActiveDeformation else { return }
 
         var bounds = contentView.bounds
         bounds.origin = CGPoint(

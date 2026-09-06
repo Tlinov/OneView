@@ -33,7 +33,7 @@ struct SVGWebEnvironmentTests {
         #expect(environment.processSeedIdentity == seed)
         #expect(firstView.configuration.websiteDataStore === secondView.configuration.websiteDataStore)
         #expect(firstView.configuration.userContentController !== secondView.configuration.userContentController)
-        #expect(first.handler.presentationURL.host != second.handler.presentationURL.host)
+        #expect(first.handler.sourceURL.host != second.handler.sourceURL.host)
         #expect(firstView.configuration.defaultWebpagePreferences.allowsContentJavaScript)
         #expect(!secondView.configuration.defaultWebpagePreferences.allowsContentJavaScript)
         #expect(environment.containsRoute(for: first.handler))

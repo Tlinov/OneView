@@ -7,8 +7,8 @@ import UniformTypeIdentifiers
 
 extension SVGPresentationIntegrationTests {
     @MainActor
-    @Test func embeddedDocumentPreservesForeignObjectRelativeCSSAndAuthoredScript() async throws {
-        let fixture = try EmbeddedDocumentSVGFixture()
+    @Test func directDocumentPreservesForeignObjectRelativeCSSAndAuthoredScript() async throws {
+        let fixture = try AuthoredContentSVGFixture()
         defer { fixture.cleanUp() }
         let presentation = try SVGPresentationController(
             source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
@@ -69,26 +69,23 @@ extension SVGPresentationIntegrationTests {
                 || target?.isDescendant(of: presentation.canvasView.renderingView) == true
         )
 
-        presentation.canvasView.imageCanvasWindowSurfaceTransitionDidChange(
-            .active(
-                ImageCanvasWindowSurfaceTransition(
-                    revision: 1,
-                    targetViewport: CGSize(width: 800, height: 400)
-                )
-            )
-        )
-        #expect(!presentation.canvasView.inputSurface.isHidden)
+        presentation.canvasView.frame.size = CGSize(width: 800, height: 400)
+        presentation.canvasView.layoutSubtreeIfNeeded()
+        #expect(presentation.canvasView.inputSurface.isHidden)
         #expect(
             presentation.canvasView.hitTest(
                 CGPoint(
                     x: presentation.canvasView.bounds.midX,
                     y: presentation.canvasView.bounds.midY
                 )
-            ) === presentation.canvasView.inputSurface
+            ) === presentation.canvasView.renderingView
+                || presentation.canvasView.hitTest(
+                    CGPoint(
+                        x: presentation.canvasView.bounds.midX,
+                        y: presentation.canvasView.bounds.midY
+                    )
+                )?.isDescendant(of: presentation.canvasView.renderingView) == true
         )
-
-        presentation.canvasView.imageCanvasWindowSurfaceTransitionDidChange(.retired(revision: 1))
-        #expect(presentation.canvasView.inputSurface.isHidden)
     }
 
     @MainActor
@@ -183,7 +180,7 @@ extension SVGPresentationIntegrationTests {
     }
 
     @MainActor
-    @Test func vectorZoomResizesTheSurfaceAndUsesWebKitMagnification() async throws {
+    @Test func vectorZoomResizesTheResponsiveSurfaceWhileWebKitScaleStaysAtIdentity() async throws {
         let fixture = try LiveSVGFixture()
         defer { fixture.cleanUp() }
         let presentation = try SVGPresentationController(
@@ -217,9 +214,7 @@ extension SVGPresentationIntegrationTests {
             y: presentation.canvasView.bounds.midY
         )
         #expect(presentation.canvasView.hitTest(enlargedEdge) === presentation.canvasView.inputSurface)
-        #expect(
-            abs(presentation.canvasView.renderingMagnification - expectedMagnification) < 0.001
-        )
+        #expect(presentation.canvasView.renderingView.magnification == 1)
         #expect(
             presentation.canvasView.frame.size == CGSize(
                 width: 400 * expectedMagnification,

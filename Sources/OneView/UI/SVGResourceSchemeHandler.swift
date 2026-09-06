@@ -1,19 +1,16 @@
 import Foundation
 @preconcurrency import WebKit
 
-/// Serves one isolated SVG presentation. A constant HTML viewport owns WebKit's
-/// page scale while its single embedded document receives the exact prepared SVG
-/// bytes. Authored relative resources may only resolve inside the sibling
+/// Serves one isolated SVG document from the exact admitted bytes. The SVG is
+/// WebKit's main document, so responsive layout, paint, and authored behavior
+/// have one frame owner. Relative resources may only resolve inside the sibling
 /// directory captured by that same prepared source.
 final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     nonisolated static let scheme = "oneview-svg"
 
-    let presentationURL: URL
     let sourceURL: URL
 
     private let sourceData: Data
-    private let presentationData: Data
-    private let presentationPath: String
     private let sourcePath: String
     private let activeLoads = URLSchemeLoadRegistry()
     private let queue: DispatchQueue
@@ -31,28 +28,14 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         )
     ) {
         sourceData = source.sourceData
-        presentationData = Self.makePresentationDocument(
-            sourceSize: source.sourceGeometry.size
-        )
         resourceRoot = try? EmbeddedDocumentResourceRoot(source.resourceRoot)
-        presentationURL = Self.makeURL(
-            presentationID: presentationID,
-            path: "/presentation.html"
-        )
         sourceURL = Self.makeURL(
             presentationID: presentationID,
-            path: "/source.svg"
+            path: "/document.svg"
         )
-        presentationPath = presentationURL.path
         sourcePath = sourceURL.path
         streamer = URLSchemeResourceStreamer(chunkSize: chunkSize)
         self.queue = queue
-    }
-
-    func isPresentationURL(_ url: URL) -> Bool {
-        url.scheme == Self.scheme
-            && url.host == presentationURL.host
-            && url.path == presentationPath
     }
 
     func isSourceDocumentURL(_ url: URL) -> Bool {
@@ -107,16 +90,10 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
 
     private nonisolated func resource(for requestURL: URL) throws -> URLSchemeResource {
         guard requestURL.scheme == Self.scheme,
-              requestURL.host == presentationURL.host
+              requestURL.host == sourceURL.host
         else { throw URLError(.badURL) }
 
         let path = requestURL.path
-        if path == presentationPath {
-            return URLSchemeResource(
-                data: presentationData,
-                mimeType: "text/html"
-            )
-        }
         if path == sourcePath {
             return URLSchemeResource(data: sourceData, mimeType: "image/svg+xml")
         }
@@ -146,44 +123,6 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         DispatchQueue.main.async { [weak self] in
             self?.activeLoads.remove(load, for: taskID)
         }
-    }
-
-    private nonisolated static func makePresentationDocument(sourceSize: CGSize) -> Data {
-        Data(
-            """
-            <!doctype html>
-            <html>
-            <head>
-              <meta charset="utf-8">
-              <meta name="color-scheme" content="light dark">
-              <style>
-                html, body {
-                  display: block;
-                  width: 100%;
-                  height: 100%;
-                  margin: 0;
-                  padding: 0;
-                  border: 0;
-                  overflow: hidden;
-                  background: transparent;
-                }
-                #oneview-svg-document {
-                  display: block;
-                  width: \(Double(sourceSize.width))px;
-                  height: \(Double(sourceSize.height))px;
-                  margin: 0;
-                  padding: 0;
-                  border: 0;
-                  overflow: hidden;
-                  background: transparent;
-                }
-                ::-webkit-scrollbar { width: 0; height: 0; display: none; }
-              </style>
-            </head>
-            <body><object id="oneview-svg-document" type="image/svg+xml" data="source.svg"></object></body>
-            </html>
-            """.utf8
-        )
     }
 
     private nonisolated static func makeURL(

@@ -188,16 +188,14 @@ struct OneViewEmbeddingTests {
         let webView = try #require(findWebView(in: controller.view))
         let firstValue = try await webView.evaluateJavaScript(
             """
-            document.getElementById('oneview-svg-document')
-              .contentDocument.getElementById('moving').cx.animVal.value
+            document.getElementById('moving').cx.animVal.value
             """
         )
         let first = try #require(firstValue as? NSNumber).doubleValue
         try await Task.sleep(for: .milliseconds(180))
         let secondValue = try await webView.evaluateJavaScript(
             """
-            document.getElementById('oneview-svg-document')
-              .contentDocument.getElementById('moving').cx.animVal.value
+            document.getElementById('moving').cx.animVal.value
             """
         )
         let second = try #require(secondValue as? NSNumber).doubleValue

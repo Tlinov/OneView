@@ -130,18 +130,24 @@ final class SVGZoomHarness {
         let expectedSize = CGSize(width: 400 * target, height: 200 * target)
         #expect(abs(presentation.canvasView.frame.width - expectedSize.width) < 0.001)
         #expect(abs(presentation.canvasView.frame.height - expectedSize.height) < 0.001)
-        #expect(abs(presentation.canvasView.renderingMagnification - target) < 0.001)
-        let deadline = ContinuousClock.now.advanced(by: .milliseconds(500))
-        var metrics = try await viewportMetrics()
-        while ContinuousClock.now < deadline {
-            guard abs(metrics.width - 400) >= 1 || abs(metrics.height - 200) >= 1 else { break }
-            try await Task.sleep(for: .milliseconds(2))
-            metrics = try await viewportMetrics()
-        }
-        #expect(abs(metrics.width - 400) < 1)
-        #expect(abs(metrics.height - 200) < 1)
+        #expect(presentation.canvasView.renderingView.magnification == 1)
+        #expect(try await documentFillsResponsiveViewport())
         #expect(abs(scrollView.magnification - 1) < 0.001)
+        #expect(scrollView.windowTargetViewport == nil)
         #expect(presentation.canvasView.renderingView.layer?.affineTransform().isIdentity == true)
+    }
+
+    func documentFillsResponsiveViewport() async throws -> Bool {
+        let value = try await presentation.evaluateInSVGDocument(
+            """
+            (() => {
+              const root = document.documentElement.getBoundingClientRect();
+              return Math.abs(root.width - window.innerWidth) < 0.5
+                && Math.abs(root.height - window.innerHeight) < 0.5;
+            })()
+            """
+        )
+        return value as? Bool == true
     }
 
     func waitForExactTarget(
@@ -150,7 +156,10 @@ final class SVGZoomHarness {
     ) async -> Bool {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         while ContinuousClock.now < deadline {
-            if isExactTarget(target) { return true }
+            let fillsViewport = await (try? documentFillsResponsiveViewport()) == true
+            if isExactTarget(target), fillsViewport {
+                return true
+            }
             try? await Task.sleep(for: .milliseconds(2))
         }
         return false
@@ -159,8 +168,7 @@ final class SVGZoomHarness {
     func waitForSettlement(timeout: Duration = .seconds(3)) async -> Bool {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         while ContinuousClock.now < deadline {
-            let isSettled = presentation.canvasView.magnificationIsSettled
-            if isSettled {
+            if await (try? documentFillsResponsiveViewport()) == true {
                 return true
             }
             try? await Task.sleep(for: .milliseconds(2))
@@ -212,9 +220,11 @@ final class SVGZoomHarness {
     }
 
     private func isExactTarget(_ target: CGFloat) -> Bool {
-        abs(presentation.canvasView.renderingMagnification - target) < 0.001
+        let expectedSize = CGSize(width: 400 * target, height: 200 * target)
+        return presentation.canvasView.renderingView.magnification == 1
+            && abs(presentation.canvasView.bounds.width - expectedSize.width) < 0.001
+            && abs(presentation.canvasView.bounds.height - expectedSize.height) < 0.001
             && abs(scrollView.magnification - 1) < 0.001
-            && presentation.canvasView.magnificationIsSettled
     }
 }
 

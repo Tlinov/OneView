@@ -197,7 +197,7 @@ struct ViewerScreen: View {
             presentationID: MediaPresentationID(asset: asset),
             command: controls.command,
             windowScaler: presentationGeometry?.windowScaler ?? .inert,
-            fitWindow: fitWindow,
+            fitWindow: fitSVGWindow,
             navigateHorizontally: navigateHorizontally,
             canNavigateHorizontally: canNavigateHorizontally,
             horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
@@ -260,6 +260,21 @@ struct ViewerScreen: View {
             presentationID,
             sourceGeometry: sourceGeometry,
             browsingSessionID: viewer.browsingSessionID
+        )
+    }
+
+    /// A native SVG is redrawn at each exact viewport. Animating the window
+    /// around it would require a transient layer deformation, so vector files
+    /// commit their fitted window atomically instead.
+    private func fitSVGWindow(
+        _ presentationID: MediaPresentationID,
+        _ sourceGeometry: ImageSourceGeometry
+    ) -> CGSize? {
+        presentationGeometry?.fitPresentedImage(
+            presentationID,
+            sourceGeometry: sourceGeometry,
+            browsingSessionID: viewer.browsingSessionID,
+            animatesWindowTransition: false
         )
     }
 

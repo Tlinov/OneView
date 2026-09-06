@@ -5,6 +5,39 @@ import Foundation
 import Testing
 
 struct SVGPreparedSourceTests {
+    @Test func capturesAuthoredRuntimeCapabilitiesDuringTheSingleSourceParse() throws {
+        let active = try fixture(
+            name: "active.svg",
+            source: """
+            <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+                 width="120" height="80">
+              <a xlink:href="#target"><rect tabindex="0" onclick="activate()" width="10" height="10"/></a>
+              <foreignObject x="20" width="20" height="20"/>
+              <animate attributeName="opacity" values="0;1" dur="1s"/>
+              <script>function activate() {}</script>
+            </svg>
+            """
+        )
+        let passive = try fixture(
+            name: "passive.svg",
+            source: #"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"/>"#
+        )
+        defer {
+            active.cleanUp()
+            passive.cleanUp()
+        }
+
+        let activeSource = try SVGPreparedSourceLoader.loadSynchronously(active.url)
+        let passiveSource = try SVGPreparedSourceLoader.loadSynchronously(passive.url)
+
+        #expect(activeSource.hasAuthoredScript)
+        #expect(activeSource.hasDeclarativeAnimation)
+        #expect(activeSource.hasAuthoredInteraction)
+        #expect(!passiveSource.hasAuthoredScript)
+        #expect(!passiveSource.hasDeclarativeAnimation)
+        #expect(!passiveSource.hasAuthoredInteraction)
+    }
+
     @Test func resolvesIntrinsicGeometryFromCSSUnitsAndViewBox() throws {
         let physical = try fixture(
             name: "physical.svg",

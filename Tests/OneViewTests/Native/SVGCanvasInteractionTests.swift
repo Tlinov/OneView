@@ -44,7 +44,8 @@ struct SVGCanvasInteractionTests {
         #expect(scripts.count == 2)
         #expect(scripts[0].contains("const authoredScript = true;"))
         #expect(scripts[1].contains("const authoredScript = false;"))
-        #expect(scripts.allSatisfy { $0.contains("hasAttributeNS") })
+        #expect(scripts.allSatisfy { !$0.contains("querySelectorAll('*')") })
+        #expect(scripts.allSatisfy { !$0.contains("hasAttributeNS") })
         #expect(scripts.allSatisfy { !$0.contains("scriptPolicy.allowsJavaScript") })
         #expect(scripts.allSatisfy { !$0.contains("source.hasAuthoredScript") })
     }

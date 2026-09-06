@@ -31,9 +31,6 @@ package final class SVGPresentationController: NSObject, ObservableObject {
     private var navigationReceipt: WebKitFrameProbe.NavigationReceipt?
     private var isPrepared = false
     private var isInvalidated = false
-    private lazy var viewportController = SVGViewportController(
-        webView: webView
-    )
 
     init(
         source: SVGPreparedSource,
@@ -77,7 +74,6 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         webView.navigationDelegate = self
         webView.allowsMagnification = false
         webView.underPageBackgroundColor = .clear
-        canvasView.viewportController = viewportController
         canvasView.inputSurface.assetURL = fileURL
         canvasView.inputSurface.copyToPasteboard = { [weak self] pasteboard in
             self?.copyDocument(to: pasteboard) == true
@@ -152,7 +148,6 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         recoveryRevision &+= 1
         navigationReceipt?.cancel()
         navigationReceipt = nil
-        viewportController.invalidate()
         canvasView.invalidateInteractionRouting()
         webView.stopLoading()
         webView.navigationDelegate = nil
@@ -195,7 +190,7 @@ private extension SVGPresentationController {
         webView.configuration.userContentController.removeAllContentRuleLists()
         webView.configuration.userContentController.add(networkIsolationRule)
         try navigationDeadline.check()
-        guard let navigation = webView.load(URLRequest(url: resourceHandler.presentationURL)) else {
+        guard let navigation = webView.load(URLRequest(url: resourceHandler.sourceURL)) else {
             throw PresentationPreparationError.renderingFailed
         }
         try await waitForNavigation(navigation, deadline: navigationDeadline)
@@ -213,7 +208,6 @@ private extension SVGPresentationController {
             isPlaying: isPlaying,
             deadline: documentReadyDeadline
         )
-        viewportController.presentationDidBecomeReady()
         isPrepared = true
     }
 
@@ -226,7 +220,6 @@ private extension SVGPresentationController {
         preparationTask = nil
         recoveryTask?.cancel()
         recoveryTask = nil
-        viewportController.invalidate()
         webView.stopLoading()
         sessionFailureHandler?(error)
     }
@@ -286,8 +279,7 @@ extension SVGPresentationController: WKNavigationDelegate {
         }
 
         let isMainFrame = navigationAction.targetFrame?.isMainFrame != false
-        let allowed = (isMainFrame && resourceHandler.isPresentationURL(url))
-            || (!isMainFrame && resourceHandler.isSourceDocumentURL(url))
+        let allowed = isMainFrame && resourceHandler.isSourceDocumentURL(url)
         decisionHandler(allowed ? .allow : .cancel, preferences)
     }
 
@@ -317,7 +309,6 @@ extension SVGPresentationController: WKNavigationDelegate {
         preparationTask = nil
         recoveryRevision &+= 1
         let revision = recoveryRevision
-        viewportController.beginExternalRecovery()
         recoveryTask?.cancel()
         recoveryTask = Task { @MainActor [weak self] in
             guard let self else { return }

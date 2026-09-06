@@ -42,18 +42,22 @@ struct PresentationFidelityCorpusTests {
             in: reference,
             timeout: .seconds(2)
         )
+        _ = try await reference.evaluateJavaScript(
+            """
+            document.documentElement.style.cssText +=
+              ';width:100%!important;height:100%!important;overflow:hidden!important'
+            """
+        )
 
         for scale in [CGFloat(1), 2, 4] {
             let size = CGSize(width: 320 * scale, height: 180 * scale)
             presentationWindow.setContentSize(size)
             presentation.canvasView.frame.size = size
             presentation.canvasView.layoutSubtreeIfNeeded()
-            presentation.canvasView.imageCanvasSetMagnification(scale, centeredAt: .zero)
 
             referenceWindow.setContentSize(size)
             reference.frame.size = size
             reference.layoutSubtreeIfNeeded()
-            reference.setMagnification(scale, centeredAt: .zero)
             _ = try await frameProbe.animationFrameViewportReceipt(
                 in: reference,
                 timeout: .seconds(2)

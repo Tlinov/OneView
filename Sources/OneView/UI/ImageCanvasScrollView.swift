@@ -1,4 +1,22 @@
 import AppKit
+import QuartzCore
+
+@MainActor
+private final class MagnificationDisplayLinkTarget: NSObject {
+    weak var owner: ImageCanvasScrollView?
+
+    init(owner: ImageCanvasScrollView) {
+        self.owner = owner
+    }
+
+    @objc func displayLinkDidFire(_ displayLink: CADisplayLink) {
+        guard let owner else {
+            displayLink.invalidate()
+            return
+        }
+        owner.flushMagnificationGesture()
+    }
+}
 
 @MainActor
 protocol ImageCanvasWindowTargetResponding: AnyObject {
@@ -53,9 +71,13 @@ package final class ImageCanvasScrollView: NSScrollView {
     var windowTarget: ImageCanvasWindowTarget?
     var windowTargetRevision: UInt64 = 0
     var magnificationGesture = MagnificationGestureAccumulator()
+    var pendingMagnificationGestureFactor: CGFloat = 1
+    var pendingMagnificationGestureCenter: CGPoint?
+    var magnificationDisplayLink: CADisplayLink?
+    private lazy var magnificationDisplayLinkTarget =
+        MagnificationDisplayLinkTarget(owner: self)
     var scrollGestureRouter = MediaScrollGestureRouter()
     var pendingMagnificationNotification = false
-    var magnificationTransactionState = ImageCanvasMagnificationTransactionState()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -81,7 +103,6 @@ package final class ImageCanvasScrollView: NSScrollView {
 
     override package func layout() {
         super.layout()
-        synchronizeMagnificationTransactionOwner()
         reconcileWindowTargetViewport()
         if magnificationMode == .fitted, imagePointSize != .zero {
             applyFittedMagnification(viewport: windowTargetViewport)
@@ -110,18 +131,65 @@ package final class ImageCanvasScrollView: NSScrollView {
         centeredAt point: CGPoint?
     ) {
         if phase.contains(.began) {
-            beginDocumentMagnificationTransaction()
+            beginMagnificationDisplayPacing()
         }
         let factor = magnificationGesture.consume(
             phase: phase,
             magnification: magnification
         )
         if let factor {
-            zoom(by: factor, centeredAt: point)
+            if phase.contains(.began) {
+                // Commit the first useful packet immediately. Subsequent raw
+                // packets are collapsed to one geometry commit per display so
+                // WebKit never accumulates invisible resize work behind the
+                // user's fingers.
+                zoom(by: factor, centeredAt: point)
+            } else {
+                enqueueMagnificationGesture(factor: factor, centeredAt: point)
+            }
         }
         if phase.contains(.ended) || phase.contains(.cancelled) {
-            endDocumentMagnificationTransaction()
+            flushMagnificationGesture()
+            endMagnificationDisplayPacing()
         }
+    }
+
+    private func beginMagnificationDisplayPacing() {
+        pendingMagnificationGestureFactor = 1
+        pendingMagnificationGestureCenter = nil
+        guard magnificationDisplayLink == nil else { return }
+        let link = displayLink(
+            target: magnificationDisplayLinkTarget,
+            selector: #selector(MagnificationDisplayLinkTarget.displayLinkDidFire(_:))
+        )
+        link.add(to: .main, forMode: .common)
+        magnificationDisplayLink = link
+    }
+
+    private func enqueueMagnificationGesture(factor: CGFloat, centeredAt point: CGPoint?) {
+        pendingMagnificationGestureFactor = min(
+            max(pendingMagnificationGestureFactor * factor, 0.1),
+            10
+        )
+        if let point {
+            pendingMagnificationGestureCenter = point
+        }
+    }
+
+    func flushMagnificationGesture() {
+        let factor = pendingMagnificationGestureFactor
+        guard abs(factor - 1) >= 0.002 else { return }
+        let center = pendingMagnificationGestureCenter
+        pendingMagnificationGestureFactor = 1
+        pendingMagnificationGestureCenter = nil
+        zoom(by: factor, centeredAt: center)
+    }
+
+    private func endMagnificationDisplayPacing() {
+        magnificationDisplayLink?.invalidate()
+        magnificationDisplayLink = nil
+        pendingMagnificationGestureFactor = 1
+        pendingMagnificationGestureCenter = nil
     }
 
     override package func scrollWheel(with event: NSEvent) {

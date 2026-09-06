@@ -7,7 +7,34 @@ import Testing
 @Suite(.serialized)
 struct SVGZoomTransactionIntegrationTests {
     @MainActor
-    @Test func everyRawPinchPacketCommitsOneSynchronousVectorSurface() async throws {
+    @Test func rawPinchBurstCollapsesToOneDisplayPacedVectorCommit() async throws {
+        let harness = try await SVGZoomHarness.make(autoplay: false)
+        defer { harness.cleanUp() }
+        let anchor = CGPoint(x: 120, y: 60)
+
+        harness.pinch(.began, magnification: 0, anchor: anchor)
+        for _ in 0 ..< 100 {
+            harness.pinch(.changed, magnification: 0.001, anchor: anchor)
+        }
+
+        #expect(harness.scrollView.presentationMagnification == 1)
+        #expect(harness.presentation.canvasView.frame.size == harness.viewport)
+        #expect(harness.scrollView.magnificationDisplayLink != nil)
+
+        harness.scrollView.flushMagnificationGesture()
+
+        let target = pow(CGFloat(1.001), 100)
+        #expect(abs(harness.scrollView.presentationMagnification - target) < 0.001)
+        #expect(harness.presentation.canvasView.renderingView.magnification == 1)
+        #expect(try await harness.documentFillsResponsiveViewport())
+
+        harness.pinch(.ended, magnification: 0, anchor: anchor)
+        #expect(harness.scrollView.magnificationDisplayLink == nil)
+        #expect(await harness.waitForExactTarget(target))
+    }
+
+    @MainActor
+    @Test func everyDisplayFrameCommitsTheLatestVectorGestureIntent() async throws {
         let harness = try await SVGZoomHarness.make(autoplay: false)
         defer { harness.cleanUp() }
         let anchor = CGPoint(x: 100, y: 50)
@@ -18,6 +45,7 @@ struct SVGZoomTransactionIntegrationTests {
         for magnification in magnifications {
             expectedTarget *= 1 + magnification
             harness.pinch(.changed, magnification: magnification, anchor: anchor)
+            harness.scrollView.flushMagnificationGesture()
             let expectedSize = CGSize(
                 width: 400 * expectedTarget,
                 height: 200 * expectedTarget
@@ -28,10 +56,12 @@ struct SVGZoomTransactionIntegrationTests {
             #expect(abs(harness.presentation.canvasView.frame.width - expectedSize.width) < 0.001)
             #expect(abs(harness.presentation.canvasView.frame.height - expectedSize.height) < 0.001)
             #expect(
-                abs(harness.presentation.canvasView.renderingMagnification - expectedTarget)
+                abs(harness.scrollView.presentationMagnification - expectedTarget)
                     < 0.001
             )
+            #expect(harness.presentation.canvasView.renderingView.magnification == 1)
             #expect(abs(harness.scrollView.magnification - 1) < 0.001)
+            #expect(harness.scrollView.windowTargetViewport == nil)
             #expect(
                 harness.presentation.canvasView.renderingView.layer?
                     .affineTransform().isIdentity == true
@@ -54,8 +84,8 @@ struct SVGZoomTransactionIntegrationTests {
                 <= harness.physicalPixelTolerance
         )
         let metrics = try await harness.viewportMetrics()
-        #expect(abs(metrics.width - 400) <= harness.physicalPixelTolerance)
-        #expect(abs(metrics.height - 200) <= harness.physicalPixelTolerance)
+        #expect(abs(metrics.width - 400 * expectedTarget) <= harness.physicalPixelTolerance)
+        #expect(abs(metrics.height - 200 * expectedTarget) <= harness.physicalPixelTolerance)
     }
 
     @MainActor
@@ -67,6 +97,7 @@ struct SVGZoomTransactionIntegrationTests {
         harness.pinch(.began, magnification: 0.1, anchor: anchor)
         for magnification in [CGFloat(0.03), -0.03 / 1.03, 0.03, -0.03 / 1.03] {
             harness.pinch(.changed, magnification: magnification, anchor: anchor)
+            harness.scrollView.flushMagnificationGesture()
             try await harness.expectLiveVectorTarget(
                 harness.scrollView.presentationMagnification
             )
@@ -92,8 +123,8 @@ struct SVGZoomTransactionIntegrationTests {
                 <= harness.physicalPixelTolerance
         )
         let metrics = try await harness.viewportMetrics()
-        #expect(abs(metrics.width - 400) < 1)
-        #expect(abs(metrics.height - 200) < 1)
+        #expect(abs(metrics.width - 400 * target) < 1)
+        #expect(abs(metrics.height - 200 * target) < 1)
     }
 
     @MainActor
@@ -154,8 +185,9 @@ struct SVGZoomTransactionIntegrationTests {
         harness.pinch(.began, magnification: 0.1, anchor: anchor)
         let target = harness.scrollView.presentationMagnification
         harness.expectCoversWindow(harness.presentation.canvasView.frame.size)
-        #expect(abs(harness.presentation.canvasView.renderingMagnification - target) < 0.001)
+        #expect(harness.presentation.canvasView.renderingView.magnification == 1)
         #expect(abs(harness.scrollView.magnification - 1) < 0.001)
+        #expect(harness.scrollView.windowTargetViewport == nil)
 
         harness.pinch(.ended, magnification: 0, anchor: anchor)
         #expect(await harness.waitForExactTarget(target))
@@ -173,14 +205,14 @@ struct SVGZoomTransactionIntegrationTests {
         harness.pinch(.began, magnification: 0, anchor: anchor)
         for magnification in magnifications {
             harness.pinch(.changed, magnification: magnification, anchor: anchor)
+            harness.scrollView.flushMagnificationGesture()
             harness.expectCoversWindow(harness.presentation.canvasView.frame.size)
-            #expect(
-                abs(
-                    harness.presentation.canvasView.renderingMagnification
-                        - harness.scrollView.presentationMagnification
-                ) < 0.001
-            )
+            let target = harness.scrollView.presentationMagnification
+            #expect(abs(harness.presentation.canvasView.frame.width - 400 * target) < 0.001)
+            #expect(abs(harness.presentation.canvasView.frame.height - 200 * target) < 0.001)
+            #expect(harness.presentation.canvasView.renderingView.magnification == 1)
             #expect(abs(harness.scrollView.magnification - 1) < 0.001)
+            #expect(harness.scrollView.windowTargetViewport == nil)
             #expect(
                 harness.presentation.canvasView.renderingView.layer?
                     .affineTransform().isIdentity == true

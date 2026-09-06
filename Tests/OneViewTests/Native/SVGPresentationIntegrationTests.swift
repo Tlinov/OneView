@@ -41,8 +41,7 @@ struct SVGPresentationIntegrationTests {
         }
 
         try await Task.sleep(for: .milliseconds(20))
-        let viewportController = try #require(presentation.canvasView.viewportController)
-        #expect(viewportController.phase == .preparing)
+        #expect(presentation.canvasView.renderingView.magnification == 1)
         #expect(liveFrameReceiptCount == 0)
 
         try await presentation.prepare()
@@ -57,14 +56,14 @@ struct SVGPresentationIntegrationTests {
                 """
             ) as? [String: Any]
         )
-        #expect(viewportController.phase == .stable)
+        #expect(presentation.canvasView.renderingView.magnification == 1)
         #expect(liveFrameReceiptCount == 0)
         #expect(runtimeViewport["overflow"] as? String == "hidden")
         #expect(runtimeViewport["installed"] as? Bool == true)
     }
 
     @MainActor
-    @Test func webKitPreservesSMILTimeAndWindowMorphOnOneMountedVectorSurface() async throws {
+    @Test func webKitPreservesSMILTimeAcrossDirectNativeResizes() async throws {
         let fixture = try LiveSVGFixture(preserveAspectRatio: "xMidYMid meet")
         defer { fixture.cleanUp() }
         let presentation = try SVGPresentationController(
@@ -98,7 +97,7 @@ struct SVGPresentationIntegrationTests {
         let resumed = try await sample(presentation)
         #expect(abs(resumed.smilX - pausedB.smilX) > 0.01)
 
-        try await assertNativeWindowMorphKeepsOneLogicalViewport(presentation)
+        try await assertDirectNativeResizeKeepsOneLogicalViewport(presentation)
     }
 
     @MainActor
@@ -201,150 +200,34 @@ struct SVGPresentationIntegrationTests {
 
 private extension SVGPresentationIntegrationTests {
     @MainActor
-    func assertNativeWindowMorphKeepsOneLogicalViewport(
+    func assertDirectNativeResizeKeepsOneLogicalViewport(
         _ presentation: SVGPresentationController
     ) async throws {
         let canvas = presentation.canvasView
-        let targetViewport = CGSize(width: 800, height: 400)
-        let intermediateViewports = [
+        let viewports = [
             CGSize(width: 200, height: 500),
             CGSize(width: 350, height: 475),
             CGSize(width: 500, height: 450),
             CGSize(width: 650, height: 425),
+            CGSize(width: 800, height: 400),
         ]
-        let revision: UInt64 = 7
-        beginNativeWindowMorph(
-            on: canvas,
-            initialViewport: intermediateViewports[0],
-            targetViewport: targetViewport,
-            revision: revision
-        )
-        try await waitUntil("stable logical SVG viewport") {
-            guard let state = try? await documentViewportState(of: presentation) else {
-                return false
-            }
-            return state.aspectRatio == "xMidYMid meet"
-                && !state.hasRuntimeMorphState
-                && state.rootMatchesViewport
-        }
-        let stableViewport = try await documentViewportState(of: presentation)
-        let animationBefore = try await sample(presentation)
-        try await assertIntermediateNativeSurfaces(
-            presentation,
-            viewports: intermediateViewports,
-            targetViewport: targetViewport,
-            revision: revision,
-            stableViewport: stableViewport
-        )
-        try await Task.sleep(for: .milliseconds(120))
-        let animationDuring = try await sample(presentation)
-        #expect(abs(animationDuring.smilX - animationBefore.smilX) > 0.01)
-
-        canvas.frame.size = targetViewport
-        canvas.layoutSubtreeIfNeeded()
-        canvas.imageCanvasWindowSurfaceTransitionDidChange(.retired(revision: revision))
-        try await waitUntil("settled native SVG surface") {
-            guard let state = try? await documentViewportState(of: presentation) else {
-                return false
-            }
-            return state.aspectRatio == "xMidYMid meet"
-                && !state.hasRuntimeMorphState
-                && state.rootMatchesViewport
-        }
-        let settled = canvas.nativeSurfaceGeometry
-        #expect(settled.transitionRevision == nil)
-        #expect(settled.rendererViewport == targetViewport)
-        #expect(svgFramesMatch(settled.visibleFrame, canvas.bounds))
-        assertStaleSurfaceChangesAreIgnored(on: canvas, after: revision)
-    }
-
-    @MainActor
-    func beginNativeWindowMorph(
-        on canvas: SVGCanvasView,
-        initialViewport: CGSize,
-        targetViewport: CGSize,
-        revision: UInt64
-    ) {
         canvas.autoresizingMask = []
-        canvas.frame.size = initialViewport
-        canvas.layoutSubtreeIfNeeded()
-        canvas.imageCanvasSetMagnification(
-            2,
-            centeredAt: CGPoint(x: initialViewport.width / 2, y: initialViewport.height / 2)
-        )
-        canvas.imageCanvasWindowSurfaceTransitionDidChange(
-            .active(
-                ImageCanvasWindowSurfaceTransition(
-                    revision: revision,
-                    targetViewport: targetViewport
-                )
-            )
-        )
-    }
-
-    @MainActor
-    func assertIntermediateNativeSurfaces(
-        _ presentation: SVGPresentationController,
-        viewports: [CGSize],
-        targetViewport: CGSize,
-        revision: UInt64,
-        stableViewport: SVGDocumentViewportState
-    ) async throws {
-        let canvas = presentation.canvasView
+        let animationBefore = try await sample(presentation)
         for viewport in viewports {
             canvas.frame.size = viewport
             canvas.layoutSubtreeIfNeeded()
             let geometry = canvas.nativeSurfaceGeometry
-            #expect(geometry.transitionRevision == revision)
-            #expect(geometry.rendererViewport == targetViewport)
+            #expect(geometry.rendererViewport == viewport)
             #expect(svgFramesMatch(geometry.visibleFrame, canvas.bounds))
-            let liveViewport = try await documentViewportState(of: presentation)
-            #expect(liveViewport.aspectRatio == stableViewport.aspectRatio)
-            #expect(!liveViewport.hasRuntimeMorphState)
-            #expect(abs(liveViewport.viewportWidth - stableViewport.viewportWidth) < 0.01)
-            #expect(abs(liveViewport.viewportHeight - stableViewport.viewportHeight) < 0.01)
-            #expect(liveViewport.rootMatchesViewport)
+            #expect(canvas.renderingView.layer?.affineTransform().isIdentity == true)
+            let state = try await documentViewportState(of: presentation)
+            #expect(state.aspectRatio == "xMidYMid meet")
+            #expect(!state.hasRuntimeMorphState)
+            #expect(state.rootMatchesViewport)
         }
-    }
-
-    @MainActor
-    func assertStaleSurfaceChangesAreIgnored(on canvas: SVGCanvasView, after revision: UInt64) {
-        let latestTarget = CGSize(width: 900, height: 450)
-        canvas.imageCanvasWindowSurfaceTransitionDidChange(
-            .active(
-                ImageCanvasWindowSurfaceTransition(
-                    revision: revision + 1,
-                    targetViewport: CGSize(width: 600, height: 300)
-                )
-            )
-        )
-        canvas.imageCanvasWindowSurfaceTransitionDidChange(
-            .active(
-                ImageCanvasWindowSurfaceTransition(
-                    revision: revision + 2,
-                    targetViewport: latestTarget
-                )
-            )
-        )
-        canvas.imageCanvasWindowSurfaceTransitionDidChange(
-            .retired(revision: revision + 1)
-        )
-        #expect(canvas.nativeSurfaceGeometry.transitionRevision == revision + 2)
-        #expect(canvas.nativeSurfaceGeometry.rendererViewport == latestTarget)
-        canvas.imageCanvasWindowSurfaceTransitionDidChange(
-            .active(
-                ImageCanvasWindowSurfaceTransition(
-                    revision: revision + 1,
-                    targetViewport: CGSize(width: 300, height: 600)
-                )
-            )
-        )
-        #expect(canvas.nativeSurfaceGeometry.transitionRevision == revision + 2)
-        #expect(canvas.nativeSurfaceGeometry.rendererViewport == latestTarget)
-        canvas.imageCanvasWindowSurfaceTransitionDidChange(
-            .retired(revision: revision + 2)
-        )
-        #expect(canvas.nativeSurfaceGeometry.transitionRevision == nil)
+        try await Task.sleep(for: .milliseconds(120))
+        let animationAfter = try await sample(presentation)
+        #expect(abs(animationAfter.smilX - animationBefore.smilX) > 0.01)
     }
 
     @MainActor

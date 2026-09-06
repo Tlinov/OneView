@@ -2,20 +2,18 @@ import AppKit
 @preconcurrency import WebKit
 
 struct SVGNativeSurfaceGeometry: Equatable {
-    let transitionRevision: UInt64?
     let rendererViewport: CGSize
     let visibleFrame: CGRect
 }
 
+/// One responsive WebKit vector surface. The outer canvas owns zoom by changing
+/// this view's size; the WebView always fills it at identity magnification.
+/// No second page-scale or layer-transform timeline can separate the SVG from
+/// its AppKit viewport.
 final class SVGCanvasView: NSView {
     let inputSurface = CanvasImageView()
-    weak var viewportController: SVGViewportController?
-
     private let webView: WKWebView
     private(set) var presentsInteractiveDocument = false
-    private(set) var windowSurfaceTransition: ImageCanvasWindowSurfaceTransition?
-    private var lastWindowSurfaceRevision: UInt64 = 0
-    private var rendererIsTransformed = false
     private var interactionMonitor: Any?
 
     init(webView: WKWebView) {
@@ -45,57 +43,8 @@ final class SVGCanvasView: NSView {
 
     override func layout() {
         super.layout()
-        layoutRendererSurface()
+        webView.frame = bounds
         inputSurface.frame = bounds
-    }
-
-    private func layoutRendererSurface() {
-        guard let transition = windowSurfaceTransition else {
-            if rendererIsTransformed {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                webView.layer?.setAffineTransform(.identity)
-                CATransaction.commit()
-                rendererIsTransformed = false
-            }
-            webView.autoresizingMask = [.width, .height]
-            webView.frame = bounds
-            return
-        }
-
-        let targetSize = transition.targetViewport
-        guard targetSize.width > 0, targetSize.height > 0,
-              bounds.width > 0, bounds.height > 0,
-              let rendererLayer = webView.layer
-        else { return }
-
-        let scale = CGSize(
-            width: bounds.width / targetSize.width,
-            height: bounds.height / targetSize.height
-        )
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        webView.autoresizingMask = []
-        if !rendererIsTransformed || webView.bounds.size != targetSize {
-            rendererLayer.setAffineTransform(.identity)
-            webView.frame = CGRect(origin: bounds.origin, size: targetSize)
-        }
-        rendererLayer.setAffineTransform(
-            CGAffineTransform(
-                scaleX: scale.width,
-                y: scale.height
-            )
-        )
-        rendererLayer.position = CGPoint(
-            x: bounds.minX + rendererLayer.anchorPoint.x * bounds.width,
-            y: bounds.minY + rendererLayer.anchorPoint.y * bounds.height
-        )
-        CATransaction.commit()
-        rendererIsTransformed = true
-    }
-
-    var magnificationIsSettled: Bool {
-        viewportController?.phase == .stable
     }
 
     var renderingView: WKWebView {
@@ -103,27 +52,9 @@ final class SVGCanvasView: NSView {
     }
 
     var nativeSurfaceGeometry: SVGNativeSurfaceGeometry {
-        let rendererViewport = webView.bounds.size
-        return SVGNativeSurfaceGeometry(
-            transitionRevision: windowSurfaceTransition?.revision,
-            rendererViewport: rendererViewport,
-            visibleFrame: rendererVisibleFrame(viewport: rendererViewport)
-        )
-    }
-
-    private func rendererVisibleFrame(viewport: CGSize) -> CGRect {
-        guard let rendererLayer = webView.layer else { return webView.frame }
-        let transform = rendererLayer.affineTransform()
-        guard !transform.isIdentity else { return webView.frame }
-        let visibleSize = CGSize(
-            width: viewport.width * abs(transform.a),
-            height: viewport.height * abs(transform.d)
-        )
-        return CGRect(
-            x: rendererLayer.position.x - rendererLayer.anchorPoint.x * visibleSize.width,
-            y: rendererLayer.position.y - rendererLayer.anchorPoint.y * visibleSize.height,
-            width: visibleSize.width,
-            height: visibleSize.height
+        SVGNativeSurfaceGeometry(
+            rendererViewport: webView.bounds.size,
+            visibleFrame: webView.frame
         )
     }
 
@@ -144,7 +75,6 @@ final class SVGCanvasView: NSView {
     func invalidateInteractionRouting() {
         presentsInteractiveDocument = false
         removeInteractionMonitor()
-        windowSurfaceTransition = nil
         updateInputSurfaceVisibility()
         needsLayout = true
         layoutSubtreeIfNeeded()
@@ -152,7 +82,6 @@ final class SVGCanvasView: NSView {
 
     private func updateInputSurfaceVisibility() {
         let authoredDocumentOwnsInput = presentsInteractiveDocument
-            && windowSurfaceTransition == nil
         inputSurface.isHidden = authoredDocumentOwnsInput
         // A passive SVG can contain hundreds of thousands of drawing nodes.
         // Its native media surface is the accessibility owner; exposing the
@@ -226,52 +155,5 @@ final class SVGCanvasView: NSView {
     private func firstResponderBelongsToWebDocument(in window: NSWindow) -> Bool {
         guard let responder = window.firstResponder as? NSView else { return false }
         return responder === webView || responder.isDescendant(of: webView)
-    }
-}
-
-extension SVGCanvasView: ImageCanvasWindowTargetResponding {
-    func imageCanvasWindowSurfaceTransitionDidChange(
-        _ change: ImageCanvasWindowSurfaceTransitionChange
-    ) {
-        switch change {
-        case let .active(transition):
-            guard transition.targetViewport.width > 0,
-                  transition.targetViewport.height > 0,
-                  transition.revision > lastWindowSurfaceRevision
-            else { return }
-            lastWindowSurfaceRevision = transition.revision
-            windowSurfaceTransition = transition
-        case let .retired(revision):
-            guard windowSurfaceTransition?.revision == revision else { return }
-            windowSurfaceTransition = nil
-        }
-        updateInputSurfaceVisibility()
-        needsLayout = true
-        layoutSubtreeIfNeeded()
-    }
-}
-
-extension SVGCanvasView: ImageCanvasDocumentScaling {
-    func imageCanvasSetMagnification(_ magnification: CGFloat, centeredAt point: CGPoint) {
-        guard magnification.isFinite, magnification > 0 else { return }
-        if let viewportController {
-            viewportController.apply(magnification, centeredAt: point)
-        } else {
-            webView.setMagnification(magnification, centeredAt: point)
-        }
-    }
-
-    var renderingMagnification: CGFloat {
-        webView.magnification
-    }
-}
-
-extension SVGCanvasView: ImageCanvasZoomTransactionParticipant {
-    func imageCanvasMagnificationDidBegin() {
-        viewportController?.beginMagnification()
-    }
-
-    func imageCanvasMagnificationDidEnd() {
-        viewportController?.endMagnification()
     }
 }

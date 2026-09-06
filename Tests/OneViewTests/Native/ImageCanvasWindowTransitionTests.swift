@@ -94,6 +94,31 @@ extension ImageCanvasScrollViewTests {
     }
 
     @MainActor
+    @Test func retiringAnUnreachedTargetRecentersAResponsiveDocumentInsteadOfPinningIt() {
+        let sourceSize = CGSize(width: 400, height: 200)
+        let scrollView = ImageCanvasScrollView(
+            frame: CGRect(origin: .zero, size: sourceSize)
+        )
+        let documentView = NSView(frame: CGRect(origin: .zero, size: sourceSize))
+        scrollView.contentScalingMode = .documentResize
+        scrollView.documentView = documentView
+        scrollView.updateImagePointSize(sourceSize)
+        scrollView.fitImage(viewport: CGSize(width: 800, height: 400))
+
+        scrollView.frame.size = CGSize(width: 600, height: 300)
+        scrollView.contentView.frame = scrollView.bounds
+        scrollView.layout()
+        #expect(scrollView.windowTargetViewport == CGSize(width: 800, height: 400))
+        #expect(documentView.frame.size == scrollView.contentSize)
+
+        scrollView.setWindowTargetViewport(nil)
+        scrollView.layout()
+        #expect(scrollView.windowTargetViewport == nil)
+        #expect(documentView.frame.size == scrollView.contentSize)
+        #expect(scrollView.contentView.bounds.origin == .zero)
+    }
+
+    @MainActor
     @Test func windowMorphStretchesOneRasterWithoutRenderChurn() throws {
         let imageSize = CGSize(width: 600, height: 1200)
         let targetViewport = CGSize(width: 450, height: 900)

@@ -230,7 +230,7 @@ struct LegacyLinkSVGFixture {
     }
 }
 
-struct EmbeddedDocumentSVGFixture {
+struct AuthoredContentSVGFixture {
     let directory: URL
     let url: URL
 

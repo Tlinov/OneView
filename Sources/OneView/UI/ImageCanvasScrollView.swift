@@ -117,43 +117,10 @@ package final class ImageCanvasScrollView: NSScrollView {
             magnification: magnification
         )
         if let factor {
-            scheduleMagnificationStep(factor: factor, centeredAt: point)
+            zoom(by: factor, centeredAt: point)
         }
         if phase.contains(.ended) || phase.contains(.cancelled) {
             endDocumentMagnificationTransaction()
-        }
-    }
-
-    private func scheduleMagnificationStep(factor: CGFloat, centeredAt point: CGPoint?) {
-        let documentPoint = point
-            ?? CGPoint(x: documentVisibleRect.midX, y: documentVisibleRect.midY)
-        guard let scheduler = magnificationStepScheduler else {
-            zoom(by: factor, centeredAt: documentPoint)
-            return
-        }
-        let pointInWindow = documentView?.convert(documentPoint, to: nil)
-        let anchor = ImageCanvasMagnificationAnchor(
-            screenPoint: pointInWindow.flatMap { window?.convertPoint(toScreen: $0) },
-            documentPoint: documentPoint
-        )
-        scheduler.imageCanvasScheduleMagnificationStep(
-            factor: factor,
-            anchor: anchor
-        ) { [weak self] admittedFactor, admittedAnchor in
-            guard let self else { return }
-            let admittedDocumentPoint: CGPoint = if let screenPoint = admittedAnchor.screenPoint {
-                if let window, let documentView {
-                    documentView.convert(
-                        window.convertPoint(fromScreen: screenPoint),
-                        from: nil
-                    )
-                } else {
-                    admittedAnchor.documentPoint
-                }
-            } else {
-                admittedAnchor.documentPoint
-            }
-            zoom(by: admittedFactor, centeredAt: admittedDocumentPoint)
         }
     }
 

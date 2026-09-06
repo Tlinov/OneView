@@ -278,21 +278,3 @@ extension SVGCanvasView: ImageCanvasZoomTransactionParticipant {
         viewportController?.endMagnification()
     }
 }
-
-extension SVGCanvasView: ImageCanvasMagnificationStepScheduling {
-    func imageCanvasScheduleMagnificationStep(
-        factor: CGFloat,
-        anchor: ImageCanvasMagnificationAnchor,
-        perform: @escaping ImageCanvasMagnificationStep
-    ) {
-        guard let viewportController else {
-            perform(factor, anchor)
-            return
-        }
-        viewportController.scheduleMagnificationStep(
-            factor: factor,
-            anchor: anchor,
-            perform: perform
-        )
-    }
-}

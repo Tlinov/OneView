@@ -16,12 +16,6 @@ final class SVGViewportController {
 
     typealias RecoveryRequest = @MainActor () -> Void
 
-    private struct PendingMagnificationStep {
-        var factor: CGFloat
-        var anchor: ImageCanvasMagnificationAnchor
-        var perform: ImageCanvasMagnificationStep
-    }
-
     private weak var webView: WKWebView?
     private weak var canvasView: SVGCanvasView?
     private let frameProbe: WebKitFrameProbe
@@ -29,12 +23,6 @@ final class SVGViewportController {
     private let readinessClock: PresentationReadinessClock
     private let recoveryRequest: RecoveryRequest
     private var settlementTask: Task<Void, Never>?
-    private var liveStepTask: Task<Void, Never>?
-    private var pendingMagnificationStep: PendingMagnificationStep?
-    private var liveStepIsInFlight = false
-    private var isPerformingLiveStep = false
-    private var liveStepAppliedWebKitTarget = false
-    private var shouldSettleAfterLiveSteps = false
     private var recoveryImage: NSImage?
     private var recoveryCoverView: NSImageView?
     private var revision: UInt64 = 0
@@ -43,10 +31,6 @@ final class SVGViewportController {
     private(set) var phase: Phase = .preparing
     private(set) var intendedMagnification: CGFloat = 1
     private(set) var committedMagnification: CGFloat = 1
-    private(set) var liveStepReceiptCount = 0
-    private(set) var liveStepProbeCount = 0
-    private(set) var liveStepViewportMismatchCount = 0
-    private(set) var coalescedMagnificationRequestCount = 0
 
     init(
         webView: WKWebView,
@@ -86,60 +70,13 @@ final class SVGViewportController {
         if interruptedSettlement {
             revision &+= 1
         }
-        shouldSettleAfterLiveSteps = false
         if phase != .preparing, phase != .recovering {
             phase = .interacting
         }
     }
 
-    func scheduleMagnificationStep(
-        factor: CGFloat,
-        anchor: ImageCanvasMagnificationAnchor,
-        perform: @escaping ImageCanvasMagnificationStep
-    ) {
-        guard factor.isFinite, factor > 0, !isInvalidated, phase != .recovering else {
-            return
-        }
-        let request = PendingMagnificationStep(
-            factor: factor,
-            anchor: anchor,
-            perform: perform
-        )
-        // Before the first committed frame, fitting and even an early user
-        // gesture still belong to presentation preparation. Apply their
-        // geometry synchronously, but do not start a live-frame receipt or
-        // recovery load against the WebView that preparation already owns.
-        if phase == .preparing {
-            isPerformingLiveStep = true
-            liveStepAppliedWebKitTarget = false
-            request.perform(request.factor, request.anchor)
-            isPerformingLiveStep = false
-            liveStepAppliedWebKitTarget = false
-            return
-        }
-        guard liveStepIsInFlight || isPerformingLiveStep else {
-            performLiveStep(request)
-            return
-        }
-        coalescedMagnificationRequestCount += 1
-        if var pendingMagnificationStep {
-            pendingMagnificationStep.factor = min(
-                max(pendingMagnificationStep.factor * factor, 0.1),
-                10
-            )
-            pendingMagnificationStep.anchor = anchor
-            pendingMagnificationStep.perform = perform
-            self.pendingMagnificationStep = pendingMagnificationStep
-        } else {
-            pendingMagnificationStep = request
-        }
-    }
-
     func apply(_ magnification: CGFloat, centeredAt _: CGPoint) {
         guard magnification.isFinite, magnification > 0, !isInvalidated else { return }
-        if !isPerformingLiveStep {
-            cancelLiveStep()
-        }
         intendedMagnification = magnification
         revision &+= 1
         settlementTask?.cancel()
@@ -148,25 +85,16 @@ final class SVGViewportController {
         // The outer canvas is the camera owner. Giving the same anchor to
         // WebKit would create a second, independently rounded scroll owner.
         webView.setMagnification(magnification, centeredAt: .zero)
-        if isPerformingLiveStep {
-            liveStepAppliedWebKitTarget = true
-        }
     }
 
     func endMagnification() {
         guard !isInvalidated, phase != .preparing, phase != .recovering else { return }
-        shouldSettleAfterLiveSteps = true
-        guard !liveStepIsInFlight, pendingMagnificationStep == nil else {
-            phase = .interacting
-            return
-        }
         startSettlement()
     }
 
     func beginExternalRecovery() {
         guard !isInvalidated else { return }
         revision &+= 1
-        cancelLiveStep()
         settlementTask?.cancel()
         settlementTask = nil
         phase = .recovering
@@ -214,7 +142,6 @@ final class SVGViewportController {
         guard !isInvalidated else { return }
         isInvalidated = true
         revision &+= 1
-        cancelLiveStep()
         settlementTask?.cancel()
         settlementTask = nil
         recoveryImage = nil
@@ -223,101 +150,8 @@ final class SVGViewportController {
 }
 
 private extension SVGViewportController {
-    private func performLiveStep(_ request: PendingMagnificationStep) {
-        guard !isInvalidated, phase != .preparing, phase != .recovering else { return }
-        liveStepIsInFlight = true
-        isPerformingLiveStep = true
-        liveStepAppliedWebKitTarget = false
-        phase = .interacting
-        request.perform(request.factor, request.anchor)
-        isPerformingLiveStep = false
-
-        guard liveStepAppliedWebKitTarget else {
-            finishLiveStep()
-            return
-        }
-        let target = intendedMagnification
-        let requestRevision = revision
-        liveStepTask?.cancel()
-        liveStepTask = Task { @MainActor [weak self] in
-            await self?.proveLiveStep(
-                magnification: target,
-                revision: requestRevision
-            )
-        }
-    }
-
-    func proveLiveStep(magnification: CGFloat, revision requestRevision: UInt64) async {
-        guard let webView else {
-            failLiveStep(revision: requestRevision)
-            return
-        }
-        let deadline = readinessPolicy.zoomDeadline(using: readinessClock)
-        do {
-            while true {
-                let receipt = try await frameProbe.animationFrameViewportReceipt(
-                    in: webView,
-                    timeout: deadline.remaining()
-                )
-                try deadline.check()
-                guard isCurrent(requestRevision) else { return }
-                liveStepProbeCount += 1
-                if viewportMatches(receipt, magnification: magnification) {
-                    committedMagnification = magnification
-                    liveStepReceiptCount += 1
-                    finishLiveStep()
-                    return
-                }
-                liveStepViewportMismatchCount += 1
-            }
-        } catch {
-            failLiveStep(revision: requestRevision)
-        }
-    }
-
-    func finishLiveStep() {
-        liveStepTask = nil
-        liveStepIsInFlight = false
-        liveStepAppliedWebKitTarget = false
-        if let next = pendingMagnificationStep {
-            pendingMagnificationStep = nil
-            if abs(next.factor - 1) >= 0.000_001 {
-                performLiveStep(next)
-                return
-            }
-        }
-        if shouldSettleAfterLiveSteps {
-            startSettlement()
-        } else if phase != .recovering {
-            phase = .interacting
-        }
-    }
-
-    func failLiveStep(revision requestRevision: UInt64) {
-        guard isCurrent(requestRevision) else { return }
-        liveStepTask = nil
-        liveStepIsInFlight = false
-        pendingMagnificationStep = nil
-        liveStepAppliedWebKitTarget = false
-        shouldSettleAfterLiveSteps = false
-        phase = .recovering
-        installRecoveryCover()
-        recoveryRequest()
-    }
-
-    func cancelLiveStep() {
-        liveStepTask?.cancel()
-        liveStepTask = nil
-        liveStepIsInFlight = false
-        isPerformingLiveStep = false
-        liveStepAppliedWebKitTarget = false
-        pendingMagnificationStep = nil
-        shouldSettleAfterLiveSteps = false
-    }
-
     func startSettlement() {
         guard !isInvalidated, phase != .preparing, phase != .recovering else { return }
-        shouldSettleAfterLiveSteps = false
         revision &+= 1
         let requestRevision = revision
         let target = intendedMagnification

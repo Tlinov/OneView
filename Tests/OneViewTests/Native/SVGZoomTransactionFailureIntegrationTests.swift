@@ -21,8 +21,11 @@ extension SVGZoomTransactionIntegrationTests {
         let harness = SVGViewportControllerHarness(frameProbe: probe)
 
         harness.controller.beginMagnification()
+        harness.controller.apply(1.2, centeredAt: CGPoint(x: 120, y: 60))
         harness.controller.apply(1.5, centeredAt: CGPoint(x: 120, y: 60))
         #expect(harness.webView.magnification == 1.5)
+        #expect(receiptCount == 0)
+        #expect(snapshotCount == 0)
         #expect(!harness.controller.hasRecoveryCover)
         harness.controller.endMagnification()
         try await waitUntil { harness.controller.phase == .stable }

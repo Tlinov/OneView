@@ -7,6 +7,7 @@ import AppKit
 @MainActor
 final class SVGViewportController {
     enum Phase: Equatable {
+        case preparing
         case stable
         case interacting
         case settling
@@ -39,7 +40,7 @@ final class SVGViewportController {
     private var revision: UInt64 = 0
     private var isInvalidated = false
 
-    private(set) var phase: Phase = .stable
+    private(set) var phase: Phase = .preparing
     private(set) var intendedMagnification: CGFloat = 1
     private(set) var committedMagnification: CGFloat = 1
     private(set) var liveStepReceiptCount = 0
@@ -86,7 +87,7 @@ final class SVGViewportController {
             revision &+= 1
         }
         shouldSettleAfterLiveSteps = false
-        if phase != .recovering {
+        if phase != .preparing, phase != .recovering {
             phase = .interacting
         }
     }
@@ -104,6 +105,18 @@ final class SVGViewportController {
             anchor: anchor,
             perform: perform
         )
+        // Before the first committed frame, fitting and even an early user
+        // gesture still belong to presentation preparation. Apply their
+        // geometry synchronously, but do not start a live-frame receipt or
+        // recovery load against the WebView that preparation already owns.
+        if phase == .preparing {
+            isPerformingLiveStep = true
+            liveStepAppliedWebKitTarget = false
+            request.perform(request.factor, request.anchor)
+            isPerformingLiveStep = false
+            liveStepAppliedWebKitTarget = false
+            return
+        }
         guard liveStepIsInFlight || isPerformingLiveStep else {
             performLiveStep(request)
             return
@@ -141,7 +154,7 @@ final class SVGViewportController {
     }
 
     func endMagnification() {
-        guard !isInvalidated, phase != .recovering else { return }
+        guard !isInvalidated, phase != .preparing, phase != .recovering else { return }
         shouldSettleAfterLiveSteps = true
         guard !liveStepIsInFlight, pendingMagnificationStep == nil else {
             phase = .interacting
@@ -211,7 +224,7 @@ final class SVGViewportController {
 
 private extension SVGViewportController {
     private func performLiveStep(_ request: PendingMagnificationStep) {
-        guard !isInvalidated, phase != .recovering else { return }
+        guard !isInvalidated, phase != .preparing, phase != .recovering else { return }
         liveStepIsInFlight = true
         isPerformingLiveStep = true
         liveStepAppliedWebKitTarget = false
@@ -303,7 +316,7 @@ private extension SVGViewportController {
     }
 
     func startSettlement() {
-        guard !isInvalidated, phase != .recovering else { return }
+        guard !isInvalidated, phase != .preparing, phase != .recovering else { return }
         shouldSettleAfterLiveSteps = false
         revision &+= 1
         let requestRevision = revision
@@ -386,13 +399,13 @@ private extension SVGViewportController {
         magnification: CGFloat
     ) -> Bool {
         guard let webView else { return false }
-        let expectedWidth = webView.bounds.width / magnification
-        let expectedHeight = webView.bounds.height / magnification
         let backingScale = max(webView.window?.backingScaleFactor ?? 1, 1)
-        let dimensionTolerance = 1 / (magnification * backingScale)
+        let dimensionTolerance = 1 + 1 / backingScale
+        let renderedWidth = metrics.width * magnification
+        let renderedHeight = metrics.height * magnification
         let scaleTolerance = max(0.001, magnification * 0.001)
-        return abs(metrics.width - expectedWidth) <= dimensionTolerance
-            && abs(metrics.height - expectedHeight) <= dimensionTolerance
+        return abs(renderedWidth - webView.bounds.width) <= dimensionTolerance
+            && abs(renderedHeight - webView.bounds.height) <= dimensionTolerance
             && abs(webView.magnification - magnification) <= scaleTolerance
     }
 

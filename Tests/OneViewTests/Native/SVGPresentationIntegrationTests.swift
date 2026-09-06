@@ -7,6 +7,65 @@ import UniformTypeIdentifiers
 @Suite(.serialized)
 struct SVGPresentationIntegrationTests {
     @MainActor
+    @Test func initialFitCannotStartZoomRecoveryBeforeTheFirstFrame() async throws {
+        let fixture = try LiveSVGFixture()
+        defer { fixture.cleanUp() }
+        var liveFrameReceiptCount = 0
+        let frameProbe = WebKitFrameProbe(
+            asyncJavaScriptStarter: { _, _, _, completion in
+                liveFrameReceiptCount += 1
+                completion(.failure(PresentationPreparationError.timedOut))
+            }
+        )
+        let presentation = try SVGPresentationController(
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
+            autoplay: false,
+            frameProbe: frameProbe
+        )
+        let viewport = CGSize(width: 420, height: 240)
+        let window = NSWindow(
+            contentRect: CGRect(origin: CGPoint(x: 100, y: 100), size: viewport),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        let scrollView = ImageCanvasScrollView(frame: CGRect(origin: .zero, size: viewport))
+        scrollView.contentScalingMode = .documentResize
+        scrollView.documentView = presentation.canvasView
+        scrollView.updateImagePointSize(presentation.source.sourceGeometry.size)
+        window.contentView = scrollView
+        window.orderFrontRegardless()
+        defer {
+            presentation.invalidate()
+            window.orderOut(nil)
+        }
+
+        try await Task.sleep(for: .milliseconds(20))
+        let viewportController = try #require(presentation.canvasView.viewportController)
+        #expect(viewportController.phase == .preparing)
+        #expect(liveFrameReceiptCount == 0)
+        #expect(!presentation.canvasView.hasMagnificationRecoveryCover)
+
+        try await presentation.prepare()
+
+        let runtimeViewport = try #require(
+            try await presentation.evaluateInSVGDocument(
+                """
+                ({
+                  overflow: getComputedStyle(document.documentElement).overflow,
+                  installed: Boolean(window.__oneviewViewportStyle)
+                })
+                """
+            ) as? [String: Any]
+        )
+        #expect(viewportController.phase == .stable)
+        #expect(liveFrameReceiptCount == 0)
+        #expect(!presentation.canvasView.hasMagnificationRecoveryCover)
+        #expect(runtimeViewport["overflow"] as? String == "hidden")
+        #expect(runtimeViewport["installed"] as? Bool == true)
+    }
+
+    @MainActor
     @Test func webKitPreservesSMILTimeAndWindowMorphOnOneMountedVectorSurface() async throws {
         let fixture = try LiveSVGFixture(preserveAspectRatio: "xMidYMid meet")
         defer { fixture.cleanUp() }

@@ -60,7 +60,10 @@ final class SVGRuntimeBridge {
               && typeof CSSStyleSheet === 'function'
               && 'adoptedStyleSheets' in document) {
             const sheet = new CSSStyleSheet();
-            sheet.replaceSync('::-webkit-scrollbar { width: 0; height: 0; display: none; }');
+            sheet.replaceSync(`
+              :root { overflow: hidden !important; }
+              ::-webkit-scrollbar { width: 0; height: 0; display: none; }
+            `);
             document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
             window.__oneviewViewportStyle = sheet;
           }

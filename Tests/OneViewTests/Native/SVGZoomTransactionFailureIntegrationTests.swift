@@ -34,6 +34,31 @@ extension SVGZoomTransactionIntegrationTests {
     }
 
     @MainActor
+    @Test func webKitPointQuantizationDoesNotTurnACommittedScaleIntoRecovery() async throws {
+        let target: CGFloat = 0.1725
+        let probe = WebKitFrameProbe(
+            snapshotStarter: { webView, _, completion in
+                completion(.success(NSImage(size: webView.bounds.size)))
+            },
+            asyncJavaScriptStarter: { webView, _, _, completion in
+                completion(.success([
+                    "width": (webView.bounds.width - 0.4) / target,
+                    "height": (webView.bounds.height - 1.01) / target,
+                ]))
+            }
+        )
+        let harness = SVGViewportControllerHarness(frameProbe: probe)
+
+        harness.controller.beginMagnification()
+        harness.controller.apply(target, centeredAt: CGPoint(x: 120, y: 60))
+        harness.controller.endMagnification()
+        try await waitUntil { harness.controller.phase == .stable }
+
+        #expect(harness.controller.committedMagnification == target)
+        #expect(!harness.controller.hasRecoveryCover)
+    }
+
+    @MainActor
     @Test func rejectedTargetUsesOnlyTheLastStableFrameDuringRecovery() async throws {
         var snapshotCount = 0
         var receiptCount = 0
@@ -251,5 +276,9 @@ private final class SVGViewportControllerHarness {
             recoveryRequest: recoveryRequest
         )
         canvasView.viewportController = controller
+        controller.commitInitialFrame(
+            NSImage(size: webView.bounds.size),
+            magnification: webView.magnification
+        )
     }
 }

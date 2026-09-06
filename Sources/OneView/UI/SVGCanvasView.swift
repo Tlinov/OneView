@@ -6,13 +6,19 @@ struct SVGNativeSurfaceGeometry: Equatable {
     let visibleFrame: CGRect
 }
 
-/// One responsive WebKit vector surface. The outer canvas owns zoom by changing
-/// this view's size; the WebView always fills it at identity magnification.
-/// No second page-scale or layer-transform timeline can separate the SVG from
-/// its AppKit viewport.
+/// One WebKit vector surface. `ImageCanvasScrollView` owns one magnification and
+/// applies it synchronously to both this canvas and WebKit's page scale. The
+/// paired output keeps the SVG's logical viewport stable without a compositor
+/// layer transform or a second camera timeline.
 final class SVGCanvasView: NSView {
+    typealias WindowFrameConfirmation = @MainActor (
+        ImageCanvasWindowFrameRequest
+    ) async throws -> Void
+
     let inputSurface = CanvasImageView()
     private let webView: WKWebView
+    var confirmWindowFrame: WindowFrameConfirmation?
+    private(set) var intendedMagnification: CGFloat = 1
     private(set) var presentsInteractiveDocument = false
     private var interactionMonitor: Any?
 
@@ -23,12 +29,12 @@ final class SVGCanvasView: NSView {
         layer?.backgroundColor = NSColor.clear.cgColor
         layer?.masksToBounds = true
         webView.frame = bounds
-        webView.autoresizingMask = [.width, .height]
+        webView.autoresizingMask = []
         webView.setAccessibilityHidden(true)
         addSubview(webView)
         inputSurface.setAccessibilityRole(.image)
         inputSurface.frame = bounds
-        inputSurface.autoresizingMask = [.width, .height]
+        inputSurface.autoresizingMask = []
         addSubview(inputSurface)
     }
 
@@ -41,14 +47,36 @@ final class SVGCanvasView: NSView {
         true
     }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        synchronizeNativeSurfaceGeometry()
+    }
+
+    override func setBoundsSize(_ newSize: NSSize) {
+        super.setBoundsSize(newSize)
+        synchronizeNativeSurfaceGeometry()
+    }
+
     override func layout() {
         super.layout()
+        synchronizeNativeSurfaceGeometry()
+    }
+
+    /// Canvas geometry and the remote renderer viewport are one synchronous
+    /// value. Relying on a later AppKit autoresizing pass leaves WKWebView one
+    /// gesture packet behind and exposes the previous surface at the edges.
+    private func synchronizeNativeSurfaceGeometry() {
         webView.frame = bounds
+        webView.layoutSubtreeIfNeeded()
         inputSurface.frame = bounds
     }
 
     var renderingView: WKWebView {
         webView
+    }
+
+    var renderingScale: CGFloat {
+        webView.magnification
     }
 
     var nativeSurfaceGeometry: SVGNativeSurfaceGeometry {
@@ -155,5 +183,37 @@ final class SVGCanvasView: NSView {
     private func firstResponderBelongsToWebDocument(in window: NSWindow) -> Bool {
         guard let responder = window.firstResponder as? NSView else { return false }
         return responder === webView || responder.isDescendant(of: webView)
+    }
+}
+
+extension SVGCanvasView: ImageCanvasDocumentScaling {
+    func imageCanvasSetMagnification(
+        _ magnification: CGFloat,
+        centeredAt _: CGPoint
+    ) {
+        guard magnification.isFinite, magnification > 0 else { return }
+        let tolerance = max(0.000_001, magnification * 0.000_001)
+        intendedMagnification = magnification
+        guard abs(webView.magnification - magnification) > tolerance else { return }
+        // The outer scroll view is the sole camera owner. WebKit receives the
+        // same scale around its origin so its CSS viewport stays stable while
+        // the vector page is rerasterized directly at the requested scale.
+        webView.setMagnification(magnification, centeredAt: .zero)
+    }
+
+    func reapplyIntendedMagnification() {
+        let magnification = intendedMagnification
+        webView.setMagnification(magnification, centeredAt: .zero)
+    }
+}
+
+extension SVGCanvasView: ImageCanvasDeferredWindowZoomParticipant {
+    func imageCanvasConfirmWindowFrame(
+        _ request: ImageCanvasWindowFrameRequest
+    ) async throws {
+        guard let confirmWindowFrame else {
+            throw PresentationPreparationError.renderingFailed
+        }
+        try await confirmWindowFrame(request)
     }
 }

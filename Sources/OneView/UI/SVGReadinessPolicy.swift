@@ -6,7 +6,10 @@ struct SVGReadinessPolicy {
 
     static let production = Self(
         navigationTimeout: .seconds(8),
-        documentReadyTimeout: .seconds(2)
+        // This is a failure boundary, not a presentation delay. A dense but
+        // valid SVG may need more than two seconds for a cold WebContent frame;
+        // successful documents still commit as soon as their receipt arrives.
+        documentReadyTimeout: .seconds(4)
     )
 
     @MainActor

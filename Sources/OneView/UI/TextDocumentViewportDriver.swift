@@ -255,6 +255,7 @@ extension TextDocumentViewportController {
             sourceFrame: currentFrame,
             targetFrame: plan.sourceFrame,
             contentSize: window.contentRect(forFrameRect: plan.sourceFrame).size,
+            sourceMagnification: plan.magnification,
             magnification: transaction.baselineWindowMagnification,
             anchor: plan.anchor,
             backingScale: plan.backingScale

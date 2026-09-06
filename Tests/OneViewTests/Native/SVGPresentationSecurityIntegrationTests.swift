@@ -149,12 +149,13 @@ extension SVGPresentationIntegrationTests {
     }
 
     @MainActor
-    @Test func openingDoesNotWaitForAnUndisplayedSnapshot() async throws {
+    @Test func openingConfirmsOneFirstFrameWithoutRetainingABitmapCover() async throws {
         let fixture = try StaticStyledSVGFixture()
         defer { fixture.cleanUp() }
         var snapshotCount = 0
-        let probe = WebKitFrameProbe(snapshotStarter: { _, _, _ in
+        let probe = WebKitFrameProbe(snapshotStarter: { webView, _, completion in
             snapshotCount += 1
+            completion(.success(NSImage(size: webView.bounds.size)))
         })
         let policy = SVGReadinessPolicy(
             navigationTimeout: .seconds(2),
@@ -175,12 +176,13 @@ extension SVGPresentationIntegrationTests {
         let started = clock.now
 
         try await presentation.prepare()
-        #expect(snapshotCount == 0)
+        #expect(snapshotCount == 1)
+        #expect(presentation.canvasView.subviews.compactMap { $0 as? NSImageView }.isEmpty)
         #expect(started.duration(to: clock.now) < .seconds(3))
     }
 
     @MainActor
-    @Test func vectorZoomResizesTheResponsiveSurfaceWhileWebKitScaleStaysAtIdentity() async throws {
+    @Test func vectorZoomAppliesOneCanvasAndDirectWebKitScaleWithoutALayerTransform() async throws {
         let fixture = try LiveSVGFixture()
         defer { fixture.cleanUp() }
         let presentation = try SVGPresentationController(
@@ -214,7 +216,11 @@ extension SVGPresentationIntegrationTests {
             y: presentation.canvasView.bounds.midY
         )
         #expect(presentation.canvasView.hitTest(enlargedEdge) === presentation.canvasView.inputSurface)
-        #expect(presentation.canvasView.renderingView.magnification == 1)
+        #expect(
+            abs(presentation.canvasView.renderingScale - expectedMagnification)
+                < 0.001
+        )
+        #expect(presentation.canvasView.renderingView.layer?.affineTransform().isIdentity == true)
         #expect(
             presentation.canvasView.frame.size == CGSize(
                 width: 400 * expectedMagnification,

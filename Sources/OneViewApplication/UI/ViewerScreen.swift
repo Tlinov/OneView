@@ -263,9 +263,8 @@ struct ViewerScreen: View {
         )
     }
 
-    /// A native SVG is redrawn at each exact viewport. Animating the window
-    /// around it would require a transient layer deformation, so vector files
-    /// commit their fitted window atomically instead.
+    /// A native SVG prepares its exact fitted canvas/page-scale pair before the
+    /// window is revealed, so file-shape changes never animate an old surface.
     private func fitSVGWindow(
         _ presentationID: MediaPresentationID,
         _ sourceGeometry: ImageSourceGeometry

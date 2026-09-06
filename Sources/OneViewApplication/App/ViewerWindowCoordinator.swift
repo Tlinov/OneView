@@ -189,6 +189,28 @@ final class ViewerWindowCoordinator {
         let presentation = candidate?.mountsPendingSurface == true
             ? candidate?.presentation
             : nil
+        guard candidate != nil, let presentation else {
+            preparationHostView?.mount(nil)
+            return
+        }
+        if case let .svg(svg) = presentation, let window {
+            let viewport = presentationGeometry.preparationContentSize(
+                window: window,
+                sourceGeometry: svg.source.sourceGeometry,
+                browsingSessionID: viewer.browsingSessionID
+            )
+            if let viewport {
+                let canvasSize = svg.stageInitialViewport(
+                    viewport,
+                    backingScale: window.backingScaleFactor
+                )
+                preparationHostView?.mount(
+                    presentation,
+                    viewport: canvasSize
+                )
+                return
+            }
+        }
         preparationHostView?.mount(presentation)
     }
 

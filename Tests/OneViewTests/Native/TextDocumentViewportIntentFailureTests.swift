@@ -35,6 +35,7 @@ extension TextDocumentViewportRetirementTests {
                     sourceFrame: CGRect(origin: .zero, size: size),
                     targetFrame: CGRect(origin: .zero, size: size),
                     contentSize: size,
+                    sourceMagnification: 1,
                     magnification: magnification,
                     anchor: .zero,
                     backingScale: 1

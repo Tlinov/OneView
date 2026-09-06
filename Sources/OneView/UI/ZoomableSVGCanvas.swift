@@ -88,10 +88,18 @@ package struct ZoomableSVGCanvas: NSViewRepresentable {
         let presentationChanged = coordinator.lastPresentationSessionID
             != presentationID.presentationSessionID
         coordinator.lastPresentationSessionID = presentationID.presentationSessionID
+        let fittedViewport = presentationChanged
+            ? fitWindow(presentationID, sourceGeometry)
+            : nil
+        if presentationChanged {
+            scrollView.setWindowTargetViewport(
+                fittedViewport,
+                kind: .preparedWindowResize
+            )
+        }
         scrollView.updateImagePointSize(pointSize)
         if presentationChanged {
-            let viewport = fitWindow(presentationID, sourceGeometry)
-            scrollView.fitImage(viewport: viewport)
+            scrollView.fitImage(viewport: fittedViewport)
         }
 
         if let command, coordinator.lastCommandID != command.id {

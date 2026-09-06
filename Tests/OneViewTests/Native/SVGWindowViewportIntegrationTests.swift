@@ -28,16 +28,16 @@ struct SVGWindowViewportIntegrationTests {
         }
 
         let first = try await waitForSVG(viewer, url: fixture.firstURL, in: window)
-        try assertDirectSurface(first, in: window)
+        try await assertDirectSurface(first, in: window)
 
         delegate.application(application, open: [fixture.secondURL])
         let second = try await waitForSVG(viewer, url: fixture.secondURL, in: window)
-        try assertDirectSurface(second, in: window)
+        try await assertDirectSurface(second, in: window)
         #expect(second.canvasView !== first.canvasView)
     }
 
     @MainActor
-    @Test func directRendererTracksEveryNativeResizeWithAnIdentityLayer() async throws {
+    @Test func directRendererTracksEveryPairedScaleWithAnIdentityLayer() async throws {
         let fixture = try QuadrantSVGFixture(size: CGSize(width: 400, height: 200))
         defer { fixture.cleanUp() }
         let presentation = try SVGPresentationController(
@@ -63,10 +63,20 @@ struct SVGWindowViewportIntegrationTests {
             let viewport = CGSize(width: 400 * magnification, height: 200 * magnification)
             window.setContentSize(viewport)
             window.contentView?.layoutSubtreeIfNeeded()
+            presentation.canvasView.imageCanvasSetMagnification(
+                magnification,
+                centeredAt: .zero
+            )
+            try await presentation.canvasView.imageCanvasConfirmWindowFrame(
+                ImageCanvasWindowFrameRequest(
+                    rendererSize: viewport,
+                    documentRect: presentation.canvasView.bounds
+                )
+            )
             let surface = presentation.canvasView.nativeSurfaceGeometry
             #expect(surface.rendererViewport == viewport)
             #expect(svgFramesMatch(surface.visibleFrame, presentation.canvasView.bounds))
-            #expect(presentation.canvasView.renderingView.magnification == 1)
+            #expect(abs(presentation.canvasView.renderingScale - magnification) < 0.001)
             #expect(presentation.canvasView.renderingView.layer?.affineTransform().isIdentity == true)
         }
     }
@@ -75,7 +85,7 @@ struct SVGWindowViewportIntegrationTests {
     private func assertDirectSurface(
         _ presentation: SVGPresentationController,
         in window: NSWindow
-    ) throws {
+    ) async throws {
         let scrollView = try #require(
             presentation.canvasView.enclosingScrollView as? ImageCanvasScrollView
         )
@@ -85,6 +95,34 @@ struct SVGWindowViewportIntegrationTests {
         #expect(svgFramesMatch(surface.visibleFrame, presentation.canvasView.bounds))
         #expect(presentation.canvasView.renderingView.layer?.affineTransform().isIdentity == true)
         #expect(window.isVisible)
+
+        let value = try await presentation.evaluateInSVGDocument(
+            """
+            (() => {
+              const root = document.documentElement.getBoundingClientRect();
+              const viewport = window.visualViewport;
+              return {
+                rootWidth: root.width,
+                rootHeight: root.height,
+                viewportWidth: viewport?.width ?? window.innerWidth,
+                viewportHeight: viewport?.height ?? window.innerHeight
+              };
+            })()
+            """
+        )
+        let metrics = try #require(value as? [String: Any])
+        let rootWidth = try #require(metrics["rootWidth"] as? NSNumber).doubleValue
+        let rootHeight = try #require(metrics["rootHeight"] as? NSNumber).doubleValue
+        let viewportWidth = try #require(metrics["viewportWidth"] as? NSNumber).doubleValue
+        let viewportHeight = try #require(metrics["viewportHeight"] as? NSNumber).doubleValue
+        let logicalSize = presentation.source.sourceGeometry.naturalPointSize(backingScale: 1)
+        let magnification = max(presentation.canvasView.renderingScale, 0.001)
+        let backingScale = max(window.backingScaleFactor, 1)
+        let tolerance = 1 / (magnification * backingScale) + 0.001
+        #expect(abs(rootWidth - logicalSize.width) <= tolerance)
+        #expect(abs(rootHeight - logicalSize.height) <= tolerance)
+        #expect(abs(viewportWidth - logicalSize.width) <= tolerance)
+        #expect(abs(viewportHeight - logicalSize.height) <= tolerance)
     }
 
     @MainActor

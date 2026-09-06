@@ -28,6 +28,13 @@ extension ImageCanvasScrollView {
     func zoom(by factor: CGFloat, centeredAt point: CGPoint? = nil) {
         guard factor.isFinite, factor > 0, factor != 1 else { return }
         let center = point ?? CGPoint(x: documentVisibleRect.midX, y: documentVisibleRect.midY)
+        let screenAnchor = point.flatMap(screenPoint(forDocumentPoint:))
+
+        if deferredWindowZoomState != nil {
+            _ = stageDeferredWindowZoom(by: factor, centeredAt: center)
+            return
+        }
+
         let coupledMagnification = ImageDisplayGeometry.coveringMagnification(
             imageSize: imagePointSize,
             viewport: windowTargetViewport ?? contentSize
@@ -49,7 +56,14 @@ extension ImageCanvasScrollView {
             return
         }
 
-        if let plan = windowScaler.plan(factor) {
+        if let plan = windowScaler.plan(
+            factor,
+            screenAnchor
+        ) {
+            if deferredWindowZoomParticipant != nil {
+                _ = stageDeferredWindowZoom(by: factor, centeredAt: center)
+                return
+            }
             prepareWindowResize(viewport: plan.contentSize, centeredAt: center)
             layoutSubtreeIfNeeded()
             guard let transition = windowScaler.commit(plan) else {

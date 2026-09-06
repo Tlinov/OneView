@@ -16,7 +16,10 @@ package final class PresentationPreparationHostView: NSView {
         nil
     }
 
-    package func mount(_ presentation: PreparedPresentation?) {
+    package func mount(
+        _ presentation: PreparedPresentation?,
+        viewport: CGSize? = nil
+    ) {
         let nextCanvas: NSView? = switch presentation {
         case let .svg(svg):
             svg.canvasView
@@ -31,12 +34,17 @@ package final class PresentationPreparationHostView: NSView {
         case .raster, nil:
             nil
         }
-        if subviews.first === nextCanvas { return }
+        if let nextCanvas, subviews.first === nextCanvas {
+            if let viewport, nextCanvas.frame.size != viewport {
+                nextCanvas.frame.size = viewport
+            }
+            return
+        }
         subviews.forEach { $0.removeFromSuperview() }
         guard let nextCanvas else { return }
         nextCanvas.removeFromSuperview()
-        nextCanvas.frame = bounds
-        nextCanvas.autoresizingMask = [.width, .height]
+        nextCanvas.frame = CGRect(origin: .zero, size: viewport ?? bounds.size)
+        nextCanvas.autoresizingMask = viewport == nil ? [.width, .height] : []
         addSubview(nextCanvas)
     }
 }

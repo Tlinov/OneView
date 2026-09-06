@@ -7,16 +7,22 @@ private struct ViewerWindowScaleContext {
     let currentFrame: CGRect
     let currentMagnification: CGFloat
     let anchor: CGPoint
+    let preservesScreenAnchor: Bool
 }
 
 extension ViewerPresentationGeometryController {
     func planWindowZoom(
         window: NSWindow,
         factor: CGFloat,
+        screenAnchor: CGPoint? = nil,
         display: ViewerDisplayContext? = nil
     ) -> ViewerWindowZoomPlan? {
         guard factor.isFinite, factor > 0,
-              let context = windowScaleContext(window: window, display: display)
+              let context = windowScaleContext(
+                  window: window,
+                  screenAnchor: screenAnchor,
+                  display: display
+              )
         else { return nil }
         return makeWindowScalePlan(
             window: window,
@@ -30,7 +36,11 @@ extension ViewerPresentationGeometryController {
         magnification: CGFloat,
         display: ViewerDisplayContext? = nil
     ) -> ViewerWindowZoomPlan? {
-        guard let context = windowScaleContext(window: window, display: display) else {
+        guard let context = windowScaleContext(
+            window: window,
+            screenAnchor: nil,
+            display: display
+        ) else {
             return nil
         }
         return makeWindowScalePlan(
@@ -45,7 +55,11 @@ extension ViewerPresentationGeometryController {
         requestedMagnification: CGFloat,
         display: ViewerDisplayContext? = nil
     ) -> CGFloat? {
-        guard let context = windowScaleContext(window: window, display: display) else {
+        guard let context = windowScaleContext(
+            window: window,
+            screenAnchor: nil,
+            display: display
+        ) else {
             return nil
         }
         return resolvedWindowMagnification(requestedMagnification, context: context)
@@ -64,7 +78,7 @@ extension ViewerPresentationGeometryController {
             return nil
         }
         if plan.targetFrame != plan.sourceFrame {
-            window.setFrame(plan.targetFrame, display: false)
+            window.setFrame(plan.targetFrame, display: true)
         }
         let actualFrame = window.frame
         zoomState = ViewerWindowZoomState(
@@ -78,6 +92,7 @@ extension ViewerPresentationGeometryController {
 
     private func windowScaleContext(
         window: NSWindow,
+        screenAnchor requestedScreenAnchor: CGPoint?,
         display requestedDisplay: ViewerDisplayContext?
     ) -> ViewerWindowScaleContext? {
         guard preferences.zoomBehavior == .windowThenCanvas,
@@ -95,12 +110,26 @@ extension ViewerPresentationGeometryController {
             trackedState?.magnification ?? currentFrameMagnification(currentFrame),
             bounds: bounds
         )
+        let screenAnchor: CGPoint
+        let preservesScreenAnchor: Bool
+        let validScreenAnchor = requestedScreenAnchor.flatMap { candidate in
+            candidate.x.isFinite && candidate.y.isFinite ? candidate : nil
+        }
+        if let requestedScreenAnchor = validScreenAnchor {
+            screenAnchor = requestedScreenAnchor
+            preservesScreenAnchor = true
+        } else {
+            screenAnchor = trackedState?.anchor
+                ?? CGPoint(x: currentFrame.midX, y: currentFrame.midY)
+            preservesScreenAnchor = false
+        }
         return ViewerWindowScaleContext(
             display: display,
             bounds: bounds,
             currentFrame: currentFrame,
             currentMagnification: currentMagnification,
-            anchor: trackedState?.anchor ?? CGPoint(x: currentFrame.midX, y: currentFrame.midY)
+            anchor: screenAnchor,
+            preservesScreenAnchor: preservesScreenAnchor
         )
     }
 
@@ -128,23 +157,81 @@ extension ViewerPresentationGeometryController {
             context: context
         ), nextMagnification != context.currentMagnification
         else { return nil }
-        let targetFrame = policy.pixelAlignedFrame(
-            policy.zoomedFrame(
+        let sizedFrame = policy.zoomedFrame(
+            around: context.anchor,
+            fittedFrameSize: fittedFrameSize,
+            visibleFrame: context.display.visibleFrame,
+            minimumFrameSize: context.bounds.minimumFrameSize,
+            magnification: nextMagnification
+        )
+        let positionedFrame = context.preservesScreenAnchor
+            ? anchoredWindowFrame(
+                window: window,
+                size: sizedFrame.size,
                 around: context.anchor,
-                fittedFrameSize: fittedFrameSize,
-                visibleFrame: context.display.visibleFrame,
-                minimumFrameSize: context.bounds.minimumFrameSize,
-                magnification: nextMagnification
-            ),
+                sourceFrame: context.currentFrame,
+                visibleFrame: context.display.visibleFrame
+            )
+            : sizedFrame
+        let targetFrame = policy.pixelAlignedFrame(
+            positionedFrame,
             backingScale: context.display.backingScale
         )
         return ViewerWindowZoomPlan(
             sourceFrame: context.currentFrame,
             targetFrame: targetFrame,
             contentSize: window.contentRect(forFrameRect: targetFrame).size,
+            sourceMagnification: context.currentMagnification,
             magnification: nextMagnification,
             anchor: context.anchor,
             backingScale: context.display.backingScale
+        )
+    }
+
+    /// Keeps the same point at the same relative place in the content area.
+    /// Centering a growing window on the fingers is not equivalent: away from
+    /// the center it moves the SVG under a stationary gesture and produces the
+    /// final "jelly" snap that the canvas camera cannot undo at fitted size.
+    private func anchoredWindowFrame(
+        window: NSWindow,
+        size: CGSize,
+        around screenAnchor: CGPoint,
+        sourceFrame: CGRect,
+        visibleFrame: CGRect
+    ) -> CGRect {
+        let sourceContent = window.contentRect(forFrameRect: sourceFrame)
+        let targetContentAtOrigin = window.contentRect(
+            forFrameRect: CGRect(origin: .zero, size: size)
+        )
+        guard sourceContent.width > 0, sourceContent.height > 0,
+              targetContentAtOrigin.width > 0, targetContentAtOrigin.height > 0
+        else {
+            return policy.constrainedFrame(
+                size: size,
+                around: screenAnchor,
+                visibleFrame: visibleFrame
+            )
+        }
+
+        let horizontalPosition = min(
+            max((screenAnchor.x - sourceContent.minX) / sourceContent.width, 0),
+            1
+        )
+        let verticalPosition = min(
+            max((screenAnchor.y - sourceContent.minY) / sourceContent.height, 0),
+            1
+        )
+        let targetContentOrigin = CGPoint(
+            x: screenAnchor.x - targetContentAtOrigin.width * horizontalPosition,
+            y: screenAnchor.y - targetContentAtOrigin.height * verticalPosition
+        )
+        let frameOrigin = CGPoint(
+            x: targetContentOrigin.x - targetContentAtOrigin.minX,
+            y: targetContentOrigin.y - targetContentAtOrigin.minY
+        )
+        return policy.constrainedFrame(
+            CGRect(origin: frameOrigin, size: size),
+            visibleFrame: visibleFrame
         )
     }
 

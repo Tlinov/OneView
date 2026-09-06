@@ -18,6 +18,7 @@ final class SVGRuntimeBridge {
     private let hasAuthoredScript: Bool
     private let hasDeclarativeAnimation: Bool
     private let hasAuthoredInteraction: Bool
+    private let logicalViewportSize: CGSize
 
     init(
         webView: WKWebView,
@@ -31,6 +32,7 @@ final class SVGRuntimeBridge {
         hasAuthoredScript = source.hasAuthoredScript
         hasDeclarativeAnimation = source.hasDeclarativeAnimation
         hasAuthoredInteraction = source.hasAuthoredInteraction
+        logicalViewportSize = source.sourceGeometry.naturalPointSize(backingScale: 1)
     }
 
     func state(deadline: PresentationReadinessDeadline) async throws -> SVGRuntimeState {
@@ -72,8 +74,8 @@ final class SVGRuntimeBridge {
             const sheet = new svgWindow.CSSStyleSheet();
             sheet.replaceSync(`
               :root {
-                width: 100% !important;
-                height: 100% !important;
+                width: \(logicalViewportSize.width)px !important;
+                height: \(logicalViewportSize.height)px !important;
                 overflow: hidden !important;
               }
               ::-webkit-scrollbar { width: 0; height: 0; display: none; }

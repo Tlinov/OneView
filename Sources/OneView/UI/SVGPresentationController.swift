@@ -68,6 +68,12 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         canvasView = SVGCanvasView(webView: webView)
         super.init()
 
+        canvasView.confirmWindowFrame = { [weak self] request in
+            guard let self, !isInvalidated else { throw CancellationError() }
+            let deadline = readinessPolicy.documentReadyDeadline(using: readinessClock)
+            try await proveWindowFrame(request, deadline: deadline)
+        }
+
         canvasView.frame.size = source.sourceGeometry.size
         canvasView.layoutSubtreeIfNeeded()
 
@@ -148,6 +154,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         recoveryRevision &+= 1
         navigationReceipt?.cancel()
         navigationReceipt = nil
+        canvasView.confirmWindowFrame = nil
         canvasView.invalidateInteractionRouting()
         webView.stopLoading()
         webView.navigationDelegate = nil
@@ -158,6 +165,31 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         try await runtimeBridge.state(
             deadline: readinessPolicy.documentReadyDeadline(using: readinessClock)
         )
+    }
+
+    /// Sets the one canvas/page-scale pair before WebKit starts loading. The
+    /// same pair is reused when SwiftUI accepts the prepared surface, so the
+    /// first remote layer tree already has the shape the window will reveal.
+    @discardableResult
+    package func stageInitialViewport(
+        _ viewport: CGSize,
+        backingScale: CGFloat
+    ) -> CGSize {
+        guard !isPrepared, !isInvalidated,
+              viewport.width > 0, viewport.height > 0
+        else { return canvasView.bounds.size }
+        let sourceSize = source.sourceGeometry.naturalPointSize(backingScale: backingScale)
+        let magnification = ImageDisplayGeometry.coveringMagnification(
+            imageSize: sourceSize,
+            viewport: viewport
+        )
+        canvasView.frame.size = CGSize(
+            width: sourceSize.width * magnification,
+            height: sourceSize.height * magnification
+        )
+        canvasView.layoutSubtreeIfNeeded()
+        canvasView.imageCanvasSetMagnification(magnification, centeredAt: .zero)
+        return canvasView.bounds.size
     }
 
     package func evaluateInSVGDocument(_ expression: String) async throws -> Any? {
@@ -196,6 +228,10 @@ private extension SVGPresentationController {
         try await waitForNavigation(navigation, deadline: navigationDeadline)
         try navigationDeadline.check()
         try Task.checkCancellation()
+        // Main-frame navigation may reset page scale. Restore the staged value
+        // before runtime inspection so both authored layout and the first
+        // accepted paint are produced for the final logical viewport.
+        canvasView.reapplyIntendedMagnification()
         let documentReadyDeadline = readinessPolicy.documentReadyDeadline(using: readinessClock)
         let state = try await runtimeBridge.state(deadline: documentReadyDeadline)
         guard state.ready else { throw PresentationPreparationError.renderingFailed }
@@ -208,7 +244,70 @@ private extension SVGPresentationController {
             isPlaying: isPlaying,
             deadline: documentReadyDeadline
         )
+        let firstFrameDeadline = readinessPolicy.documentReadyDeadline(using: readinessClock)
+        try await proveWindowFrame(
+            ImageCanvasWindowFrameRequest(
+                rendererSize: canvasView.bounds.size,
+                documentRect: canvasView.bounds
+            ),
+            deadline: firstFrameDeadline
+        )
         isPrepared = true
+    }
+
+    func proveWindowFrame(
+        _ request: ImageCanvasWindowFrameRequest,
+        deadline: PresentationReadinessDeadline
+    ) async throws {
+        guard !isInvalidated,
+              request.rendererSize.width > 0, request.rendererSize.height > 0,
+              dimensionsMatch(webView.bounds.size, request.rendererSize)
+        else { throw PresentationPreparationError.renderingFailed }
+
+        async let receipt = frameProbe.animationFrameViewportReceipt(
+            in: webView,
+            timeout: deadline.remaining()
+        )
+        var snapshotRect = webView.convert(request.documentRect, from: canvasView)
+            .intersection(webView.bounds)
+        if snapshotRect.isEmpty { snapshotRect = webView.bounds }
+        let configuration = WKSnapshotConfiguration()
+        configuration.rect = snapshotRect
+        configuration.afterScreenUpdates = true
+        async let snapshot = frameProbe.snapshot(
+            of: webView,
+            configuration: configuration,
+            timeout: deadline.remaining()
+        )
+
+        let metrics = try await receipt
+        _ = try await snapshot
+        try deadline.check()
+        try Task.checkCancellation()
+        guard dimensionsMatch(webView.bounds.size, request.rendererSize) else {
+            throw PresentationPreparationError.renderingFailed
+        }
+        let magnification = max(webView.magnification, 0.001)
+        let expectedViewport = CGSize(
+            width: webView.bounds.width / magnification,
+            height: webView.bounds.height / magnification
+        )
+        guard dimensionsMatch(
+            CGSize(width: metrics.width, height: metrics.height),
+            expectedViewport,
+            magnification: magnification
+        ) else { throw PresentationPreparationError.renderingFailed }
+    }
+
+    func dimensionsMatch(
+        _ lhs: CGSize,
+        _ rhs: CGSize,
+        magnification: CGFloat = 1
+    ) -> Bool {
+        let backingScale = max(webView.window?.backingScaleFactor ?? 1, 1)
+        let tolerance = 1 / (max(magnification, 0.001) * backingScale) + 0.001
+        return abs(lhs.width - rhs.width) <= tolerance
+            && abs(lhs.height - rhs.height) <= tolerance
     }
 
     private func reportTerminalSessionFailure(_ error: Error) {

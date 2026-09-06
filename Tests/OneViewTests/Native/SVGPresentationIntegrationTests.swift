@@ -7,14 +7,22 @@ import UniformTypeIdentifiers
 @Suite(.serialized)
 struct SVGPresentationIntegrationTests {
     @MainActor
-    @Test func initialFitStartsNoZoomWorkBeforeDocumentReadiness() async throws {
+    @Test func initialFitStagesOneScaleBeforeReadinessAndConfirmsItsFirstFrame() async throws {
         let fixture = try LiveSVGFixture()
         defer { fixture.cleanUp() }
         var liveFrameReceiptCount = 0
+        var snapshotCount = 0
         let frameProbe = WebKitFrameProbe(
-            asyncJavaScriptStarter: { _, _, _, completion in
+            snapshotStarter: { webView, _, completion in
+                snapshotCount += 1
+                completion(.success(NSImage(size: webView.bounds.size)))
+            },
+            asyncJavaScriptStarter: { webView, _, _, completion in
                 liveFrameReceiptCount += 1
-                completion(.failure(PresentationPreparationError.timedOut))
+                completion(.success([
+                    "width": webView.bounds.width / webView.magnification,
+                    "height": webView.bounds.height / webView.magnification,
+                ]))
             }
         )
         let presentation = try SVGPresentationController(
@@ -41,8 +49,10 @@ struct SVGPresentationIntegrationTests {
         }
 
         try await Task.sleep(for: .milliseconds(20))
-        #expect(presentation.canvasView.renderingView.magnification == 1)
+        let stagedMagnification = scrollView.presentationMagnification
+        #expect(abs(presentation.canvasView.renderingScale - stagedMagnification) < 0.001)
         #expect(liveFrameReceiptCount == 0)
+        #expect(snapshotCount == 0)
 
         try await presentation.prepare()
 
@@ -56,14 +66,15 @@ struct SVGPresentationIntegrationTests {
                 """
             ) as? [String: Any]
         )
-        #expect(presentation.canvasView.renderingView.magnification == 1)
-        #expect(liveFrameReceiptCount == 0)
+        #expect(abs(presentation.canvasView.renderingScale - stagedMagnification) < 0.001)
+        #expect(liveFrameReceiptCount == 1)
+        #expect(snapshotCount == 1)
         #expect(runtimeViewport["overflow"] as? String == "hidden")
         #expect(runtimeViewport["installed"] as? Bool == true)
     }
 
     @MainActor
-    @Test func webKitPreservesSMILTimeAcrossDirectNativeResizes() async throws {
+    @Test func webKitPreservesSMILTimeAcrossPairedVectorScales() async throws {
         let fixture = try LiveSVGFixture(preserveAspectRatio: "xMidYMid meet")
         defer { fixture.cleanUp() }
         let presentation = try SVGPresentationController(
@@ -97,7 +108,7 @@ struct SVGPresentationIntegrationTests {
         let resumed = try await sample(presentation)
         #expect(abs(resumed.smilX - pausedB.smilX) > 0.01)
 
-        try await assertDirectNativeResizeKeepsOneLogicalViewport(presentation)
+        try await assertPairedVectorScalesKeepOneLogicalViewport(presentation)
     }
 
     @MainActor
@@ -200,22 +211,28 @@ struct SVGPresentationIntegrationTests {
 
 private extension SVGPresentationIntegrationTests {
     @MainActor
-    func assertDirectNativeResizeKeepsOneLogicalViewport(
+    func assertPairedVectorScalesKeepOneLogicalViewport(
         _ presentation: SVGPresentationController
     ) async throws {
         let canvas = presentation.canvasView
-        let viewports = [
-            CGSize(width: 200, height: 500),
-            CGSize(width: 350, height: 475),
-            CGSize(width: 500, height: 450),
-            CGSize(width: 650, height: 425),
-            CGSize(width: 800, height: 400),
-        ]
+        let sourceSize = CGSize(width: 400, height: 200)
+        let magnifications = [CGFloat(0.75), 0.875, 1.25, 1.625, 2]
         canvas.autoresizingMask = []
         let animationBefore = try await sample(presentation)
-        for viewport in viewports {
+        for magnification in magnifications {
+            let viewport = CGSize(
+                width: sourceSize.width * magnification,
+                height: sourceSize.height * magnification
+            )
             canvas.frame.size = viewport
             canvas.layoutSubtreeIfNeeded()
+            canvas.imageCanvasSetMagnification(magnification, centeredAt: .zero)
+            try await canvas.imageCanvasConfirmWindowFrame(
+                ImageCanvasWindowFrameRequest(
+                    rendererSize: viewport,
+                    documentRect: canvas.bounds
+                )
+            )
             let geometry = canvas.nativeSurfaceGeometry
             #expect(geometry.rendererViewport == viewport)
             #expect(svgFramesMatch(geometry.visibleFrame, canvas.bounds))
@@ -223,7 +240,10 @@ private extension SVGPresentationIntegrationTests {
             let state = try await documentViewportState(of: presentation)
             #expect(state.aspectRatio == "xMidYMid meet")
             #expect(!state.hasRuntimeMorphState)
-            #expect(state.rootMatchesViewport)
+            #expect(abs(state.rootWidth - 400) < 0.01)
+            #expect(abs(state.rootHeight - 200) < 0.01)
+            #expect(abs(state.viewportWidth - 400) <= 1.001)
+            #expect(abs(state.viewportHeight - 200) <= 1.001)
         }
         try await Task.sleep(for: .milliseconds(120))
         let animationAfter = try await sample(presentation)
@@ -272,9 +292,4 @@ private struct SVGDocumentViewportState {
     let rootHeight: Double
     let viewportWidth: Double
     let viewportHeight: Double
-
-    var rootMatchesViewport: Bool {
-        abs(rootWidth - viewportWidth) < 0.01
-            && abs(rootHeight - viewportHeight) < 0.01
-    }
 }

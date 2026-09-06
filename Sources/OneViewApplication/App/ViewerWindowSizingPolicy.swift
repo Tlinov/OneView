@@ -150,7 +150,7 @@ struct ViewerWindowSizingPolicy {
         return magnification
     }
 
-    private func constrainedFrame(_ frame: CGRect, visibleFrame: CGRect) -> CGRect {
+    func constrainedFrame(_ frame: CGRect, visibleFrame: CGRect) -> CGRect {
         let origin = CGPoint(
             x: min(
                 max(frame.minX, visibleFrame.minX),

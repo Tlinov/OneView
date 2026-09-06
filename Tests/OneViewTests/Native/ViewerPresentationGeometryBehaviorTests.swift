@@ -27,7 +27,7 @@ extension ViewerGeometryControllerTests {
             browsingSessionID: UUID()
         )
 
-        let plan = try #require(sizer.windowScaler(for: window).plan(4))
+        let plan = try #require(sizer.windowScaler(for: window).plan(4, nil))
 
         #expect(replacementSize == CGSize(width: 600, height: 400))
         #expect(sizer.fittedRequest?.backingScale == fittedDisplay.backingScale)
@@ -105,7 +105,7 @@ extension ViewerGeometryControllerTests {
         let sourceFrame = window.frame
         let scaler = sizer.windowScaler(for: window, display: display)
 
-        let plan = try #require(scaler.plan(1.25))
+        let plan = try #require(scaler.plan(1.25, nil))
 
         #expect(window.frame == sourceFrame)
         #expect(plan.sourceFrame == sourceFrame)
@@ -113,6 +113,40 @@ extension ViewerGeometryControllerTests {
         let transition = try #require(scaler.commit(plan))
         #expect(window.frame == plan.targetFrame)
         #expect(transition.contentSize == window.contentRect(forFrameRect: window.frame).size)
+    }
+
+    @MainActor
+    @Test func windowZoomPlanPreservesTheGesturePositionInsideTitledContent() throws {
+        let window = makeWindow()
+        let sizer = ViewerPresentationGeometryController()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 3000, height: 2000),
+            backingScale: 2
+        )
+        sizer.fit(
+            window: window,
+            assetID: URL(fileURLWithPath: "/tmp/anchored-window-zoom.svg"),
+            sourceGeometry: .pixels(CGSize(width: 800, height: 500)),
+            display: display
+        )
+        let sourceContent = window.contentRect(forFrameRect: window.frame)
+        let expectedPosition = CGPoint(x: 0.83, y: 0.24)
+        let screenAnchor = CGPoint(
+            x: sourceContent.minX + sourceContent.width * expectedPosition.x,
+            y: sourceContent.minY + sourceContent.height * expectedPosition.y
+        )
+
+        let plan = try #require(
+            sizer.windowScaler(for: window, display: display).plan(1.25, screenAnchor)
+        )
+        let targetContent = window.contentRect(forFrameRect: plan.targetFrame)
+        let achievedPosition = CGPoint(
+            x: (screenAnchor.x - targetContent.minX) / targetContent.width,
+            y: (screenAnchor.y - targetContent.minY) / targetContent.height
+        )
+
+        #expect(abs(achievedPosition.x - expectedPosition.x) <= 0.5 / targetContent.width)
+        #expect(abs(achievedPosition.y - expectedPosition.y) <= 0.5 / targetContent.height)
     }
 
     @MainActor
@@ -193,8 +227,8 @@ extension ViewerGeometryControllerTests {
         var magnificationWhenWindowResizes: CGFloat?
         let scaler = sizer.windowScaler(for: window, display: display)
         scrollView.windowScaler = ViewerWindowScaler(
-            plan: { factor in
-                let plan = scaler.plan(factor)
+            plan: { factor, screenAnchor in
+                let plan = scaler.plan(factor, screenAnchor)
                 if plan != nil {
                     magnificationWhenWindowResizes = scrollView.magnification
                 }

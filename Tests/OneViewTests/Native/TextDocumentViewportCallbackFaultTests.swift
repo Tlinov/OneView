@@ -179,6 +179,7 @@ private final class ViewportCallbackFixture {
                         height: targetSize.height
                     ),
                     contentSize: contentSize,
+                    sourceMagnification: 1,
                     magnification: magnification,
                     anchor: CGPoint(x: sourceFrame.midX, y: sourceFrame.midY),
                     backingScale: window.backingScaleFactor

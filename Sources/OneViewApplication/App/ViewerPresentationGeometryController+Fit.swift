@@ -2,6 +2,47 @@ import AppKit
 import OneView
 
 extension ViewerPresentationGeometryController {
+    /// Resolves the exact content viewport a pending media surface will receive
+    /// without mutating either the fitted session or NSWindow. Preparation can
+    /// therefore render the first remote frame in its final shape.
+    func preparationContentSize(
+        window: NSWindow,
+        sourceGeometry: ImageSourceGeometry,
+        browsingSessionID: UUID,
+        display requestedDisplay: ViewerDisplayContext? = nil
+    ) -> CGSize? {
+        guard let display = requestedDisplay ?? ViewerDisplayContext(window: window) else {
+            return nil
+        }
+        let preservesCurrentFrame = activeBrowsingSessionID == browsingSessionID
+            && preferences.windowBrowsingBehavior == .keepSize
+            && fittedRequest?.subject.representsFile == true
+        if preservesCurrentFrame {
+            return window.contentRect(forFrameRect: window.frame).size
+        }
+
+        let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
+        let imagePointSize = sourceGeometry.naturalPointSize(
+            backingScale: display.backingScale
+        )
+        let fittedContentSize = policy.fittedContentSize(
+            imagePointSize: imagePointSize,
+            availableContentSize: availableContentSize
+        )
+        let fittedFrameSize = window.frameRect(
+            forContentRect: CGRect(origin: .zero, size: fittedContentSize)
+        ).size
+        let fittedFrame = policy.pixelAlignedFrame(
+            policy.constrainedFrame(
+                size: fittedFrameSize,
+                around: CGPoint(x: window.frame.midX, y: window.frame.midY),
+                visibleFrame: display.visibleFrame
+            ),
+            backingScale: display.backingScale
+        )
+        return window.contentRect(forFrameRect: fittedFrame).size
+    }
+
     func fitEmpty(
         window: NSWindow,
         display: ViewerDisplayContext? = nil,

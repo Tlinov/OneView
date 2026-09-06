@@ -74,6 +74,10 @@ package final class ImageCanvasScrollView: NSScrollView {
     var pendingMagnificationGestureFactor: CGFloat = 1
     var pendingMagnificationGestureCenter: CGPoint?
     var magnificationDisplayLink: CADisplayLink?
+    var magnificationGestureIsActive = false
+    var deferredWindowZoomState: ImageCanvasDeferredWindowZoomState?
+    var deferredWindowZoomRevision: UInt64 = 0
+    var deferredWindowCommitTask: Task<Void, Never>?
     private lazy var magnificationDisplayLinkTarget =
         MagnificationDisplayLinkTarget(owner: self)
     var scrollGestureRouter = MediaScrollGestureRouter()
@@ -103,6 +107,11 @@ package final class ImageCanvasScrollView: NSScrollView {
 
     override package func layout() {
         super.layout()
+        if let state = deferredWindowZoomState {
+            if documentView.map(ObjectIdentifier.init) != state.owner {
+                cancelDeferredWindowZoom()
+            }
+        }
         reconcileWindowTargetViewport()
         if magnificationMode == .fitted, imagePointSize != .zero {
             applyFittedMagnification(viewport: windowTargetViewport)
@@ -131,6 +140,8 @@ package final class ImageCanvasScrollView: NSScrollView {
         centeredAt point: CGPoint?
     ) {
         if phase.contains(.began) {
+            magnificationGestureIsActive = true
+            resumeDeferredWindowZoom()
             beginMagnificationDisplayPacing()
         }
         let factor = magnificationGesture.consume(
@@ -151,6 +162,8 @@ package final class ImageCanvasScrollView: NSScrollView {
         if phase.contains(.ended) || phase.contains(.cancelled) {
             flushMagnificationGesture()
             endMagnificationDisplayPacing()
+            magnificationGestureIsActive = false
+            confirmAndCommitDeferredWindowZoom()
         }
     }
 

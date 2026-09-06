@@ -12,9 +12,14 @@ extension ViewerPresentationGeometryController {
         display: ViewerDisplayContext? = nil
     ) -> ViewerWindowScaler {
         ViewerWindowScaler(
-            plan: { [weak self, weak window] factor in
+            plan: { [weak self, weak window] factor, screenAnchor in
                 guard let self, let window else { return nil }
-                return planWindowZoom(window: window, factor: factor, display: display)
+                return planWindowZoom(
+                    window: window,
+                    factor: factor,
+                    screenAnchor: screenAnchor,
+                    display: display
+                )
             },
             commit: { [weak self, weak window] plan in
                 guard let self, let window else { return nil }

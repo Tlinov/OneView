@@ -27,9 +27,9 @@ struct PresentationReadinessDeadlineTests {
         #expect(try navigation.remaining() == .seconds(2))
 
         let documentReady = policy.documentReadyDeadline(using: manualClock.clock)
-        #expect(try documentReady.remaining() == .seconds(2))
+        #expect(try documentReady.remaining() == .seconds(4))
         manualClock.advance(by: .milliseconds(500))
-        #expect(try documentReady.remaining() == .milliseconds(1500))
+        #expect(try documentReady.remaining() == .milliseconds(3500))
     }
 
     @Test func textPolicyUsesShrinkingPrepareInstallAndRollbackBudgets() throws {

@@ -30,58 +30,70 @@ final class SVGRuntimeBridge {
     }
 
     func state(deadline: PresentationReadinessDeadline) async throws -> SVGRuntimeState {
-        let value = try await frameProbe.evaluateJavaScript(
-            stateScript,
-            in: webView,
-            timeout: deadline.remaining()
-        )
-        try deadline.check()
-        guard let payload = value as? [String: Any] else {
-            return SVGRuntimeState(ready: false, hasAnimation: false, hasInteraction: false)
+        while true {
+            let value = try await frameProbe.evaluateJavaScript(
+                stateScript,
+                in: webView,
+                timeout: deadline.remaining()
+            )
+            try deadline.check()
+            guard let payload = value as? [String: Any] else {
+                throw PresentationPreparationError.renderingFailed
+            }
+            let state = SVGRuntimeState(
+                ready: payload["ready"] as? Bool ?? false,
+                hasAnimation: payload["hasAnimation"] as? Bool ?? false,
+                hasInteraction: payload["hasInteraction"] as? Bool ?? false
+            )
+            if state.ready { return state }
+            try await Task.sleep(for: .milliseconds(10))
         }
-        return SVGRuntimeState(
-            ready: payload["ready"] as? Bool ?? false,
-            hasAnimation: payload["hasAnimation"] as? Bool ?? false,
-            hasInteraction: payload["hasInteraction"] as? Bool ?? false
-        )
     }
 
     private var stateScript: String {
         let authoredScript = allowsJavaScript && hasAuthoredScript
         return """
         (() => {
-          const root = document.documentElement;
-          if (document.readyState !== 'complete'
+          const host = document.getElementById('oneview-svg-document');
+          const svgDocument = host?.contentDocument;
+          const svgWindow = host?.contentWindow;
+          const root = svgDocument?.documentElement;
+          if (!svgWindow
+              || svgDocument.readyState !== 'complete'
               || !root
               || root.localName?.toLowerCase() !== 'svg') {
             return { ready: false, hasAnimation: false, hasInteraction: false };
           }
-          if (!window.__oneviewViewportStyle
-              && typeof CSSStyleSheet === 'function'
-              && 'adoptedStyleSheets' in document) {
-            const sheet = new CSSStyleSheet();
+          if (!svgWindow.__oneviewViewportStyle
+              && typeof svgWindow.CSSStyleSheet === 'function'
+              && 'adoptedStyleSheets' in svgDocument) {
+            const sheet = new svgWindow.CSSStyleSheet();
             sheet.replaceSync(`
-              :root { overflow: hidden !important; }
+              :root {
+                width: 100% !important;
+                height: 100% !important;
+                overflow: hidden !important;
+              }
               ::-webkit-scrollbar { width: 0; height: 0; display: none; }
             `);
-            document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-            window.__oneviewViewportStyle = sheet;
+            svgDocument.adoptedStyleSheets = [...svgDocument.adoptedStyleSheets, sheet];
+            svgWindow.__oneviewViewportStyle = sheet;
           }
-          const smil = document.querySelector('animate, animateMotion, animateTransform, set');
-          const animations = document.getAnimations ? document.getAnimations() : [];
-          const authoredLink = document.querySelector('[tabindex], foreignObject')
-            || Array.from(document.querySelectorAll('a')).some(link =>
+          const smil = svgDocument.querySelector('animate, animateMotion, animateTransform, set');
+          const animations = svgDocument.getAnimations ? svgDocument.getAnimations() : [];
+          const authoredLink = svgDocument.querySelector('[tabindex], foreignObject')
+            || Array.from(svgDocument.querySelectorAll('a')).some(link =>
               link.hasAttribute('href')
               || link.hasAttributeNS('http://www.w3.org/1999/xlink', 'href')
             );
           const authoredScript = \(authoredScript ? "true" : "false");
           const authoredHandler = \(allowsJavaScript ? "true" : "false")
-            && Array.from(document.querySelectorAll('*')).some(element =>
+            && Array.from(svgDocument.querySelectorAll('*')).some(element =>
               Array.from(element.attributes || []).some(attribute =>
                 attribute.name.toLowerCase().startsWith('on')
               )
             );
-          const interactiveStyle = Array.from(document.styleSheets || []).some(sheet => {
+          const interactiveStyle = Array.from(svgDocument.styleSheets || []).some(sheet => {
             try {
               const visitsPointerState = rules => Array.from(rules || []).some(rule =>
                 String(rule.selectorText || '').includes(':hover')
@@ -111,7 +123,14 @@ final class SVGRuntimeBridge {
         }
         let expressionJSON = String(expressionArray.dropFirst().dropLast())
         return try await frameProbe.evaluateJavaScript(
-            "window.eval(\(expressionJSON))",
+            """
+            (() => {
+              const host = document.getElementById('oneview-svg-document');
+              const svgWindow = host?.contentWindow;
+              if (!svgWindow) throw new Error('SVG document is not ready');
+              return svgWindow.eval(\(expressionJSON));
+            })()
+            """,
             in: webView,
             timeout: timeout
         )
@@ -146,11 +165,13 @@ final class SVGRuntimeBridge {
     private func playbackScript(isPlaying: Bool) -> String {
         """
         (() => {
-          const root = document.documentElement;
+          const host = document.getElementById('oneview-svg-document');
+          const svgDocument = host?.contentDocument;
+          const root = svgDocument?.documentElement;
           const playing = \(isPlaying ? "true" : "false");
           if (playing) root?.unpauseAnimations?.();
           else root?.pauseAnimations?.();
-          for (const animation of (document.getAnimations?.() || [])) {
+          for (const animation of (svgDocument?.getAnimations?.() || [])) {
             if (playing) animation.play(); else animation.pause();
           }
         })()

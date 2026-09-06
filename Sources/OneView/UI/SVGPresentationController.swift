@@ -25,22 +25,14 @@ package final class SVGPresentationController: NSObject, ObservableObject {
     private let runtimeBridge: SVGRuntimeBridge
     private var preparationTask: Task<Void, Error>?
     private var recoveryTask: Task<Void, Never>?
-    private var viewportRecoveryTask: Task<Void, Never>?
-    private var viewportRecoveryRevision: UInt64 = 0
+    private var recoveryRevision: UInt64 = 0
     private var sessionFailureHandler: SessionFailureHandler?
     private var terminalSessionFailure: Error?
     private var navigationReceipt: WebKitFrameProbe.NavigationReceipt?
     private var isPrepared = false
     private var isInvalidated = false
     private lazy var viewportController = SVGViewportController(
-        webView: webView,
-        canvasView: canvasView,
-        frameProbe: frameProbe,
-        readinessPolicy: readinessPolicy,
-        readinessClock: readinessClock,
-        recoveryRequest: { [weak self] in
-            self?.beginViewportRecovery()
-        }
+        webView: webView
     )
 
     init(
@@ -102,7 +94,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
 
         let task = Task { @MainActor [weak self] in
             guard let self else { throw CancellationError() }
-            try await loadUntilFirstFrame()
+            try await loadUntilReady()
         }
         preparationTask = task
         do {
@@ -157,9 +149,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         preparationTask = nil
         recoveryTask?.cancel()
         recoveryTask = nil
-        viewportRecoveryRevision &+= 1
-        viewportRecoveryTask?.cancel()
-        viewportRecoveryTask = nil
+        recoveryRevision &+= 1
         navigationReceipt?.cancel()
         navigationReceipt = nil
         viewportController.invalidate()
@@ -171,20 +161,20 @@ package final class SVGPresentationController: NSObject, ObservableObject {
 
     func runtimeState() async throws -> SVGRuntimeState {
         try await runtimeBridge.state(
-            deadline: readinessPolicy.firstFrameDeadline(using: readinessClock)
+            deadline: readinessPolicy.documentReadyDeadline(using: readinessClock)
         )
     }
 
     package func evaluateInSVGDocument(_ expression: String) async throws -> Any? {
         try await runtimeBridge.evaluateInDocument(
             expression,
-            timeout: readinessPolicy.firstFrameTimeout
+            timeout: readinessPolicy.documentReadyTimeout
         )
     }
 }
 
 private extension SVGPresentationController {
-    private func loadUntilFirstFrame() async throws {
+    private func loadUntilReady() async throws {
         let signposter = PresentationInstrumentation.signposter
         let interval = signposter.beginInterval(
             "PrepareSurface",
@@ -211,8 +201,8 @@ private extension SVGPresentationController {
         try await waitForNavigation(navigation, deadline: navigationDeadline)
         try navigationDeadline.check()
         try Task.checkCancellation()
-        let firstFrameDeadline = readinessPolicy.firstFrameDeadline(using: readinessClock)
-        let state = try await runtimeBridge.state(deadline: firstFrameDeadline)
+        let documentReadyDeadline = readinessPolicy.documentReadyDeadline(using: readinessClock)
+        let state = try await runtimeBridge.state(deadline: documentReadyDeadline)
         guard state.ready else { throw PresentationPreparationError.renderingFailed }
         hasAnimation = state.hasAnimation
         hasInteractiveDocument = state.hasInteraction
@@ -221,85 +211,21 @@ private extension SVGPresentationController {
         try await runtimeBridge.synchronizeInitialState(
             hasAnimation: hasAnimation,
             isPlaying: isPlaying,
-            deadline: firstFrameDeadline
+            deadline: documentReadyDeadline
         )
-        try await prepareFirstCompositorFrame(deadline: firstFrameDeadline)
+        viewportController.presentationDidBecomeReady()
         isPrepared = true
-    }
-
-    private func prepareFirstCompositorFrame(
-        deadline: PresentationReadinessDeadline
-    ) async throws {
-        let signposter = PresentationInstrumentation.signposter
-        let interval = signposter.beginInterval(
-            "FirstExactFrame",
-            id: signposter.makeSignpostID()
-        )
-        defer { signposter.endInterval("FirstExactFrame", interval) }
-
-        let bounds = webView.bounds
-        guard bounds.width > 0, bounds.height > 0 else {
-            throw PresentationPreparationError.renderingFailed
-        }
-        let configuration = WKSnapshotConfiguration()
-        configuration.rect = bounds
-        let image = try await frameProbe.snapshot(
-            of: webView,
-            configuration: configuration,
-            timeout: deadline.remaining()
-        )
-        try deadline.check()
-        viewportController.commitInitialFrame(
-            image,
-            magnification: webView.magnification
-        )
-    }
-
-    private func beginViewportRecovery() {
-        guard !isInvalidated, terminalSessionFailure == nil else { return }
-        viewportRecoveryRevision &+= 1
-        let revision = viewportRecoveryRevision
-        viewportRecoveryTask?.cancel()
-        viewportRecoveryTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                isPrepared = false
-                try await loadUntilFirstFrame()
-                try Task.checkCancellation()
-                guard viewportRecoveryRevision == revision, !isInvalidated else { return }
-                canvasView.layoutSubtreeIfNeeded()
-                let center = CGPoint(
-                    x: canvasView.bounds.midX,
-                    y: canvasView.bounds.midY
-                )
-                try await viewportController.completeRecovery(centeredAt: center)
-            } catch {
-                guard viewportRecoveryRevision == revision,
-                      !Task.isCancelled,
-                      !isInvalidated
-                else { return }
-                reportTerminalSessionFailure(error)
-            }
-            if viewportRecoveryRevision == revision {
-                viewportRecoveryTask = nil
-            }
-        }
     }
 
     private func reportTerminalSessionFailure(_ error: Error) {
         guard terminalSessionFailure == nil else { return }
         terminalSessionFailure = error
         isPrepared = false
-        viewportRecoveryRevision &+= 1
+        recoveryRevision &+= 1
         preparationTask?.cancel()
         preparationTask = nil
         recoveryTask?.cancel()
         recoveryTask = nil
-        viewportRecoveryTask?.cancel()
-        viewportRecoveryTask = nil
-        // A terminal session outcome retires its recovery surface. Leaving the
-        // cover mounted would create an ownerless presentation after
-        // ViewerModel publishes the failure.
         viewportController.invalidate()
         webView.stopLoading()
         sessionFailureHandler?(error)
@@ -359,8 +285,9 @@ extension SVGPresentationController: WKNavigationDelegate {
             return
         }
 
-        let allowed = navigationAction.targetFrame?.isMainFrame != false
-            && resourceHandler.isPresentationURL(url)
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame != false
+        let allowed = (isMainFrame && resourceHandler.isPresentationURL(url))
+            || (!isMainFrame && resourceHandler.isSourceDocumentURL(url))
         decisionHandler(allowed ? .allow : .cancel, preferences)
     }
 
@@ -388,34 +315,25 @@ extension SVGPresentationController: WKNavigationDelegate {
         guard isPrepared, !isInvalidated else { return }
         isPrepared = false
         preparationTask = nil
-        viewportRecoveryRevision &+= 1
-        let revision = viewportRecoveryRevision
+        recoveryRevision &+= 1
+        let revision = recoveryRevision
         viewportController.beginExternalRecovery()
-        viewportRecoveryTask?.cancel()
-        viewportRecoveryTask = nil
         recoveryTask?.cancel()
         recoveryTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
-                if viewportRecoveryRevision == revision {
+                if recoveryRevision == revision {
                     recoveryTask = nil
                 }
             }
             do {
                 try await prepare()
                 try Task.checkCancellation()
-                guard viewportRecoveryRevision == revision, !isInvalidated else {
+                guard recoveryRevision == revision, !isInvalidated else {
                     return
                 }
-                canvasView.layoutSubtreeIfNeeded()
-                try await viewportController.completeRecovery(
-                    centeredAt: CGPoint(
-                        x: canvasView.bounds.midX,
-                        y: canvasView.bounds.midY
-                    )
-                )
             } catch {
-                guard viewportRecoveryRevision == revision,
+                guard recoveryRevision == revision,
                       !Task.isCancelled,
                       !isInvalidated
                 else { return }

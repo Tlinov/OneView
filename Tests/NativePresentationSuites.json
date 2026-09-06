@@ -63,7 +63,7 @@
     "SVGPreviewRendererTests",
     "SVGSourceRecoveryIntegrationTests",
     "SVGUnresponsiveScriptIntegrationTests",
-    "SVGViewportRecoveryIntegrationTests",
+    "SVGViewportControllerIntegrationTests",
     "SVGWebEnvironmentTests",
     "SVGWindowMorphViewportIntegrationTests",
     "SVGZoomTransactionIntegrationTests",

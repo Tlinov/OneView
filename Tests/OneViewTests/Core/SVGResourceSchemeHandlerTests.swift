@@ -4,7 +4,7 @@ import Testing
 
 @MainActor
 struct SVGResourceSchemeHandlerTests {
-    @Test func rootAlwaysServesTheExactPreparedBytes() async throws {
+    @Test func sourceDocumentAlwaysServesTheExactPreparedBytes() async throws {
         let fixture = try SVGResourceFixture()
         defer { fixture.cleanUp() }
         let original = fixture.svgSource(marker: "prepared")
@@ -16,7 +16,7 @@ struct SVGResourceSchemeHandlerTests {
             .write(to: fixture.documentURL, options: .atomic)
         let consumer = SVGResourceConsumer()
         handler.startLoad(
-            request: URLRequest(url: handler.presentationURL),
+            request: URLRequest(url: handler.sourceURL),
             consumer: consumer
         )
         try await consumer.waitUntilCompleted()
@@ -25,6 +25,31 @@ struct SVGResourceSchemeHandlerTests {
         #expect(consumer.error == nil)
         #expect(consumer.data == original)
         #expect(consumer.response?.mimeType == "image/svg+xml")
+    }
+
+    @Test func presentationDocumentIsAStableSourceSizedObjectShell() async throws {
+        let fixture = try SVGResourceFixture()
+        defer { fixture.cleanUp() }
+        try fixture.svgSource(marker: "prepared").write(to: fixture.documentURL)
+        let handler = try SVGResourceSchemeHandler(
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.documentURL)
+        )
+        let consumer = SVGResourceConsumer()
+
+        handler.startLoad(
+            request: URLRequest(url: handler.presentationURL),
+            consumer: consumer
+        )
+        try await consumer.waitUntilCompleted()
+
+        let document = try #require(String(data: consumer.data, encoding: .utf8))
+        #expect(consumer.finished)
+        #expect(consumer.response?.mimeType == "text/html")
+        #expect(document.contains("id=\"oneview-svg-document\""))
+        #expect(document.contains("type=\"image/svg+xml\""))
+        #expect(document.contains("data=\"source.svg\""))
+        #expect(document.contains("width: 120.0px"))
+        #expect(document.contains("height: 80.0px"))
     }
 
     @Test func relativeResourcesStayInsideTheCurrentDocumentFolder() async throws {
@@ -36,7 +61,7 @@ struct SVGResourceSchemeHandlerTests {
         let handler = try SVGResourceSchemeHandler(
             source: SVGPreparedSourceLoader.loadSynchronously(fixture.documentURL)
         )
-        let relativeURL = try #require(URL(string: "style.css", relativeTo: handler.presentationURL)?.absoluteURL)
+        let relativeURL = try #require(URL(string: "style.css", relativeTo: handler.sourceURL)?.absoluteURL)
         let consumer = SVGResourceConsumer()
 
         handler.startLoad(request: URLRequest(url: relativeURL), consumer: consumer)
@@ -65,7 +90,7 @@ struct SVGResourceSchemeHandlerTests {
 
         for spelling in spellings {
             let url = try #require(
-                URL(string: spelling, relativeTo: handler.presentationURL)?.absoluteURL
+                URL(string: spelling, relativeTo: handler.sourceURL)?.absoluteURL
             )
             let consumer = SVGResourceConsumer()
             handler.startLoad(request: URLRequest(url: url), consumer: consumer)
@@ -97,7 +122,7 @@ struct SVGResourceSchemeHandlerTests {
             chunkSize: 1
         )
         let resourceURL = try #require(
-            URL(string: "pixel.png", relativeTo: handler.presentationURL)?.absoluteURL
+            URL(string: "pixel.png", relativeTo: handler.sourceURL)?.absoluteURL
         )
         let consumer = SVGResourceConsumer()
         consumer.onResponse = { _ in
@@ -133,7 +158,7 @@ struct SVGResourceSchemeHandlerTests {
         let handler = try SVGResourceSchemeHandler(
             source: SVGPreparedSourceLoader.loadSynchronously(fixture.documentURL)
         )
-        let linkedURL = try #require(URL(string: "linked.txt", relativeTo: handler.presentationURL)?.absoluteURL)
+        let linkedURL = try #require(URL(string: "linked.txt", relativeTo: handler.sourceURL)?.absoluteURL)
         let consumer = SVGResourceConsumer()
 
         handler.startLoad(request: URLRequest(url: linkedURL), consumer: consumer)
@@ -156,7 +181,7 @@ struct SVGResourceSchemeHandlerTests {
             try Data("private-\(name)".utf8)
                 .write(to: fixture.directory.appendingPathComponent(name))
             let url = try #require(
-                URL(string: name, relativeTo: handler.presentationURL)?.absoluteURL
+                URL(string: name, relativeTo: handler.sourceURL)?.absoluteURL
             )
             let consumer = SVGResourceConsumer()
             handler.startLoad(request: URLRequest(url: url), consumer: consumer)
@@ -186,7 +211,7 @@ struct SVGResourceSchemeHandlerTests {
         let url = try #require(
             URL(
                 string: "Sibling.app/Contents/Resources/secret.png",
-                relativeTo: handler.presentationURL
+                relativeTo: handler.sourceURL
             )?.absoluteURL
         )
         let consumer = SVGResourceConsumer()

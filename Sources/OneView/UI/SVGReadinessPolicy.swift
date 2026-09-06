@@ -2,15 +2,11 @@ import Foundation
 
 struct SVGReadinessPolicy {
     let navigationTimeout: Duration
-    let firstFrameTimeout: Duration
-    let zoomTimeout: Duration
-    let rollbackTimeout: Duration
+    let documentReadyTimeout: Duration
 
     static let production = Self(
         navigationTimeout: .seconds(8),
-        firstFrameTimeout: .seconds(2),
-        zoomTimeout: .milliseconds(750),
-        rollbackTimeout: .milliseconds(750)
+        documentReadyTimeout: .seconds(2)
     )
 
     @MainActor
@@ -21,23 +17,9 @@ struct SVGReadinessPolicy {
     }
 
     @MainActor
-    func firstFrameDeadline(
+    func documentReadyDeadline(
         using clock: PresentationReadinessClock
     ) -> PresentationReadinessDeadline {
-        clock.deadline(after: firstFrameTimeout)
-    }
-
-    @MainActor
-    func zoomDeadline(
-        using clock: PresentationReadinessClock
-    ) -> PresentationReadinessDeadline {
-        clock.deadline(after: zoomTimeout)
-    }
-
-    @MainActor
-    func rollbackDeadline(
-        using clock: PresentationReadinessClock
-    ) -> PresentationReadinessDeadline {
-        clock.deadline(after: rollbackTimeout)
+        clock.deadline(after: documentReadyTimeout)
     }
 }

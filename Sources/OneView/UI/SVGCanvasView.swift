@@ -26,6 +26,7 @@ final class SVGCanvasView: NSView {
         layer?.masksToBounds = true
         webView.frame = bounds
         webView.autoresizingMask = [.width, .height]
+        webView.setAccessibilityHidden(true)
         addSubview(webView)
         inputSurface.setAccessibilityRole(.image)
         inputSurface.frame = bounds
@@ -46,7 +47,6 @@ final class SVGCanvasView: NSView {
         super.layout()
         layoutRendererSurface()
         inputSurface.frame = bounds
-        viewportController?.synchronizeRecoveryCoverFrame()
     }
 
     private func layoutRendererSurface() {
@@ -92,10 +92,6 @@ final class SVGCanvasView: NSView {
         )
         CATransaction.commit()
         rendererIsTransformed = true
-    }
-
-    var hasMagnificationRecoveryCover: Bool {
-        viewportController?.hasRecoveryCover == true
     }
 
     var magnificationIsSettled: Bool {
@@ -155,13 +151,14 @@ final class SVGCanvasView: NSView {
     }
 
     private func updateInputSurfaceVisibility() {
-        inputSurface.isHidden = presentsInteractiveDocument
+        let authoredDocumentOwnsInput = presentsInteractiveDocument
             && windowSurfaceTransition == nil
-            && !hasMagnificationRecoveryCover
-    }
-
-    func magnificationRecoveryCoverDidChange() {
-        updateInputSurfaceVisibility()
+        inputSurface.isHidden = authoredDocumentOwnsInput
+        // A passive SVG can contain hundreds of thousands of drawing nodes.
+        // Its native media surface is the accessibility owner; exposing the
+        // hidden WebKit subtree would make assistive traversal scale with DOM
+        // complexity even though none of those nodes accepts input.
+        webView.setAccessibilityHidden(!authoredDocumentOwnsInput)
     }
 
     private func installInteractionMonitor() {

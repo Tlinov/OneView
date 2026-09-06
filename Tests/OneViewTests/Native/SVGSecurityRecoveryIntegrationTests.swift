@@ -23,9 +23,7 @@ struct SVGUnresponsiveScriptIntegrationTests {
         let acceptedHash = acceptedSource.contentHash
         let policy = SVGReadinessPolicy(
             navigationTimeout: .seconds(4),
-            firstFrameTimeout: .milliseconds(300),
-            zoomTimeout: .milliseconds(50),
-            rollbackTimeout: .milliseconds(50)
+            documentReadyTimeout: .milliseconds(300)
         )
         let presentation = SVGPresentationController(
             source: acceptedSource,

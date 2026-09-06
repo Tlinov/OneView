@@ -36,7 +36,6 @@ struct SVGZoomTransactionIntegrationTests {
                 harness.presentation.canvasView.renderingView.layer?
                     .affineTransform().isIdentity == true
             )
-            #expect(!harness.presentation.canvasView.hasMagnificationRecoveryCover)
         }
         harness.pinch(.ended, magnification: 0, anchor: anchor)
 
@@ -121,7 +120,6 @@ struct SVGZoomTransactionIntegrationTests {
         #expect(difference.mean <= 0.5)
         #expect(difference.max <= 8)
         #expect(abs(liveEdgeWidth - settledEdgeWidth) <= settledNoise + 0.5)
-        #expect(!harness.presentation.canvasView.hasMagnificationRecoveryCover)
     }
 
     @MainActor
@@ -158,7 +156,6 @@ struct SVGZoomTransactionIntegrationTests {
         harness.expectCoversWindow(harness.presentation.canvasView.frame.size)
         #expect(abs(harness.presentation.canvasView.renderingMagnification - target) < 0.001)
         #expect(abs(harness.scrollView.magnification - 1) < 0.001)
-        #expect(!harness.presentation.canvasView.hasMagnificationRecoveryCover)
 
         harness.pinch(.ended, magnification: 0, anchor: anchor)
         #expect(await harness.waitForExactTarget(target))
@@ -205,9 +202,7 @@ struct SVGZoomTransactionIntegrationTests {
             autoplay: false,
             readinessPolicy: SVGReadinessPolicy(
                 navigationTimeout: .seconds(8),
-                firstFrameTimeout: .seconds(2),
-                zoomTimeout: .seconds(10),
-                rollbackTimeout: .milliseconds(750)
+                documentReadyTimeout: .seconds(2)
             )
         )
         defer { harness.cleanUp() }
@@ -225,6 +220,5 @@ struct SVGZoomTransactionIntegrationTests {
         #expect(
             harness.presentation.canvasView.subviews.compactMap { $0 as? WKWebView }.count == 1
         )
-        #expect(!harness.presentation.canvasView.hasMagnificationRecoveryCover)
     }
 }

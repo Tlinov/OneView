@@ -7,6 +7,40 @@ import UniformTypeIdentifiers
 
 extension SVGPresentationIntegrationTests {
     @MainActor
+    @Test func embeddedDocumentPreservesForeignObjectRelativeCSSAndAuthoredScript() async throws {
+        let fixture = try EmbeddedDocumentSVGFixture()
+        defer { fixture.cleanUp() }
+        let presentation = try SVGPresentationController(
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
+            autoplay: false
+        )
+        let window = mountedWindow(for: presentation)
+        defer {
+            presentation.invalidate()
+            window.orderOut(nil)
+        }
+
+        try await presentation.prepare()
+        let value = try await presentation.evaluateInSVGDocument(
+            """
+            (() => ({
+              root: document.documentElement.localName,
+              protocol: window.location.protocol,
+              foreignObject: Boolean(document.querySelector('foreignObject')),
+              labelColor: getComputedStyle(document.getElementById('label')).color,
+              script: document.documentElement.getAttribute('data-script')
+            }))()
+            """
+        )
+        let payload = try #require(value as? [String: Any])
+        #expect(payload["root"] as? String == "svg")
+        #expect(payload["protocol"] as? String == "oneview-svg:")
+        #expect(payload["foreignObject"] as? Bool == true)
+        #expect(payload["labelColor"] as? String == "rgb(17, 101, 203)")
+        #expect(payload["script"] as? String == "executed")
+    }
+
+    @MainActor
     @Test func legacyNamespacedLinkReceivesNativePointerInteraction() async throws {
         let fixture = try LegacyLinkSVGFixture()
         defer { fixture.cleanUp() }
@@ -118,15 +152,16 @@ extension SVGPresentationIntegrationTests {
     }
 
     @MainActor
-    @Test func firstCompositorFrameCannotWaitForever() async throws {
+    @Test func openingDoesNotWaitForAnUndisplayedSnapshot() async throws {
         let fixture = try StaticStyledSVGFixture()
         defer { fixture.cleanUp() }
-        let probe = WebKitFrameProbe(snapshotStarter: { _, _, _ in })
+        var snapshotCount = 0
+        let probe = WebKitFrameProbe(snapshotStarter: { _, _, _ in
+            snapshotCount += 1
+        })
         let policy = SVGReadinessPolicy(
             navigationTimeout: .seconds(2),
-            firstFrameTimeout: .milliseconds(200),
-            zoomTimeout: .milliseconds(20),
-            rollbackTimeout: .milliseconds(20)
+            documentReadyTimeout: .seconds(2)
         )
         let presentation = try SVGPresentationController(
             source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
@@ -142,9 +177,8 @@ extension SVGPresentationIntegrationTests {
         let clock = ContinuousClock()
         let started = clock.now
 
-        await #expect(throws: PresentationPreparationError.timedOut) {
-            try await presentation.prepare()
-        }
+        try await presentation.prepare()
+        #expect(snapshotCount == 0)
         #expect(started.duration(to: clock.now) < .seconds(3))
     }
 

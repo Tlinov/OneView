@@ -230,6 +230,41 @@ struct LegacyLinkSVGFixture {
     }
 }
 
+struct EmbeddedDocumentSVGFixture {
+    let directory: URL
+    let url: URL
+
+    init() throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-embedded-svg-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        url = directory.appendingPathComponent("embedded.svg")
+        try Data("#label { color: rgb(17, 101, 203); }".utf8)
+            .write(to: directory.appendingPathComponent("style.css"))
+        try Data(
+            """
+            <?xml version="1.0"?>
+            <?xml-stylesheet type="text/css" href="style.css"?>
+            <svg xmlns="http://www.w3.org/2000/svg"
+                 xmlns:xhtml="http://www.w3.org/1999/xhtml"
+                 width="320" height="180" viewBox="0 0 320 180">
+              <rect width="320" height="180" fill="white"/>
+              <foreignObject x="20" y="20" width="280" height="80">
+                <xhtml:div id="label">embedded content</xhtml:div>
+              </foreignObject>
+              <script>
+                document.documentElement.setAttribute('data-script', 'executed');
+              </script>
+            </svg>
+            """.utf8
+        ).write(to: url)
+    }
+
+    func cleanUp() {
+        try? FileManager.default.removeItem(at: directory)
+    }
+}
+
 struct LiveSVGFixture {
     let directory: URL
     let url: URL

@@ -141,7 +141,6 @@ final class SVGZoomHarness {
         #expect(abs(metrics.width - 400) < 1)
         #expect(abs(metrics.height - 200) < 1)
         #expect(abs(scrollView.magnification - 1) < 0.001)
-        #expect(!presentation.canvasView.hasMagnificationRecoveryCover)
         #expect(presentation.canvasView.renderingView.layer?.affineTransform().isIdentity == true)
     }
 
@@ -161,7 +160,6 @@ final class SVGZoomHarness {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         while ContinuousClock.now < deadline {
             let isSettled = presentation.canvasView.magnificationIsSettled
-                && !presentation.canvasView.hasMagnificationRecoveryCover
             if isSettled {
                 return true
             }
@@ -216,7 +214,6 @@ final class SVGZoomHarness {
     private func isExactTarget(_ target: CGFloat) -> Bool {
         abs(presentation.canvasView.renderingMagnification - target) < 0.001
             && abs(scrollView.magnification - 1) < 0.001
-            && !presentation.canvasView.hasMagnificationRecoveryCover
             && presentation.canvasView.magnificationIsSettled
     }
 }

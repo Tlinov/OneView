@@ -18,7 +18,7 @@ struct PresentationReadinessDeadlineTests {
         }
     }
 
-    @Test func svgPolicyCreatesOneBudgetPerSemanticPhase() throws {
+    @Test func svgPolicyBudgetsOnlyNavigationAndDocumentReadiness() throws {
         let manualClock = ManualPresentationReadinessClock()
         let policy = SVGReadinessPolicy.production
         let navigation = policy.navigationDeadline(using: manualClock.clock)
@@ -26,15 +26,10 @@ struct PresentationReadinessDeadlineTests {
         manualClock.advance(by: .seconds(6))
         #expect(try navigation.remaining() == .seconds(2))
 
-        let firstFrame = policy.firstFrameDeadline(using: manualClock.clock)
-        #expect(try firstFrame.remaining() == .seconds(2))
-
-        let zoom = policy.zoomDeadline(using: manualClock.clock)
+        let documentReady = policy.documentReadyDeadline(using: manualClock.clock)
+        #expect(try documentReady.remaining() == .seconds(2))
         manualClock.advance(by: .milliseconds(500))
-        #expect(try zoom.remaining() == .milliseconds(250))
-
-        let rollback = policy.rollbackDeadline(using: manualClock.clock)
-        #expect(try rollback.remaining() == .milliseconds(750))
+        #expect(try documentReady.remaining() == .milliseconds(1500))
     }
 
     @Test func textPolicyUsesShrinkingPrepareInstallAndRollbackBudgets() throws {

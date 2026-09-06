@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 @Suite(.serialized)
 struct SVGPresentationIntegrationTests {
     @MainActor
-    @Test func initialFitCannotStartZoomRecoveryBeforeTheFirstFrame() async throws {
+    @Test func initialFitStartsNoZoomWorkBeforeDocumentReadiness() async throws {
         let fixture = try LiveSVGFixture()
         defer { fixture.cleanUp() }
         var liveFrameReceiptCount = 0
@@ -44,7 +44,6 @@ struct SVGPresentationIntegrationTests {
         let viewportController = try #require(presentation.canvasView.viewportController)
         #expect(viewportController.phase == .preparing)
         #expect(liveFrameReceiptCount == 0)
-        #expect(!presentation.canvasView.hasMagnificationRecoveryCover)
 
         try await presentation.prepare()
 
@@ -60,7 +59,6 @@ struct SVGPresentationIntegrationTests {
         )
         #expect(viewportController.phase == .stable)
         #expect(liveFrameReceiptCount == 0)
-        #expect(!presentation.canvasView.hasMagnificationRecoveryCover)
         #expect(runtimeViewport["overflow"] as? String == "hidden")
         #expect(runtimeViewport["installed"] as? Bool == true)
     }

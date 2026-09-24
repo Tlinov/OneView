@@ -8,9 +8,11 @@ extension ViewerModel {
     }
 
     var navigableFrameCount: Int {
-        guard case let .presented(asset, presentation) = state,
-              selectedAsset?.id == asset.id
-        else { return 1 }
+        guard case let .presented(asset, presentation) = state else { return 1 }
+        // A pending file must not disable commands on the still-visible PDF.
+        // Unlike raster frames, its page changes never load the selected asset.
+        if case let .pdf(pdf) = presentation { return pdf.pageCount }
+        guard selectedAsset?.id == asset.id else { return 1 }
         if let pagination = presentation.capabilities.pagination {
             return pagination.count
         }

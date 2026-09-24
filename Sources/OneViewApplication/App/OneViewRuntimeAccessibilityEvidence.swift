@@ -52,8 +52,8 @@ extension OneViewRuntimeVerification {
         return AccessibilityElementEvidence(
             identifier: element.accessibilityIdentifier() ?? "",
             role: role,
-            label: element.accessibilityLabel(),
-            title: element.accessibilityTitle(),
+            label: accessibilityText(element, selector: #selector(NSAccessibilityProtocol.accessibilityLabel)),
+            title: accessibilityText(element, selector: #selector(NSAccessibilityProtocol.accessibilityTitle)),
             value: accessibilityString(element.accessibilityValue()),
             treeValues: values.sorted()
         )
@@ -107,8 +107,8 @@ private extension OneViewRuntimeVerification {
         let object = root as AnyObject
         guard visited.insert(ObjectIdentifier(object)).inserted else { return }
         for value in [
-            root.accessibilityTitle(),
-            root.accessibilityLabel(),
+            accessibilityText(root, selector: #selector(NSAccessibilityProtocol.accessibilityTitle)),
+            accessibilityText(root, selector: #selector(NSAccessibilityProtocol.accessibilityLabel)),
             accessibilityString(root.accessibilityValue()),
         ].compactMap(\.self) where !value.isEmpty {
             values.insert(value)
@@ -129,6 +129,14 @@ private extension OneViewRuntimeVerification {
             children.append(contentsOf: view.subviews)
         }
         return children.compactMap { $0 as? any NSAccessibilityProtocol }
+    }
+
+    /// WebKit accessibility elements can return attributed titles even though
+    /// AppKit declares NSString. Read the Objective-C value before bridging it;
+    /// an unconditional Swift String bridge throws outside Swift error handling.
+    internal static func accessibilityText(_ element: AnyObject, selector: Selector) -> String? {
+        guard let object = element as? NSObject, object.responds(to: selector) else { return nil }
+        return accessibilityString(object.perform(selector)?.takeUnretainedValue())
     }
 
     static func accessibilityString(_ value: Any?) -> String? {

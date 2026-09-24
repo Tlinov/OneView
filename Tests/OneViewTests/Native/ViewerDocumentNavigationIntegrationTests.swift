@@ -12,6 +12,7 @@ struct ViewerDocumentNavigationIntegrationTests {
         defer { harness.close() }
         try await assertContinuousWheelScrolling(harness)
         try await assertPageCommands(harness)
+        assertPageCommandsDuringReplacement(harness)
         try await assertThumbnailSize(harness)
         try assertFocusBasedFileNavigation(harness)
     }
@@ -60,6 +61,28 @@ struct ViewerDocumentNavigationIntegrationTests {
         #expect(pdf.scale == scale)
         #expect(harness.viewer.navigationFrameIndex == 0)
         #expect(harness.window.frame == frame)
+    }
+
+    private func assertPageCommandsDuringReplacement(_ harness: PDFNavigationHarness) {
+        let viewer = harness.viewer
+        let originalCatalog = viewer.catalog
+        let originalIndex = viewer.selectedIndex
+        let next = ImageAsset(url: harness.directory.appendingPathComponent("pending.pdf"))
+        viewer.publishCatalog([next])
+        viewer.publishSelectedIndex(0)
+        viewer.publishPendingAsset(next)
+        defer {
+            viewer.publishPendingAsset(nil)
+            viewer.publishCatalog(originalCatalog)
+            viewer.publishSelectedIndex(originalIndex)
+        }
+        #expect(viewer.canShowNextFrame)
+        let menu = OneViewMenuController(viewer: viewer, controls: ViewerControls())
+        menu.nextFrame()
+        #expect(harness.pdf.pageIndex == 1)
+        #expect(viewer.pendingAsset?.id == next.id)
+        menu.previousFrame()
+        #expect(harness.pdf.pageIndex == 0)
     }
 
     private func assertFocusBasedFileNavigation(_ harness: PDFNavigationHarness) throws {

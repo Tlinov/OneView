@@ -1,9 +1,20 @@
-import Foundation
+import AppKit
 @testable import OneView
 @testable import OneViewApplication
 import Testing
 
 struct OneViewRuntimeVerificationTests {
+    @MainActor
+    @Test func attributedAccessibilityTextIsReadBeforeTheStringBridge() {
+        let element = AttributedAccessibilityFixture()
+        #expect(OneViewRuntimeVerification.accessibilityText(
+            element, selector: #selector(AttributedAccessibilityFixture.formattedTitle)
+        ) == "Форматированный заголовок")
+        #expect(OneViewRuntimeVerification.accessibilityText(
+            element, selector: NSSelectorFromString("unavailableAttribute")
+        ) == nil)
+    }
+
     @MainActor
     @Test func launchIntentRequiresOutputAndTheExactLoopbackProbe() throws {
         #expect(try OneViewRuntimeVerification.makeIfRequested(
@@ -64,5 +75,11 @@ struct OneViewRuntimeVerificationTests {
                 "--presentation-trace",
             ]
         ) == ["--presentation-trace"])
+    }
+}
+
+private final class AttributedAccessibilityFixture: NSObject {
+    @objc func formattedTitle() -> NSAttributedString {
+        NSAttributedString(string: "Форматированный заголовок")
     }
 }

@@ -347,7 +347,7 @@ final class PDFPresentationTestWindow {
     private let window: NSWindow
 
     private init() {
-        _ = NSApplication.shared
+        NativeTestApplication.prepareForVisibleEvidence()
         let frame = CGRect(x: 0, y: 0, width: 600, height: 400)
         host = PresentationPreparationHostView(frame: frame)
         window = NSWindow(
@@ -357,7 +357,7 @@ final class PDFPresentationTestWindow {
             defer: false
         )
         window.contentView = host
-        window.orderFrontRegardless()
+        NativeTestApplication.present(window)
     }
 }
 

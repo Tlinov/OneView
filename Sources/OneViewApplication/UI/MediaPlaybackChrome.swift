@@ -19,11 +19,6 @@ struct MediaPlaybackChrome<Controls: View>: View {
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
-                ViewerCenteredFileTitle(asset: asset, presentation: presentation)
-                Spacer(minLength: 0)
-            }
-
-            VStack(spacing: 0) {
                 Spacer(minLength: 0)
                 controls
                     .padding(.horizontal, 18)

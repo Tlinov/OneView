@@ -15,6 +15,12 @@ extension TextDocumentBridgeCoordinator {
                     body["code"] as? String ?? "runtime_failed"
                 )
             ))
+        case "documentFocusChanged":
+            guard let documentID = body["documentID"] as? String, documentID == activeDocumentID else { return }
+            (message.webView as? TextDocumentWebView)?.updateDocumentFocus(
+                body["focused"] as? Bool == true,
+                documentID: documentID
+            )
         case "sourceChanged":
             receiveSourceChange(body, in: message.webView)
         case "visibleDocumentChanged":

@@ -1,0 +1,148 @@
+import AppKit
+@preconcurrency import PDFKit
+
+package extension PDFPresentationController {
+    internal struct Anchor {
+        let page: PDFPage
+        let point: CGPoint
+        let viewportPoint: CGPoint
+        let screenPoint: CGPoint?
+    }
+
+    internal var viewportSize: CGSize {
+        canvasView.pdfView.nativeScrollView?.contentSize ?? canvasView.pdfView.bounds.size
+    }
+
+    func fitWidth() {
+        let width = viewportSize.width
+        guard width > 0 else { return }
+        setScale(width / max(sourceGeometry.size.width, 1))
+    }
+
+    func fitPage() {
+        let size = viewportSize
+        setScale(min(
+            size.width / max(sourceGeometry.size.width, 1),
+            size.height / max(sourceGeometry.size.height + 16, 1)
+        ))
+        if let page = canvasView.pdfView.currentPage { goToPageTop(page) }
+    }
+
+    func setScale(_ value: CGFloat, at point: CGPoint? = nil) {
+        guard value.isFinite, value > 0 else { return }
+        let view = canvasView.pdfView
+        let anchor = captureAnchor(at: point)
+        view.scaleFactor = min(max(value, view.minScaleFactor), view.maxScaleFactor)
+        view.layoutDocumentView()
+        view.layoutSubtreeIfNeeded()
+        if let anchor { restoreAnchor(anchor) }
+        nativeStateChanged()
+    }
+
+    func zoom(by factor: CGFloat, at point: CGPoint? = nil) {
+        guard factor.isFinite, factor > 0, factor != 1 else { return }
+        let view = canvasView.pdfView
+        let anchor = captureAnchor(at: point)
+        let oldSize = view.bounds.size
+        let oldScale = view.scaleFactor
+        let coupledScale = viewportSize.width / max(sourceGeometry.size.width, 1)
+        let tolerance = 0.5 / max(sourceGeometry.size.width * (view.window?.backingScaleFactor ?? 1), 1)
+        if factor < 1, oldScale > coupledScale + tolerance {
+            setScale(max(oldScale * factor, coupledScale), at: point)
+            return
+        }
+        if factor > 1, oldScale < coupledScale - tolerance {
+            setScale(min(oldScale * factor, coupledScale), at: point)
+            return
+        }
+        if let plan = windowScaler.plan(factor, anchor?.screenPoint) {
+            guard let windowSize = view.window?.contentView?.bounds.size else { return }
+            let target = CGSize(
+                width: oldSize.width + plan.contentSize.width - windowSize.width,
+                height: oldSize.height + plan.contentSize.height - windowSize.height
+            )
+            guard target.width > 0, target.height > 0 else { return }
+            canvasView.frame.size = target
+            canvasView.layoutSubtreeIfNeeded()
+            view.scaleFactor = oldScale * target.width / max(oldSize.width, 1)
+            guard windowScaler.commit(plan) != nil else {
+                canvasView.frame.size = oldSize
+                view.scaleFactor = oldScale
+                canvasView.layoutSubtreeIfNeeded()
+                return
+            }
+        } else {
+            view.scaleFactor = min(max(oldScale * factor, view.minScaleFactor), view.maxScaleFactor)
+        }
+        view.layoutDocumentView()
+        view.layoutSubtreeIfNeeded()
+        if let anchor { restoreAnchor(anchor) }
+        nativeStateChanged()
+    }
+
+    internal func goToPageTop(_ page: PDFPage) {
+        let view = canvasView.pdfView
+        let pageRect = view.convert(page.bounds(for: .cropBox), from: page)
+        let top = CGPoint(x: pageRect.minX, y: view.isFlipped ? pageRect.minY : pageRect.maxY)
+        view.go(to: PDFDestination(page: page, at: view.convert(top, to: page)))
+        nativeStateChanged()
+    }
+
+    func goBack() {
+        canvasView.pdfView.goBack(nil)
+        nativeStateChanged()
+    }
+
+    func goForward() {
+        canvasView.pdfView.goForward(nil)
+        nativeStateChanged()
+    }
+
+    func scrollViewport(forward: Bool) {
+        guard let scroll = canvasView.pdfView.nativeScrollView else { return }
+        var bounds = scroll.contentView.bounds
+        let direction: CGFloat = forward == (scroll.documentView?.isFlipped == true) ? 1 : -1
+        bounds.origin.y += direction * max(bounds.height - 40, 1)
+        scroll.contentView.scroll(to: scroll.contentView.constrainBoundsRect(bounds).origin)
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    func printDocument() {
+        guard document.allowsPrinting else { return }
+        canvasView.pdfView.print(with: NSPrintInfo.shared, autoRotate: true)
+    }
+
+    internal func captureAnchor(at point: CGPoint?) -> Anchor? {
+        let view = canvasView.pdfView
+        let point = point ?? CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        guard let page = view.page(for: point, nearest: true) else { return nil }
+        return Anchor(
+            page: page,
+            point: view.convert(point, to: page),
+            viewportPoint: point,
+            screenPoint: view.window?.convertPoint(toScreen: view.convert(point, to: nil))
+        )
+    }
+
+    internal func restoreAnchor(_ anchor: Anchor) {
+        let view = canvasView.pdfView
+        let desired: CGPoint = if let screenPoint = anchor.screenPoint, let window = view.window {
+            view.convert(window.convertPoint(fromScreen: screenPoint), from: nil)
+        } else {
+            anchor.viewportPoint
+        }
+        positionDocument(point: anchor.point, on: anchor.page, at: desired)
+    }
+
+    internal func positionDocument(point: CGPoint, on page: PDFPage, at desired: CGPoint) {
+        let view = canvasView.pdfView
+        guard let scroll = view.nativeScrollView else { return }
+        let actualInClip = scroll.contentView.convert(view.convert(point, from: page), from: view)
+        let desiredInClip = scroll.contentView.convert(desired, from: view)
+        var bounds = scroll.contentView.bounds
+        bounds.origin.x += actualInClip.x - desiredInClip.x
+        bounds.origin.y += actualInClip.y - desiredInClip.y
+        scroll.contentView.scroll(to: scroll.contentView.constrainBoundsRect(bounds).origin)
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+}

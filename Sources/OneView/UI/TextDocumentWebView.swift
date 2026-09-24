@@ -13,7 +13,7 @@ package final class TextDocumentWebView: WKWebView {
 
     weak var textFinder: TextDocumentFinder?
     var windowScaler: TextDocumentWindowScaler = .inert
-    private var didClaimInitialFocus = false
+    package private(set) var isEditingDocument = false
     private var representedDocumentID = ""
     private var representedDocumentURL: URL?
     private var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
@@ -87,6 +87,7 @@ package final class TextDocumentWebView: WKWebView {
         guard representedDocumentID != documentID
             || representedDocumentURL != normalizedURL
         else { return }
+        isEditingDocument = false
         representedDocumentID = documentID
         representedDocumentURL = normalizedURL
         representationGeneration &+= 1
@@ -97,11 +98,9 @@ package final class TextDocumentWebView: WKWebView {
         !documentID.isEmpty && representedDocumentID == documentID
     }
 
-    override package func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        guard let window, !didClaimInitialFocus else { return }
-        didClaimInitialFocus = true
-        window.makeFirstResponder(self)
+    func updateDocumentFocus(_ focused: Bool, documentID: String) {
+        guard represents(documentID: documentID) else { return }
+        isEditingDocument = focused
     }
 
     override package func performTextFinderAction(_: Any?) {

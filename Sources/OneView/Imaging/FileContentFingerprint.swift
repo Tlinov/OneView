@@ -4,6 +4,12 @@ import Foundation
 /// One metadata identity for the exact filesystem object at a canonical path.
 /// Raster, PDF, and semantic source caches all use the same representation.
 package enum FileContentFingerprint {
+    /// The same object and content across a rename; unlike the cache identity,
+    /// this deliberately excludes the path and metadata-change timestamp.
+    package static func renameStableIdentity(for url: URL) -> String? {
+        FileStatIdentity.read(path: url.standardizedFileURL.resolvingSymlinksInPath().path)?.renameStableIdentity
+    }
+
     package static func make(for url: URL) -> String {
         let targetURL = url.standardizedFileURL.resolvingSymlinksInPath()
         guard let identity = FileStatIdentity.read(path: targetURL.path) else {
@@ -154,6 +160,11 @@ private struct FileStatIdentity: Equatable {
         modificationNanoseconds = value.st_mtimespec.tv_nsec
         changeSeconds = value.st_ctimespec.tv_sec
         changeNanoseconds = value.st_ctimespec.tv_nsec
+    }
+
+    var renameStableIdentity: String {
+        [String(device), String(inode), String(size), "\(modificationSeconds).\(modificationNanoseconds)"]
+            .joined(separator: "|")
     }
 
     func fingerprint(path: String) -> String {

@@ -42,5 +42,19 @@
   "idle": {
     "pausedSVGMaximumCorePercent": 1,
     "pausedVideoMaximumCorePercent": 1
+  },
+  "pdf": {
+    "ordinaryMaximumPages": 50,
+    "ordinaryMaximumSourceBytes": 26214400,
+    "coldSamples": 20,
+    "coldP95Milliseconds": 1000
+  },
+  "interaction": {
+    "minimumEvents": 200,
+    "responseP95DisplayPeriods": 1,
+    "responseP99DisplayPeriods": 2,
+    "maximumAnchorErrorPhysicalPixels": 1,
+    "coldLoadingMaximumMilliseconds": 100,
+    "replacementLoadingDelayMilliseconds": 150
   }
 }

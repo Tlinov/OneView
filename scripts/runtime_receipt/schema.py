@@ -58,9 +58,13 @@ def require_committed_size(value: dict) -> None:
     if not isinstance(value, dict):
         raise ValueError("committed Viewer has no observed size")
     width = value.get("width", -1)
-    height = value.get("height", -1)
-    if not 360 <= width <= 640 or not 240 <= height <= 360:
-        raise ValueError("committed Viewer is outside its fixture geometry bounds")
+    # The fixed file header occupies its own space, outside the raster viewport.
+    # Keep the fixture's existing canvas bounds, rather than stretching them.
+    media_height = value.get("height", -1) - 44
+    if not 360 <= width <= 640 or not 240 <= media_height <= 360:
+        raise ValueError(f"committed Viewer has invalid fixture viewport: {width}x{media_height}")
+    if not math.isclose(media_height, width * 360 / 640, abs_tol=1):
+        raise ValueError("committed Viewer did not reserve the header outside the fixture")
 
 
 def require_accessibility(

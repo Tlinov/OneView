@@ -16,6 +16,7 @@ public final class OneViewContentController: NSViewController {
 
     private let previewService: OneViewPreviewService
     private let candidateFactory: PresentationCandidateFactory
+    let pdfPasswordPrompt = PDFPasswordPrompt()
     private let textViewportMemory = TextDocumentViewportMemory()
     private var requestID = UUID()
     private var loadTask: Task<Void, Never>?
@@ -79,6 +80,7 @@ public final class OneViewContentController: NSViewController {
 
     override public func loadView() {
         view = renderer.view
+        renderer.installPasswordPrompt(pdfPasswordPrompt)
         beginCurrentRequest(
             target: ContentIntent(fileURL: fileURL, mode: mode)
         )
@@ -131,6 +133,7 @@ public final class OneViewContentController: NSViewController {
     public func suspend() {
         loadTask?.cancel()
         loadTask = nil
+        renderer.endOpening()
         pendingIntent = nil
         let allowsEditing = mode == .edit
         Task { [weak self] in
@@ -160,8 +163,8 @@ private extension OneViewContentController {
         if let targetURL = target.fileURL {
             state = .loading(targetURL)
         }
-        if target.fileURL != nil, !renderer.hasExactContent {
-            renderer.presentLoading()
+        if target.fileURL != nil {
+            renderer.beginOpening { [weak self] in self?.cancelOpening() }
         }
         loadTask = Task { [weak self] in
             await self?.executeRequest(
@@ -200,6 +203,7 @@ private extension OneViewContentController {
             endTextTransitionIfVisible(allowsEditing: target.mode == .edit)
             state = .ready(targetURL)
         } catch is CancellationError {
+            cancelledRequest(requestID)
             return
         } catch {
             guard requestID == self.requestID else { return }
@@ -207,6 +211,32 @@ private extension OneViewContentController {
             endTextTransitionIfVisible(allowsEditing: mode == .edit)
             guard let targetURL = target.fileURL else { return }
             presentFailure(for: targetURL, message: error.localizedDescription)
+        }
+    }
+
+    func cancelledRequest(_ requestID: UUID) {
+        guard requestID == self.requestID, !Task.isCancelled else { return }
+        finishCancellation()
+    }
+
+    func cancelOpening() {
+        loadTask?.cancel()
+        loadTask = nil
+        requestID = UUID()
+        pdfPasswordPrompt.cancel()
+        finishCancellation()
+    }
+
+    func finishCancellation() {
+        renderer.endOpening()
+        pendingIntent = nil
+        endTextTransitionIfVisible(allowsEditing: mode == .edit)
+        if renderer.hasExactContent {
+            state = fileURL.map(OneViewContentState.ready) ?? .empty
+        } else {
+            renderer.clear()
+            fileURL = nil
+            state = .empty
         }
     }
 
@@ -264,6 +294,10 @@ private extension OneViewContentController {
             presentationSession.retireCommitted()
         case .read, .edit:
             var options = PresentationCandidateOptions()
+            options.requestPDFPassword = { [weak self] retry in
+                guard let self else { throw CancellationError() }
+                return try await pdfPasswordPrompt.request(for: fileURL, retry: retry)
+            }
             options.rasterMaxPixelSize = interactivePixelBudget
             options.autoplayAnimations = true
             options.autoplayVideos = false
@@ -280,6 +314,7 @@ private extension OneViewContentController {
     }
 
     func accept(_ intent: ContentIntent) {
+        renderer.endOpening()
         fileURL = intent.fileURL
         mode = intent.mode
         pendingIntent = nil
@@ -293,6 +328,7 @@ private extension OneViewContentController {
     }
 
     func presentFailure(for fileURL: URL, message: String) {
+        renderer.endOpening()
         if !renderer.hasExactContent {
             renderer.presentFailure(fileURL: fileURL, message: message)
         }

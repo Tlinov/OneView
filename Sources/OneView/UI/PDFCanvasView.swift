@@ -1,32 +1,22 @@
 import AppKit
 @preconcurrency import PDFKit
 
+/// A viewport, not a second scroll view. PDFKit alone lays out and scrolls pages.
 @MainActor
 final class PDFCanvasView: NSView {
-    let pdfView: OneViewPDFView
-    var singleClick: () -> Void = {}
+    let pdfView = OneViewPDFView(frame: .zero)
     var assetURL: URL?
-
-    private var renderingScale: CGFloat = 1
     private var loadingRevision: UInt64 = 0
     private let displayReadiness = PDFDisplayReadinessGate()
-    private lazy var clickRecognizer: NSClickGestureRecognizer = {
-        let recognizer = NSClickGestureRecognizer(target: self, action: #selector(primaryClick))
-        recognizer.numberOfClicksRequired = 1
-        recognizer.delaysPrimaryMouseButtonEvents = false
-        recognizer.delegate = self
-        return recognizer
-    }()
 
     init() {
-        pdfView = OneViewPDFView(frame: .zero)
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.clear.cgColor
-        pdfView.displayMode = .singlePage
-        pdfView.displayBox = .mediaBox
-        pdfView.displaysPageBreaks = false
-        pdfView.pageBreakMargins = NSEdgeInsets()
+        pdfView.displayMode = .singlePageContinuous
+        pdfView.displayDirection = .vertical
+        pdfView.displayBox = .cropBox
+        pdfView.displaysPageBreaks = true
+        pdfView.pageBreakMargins = NSEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
         pdfView.pageShadowsEnabled = false
         pdfView.autoScales = false
         pdfView.minScaleFactor = 0.01
@@ -36,68 +26,54 @@ final class PDFCanvasView: NSView {
             self?.completeDisplayCycle(revision: revision)
         }
         pdfView.frame = bounds
-        pdfView.autoresizingMask = [.width, .height]
         addSubview(pdfView)
-        pdfView.addGestureRecognizer(clickRecognizer)
     }
 
     @available(*, unavailable)
     required init?(coder _: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        fatalError("init(coder:) is unavailable")
     }
 
-    override var isFlipped: Bool {
-        true
+    override func setFrameSize(_ newSize: NSSize) {
+        let anchor = pdfView.owner?.captureAnchor(at: nil)
+        super.setFrameSize(newSize)
+        guard newSize.width > 0, newSize.height > 0 else { return }
+        pdfView.frame = bounds
+        pdfView.layoutSubtreeIfNeeded()
+        if let anchor { pdfView.owner?.restoreAnchor(anchor) }
     }
 
     override func layout() {
         super.layout()
+        guard bounds.width > 0, bounds.height > 0 else { return }
         pdfView.frame = bounds
-        applyRenderingScale()
+        // Never reassign scale here: layout also follows native links and zoom.
     }
 
-    func show(page: PDFPage, sourceSize: CGSize) {
-        pdfView.go(to: page)
-        frame.size = CGSize(
-            width: sourceSize.width * renderingScale,
-            height: sourceSize.height * renderingScale
-        )
-        needsLayout = true
-        layoutSubtreeIfNeeded()
-    }
-
-    func beginLoading(
-        document: PDFDocument,
-        page: PDFPage
-    ) throws -> PDFLoadingReceipt {
+    func beginLoading(document: PDFDocument, page: PDFPage) throws -> PDFLoadingReceipt {
         guard pdfView.document == nil else {
             throw PresentationPreparationError.renderingFailed
         }
         loadingRevision &+= 1
-        let revision = loadingRevision
-        pdfView.loadingRevision = revision
+        pdfView.loadingRevision = loadingRevision
         pdfView.document = document
-        pdfView.go(to: page)
+        pdfView.layoutDocumentView()
+        pdfView.layoutSubtreeIfNeeded()
+        pdfView.owner?.fitWidth()
+        pdfView.owner?.goToPageTop(page)
+        pdfView.owner?.restoreReadingPosition()
         pdfView.layoutSubtreeIfNeeded()
         pdfView.needsDisplay = true
         pdfView.displayIfNeeded()
-        return PDFLoadingReceipt(
-            revision: revision,
-            document: document,
-            page: page
-        )
+        return PDFLoadingReceipt(revision: loadingRevision, document: document, page: page)
     }
 
     func matches(_ receipt: PDFLoadingReceipt) -> Bool {
-        loadingRevision == receipt.revision
-            && pdfView.document === receipt.document
-            && pdfView.currentPage === receipt.page
+        loadingRevision == receipt.revision && pdfView.document === receipt.document
+            && pdfView.visiblePages.contains(where: { $0 === receipt.page })
     }
 
-    func waitForFirstDisplay(
-        _ receipt: PDFLoadingReceipt,
-        timeout: Duration
-    ) async throws {
+    func waitForFirstDisplay(_ receipt: PDFLoadingReceipt, timeout: Duration) async throws {
         try Task.checkCancellation()
         guard matches(receipt) else { throw CancellationError() }
         try await displayReadiness.wait(for: receipt.revision, timeout: timeout)
@@ -107,42 +83,15 @@ final class PDFCanvasView: NSView {
     func invalidate() {
         loadingRevision &+= 1
         displayReadiness.cancelAll()
+        pdfView.stopMonitoring()
         pdfView.onDisplayCycle = nil
         pdfView.document = nil
+        pdfView.owner = nil
         removeFromSuperview()
     }
 
-    @objc private func primaryClick() {
-        singleClick()
-    }
-
-    private func applyRenderingScale() {
-        guard pdfView.document != nil else { return }
-        pdfView.scaleFactor = renderingScale
-    }
-
     private func completeDisplayCycle(revision: UInt64) {
-        guard revision == loadingRevision,
-              pdfView.document != nil,
-              pdfView.currentPage != nil
-        else { return }
+        guard revision == loadingRevision, pdfView.document != nil, pdfView.currentPage != nil else { return }
         displayReadiness.acceptDisplay(revision: revision)
-    }
-}
-
-extension PDFCanvasView: NSGestureRecognizerDelegate {
-    func gestureRecognizer(
-        _: NSGestureRecognizer,
-        shouldRecognizeSimultaneouslyWith _: NSGestureRecognizer
-    ) -> Bool {
-        true
-    }
-}
-
-extension PDFCanvasView: ImageCanvasDocumentScaling {
-    func imageCanvasSetMagnification(_ magnification: CGFloat, centeredAt _: CGPoint) {
-        guard magnification.isFinite, magnification > 0 else { return }
-        renderingScale = magnification
-        applyRenderingScale()
     }
 }

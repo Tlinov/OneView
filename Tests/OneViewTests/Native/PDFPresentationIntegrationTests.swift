@@ -42,7 +42,7 @@ struct PDFPresentationIntegrationTests {
 
         #expect(presentation.pageCount == 2)
         #expect(presentation.canvasView.pdfView.document === presentation.document)
-        #expect(presentation.canvasView.pdfView.displayMode == .singlePage)
+        #expect(presentation.canvasView.pdfView.displayMode == .singlePageContinuous)
         let selection = try #require(
             presentation.document.findString("OneView", withOptions: .caseInsensitive).first
         )
@@ -53,7 +53,7 @@ struct PDFPresentationIntegrationTests {
         let page = try #require(presentation.document.page(at: 0))
         #expect(page.annotations.contains(where: { $0.url?.absoluteString == "https://oneview.local" }))
 
-        presentation.canvasView.imageCanvasSetMagnification(16, centeredAt: .zero)
+        presentation.setScale(16)
         #expect(abs(presentation.canvasView.pdfView.scaleFactor - 16) < 0.001)
     }
 
@@ -130,41 +130,77 @@ struct PDFPresentationIntegrationTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let presentation = try await loadPDFPresentation(url, pageIndex: 0)
         defer { presentation.invalidate() }
-        let viewport = CGSize(width: 400, height: 240)
-        let scrollView = ImageCanvasScrollView(frame: CGRect(origin: .zero, size: viewport))
-        scrollView.contentScalingMode = .documentResize
-        scrollView.documentView = presentation.canvasView
-        scrollView.updateImagePointSize(presentation.sourceGeometry.size)
-        scrollView.layoutSubtreeIfNeeded()
-        scrollView.fitImage()
-        scrollView.changeMagnification(by: 2)
-        #expect(presentation.canvasView.pdfView.frame == presentation.canvasView.bounds)
+        PDFPresentationTestWindow.shared.host.mount(.pdf(presentation))
+        try await presentation.prepare()
+        presentation.setScale(3)
+        let view = presentation.canvasView.pdfView
+        let scrollView = try #require(view.nativeScrollView)
+        #expect(scrollView is ImageCanvasScrollView == false)
         scrollView.contentView.scroll(to: CGPoint(x: 200, y: 0))
         scrollView.reflectScrolledClipView(scrollView.contentView)
         var directions: [NavigationDirection] = []
-        scrollView.navigateHorizontally = { directions.append($0) }
-
-        try presentation.canvasView.pdfView.scrollWheel(with: #require(horizontalScrollEvent(
-            delta: 20,
-            phase: .began
-        )))
+        view.navigateHorizontally = { directions.append($0) }
+        view.canNavigateHorizontally = { _ in true }
+        let begins = try #require(horizontalScrollEvent(delta: 20, phase: .began))
+        #expect(view.routeScroll(begins))
         #expect(directions.isEmpty)
         scrollView.contentView.scroll(to: CGPoint(x: 0, y: 0))
         scrollView.reflectScrolledClipView(scrollView.contentView)
         let edgeOrigin = scrollView.contentView.bounds.origin
-        try presentation.canvasView.pdfView.scrollWheel(with: #require(horizontalScrollEvent(
-            delta: 47,
-            phase: .changed
-        )))
+        let belowThreshold = try #require(horizontalScrollEvent(delta: 47, phase: .changed))
+        #expect(!view.routeScroll(belowThreshold))
         #expect(directions.isEmpty)
-        #expect(scrollView.contentView.bounds.origin == edgeOrigin)
-        try presentation.canvasView.pdfView.scrollWheel(with: #require(horizontalScrollEvent(
-            delta: 1,
-            phase: .changed
-        )))
-
+        let crossesThreshold = try #require(horizontalScrollEvent(delta: 1, phase: .changed))
+        #expect(!view.routeScroll(crossesThreshold))
         #expect(directions == [.next])
         #expect(scrollView.contentView.bounds.origin == edgeOrigin)
+    }
+
+    @MainActor
+    @Test func nativeDestinationAndHistoryPublishActualPageAndNeverResetZoom() async throws {
+        let url = try makeDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let presentation = try await loadPDFPresentation(url, pageIndex: 0)
+        defer { presentation.invalidate() }
+        PDFPresentationTestWindow.shared.host.mount(.pdf(presentation))
+        try await presentation.prepare()
+        let view = presentation.canvasView.pdfView
+        let second = try #require(presentation.document.page(at: 1))
+        view.go(to: PDFDestination(page: second, at: CGPoint(x: 0, y: 500)))
+        try await waitForPDFPreparation { presentation.pageIndex == 1 }
+        #expect(presentation.pageIndex == 1)
+        #expect(presentation.sourceGeometry.size == CGSize(width: 300, height: 500))
+        #expect(presentation.selectPage(at: 0))
+        #expect(presentation.pageIndex == 0)
+        view.zoomIn(nil)
+        let scale = view.scaleFactor
+        presentation.canvasView.needsLayout = true
+        presentation.canvasView.layoutSubtreeIfNeeded()
+        #expect(view.scaleFactor == scale)
+        #expect(presentation.scale == scale)
+        #expect(presentation.selectPage(at: 1))
+        #expect(view.scaleFactor == scale)
+        let top = view.convert(second.bounds(for: .cropBox), from: second)
+        #expect(abs(top.maxY - view.bounds.maxY) <= 9 * scale)
+    }
+
+    @MainActor
+    @Test func croppedRotatedPageUsesSameVisibleGeometryForSourceAndNativeView() async throws {
+        let url = try makeDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let document = try #require(PDFDocument(url: url))
+        let page = try #require(document.page(at: 0))
+        page.setBounds(CGRect(x: 50, y: 30, width: 300, height: 180), for: .cropBox)
+        page.rotation = 90
+        #expect(document.write(to: url))
+        let source = try await PDFPreparedSource.load(url)
+        #expect(source.firstPageGeometry.size == CGSize(width: 180, height: 300))
+        let presentation = try await loadPDFPresentation(url, pageIndex: 0)
+        defer { presentation.invalidate() }
+        PDFPresentationTestWindow.shared.host.mount(.pdf(presentation))
+        try await presentation.prepare()
+        #expect(presentation.sourceGeometry == source.firstPageGeometry)
+        #expect(presentation.canvasView.pdfView.displayBox == .cropBox)
     }
 
     @MainActor
@@ -197,7 +233,7 @@ struct PDFPresentationIntegrationTests {
         #expect(await probe.calls == 0)
     }
 
-    private func makeDocument() throws -> URL {
+    func makeDocument() throws -> URL {
         let outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-live-pdf-\(UUID().uuidString).pdf")
         let consumer = try #require(CGDataConsumer(url: outputURL as CFURL))
@@ -205,6 +241,12 @@ struct PDFPresentationIntegrationTests {
         let context = try #require(CGContext(consumer: consumer, mediaBox: &mediaBox, nil))
 
         context.beginPDFPage(nil)
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 180, y: 90, width: 16, height: 16))
+        context.setFillColor(CGColor(red: 0, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 270, y: 90, width: 16, height: 16))
+        context.setFillColor(CGColor(red: 0, green: 1, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 10, y: 215, width: 16, height: 16))
         draw("Selectable OneView", in: context, at: CGPoint(x: 40, y: 140))
         try context.setURL(
             #require(URL(string: "https://oneview.local")) as CFURL,
@@ -221,14 +263,16 @@ struct PDFPresentationIntegrationTests {
         return outputURL
     }
 
-    private func makeLockedDocument() throws -> URL {
+    func makeLockedDocument() throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-live-locked-\(UUID().uuidString).pdf")
         let consumer = try #require(CGDataConsumer(url: url as CFURL))
         var mediaBox = CGRect(x: 0, y: 0, width: 400, height: 240)
         let options = [
             kCGPDFContextUserPassword: "secret",
-            kCGPDFContextOwnerPassword: "secret",
+            kCGPDFContextOwnerPassword: "owner-secret",
+            kCGPDFContextAllowsCopying: false,
+            kCGPDFContextAllowsPrinting: false,
         ] as CFDictionary
         let context = try #require(CGContext(
             consumer: consumer,
@@ -236,6 +280,7 @@ struct PDFPresentationIntegrationTests {
             options
         ))
         context.beginPDFPage(nil)
+        draw("Protected OneView", in: context, at: CGPoint(x: 40, y: 140))
         context.endPDFPage()
         context.closePDF()
         return url
@@ -274,7 +319,7 @@ struct PDFPresentationIntegrationTests {
 }
 
 @MainActor
-private func loadPDFPresentation(
+func loadPDFPresentation(
     _ url: URL,
     pageIndex: Int
 ) async throws -> PDFPresentationController {
@@ -295,7 +340,7 @@ private final class WeakPDFDocumentReference {
 /// persistent window, matching the one-window production lifecycle instead of
 /// repeatedly rendering unattached PDFViews into temporary hosts.
 @MainActor
-private final class PDFPresentationTestWindow {
+final class PDFPresentationTestWindow {
     static let shared = PDFPresentationTestWindow()
 
     let host: PresentationPreparationHostView
@@ -343,7 +388,7 @@ private final class PDFPreparationGate {
 }
 
 @MainActor
-private func waitForPDFPreparation(
+func waitForPDFPreparation(
     timeout: Duration = .seconds(1),
     _ condition: @escaping @MainActor () -> Bool
 ) async throws {

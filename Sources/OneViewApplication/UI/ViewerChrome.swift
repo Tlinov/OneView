@@ -35,7 +35,7 @@ struct ViewerChrome: View {
                             presentation: video
                         )
                     default:
-                        ViewerBottomChrome(asset: asset, presentation: presentation)
+                        EmptyView()
                     }
 
                     documentPageRail
@@ -79,7 +79,8 @@ struct ViewerChrome: View {
     }
 
     private var paginationContext: PresentationPaginationCapability? {
-        presentation?.capabilities.pagination
+        guard case .raster = presentation else { return nil }
+        return presentation?.capabilities.pagination
     }
 
     private var playbackChromePlacement: ViewerPlaybackChromePlacement {
@@ -113,28 +114,14 @@ private struct SVGViewerChrome: View {
                 presentation: presentation,
                 togglePlayback: togglePlayback
             )
-        case .bottomBar:
-            ViewerBottomChrome(asset: asset, presentation: preparedPresentation)
+        case .none:
+            EmptyView()
         }
-    }
-}
-
-private struct ViewerBottomChrome: View {
-    let asset: ImageAsset
-    let presentation: PreparedPresentation?
-
-    var body: some View {
-        VStack {
-            Spacer()
-            ViewerBottomBar(asset: asset, presentation: presentation)
-        }
-        .padding(.horizontal, 18)
-        .padding(.bottom, 14)
     }
 }
 
 enum ViewerPlaybackChromePlacement: Equatable {
-    case bottomBar
+    case none
     case playbackOverlay
 }
 
@@ -144,7 +131,7 @@ enum ViewerPlaybackChromePolicy {
     ) -> ViewerPlaybackChromePlacement {
         switch playback {
         case .discreteFrames?, .authored?, .continuous?: .playbackOverlay
-        case nil: .bottomBar
+        case nil: .none
         }
     }
 }

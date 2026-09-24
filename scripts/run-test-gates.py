@@ -258,10 +258,10 @@ def native_suite_arguments(
     ]
 
 
-def selected_suite_reported(output: str, suite: str) -> bool:
+def selected_suite_completed(output: str, suite: str) -> bool:
     return re.search(
         rf"(?:Suite|Test Suite)[^\n]*\b{re.escape(suite)}\b"
-        rf"[^\n]*(?:started|passed|failed|skipped)",
+        rf"[^\n]*(?:passed|failed|skipped)",
         output,
     ) is not None
 
@@ -292,8 +292,8 @@ def run_native_suite(
         sys.stdout.flush()
         if result.returncode != 0:
             raise GateError("command failed: " + " ".join(arguments))
-        if not selected_suite_reported(result.stdout, suite):
-            raise GateError(f"test selector ran no matching suite: {suite}")
+        if not selected_suite_completed(result.stdout, suite):
+            raise GateError(f"test process did not complete the selected suite: {suite}")
     finally:
         shutil.rmtree(directory, ignore_errors=True)
 
@@ -339,9 +339,11 @@ def self_test() -> None:
         raise GateError("self-test lost the SwiftPM test runtime")
     if native_arguments.count(str(executable)) != 2:
         raise GateError("self-test lost the built native test executable")
-    if not selected_suite_reported("◇ Suite SVGTests started.", "SVGTests"):
-        raise GateError("self-test rejected a selected native suite")
-    if selected_suite_reported("✔ Test run passed.", "SVGTests"):
+    if not selected_suite_completed("✔ Suite SVGTests passed after 1 second.", "SVGTests"):
+        raise GateError("self-test rejected a completed native suite")
+    if selected_suite_completed("◇ Suite SVGTests started.", "SVGTests"):
+        raise GateError("self-test accepted an unfinished native suite")
+    if selected_suite_completed("✔ Test run passed.", "SVGTests"):
         raise GateError("self-test accepted an empty native selection")
     print("Native presentation test gate self-test passed")
 

@@ -9,53 +9,6 @@ import Testing
 @Suite(.serialized)
 struct OneViewApplicationLaunchIntegrationTests {
     @MainActor
-    @Test func coldOpenCommitsTheFileBeforeTheFirstVisibleFrame() async throws {
-        let url = URL(fileURLWithPath: "/tmp/oneview-cold-open.png")
-        let gate = LaunchDecodeGate()
-        let viewer = ViewerModel(
-            pipeline: RasterPipeline(decoder: ControlledLaunchRasterDecoder(gate: gate)),
-
-            presentationResolver: presentationResolverFixture(.raster)
-        )
-        let delegate = OneViewApplicationDelegate(viewer: viewer)
-        let application = NSApplication.shared
-        let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
-
-        delegate.application(application, open: [url])
-        #expect(viewer.isEmptyForLaunchTest)
-
-        delegate.applicationDidFinishLaunching(
-            Notification(name: NSApplication.didFinishLaunchingNotification)
-        )
-        let window = try #require(application.windows.first {
-            !existingWindows.contains(ObjectIdentifier($0))
-        })
-        defer {
-            window.orderOut(nil)
-            window.close()
-        }
-
-        #expect(viewer.isEmptyForLaunchTest)
-        #expect(viewer.pendingAssetURLForLaunchTest == url)
-        #expect(viewer.coldPendingAsset?.url == url)
-        #expect(window.title == url.lastPathComponent)
-        await gate.waitUntilStarted()
-        #expect(!window.isVisible)
-        let loadingEvidence = try #require(OneViewRuntimeVerification.accessibilityElement(
-            identifier: "viewer.coldLoading",
-            in: window
-        ))
-        #expect(loadingEvidence.treeValues.contains(OneViewL10n.string(
-            "viewer.loading",
-            url.lastPathComponent
-        )))
-
-        await gate.release()
-        try await expectHostedImage(viewer: viewer, window: window)
-        #expect(window.isVisible)
-    }
-
-    @MainActor
     @Test func firstOpenAfterAnEmptyLaunchTracksThePendingTarget() async throws {
         let url = URL(fileURLWithPath: "/tmp/oneview-first-running-open.png")
         let viewer = ViewerModel(
@@ -122,7 +75,7 @@ struct OneViewApplicationLaunchIntegrationTests {
     }
 
     @MainActor
-    @Test func firstFileReopensAHiddenWindowOnlyAfterItsContentIsReady() async throws {
+    @Test func firstFileReopensAHiddenWindowWithLoading() async throws {
         let url = URL(fileURLWithPath: "/tmp/oneview-hidden-first-open.png")
         let viewer = ViewerModel(
             pipeline: RasterPipeline(decoder: LaunchRasterDecoder()),
@@ -149,13 +102,13 @@ struct OneViewApplicationLaunchIntegrationTests {
 
         #expect(viewer.isEmptyForLaunchTest)
         #expect(viewer.pendingAssetURLForLaunchTest == url)
-        #expect(!window.isVisible)
+        #expect(window.isVisible)
         try await expectHostedImage(viewer: viewer, window: window)
         #expect(window.isVisible)
     }
 
     @MainActor
-    @Test func hiddenWindowWaitsForTheExactNewAssetInsteadOfPresentingTheOldCommit() async throws {
+    @Test func hiddenWindowShowsPreviousContentWhileOpeningTheNewFile() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-hidden-replacement-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -195,7 +148,11 @@ struct OneViewApplicationLaunchIntegrationTests {
 
         #expect(viewer.readyAssetURLForLaunchTest == firstURL)
         #expect(viewer.coldPendingAsset == nil)
-        #expect(!window.isVisible)
+        #expect(window.isVisible)
+        #expect(window.title == firstURL.lastPathComponent)
+        #expect(!viewer.showsOpeningStatus)
+        try await waitUntil { viewer.showsOpeningStatus }
+        #expect(window.title == firstURL.lastPathComponent)
 
         await gate.release()
         try await waitUntil {
@@ -212,7 +169,7 @@ struct OneViewApplicationLaunchIntegrationTests {
     }
 
     @MainActor
-    @Test func hiddenWindowWaitsForAReloadOfTheSameChangedFile() async throws {
+    @Test func hiddenWindowShowsOldContentWhileReloadingTheChangedFile() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-hidden-reload-\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -247,7 +204,7 @@ struct OneViewApplicationLaunchIntegrationTests {
         delegate.application(application, open: [url])
         await gate.waitUntilStarted()
 
-        #expect(!window.isVisible)
+        #expect(window.isVisible)
 
         await gate.release()
         try await waitUntil {
@@ -342,5 +299,54 @@ struct OneViewApplicationLaunchIntegrationTests {
             window.contentRect(forFrameRect: window.frame).size
                 == ViewerPresentationGeometryController.emptyContentSize
         )
+    }
+}
+
+extension OneViewApplicationLaunchIntegrationTests {
+    @MainActor
+    @Test func coldOpenShowsLoadingBeforeTheFileIsReady() async throws {
+        let url = URL(fileURLWithPath: "/tmp/oneview-cold-open.png")
+        let gate = LaunchDecodeGate()
+        let viewer = ViewerModel(
+            pipeline: RasterPipeline(decoder: ControlledLaunchRasterDecoder(gate: gate)),
+
+            presentationResolver: presentationResolverFixture(.raster)
+        )
+        let delegate = OneViewApplicationDelegate(viewer: viewer)
+        let application = NSApplication.shared
+        let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
+
+        delegate.application(application, open: [url])
+        #expect(viewer.isEmptyForLaunchTest)
+
+        delegate.applicationDidFinishLaunching(
+            Notification(name: NSApplication.didFinishLaunchingNotification)
+        )
+        let window = try #require(application.windows.first {
+            !existingWindows.contains(ObjectIdentifier($0))
+        })
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+
+        #expect(viewer.isEmptyForLaunchTest)
+        #expect(viewer.pendingAssetURLForLaunchTest == url)
+        #expect(viewer.coldPendingAsset?.url == url)
+        #expect(window.title == url.lastPathComponent)
+        await gate.waitUntilStarted()
+        #expect(window.isVisible)
+        let loadingEvidence = try #require(OneViewRuntimeVerification.accessibilityElement(
+            identifier: "viewer.coldLoading",
+            in: window
+        ))
+        #expect(loadingEvidence.treeValues.contains(OneViewL10n.string(
+            "viewer.loading",
+            url.lastPathComponent
+        )))
+
+        await gate.release()
+        try await expectHostedImage(viewer: viewer, window: window)
+        #expect(window.isVisible)
     }
 }

@@ -57,12 +57,12 @@ extension ViewerModel {
 
     func showPreviousFrame() {
         guard canShowPreviousFrame else { return }
-        selectFrame(rasterTargetFrameIndex - 1, pausesAnimation: true)
+        selectFrame(navigationFrameIndex - 1, pausesAnimation: true)
     }
 
     func showNextFrame() {
         guard canShowNextFrame else { return }
-        selectFrame(rasterTargetFrameIndex + 1, pausesAnimation: true)
+        selectFrame(navigationFrameIndex + 1, pausesAnimation: true)
     }
 
     func showFrame(at index: Int) {
@@ -84,16 +84,17 @@ extension ViewerModel {
         return selectedIndex + 1 < catalog.count
     }
 
-    var allowsMediaArrowShortcuts: Bool {
-        committedPresentation?.capabilities.interaction != .editableDocument
+    var navigationFrameIndex: Int {
+        if case let .pdf(pdf) = committedPresentation { return pdf.pageIndex }
+        return rasterTargetFrameIndex
     }
 
     var canShowPreviousFrame: Bool {
-        rasterTargetFrameIndex > 0
+        navigationFrameIndex > 0
     }
 
     var canShowNextFrame: Bool {
-        rasterTargetFrameIndex + 1 < navigableFrameCount
+        navigationFrameIndex + 1 < navigableFrameCount
     }
 
     var canTogglePlayback: Bool {
@@ -136,6 +137,7 @@ extension ViewerModel {
         presentation: LoadPresentation = .navigation
     ) {
         guard catalog.indices.contains(index) else { return }
+        rememberOpeningOrigin()
         publishSelectedIndex(index)
         neighborPrefetch.prepareVisibleLoad(of: catalog[index].id)
         resetFrames()
@@ -147,7 +149,11 @@ extension ViewerModel {
         guard case let .presented(asset, presentation) = state,
               presentation.capabilities.pagination != nil
         else { return }
-        pageMemory.remember(frameTargetIndex, for: asset.id)
+        if case let .pdf(pdf) = presentation {
+            pdf.saveReadingPosition()
+        } else {
+            pageMemory.remember(frameTargetIndex, for: asset.id)
+        }
     }
 
     func restoreRememberedPage(for assetID: URL) {

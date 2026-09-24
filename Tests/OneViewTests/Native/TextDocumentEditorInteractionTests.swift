@@ -6,6 +6,42 @@ import Testing
 import WebKit
 
 extension TextDocumentEditorIntegrationTests {
+    @Test("Text opens without a caret; focus and Escape transfer keyboard ownership")
+    func readingHasNoCaretUntilEditorFocusAndEscapeReturnsNavigation() async throws {
+        let document = EditableTextDocument(
+            url: temporaryURL(extension: "md"),
+            format: .markdown,
+            source: "# Reading\n\nEditable text"
+        )
+        let (window, webView) = try await MermaidDiagramIntegrationHarness.hostedWindow(for: document)
+        defer { window.orderOut(nil) }
+        _ = try await waitForSource(document.source, in: webView)
+        let editor = try #require(webView as? TextDocumentWebView)
+        #expect(!editor.isEditingDocument)
+        let initialFocus = try await MermaidDiagramIntegrationHarness.callAsync(
+            webView,
+            "return String(document.querySelector('.cm-content') === document.activeElement);"
+        )
+        #expect(initialFocus == "false")
+        window.makeKeyAndOrderFront(nil)
+        #expect(window.makeFirstResponder(editor))
+        _ = try await MermaidDiagramIntegrationHarness.callAsync(
+            webView,
+            "document.querySelector('.cm-content').focus(); return 'focused';"
+        )
+        try await waitUntil("editor focus reaches native navigation") { editor.isEditingDocument }
+        _ = try await MermaidDiagramIntegrationHarness.callAsync(
+            webView,
+            """
+            document.querySelector('.cm-content').dispatchEvent(new KeyboardEvent('keydown', {
+                key: 'Escape', code: 'Escape', bubbles: true, cancelable: true
+            })); return 'escaped';
+            """
+        )
+        try await waitUntil("Escape returns file navigation") { !editor.isEditingDocument }
+        #expect(document.source == "# Reading\n\nEditable text")
+    }
+
     @Test("Standalone Mermaid opens as a diagram and keeps its exact source")
     func standaloneMermaidRendersBeforeSourceReveal() async throws {
         let source = "flowchart LR\n A[Начало] --> B[Готово]"

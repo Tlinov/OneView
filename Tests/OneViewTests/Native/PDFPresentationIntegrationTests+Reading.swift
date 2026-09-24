@@ -1,0 +1,197 @@
+import AppKit
+import Foundation
+@testable import OneView
+@testable import OneViewApplication
+import PDFKit
+import Testing
+
+extension PDFPresentationIntegrationTests {
+    @MainActor
+    @Test func searchPageEntryAndOutlineUseTheLiveUnlockedDocument() async throws {
+        let url = try makeOutlinedDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let presentation = try await loadPDFPresentation(url, pageIndex: 0)
+        defer { presentation.invalidate() }
+        PDFPresentationTestWindow.shared.host.mount(.pdf(presentation))
+        try await presentation.prepare()
+        #expect(presentation.outline.count == 1)
+        let destination = try #require(presentation.outline.first?.destination)
+        presentation.go(to: destination)
+        #expect(presentation.pageIndex == 1)
+        #expect(presentation.canGoBack)
+        presentation.goBack()
+        #expect(presentation.pageIndex == 0)
+        for input in ["0", "3", "-1", "1.5", "abc", ""] {
+            #expect(!presentation.enterPageNumber(input))
+            #expect(presentation.pageIndex == 0)
+        }
+        #expect(presentation.enterPageNumber(" 2 "))
+        presentation.search("Selectable")
+        presentation.search("Second")
+        try await waitForPDFPreparation { !presentation.isSearching }
+        #expect(presentation.searchResults.count == 1)
+        #expect(presentation.searchResults.first?.string == "Second")
+        #expect(presentation.pageIndex == 1)
+        presentation.closeSearch()
+        #expect(presentation.pageIndex == 1)
+        presentation.search("no such text")
+        try await waitForPDFPreparation { !presentation.isSearching }
+        #expect(presentation.searchResults.isEmpty)
+    }
+
+    @MainActor
+    @Test func passwordRetriesAreEphemeralAndCancellationDoesNotPublishACandidate() async throws {
+        let url = try makeLockedDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let prompt = PDFPasswordPrompt()
+        let factory = PresentationCandidateFactory()
+        var options = PresentationCandidateOptions()
+        var retries: [Bool] = []
+        options.requestPDFPassword = { retry in
+            retries.append(retry)
+            return try await prompt.request(for: url, retry: retry)
+        }
+        let opening = Task { try await factory.makeCandidate(for: ImageAsset(url: url), options: options) }
+        try await waitForPDFPreparation { prompt.fileName != nil }
+        prompt.submit("incorrect")
+        try await waitForPDFPreparation { prompt.isRetry && prompt.fileName != nil }
+        prompt.submit("secret")
+        let candidate = try await opening.value
+        guard case let .pdf(presentation) = candidate.presentation else { Issue.record("Not a native PDF"); return }
+        defer { presentation.invalidate() }
+        PDFPresentationTestWindow.shared.host.mount(.pdf(presentation))
+        try await candidate.prepare()
+        _ = try await candidate.commit()
+        #expect(!presentation.document.isLocked)
+        #expect(!presentation.document.allowsCopying)
+        #expect(!presentation.allowsPrinting)
+        presentation.search("OneView")
+        try await waitForPDFPreparation { !presentation.isSearching }
+        #expect(presentation.searchResults.count == 1)
+        #expect(!presentation.canCopy)
+        #expect(presentation.thumbnail(at: 0) != nil)
+        #expect(retries == [false, true])
+        #expect(prompt.fileName == nil)
+        let cancelled = Task { try await factory.makeCandidate(for: ImageAsset(url: url), options: options) }
+        try await waitForPDFPreparation { prompt.fileName != nil }
+        cancelled.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await cancelled.value }
+        try await waitForPDFPreparation { prompt.fileName == nil }
+    }
+
+    @MainActor
+    @Test func positionSurvivesStoreAndControllerRestartButNotContentReplacement() async throws {
+        let suite = "oneview-pdf-position-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let url = try makeDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = PDFReadingPositionStore(defaults: defaults)
+        let source = try await PDFPreparedSource.load(url)
+        let first = try await PDFPresentationController.load(source, pageIndex: 0, readingPositions: store)
+        PDFPresentationTestWindow.shared.host.mount(.pdf(first))
+        try await first.prepare()
+        first.activate()
+        first.setScale(2)
+        first.selectPage(at: 1)
+        first.scrollViewport(forward: true)
+        let saved = try #require(first.readingPosition())
+        first.invalidate()
+        let restartedStore = PDFReadingPositionStore(defaults: defaults)
+        let restored = try await PDFPresentationController.load(source, pageIndex: 0, readingPositions: restartedStore)
+        PDFPresentationTestWindow.shared.host.mount(.pdf(restored))
+        try await restored.prepare()
+        let current = try #require(restored.readingPosition())
+        #expect(current.pageIndex == saved.pageIndex)
+        #expect(current.scale == saved.scale)
+        #expect(abs(current.normalizedX - saved.normalizedX) < 0.002)
+        #expect(abs(current.normalizedY - saved.normalizedY) < 0.002)
+        restored.invalidate()
+        try Data("changed contents".utf8).write(to: url, options: .atomic)
+        #expect(restartedStore.position(for: url, fingerprint: FileContentFingerprint.make(for: url)) == nil)
+    }
+
+    @MainActor
+    @Test func cropAndZoomHaveVisibleLandmarksRatherThanOnlyMatchingProperties() async throws {
+        let url = try makeDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let document = try #require(PDFDocument(url: url))
+        try #require(document.page(at: 0)).setBounds(CGRect(x: 50, y: 30, width: 300, height: 180), for: .cropBox)
+        try #require(document.dataRepresentation()).write(to: url, options: .atomic)
+        let presentation = try await loadPDFPresentation(url, pageIndex: 0)
+        defer { presentation.invalidate() }
+        PDFPresentationTestWindow.shared.host.mount(.pdf(presentation))
+        try await presentation.prepare()
+        let view = presentation.canvasView.pdfView
+        try await waitForPDFPreparation { !PDFRenderedSurfaceProbe.tiles(in: view).isEmpty }
+        let page = try #require(presentation.document.page(at: 0))
+        let rendered = try #require(PDFRenderedSurfaceProbe.snapshot(view, page: page))
+        let image = NSBitmapImageRep(cgImage: rendered)
+        let colors = landmarkPixelCounts(image)
+        #expect(colors.magenta > 20)
+        #expect(colors.cyan > 20)
+        #expect(colors.green == 0)
+        if let data = image.representation(using: .png, properties: [:]) {
+            try data.write(to: URL(fileURLWithPath: "/tmp/oneview-pdf-rendered-crop.png"))
+        }
+    }
+
+    private struct LandmarkCounts {
+        let magenta: Int
+        let cyan: Int
+        let green: Int
+    }
+
+    @MainActor
+    private func landmarkPixelCounts(_ image: NSBitmapImageRep) -> LandmarkCounts {
+        var magenta = 0
+        var cyan = 0
+        var green = 0
+        for pixelY in 0 ..< image.pixelsHigh {
+            for pixelX in 0 ..< image.pixelsWide {
+                guard let color = image.colorAt(x: pixelX, y: pixelY)?.usingColorSpace(.deviceRGB) else { continue }
+                if color.redComponent - color.greenComponent > 0.25,
+                   color.blueComponent - color.greenComponent > 0.25 { magenta += 1 }
+                if color.greenComponent - color.redComponent > 0.25,
+                   color.blueComponent - color.redComponent > 0.25 { cyan += 1 }
+                if color.greenComponent - color.blueComponent > 0.25,
+                   color.greenComponent - color.redComponent > 0.25 { green += 1 }
+            }
+        }
+        return LandmarkCounts(magenta: magenta, cyan: cyan, green: green)
+    }
+
+    private func makeOutlinedDocument() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-outline-\(UUID().uuidString).pdf")
+        let first = "BT /F1 28 Tf 40 140 Td (Selectable OneView) Tj ET"
+        let second = "BT /F1 28 Tf 40 400 Td (Second page) Tj ET"
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R /Outlines 7 0 R >>",
+            "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 240]"
+                + " /Resources << /Font << /F1 8 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500]"
+                + " /Resources << /Font << /F1 8 0 R >> >> /Contents 6 0 R >>",
+            "<< /Length \(first.utf8.count) >>\nstream\n\(first)\nendstream",
+            "<< /Length \(second.utf8.count) >>\nstream\n\(second)\nendstream",
+            "<< /Type /Outlines /First 9 0 R /Last 9 0 R /Count 1 >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            "<< /Title (Second chapter) /Parent 7 0 R /Dest [4 0 R /XYZ 0 500 null] >>",
+        ]
+        var output = "%PDF-1.4\n"
+        var offsets: [Int] = []
+        for (index, object) in objects.enumerated() {
+            offsets.append(output.utf8.count)
+            output += "\(index + 1) 0 obj\n\(object)\nendobj\n"
+        }
+        let xref = output.utf8.count
+        output += "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
+        for offset in offsets {
+            output += String(format: "%010d 00000 n \n", offset)
+        }
+        output += "trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(xref)\n%%EOF\n"
+        try Data(output.utf8).write(to: url)
+        return url
+    }
+}

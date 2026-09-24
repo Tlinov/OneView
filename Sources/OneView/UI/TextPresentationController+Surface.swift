@@ -1,6 +1,14 @@
 import AppKit
 
 extension TextPresentationController {
+    package func openFind() {
+        finder.open()
+    }
+
+    package func findNext(forward: Bool = true) {
+        if forward { finder.findNext() } else { finder.findPrevious() }
+    }
+
     var canvasView: NSView {
         surface.canvasView
     }

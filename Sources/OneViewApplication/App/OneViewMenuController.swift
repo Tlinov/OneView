@@ -53,24 +53,21 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         if menuItem === recentMenuItem {
             return !recentDocuments.urls.isEmpty
         }
+        if let validation = validateDocumentCommand(menuItem.action) { return validation }
         return switch menuItem.action {
-        case #selector(previous): viewer.canShowPrevious && viewer.allowsMediaArrowShortcuts
-        case #selector(next): viewer.canShowNext && viewer.allowsMediaArrowShortcuts
-        case #selector(previousFrame): viewer.canShowPreviousFrame
-        case #selector(nextFrame): viewer.canShowNextFrame
+        case #selector(previous): viewer.canShowPrevious && !activeInputOwnsKeys
+        case #selector(next): viewer.canShowNext && !activeInputOwnsKeys
+        case #selector(previousFrame): viewer.canShowPreviousFrame && !activeInputOwnsKeys
+        case #selector(nextFrame): viewer.canShowNextFrame && !activeInputOwnsKeys
         case #selector(togglePlayback): viewer.canTogglePlayback
         case #selector(save): viewer.canSaveTextDocument
         case #selector(checkForUpdates): updates.canCheckForUpdates
-        case #selector(revealInFinder), #selector(renameFile), #selector(moveFileToTrash):
-            validateFileAction(menuItem.action)
         default: true
         }
     }
 
-    private func validateFileAction(_ action: Selector?) -> Bool {
-        action == #selector(revealInFinder)
-            ? viewer.visibleFileContext != nil
-            : viewer.visibleFileContext?.allowsMutation == true
+    var activeInputOwnsKeys: Bool {
+        ViewerInputFocus.ownsKeys(applicationKeyWindow()?.firstResponder)
     }
 
     private func applicationMenu() -> NSMenu {
@@ -126,6 +123,7 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         )
         menu.addItem(trash)
         menu.addItem(.separator())
+        menu.addItem(item(OneViewL10n.string("pdf.print"), action: #selector(printPDF), key: "p"))
         menu.addItem(item(OneViewL10n.string("menu.file.close"), action: #selector(closeWindow), key: "w"))
         return menu
     }
@@ -157,13 +155,20 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         controlSelectAll.isAlternate = true
         menu.addItem(controlSelectAll)
         menu.addItem(.separator())
-        let find = responderItem(
+        let find = item(
             OneViewL10n.string("menu.edit.find"),
-            action: #selector(NSResponder.performTextFinderAction(_:)),
+            action: #selector(findInDocument),
             key: "f"
         )
         find.tag = NSTextFinder.Action.showFindInterface.rawValue
         menu.addItem(find)
+        menu.addItem(item(OneViewL10n.string("pdf.next_match"), action: #selector(findNext), key: "g"))
+        menu.addItem(item(
+            OneViewL10n.string("pdf.previous_match"),
+            action: #selector(findPrevious),
+            key: "g",
+            modifiers: [.command, .shift]
+        ))
         return menu
     }
 
@@ -185,13 +190,13 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
             OneViewL10n.string("menu.view.previous_page_frame"),
             action: #selector(previousFrame),
             key: arrowKey(NSUpArrowFunctionKey),
-            modifiers: [.option]
+            modifiers: []
         ))
         menu.addItem(item(
             OneViewL10n.string("menu.view.next_page_frame"),
             action: #selector(nextFrame),
             key: arrowKey(NSDownArrowFunctionKey),
-            modifiers: [.option]
+            modifiers: []
         ))
         menu.addItem(item(
             OneViewL10n.string("menu.view.play_pause"),
@@ -209,6 +214,9 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         menu.addItem(optionSpacePlayback)
         menu.addItem(.separator())
         addZoomItems(to: menu)
+        menu.addItem(item(OneViewL10n.string("pdf.fit_width"), action: #selector(fitWidth), key: "2"))
+        menu.addItem(item(OneViewL10n.string("pdf.back_menu"), action: #selector(pdfBack), key: "["))
+        menu.addItem(item(OneViewL10n.string("pdf.forward_menu"), action: #selector(pdfForward), key: "]"))
         menu.addItem(.separator())
         menu.addItem(item(OneViewL10n.string("menu.view.toggle_chrome"), action: #selector(toggleChrome), key: "i"))
         menu.addItem(item(

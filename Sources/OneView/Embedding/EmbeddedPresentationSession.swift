@@ -130,7 +130,9 @@ final class EmbeddedPresentationSession {
             presentation.pause()
         case let .video(presentation):
             presentation.pause()
-        case .pdf, .text, .systemPreview, nil:
+        case let .pdf(presentation):
+            presentation.saveReadingPosition()
+        case .text, .systemPreview, nil:
             break
         }
     }

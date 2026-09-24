@@ -332,3 +332,36 @@ struct ViewerModelTests {
         #expect(viewer.loadedMaxPixelSize == 512)
     }
 }
+
+extension ViewerModelTests {
+    @MainActor
+    @Test func cancellingReplacementRestoresTheCatalogAndReadingPageAndRejectsLateCompletion() async throws {
+        let first = URL(fileURLWithPath: "/tmp/cancel-reading-first.tiff")
+        let second = URL(fileURLWithPath: "/tmp/cancel-reading-second.tiff")
+        let gate = DecodeGate(blockedURL: second)
+        let viewer = ViewerModel(pipeline: RasterPipeline(decoder: ViewerTestDecoder(frameCount: 3, decodeGate: gate)),
+                                 presentationResolver: presentationResolverFixture(.raster))
+        viewer.open([first, second])
+        try await waitUntil { viewer.readyAssetID == first }
+        viewer.showFrame(at: 2)
+        try await waitUntil { viewer.readyFrameIndex == 2 }
+        let session = viewer.browsingSessionID
+        viewer.showNext()
+        #expect(viewer.selectedAsset?.url == second)
+        #expect(!viewer.showsOpeningStatus)
+        try await waitUntil { viewer.showsOpeningStatus }
+        #expect(viewer.readyAssetID == first)
+        viewer.cancelOpening()
+        #expect(viewer.selectedAsset?.url == first)
+        #expect(viewer.catalog.map(\.url) == [first, second])
+        #expect(viewer.browsingSessionID == session)
+        #expect(viewer.frameIndex == 2)
+        #expect(viewer.navigationFrameIndex == 2)
+        #expect(!viewer.showsOpeningStatus)
+        #expect(viewer.pendingAsset == nil)
+        await gate.release()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(viewer.readyAssetID == first)
+        #expect(viewer.readyFrameIndex == 2)
+    }
+}

@@ -41,8 +41,17 @@ struct TextFinderIntegrationTests {
     }
 
     @MainActor
-    @Test func editMenuRoutesFindThroughTheResponderChain() throws {
-        let menu = OneViewMenuController(viewer: ViewerModel(), controls: ViewerControls()).makeMainMenu()
+    @Test func editMenuUsesTheDocumentOwnerAndRetainsResponderFallback() throws {
+        var fallback: Selector?
+        let controller = OneViewMenuController(
+            viewer: ViewerModel(), controls: ViewerControls(),
+            sendApplicationAction: { action, target, _ in
+                fallback = action
+                #expect(target == nil)
+                return true
+            }
+        )
+        let menu = controller.makeMainMenu()
         let editMenu = try #require(
             menu.item(withTitle: OneViewL10n.string("menu.edit"))?.submenu
         )
@@ -52,9 +61,11 @@ struct TextFinderIntegrationTests {
 
         #expect(find.keyEquivalent == "f")
         #expect(find.keyEquivalentModifierMask == .command)
-        #expect(find.action == #selector(NSResponder.performTextFinderAction(_:)))
-        #expect(find.target == nil)
+        #expect(find.action == #selector(OneViewMenuController.findInDocument(_:)))
+        #expect(find.target === controller)
         #expect(find.tag == NSTextFinder.Action.showFindInterface.rawValue)
+        controller.perform(find.action, with: find)
+        #expect(fallback == #selector(NSResponder.performTextFinderAction(_:)))
     }
 
     @MainActor

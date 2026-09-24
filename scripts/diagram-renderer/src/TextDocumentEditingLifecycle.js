@@ -137,8 +137,13 @@ class TextDocumentEditingMethods {
     });
   }
 
+  publishDocumentFocus() {
+    if (!this.context) return;
+    this.postMessage({ kind: "documentFocusChanged", documentID: this.context.documentID, focused: this.view.contentDOM.contains(this.view.contentDOM.ownerDocument.activeElement) });
+  }
+
   refreshPreviewForFocusChange() {
-    queueMicrotask(() => this.refreshPreview());
+    queueMicrotask(() => { this.publishDocumentFocus(); this.refreshPreview(); });
     return false;
   }
 

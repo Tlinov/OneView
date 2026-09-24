@@ -24,29 +24,9 @@ struct TextDocumentViewerChrome: View {
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
-                ViewerCenteredFileTitle(
-                    asset: asset,
-                    presentation: .text(presentation)
-                )
-                Spacer(minLength: 0)
-            }
-
-            VStack(spacing: 0) {
                 Spacer(minLength: 0)
                 actionBar
                     .padding(.bottom, 17)
-            }
-
-            if let document = presentation.document {
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    HStack {
-                        Spacer(minLength: 0)
-                        TextDocumentWordCount(document: document)
-                    }
-                    .padding(.trailing, 20)
-                    .padding(.bottom, 22)
-                }
             }
         }
         .environment(\.colorScheme, .dark)
@@ -181,9 +161,9 @@ struct TextDocumentWordCount: View {
     @ObservedObject var document: EditableTextDocument
 
     var body: some View {
-        Text(wordCount, format: .number)
+        Text(OneViewL10n.string("text.word_count", wordCount))
             .font(.system(size: 12, weight: .medium, design: .rounded))
-            .foregroundStyle(.white.opacity(0.34))
+            .foregroundStyle(.secondary)
             .monospacedDigit()
             .accessibilityLabel(OneViewL10n.string("text.word_count", wordCount))
     }

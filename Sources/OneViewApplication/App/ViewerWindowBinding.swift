@@ -13,6 +13,7 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
     ) -> Void
 
     private let viewer: ViewerModel
+    private let fileNavigationInput: ViewerFileNavigationInput
     private weak var windowMaterial: ViewerWindowMaterialController?
     private var observations = Set<AnyCancellable>()
 
@@ -28,6 +29,7 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
         manualResizeDidEnd: @escaping () -> Void
     ) {
         self.viewer = viewer
+        fileNavigationInput = ViewerFileNavigationInput(window: window, viewer: viewer)
         self.windowMaterial = windowMaterial
         super.init()
         window.delegate = self

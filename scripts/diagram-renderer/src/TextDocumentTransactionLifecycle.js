@@ -174,6 +174,7 @@ class TextDocumentTransactionMethods {
   }
 
   applyCandidate(candidate) {
+    if (this.context?.documentID !== candidate.payload.documentID) this.view.contentDOM.blur();
     this.context = candidate.payload;
     this.profile = candidate.profile;
     this.vocabulary = candidate.vocabulary;

@@ -9,6 +9,9 @@ final class EmbeddedPresentationRenderer {
 
     private weak var parentController: NSViewController?
     private let preparationHost = PresentationPreparationHostView()
+    var openingStatusTask: Task<Void, Never>?
+    var openingStatusHost: NSView?
+    private var passwordHost: PDFPasswordHostingView?
     private var committedView: NSView?
     private var hostedController: NSHostingController<AnyView>?
     private var committedPresentation: PreparedPresentation?
@@ -25,10 +28,22 @@ final class EmbeddedPresentationRenderer {
         root.addSubview(preparationHost)
     }
 
+    func installPasswordPrompt(_ prompt: PDFPasswordPrompt) {
+        let host = PDFPasswordHostingView(prompt: prompt)
+        host.sizingOptions = []
+        host.frame = view.bounds
+        host.autoresizingMask = [.width, .height]
+        view.addSubview(host)
+        passwordHost = host
+    }
+
     func stage(_ presentation: PreparedPresentation?) {
+        preparationHost.frame = view.bounds
+        if case .pdf = presentation {
+            preparationHost.frame.size.height = max(1, view.bounds.height - 36)
+        }
         preparationHost.mount(presentation)
         if preparationHost.superview == nil {
-            preparationHost.frame = view.bounds
             view.addSubview(
                 preparationHost,
                 positioned: .below,
@@ -69,7 +84,8 @@ final class EmbeddedPresentationRenderer {
         let previousController = hostedController
         surface.view.frame = view.bounds
         surface.view.autoresizingMask = [.width, .height]
-        view.addSubview(surface.view)
+        view.addSubview(surface.view, positioned: .below, relativeTo: passwordHost)
+        surface.view.layoutSubtreeIfNeeded()
         committedView = surface.view
         hostedController = surface.hostedController
         committedPresentation = presentation
@@ -89,14 +105,6 @@ final class EmbeddedPresentationRenderer {
         replaceVisibleView(with: imageView, isExactContent: true)
     }
 
-    func presentLoading() {
-        let indicator = NSProgressIndicator()
-        indicator.style = .spinning
-        indicator.controlSize = .small
-        indicator.startAnimation(nil)
-        replaceVisibleView(with: centered(indicator), isExactContent: false)
-    }
-
     func presentFailure(fileURL: URL, message: String) {
         let label = NSTextField(wrappingLabelWithString: message)
         label.alignment = .center
@@ -109,7 +117,23 @@ final class EmbeddedPresentationRenderer {
         )
     }
 
+    func replaceVisibleView(with nextView: NSView, isExactContent: Bool) {
+        let previousView = committedView
+        let previousController = hostedController
+        nextView.frame = view.bounds
+        nextView.autoresizingMask = [.width, .height]
+        view.addSubview(nextView, positioned: .below, relativeTo: passwordHost)
+        committedView = nextView
+        hostedController = nil
+        committedPresentation = nil
+        hasExactContent = isExactContent
+        previousView?.removeFromSuperview()
+        previousController?.removeFromParent()
+        stage(nil)
+    }
+
     func clear() {
+        endOpening()
         stage(nil)
         committedView?.removeFromSuperview()
         committedView = nil
@@ -164,23 +188,16 @@ private extension EmbeddedPresentationRenderer {
             scrollView.fitImage()
             return Surface(view: scrollView, hostedController: nil)
         case let .pdf(controller):
-            let scrollView = documentScrollView()
-            scrollView.documentView = controller.canvasView
-            scrollView.navigatePagesVertically = { [weak controller, weak scrollView] direction in
-                guard let controller else { return }
-                let target = controller.pageIndex + (direction == .next ? 1 : -1)
-                guard controller.selectPage(at: target) else { return }
-                scrollView?.updateImagePointSize(controller.sourceGeometry.size)
-            }
-            scrollView.canNavigatePagesVertically = { [weak controller] direction in
-                guard let controller else { return false }
-                let target = controller.pageIndex + (direction == .next ? 1 : -1)
-                return target >= 0 && target < controller.pageCount
-            }
-            scrollView.verticalPageNavigationEnabled = true
-            scrollView.updateImagePointSize(controller.sourceGeometry.size)
-            scrollView.fitImage()
-            return Surface(view: scrollView, hostedController: nil)
+            let hosting = NSHostingController(rootView: AnyView(PDFReaderView(
+                presentation: controller,
+                canvas: PDFDocumentViewport(
+                    presentation: controller,
+                    presentationID: MediaPresentationID(asset: asset),
+                    accessibilityName: asset.name
+                )
+            )))
+            parentController?.addChild(hosting)
+            return Surface(view: hosting.view, hostedController: hosting)
         case let .svg(controller):
             let scrollView = documentScrollView()
             controller.canvasView.inputSurface.performWindowDrag = { _ in }
@@ -248,21 +265,6 @@ private extension EmbeddedPresentationRenderer {
         let scrollView = imageScrollView()
         scrollView.contentScalingMode = .documentResize
         return scrollView
-    }
-
-    func replaceVisibleView(with nextView: NSView, isExactContent: Bool) {
-        let previousView = committedView
-        let previousController = hostedController
-        nextView.frame = view.bounds
-        nextView.autoresizingMask = [.width, .height]
-        view.addSubview(nextView)
-        committedView = nextView
-        hostedController = nil
-        committedPresentation = nil
-        hasExactContent = isExactContent
-        previousView?.removeFromSuperview()
-        previousController?.removeFromParent()
-        stage(nil)
     }
 
     func centered(_ content: NSView, width: CGFloat? = nil) -> NSView {

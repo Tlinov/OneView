@@ -170,7 +170,7 @@ private final class ViewerHostedZoomHarness {
     }
 
     private var hostedContentSize: CGSize {
-        window.contentView?.bounds.size ?? .zero
+        sizer.mediaViewport(in: window.contentView?.bounds.size ?? .zero)
     }
 
     private func layoutHostedView() {
@@ -194,6 +194,7 @@ private final class ViewerHostedZoomHarness {
         window.contentView = container
         window.orderFrontRegardless()
         sizer.attach(to: window)
+        sizer.configureChrome(shown: viewer.showsChrome, presentation: viewer.committedPresentation)
         sizer.fit(
             window: window,
             assetID: asset.id,

@@ -4,7 +4,14 @@ import OneView
 extension ViewerPresentationGeometryController {
     var windowScaler: ViewerWindowScaler {
         guard let window else { return .inert }
-        return windowScaler(for: window)
+        let native = windowScaler(for: window)
+        return ViewerWindowScaler(plan: { [weak self] factor, anchor in
+            guard let self, let plan = native.plan(factor, anchor) else { return nil }
+            return viewportPlan(plan)
+        }, commit: { [weak self] plan in
+            guard let self, let result = native.commit(plan) else { return nil }
+            return ViewerWindowZoomTransition(contentSize: mediaViewport(in: result.contentSize))
+        })
     }
 
     func windowScaler(

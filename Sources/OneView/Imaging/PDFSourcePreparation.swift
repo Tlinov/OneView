@@ -80,6 +80,7 @@ struct PDFWarmMetadata {
 
     static func load(
         _ url: URL,
+        password: String? = nil,
         priority: TaskPriority = Task.currentPriority,
         memoryBudget: PresentationMemoryBudget = .shared,
         memoryPolicy: PDFPreparationMemoryPolicy = .standard
@@ -90,17 +91,20 @@ struct PDFWarmMetadata {
             priority: .init(taskPriority: priority)
         ) {
             try await Task.detached(priority: priority) {
-                try loadSynchronously(url)
+                try loadSynchronously(url, password: password)
             }.value
         }
     }
 
-    private static func loadSynchronously(_ url: URL) throws -> PDFWarmMetadata {
+    private static func loadSynchronously(_ url: URL, password: String?) throws -> PDFWarmMetadata {
         try Task.checkCancellation()
         let normalizedURL = url.standardizedFileURL
         let fingerprint = FileContentFingerprint.make(for: normalizedURL)
         guard let document = CGPDFDocument(normalizedURL as CFURL) else {
             throw PresentationPreparationError.unreadable
+        }
+        if let password, document.isEncrypted {
+            _ = password.withCString { document.unlockWithPassword($0) }
         }
         guard !document.isEncrypted || document.isUnlocked else {
             throw PresentationPreparationError.passwordProtected
@@ -108,7 +112,7 @@ struct PDFWarmMetadata {
         guard document.numberOfPages > 0, let page = document.page(at: 1) else {
             throw PresentationPreparationError.unreadable
         }
-        let bounds = page.getBoxRect(.mediaBox).size
+        let bounds = page.getBoxRect(.cropBox).size
         let rotation = ((page.rotationAngle % 360) + 360) % 360
         let displayedSize = rotation == 90 || rotation == 270
             ? CGSize(width: bounds.height, height: bounds.width)
@@ -141,6 +145,7 @@ struct PDFPreparedSource {
 
     static func load(
         _ url: URL,
+        password: String? = nil,
         priority: TaskPriority = Task.currentPriority,
         memoryBudget: PresentationMemoryBudget = .shared,
         memoryPolicy: PDFPreparationMemoryPolicy = .standard
@@ -155,6 +160,7 @@ struct PDFPreparedSource {
 
         let metadata = try await PDFWarmMetadata.load(
             normalizedURL,
+            password: password,
             priority: priority,
             memoryBudget: memoryBudget,
             memoryPolicy: memoryPolicy

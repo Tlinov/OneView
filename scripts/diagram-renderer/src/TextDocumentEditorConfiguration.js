@@ -23,7 +23,11 @@ class TextDocumentConfigurationMethods {
         dropCursor(),
         highlightActiveLine(),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-        keymap.of([...defaultKeymap, ...historyKeymap]),
+        keymap.of([{ key: "Escape", run: (view) => {
+          view.contentDOM.blur();
+          this.publishDocumentFocus();
+          return true;
+        } }, ...defaultKeymap, ...historyKeymap]),
         search(),
         this.editableCompartment.of(EditorView.editable.of(editable)),
         this.readOnlyCompartment.of(EditorState.readOnly.of(!editable)),

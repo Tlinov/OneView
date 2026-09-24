@@ -95,6 +95,7 @@ extension ViewerModel {
             )
         } catch is CancellationError {
             if let candidate { await discardCandidate(candidate) }
+            if isCurrent(asset: asset, epoch: epoch), !Task.isCancelled { cancelOpening() }
         } catch {
             if let candidate { await discardCandidate(candidate) }
             guard !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else { return }
@@ -120,6 +121,10 @@ extension ViewerModel {
         maxPixelSize: Int
     ) -> PresentationCandidateOptions {
         var options = PresentationCandidateOptions()
+        options.requestPDFPassword = { [weak self] retry in
+            guard let self else { throw CancellationError() }
+            return try await pdfPasswordPrompt.request(for: asset.url, retry: retry)
+        }
         options.itemIndex = itemIndex
         options.rasterMaxPixelSize = maxPixelSize
         options.rasterLoad = intent == .reload ? .reload : .navigation
@@ -220,9 +225,7 @@ extension ViewerModel {
                 schedulePlayback(asset: asset, presentation: raster, frame: decoded)
             }
             prefetchNeighborsIfNeeded(for: asset)
-        case let .pdf(controller):
-            frameTargetIndex = controller.pageIndex
-            pageTargetIndex = controller.pageIndex
+        case .pdf:
             commit(.presented(asset, presentation), for: asset, epoch: epoch)
         case .svg, .video, .text, .systemPreview:
             commit(.presented(asset, presentation), for: asset, epoch: epoch)

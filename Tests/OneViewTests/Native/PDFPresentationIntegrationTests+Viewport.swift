@@ -1,0 +1,93 @@
+import AppKit
+@testable import OneView
+@testable import OneViewApplication
+import PDFKit
+import Testing
+
+extension PDFPresentationIntegrationTests {
+    @MainActor
+    @Test func renderedZoomAndResizeKeepTheDocumentAnchorWithinOnePhysicalPixel() async throws {
+        let url = try makeDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let presentation = try await loadPDFPresentation(url, pageIndex: 0)
+        defer { presentation.invalidate() }
+        PDFPresentationTestWindow.shared.host.mount(.pdf(presentation))
+        try await presentation.prepare()
+        let view = presentation.canvasView.pdfView
+        let page = try #require(presentation.document.page(at: 0))
+        presentation.setScale(3)
+        let point = CGPoint(x: 188, y: 98)
+        presentation.positionDocument(point: point, on: page, at: CGPoint(x: 300, y: 200))
+        let before = try await renderedMark(view, page: page)
+        let anchor = view.convert(point, from: page)
+        for factor in [1.2, 1 / 1.2, 1.1, 1 / 1.1] {
+            presentation.zoom(by: factor, at: anchor)
+            let after = try await renderedMark(view, page: page)
+            #expect(abs(after.center.x - before.center.x) <= 1)
+            #expect(abs(after.center.y - before.center.y) <= 1)
+            let scale = view.scaleFactor
+            view.layoutDocumentView()
+            #expect(view.scaleFactor == scale)
+        }
+        let screenAnchor = try #require(view.window?.convertPoint(toScreen: view.convert(anchor, to: nil)))
+        let scale = view.scaleFactor
+        presentation.canvasView.setFrameSize(CGSize(width: 550, height: 360))
+        let projected = try #require(view.window?.convertPoint(toScreen: view.convert(
+            view.convert(point, from: page),
+            to: nil
+        )))
+        let backing = view.window?.backingScaleFactor ?? 1
+        #expect(abs(projected.x - screenAnchor.x) * backing <= 1)
+        #expect(abs(projected.y - screenAnchor.y) * backing <= 1)
+        #expect(view.scaleFactor == scale)
+        _ = try await renderedMark(view, page: page)
+    }
+
+    @MainActor
+    @Test func windowZoomAndDetailZoomUseOneGeometryTransaction() async throws {
+        let url = try makeDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let presentation = try await loadPDFPresentation(url, pageIndex: 0)
+        defer { presentation.invalidate() }
+        PDFPresentationTestWindow.shared.host.mount(.pdf(presentation))
+        try await presentation.prepare()
+        let view = presentation.canvasView.pdfView
+        let window = try #require(view.window)
+        let frame = window.frame
+        defer { window.setFrame(frame, display: true) }
+        let geometry = ViewerPresentationGeometryController(preferences: OneViewPreferences())
+        geometry.attach(to: window)
+        geometry.fit(
+            window: window,
+            assetID: url,
+            presentationSessionID: UUID(),
+            browsingSessionID: UUID(),
+            sourceGeometry: presentation.sourceGeometry
+        )
+        presentation.windowScaler = geometry.pdfWindowScaler
+        presentation.fitWidth()
+        let width = window.frame.width
+        let scale = view.scaleFactor
+        presentation.zoom(by: 1.1)
+        #expect(window.frame.width > width)
+        #expect(view.scaleFactor > scale)
+        let grown = window.frame
+        presentation.setScale(view.scaleFactor * 2)
+        let detail = view.scaleFactor
+        presentation.zoom(by: 0.9)
+        #expect(window.frame == grown)
+        #expect(view.scaleFactor < detail)
+        #expect(view.scaleFactor > scale)
+    }
+
+    @MainActor
+    func renderedMark(_ view: PDFView, page: PDFPage) async throws -> PDFRenderedSurfaceProbe.Mark {
+        var result: PDFRenderedSurfaceProbe.Mark?
+        try await waitForPDFPreparation {
+            guard let image = PDFRenderedSurfaceProbe.snapshot(view, page: page) else { return false }
+            result = PDFRenderedSurfaceProbe.landmark(.magenta, in: image)
+            return result != nil
+        }
+        return try #require(result)
+    }
+}

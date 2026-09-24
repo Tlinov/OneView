@@ -60,6 +60,7 @@ extension ViewerModel {
     }
 
     func prepareForFileMutation(_ target: FileMutationTarget) async -> Bool {
+        if case let .presented(_, .pdf(pdf)) = visibleFileState { pdf.saveReadingPosition() }
         guard let presentation = textPresentation(matching: target, in: visibleFileState) else {
             return true
         }
@@ -120,6 +121,7 @@ private extension ViewerModel {
 
     func acceptRemovedFile(_ target: FileMutationTarget) -> Bool {
         pageMemory.forget(target.sourceURL)
+        PDFReadingPositionStore.shared.forget(target.sourceURL)
         textDocumentViewportMemory.forget(target.sourceURL)
 
         guard browsingSessionID == target.browsingSessionID,

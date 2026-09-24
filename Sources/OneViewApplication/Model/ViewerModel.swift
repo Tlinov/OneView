@@ -14,6 +14,17 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var selectedIndex: Int?
     @Published var pageTargetIndex = 0
     @Published var showsChrome = true
+    @Published private(set) var showsOpeningStatus = false
+    private var openingStatusTask: Task<Void, Never>?
+    struct OpeningOrigin {
+        let catalog: [ImageAsset]
+        let selectedIndex: Int?
+        let browsingSessionID: UUID
+        let catalogScope: CatalogScope
+        let rasterFrameIndex: Int?
+    }
+
+    var openingOrigin: OpeningOrigin?
     @Published private(set) var browsingSessionID = UUID()
 
     let preferences: OneViewPreferences
@@ -39,12 +50,12 @@ final class ViewerModel: ObservableObject {
     private let documentOpened: DocumentOpened
     let neighborPrefetch: NeighborPrefetchController
     let documentPagePrefetch: DocumentPagePrefetchController
-    private enum CatalogScope {
+    enum CatalogScope {
         case folder
         case explicitSelection
     }
 
-    private var catalogScope = CatalogScope.folder
+    var catalogScope = CatalogScope.folder
     var loadingTask: Task<Void, Never>?
     var operationEpoch: UInt64 = 0
     @Published private(set) var presentationHandoff: PresentationHandoff?
@@ -59,6 +70,7 @@ final class ViewerModel: ObservableObject {
     var failedImageRequest: ImageRequest?
     var completedImageDemand: CompletedImageDemand?
     var prefetchedAssetID: URL?
+    let pdfPasswordPrompt = PDFPasswordPrompt()
     let pageMemory = SessionPageMemory()
     let textDocumentViewportMemory = TextDocumentViewportMemory()
     var frameTargetIndex = 0
@@ -100,7 +112,32 @@ final class ViewerModel: ObservableObject {
     }
 
     func publishPendingAsset(_ asset: ImageAsset?) {
+        openingStatusTask?.cancel()
+        // Pending-asset observers can synchronously mount and fit the successor.
+        // Its final chrome geometry must already exclude the completed status.
+        let isColdOpening = if case .empty = state { true } else { false }
+        showsOpeningStatus = asset != nil && isColdOpening
         pendingAsset = asset
+        guard let asset, !showsOpeningStatus else { return }
+        openingStatusTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            guard let self, pendingAsset?.presentationSessionID == asset.presentationSessionID else { return }
+            showsOpeningStatus = true
+        }
+    }
+
+    func restoreOpeningOrigin() {
+        guard let origin = openingOrigin else { return }
+        catalog = origin.catalog
+        selectedIndex = origin.selectedIndex
+        browsingSessionID = origin.browsingSessionID
+        catalogScope = origin.catalogScope
+        if let index = origin.rasterFrameIndex {
+            frameTargetIndex = index
+            pageTargetIndex = index
+        }
+        openingOrigin = nil
+        refreshFolderCatalog()
     }
 
     func publishPendingCandidate(_ candidate: PresentationCandidate?) {
@@ -153,6 +190,7 @@ final class ViewerModel: ObservableObject {
         transitionAfterSavingCurrentDocument { [weak self] in
             guard let self else { return }
             documentOpened(fileURLs)
+            rememberOpeningOrigin()
             rememberCurrentPage()
             catalogTask?.cancel()
             beginBrowsingSession()
@@ -172,6 +210,7 @@ final class ViewerModel: ObservableObject {
     }
 
     private func openImmediately(_ normalizedURL: URL) {
+        rememberOpeningOrigin()
         rememberCurrentPage()
         beginBrowsingSession()
         catalogScope = .folder
@@ -183,6 +222,7 @@ final class ViewerModel: ObservableObject {
 
     private func reloadSelected() {
         guard let selectedIndex, let selectedAsset else { return }
+        rememberOpeningOrigin()
         rememberCurrentPage()
         catalog[selectedIndex] = ImageAsset(url: selectedAsset.url)
         activateSelection(at: selectedIndex, presentation: .reload)
@@ -219,6 +259,7 @@ final class ViewerModel: ObservableObject {
     }
 
     func suspendPlayback() {
+        if case let .presented(_, .pdf(pdf)) = state { pdf.saveReadingPosition() }
         if case let .presented(_, .video(playback)) = state {
             playback.pause()
         }

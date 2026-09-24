@@ -2,6 +2,63 @@ import AppKit
 import OneView
 
 extension OneViewMenuController {
+    func validateDocumentCommand(_ action: Selector?) -> Bool? {
+        switch action {
+        case #selector(printPDF): pdfPresentation?.allowsPrinting == true
+        case #selector(fitWidth): pdfPresentation != nil
+        case #selector(findNext),
+             #selector(findPrevious): pdfPresentation != nil || viewer.currentTextPresentation != nil
+        case #selector(pdfBack): pdfPresentation?.canGoBack == true
+        case #selector(pdfForward): pdfPresentation?.canGoForward == true
+        case #selector(revealInFinder): viewer.visibleFileContext != nil
+        case #selector(renameFile), #selector(moveFileToTrash): viewer.visibleFileContext?.allowsMutation == true
+        default: nil
+        }
+    }
+
+    var pdfPresentation: PDFPresentationController? {
+        if case let .pdf(pdf) = viewer.committedPresentation { return pdf }
+        return nil
+    }
+
+    @objc func fitWidth() {
+        pdfPresentation?.fitWidth()
+    }
+
+    @objc func printPDF() {
+        pdfPresentation?.printDocument()
+    }
+
+    @objc func pdfBack() {
+        pdfPresentation?.goBack()
+    }
+
+    @objc func pdfForward() {
+        pdfPresentation?.goForward()
+    }
+
+    @objc func findNext() {
+        if let pdfPresentation {
+            pdfPresentation.nextSearchResult()
+        } else {
+            viewer.currentTextPresentation?.findNext()
+        }
+    }
+
+    @objc func findPrevious() {
+        if let pdfPresentation {
+            pdfPresentation.nextSearchResult(forward: false)
+        } else {
+            viewer.currentTextPresentation?.findNext(forward: false)
+        }
+    }
+
+    @objc func findInDocument(_ sender: Any?) {
+        if let pdfPresentation { pdfPresentation.openSearch(); return }
+        if let text = viewer.currentTextPresentation { text.openFind(); return }
+        _ = sendApplicationAction(#selector(NSResponder.performTextFinderAction(_:)), nil, sender)
+    }
+
     @objc func showAbout() {
         NSApp.orderFrontStandardAboutPanel(nil)
     }
@@ -48,7 +105,7 @@ extension OneViewMenuController {
 
     @objc func selectAll(_ sender: Any?) {
         let responder = NSApp.keyWindow?.firstResponder
-        guard let webView = Self.textDocumentWebView(containing: responder) else {
+        guard let webView = ViewerInputFocus.editor(containing: responder) else {
             NSApp.sendAction(#selector(NSText.selectAll(_:)), to: responder, from: sender)
             return
         }
@@ -161,7 +218,7 @@ extension OneViewMenuController {
         command: (TextDocumentWebView, @escaping @MainActor (Bool) -> Void) -> Void
     ) {
         let responder = NSApp.keyWindow?.firstResponder
-        guard let webView = Self.textDocumentWebView(containing: responder) else {
+        guard let webView = ViewerInputFocus.editor(containing: responder) else {
             NSApp.sendAction(fallback, to: responder, from: sender)
             return
         }
@@ -170,13 +227,6 @@ extension OneViewMenuController {
                 NSApp.sendAction(fallback, to: responder, from: sender)
             }
         }
-    }
-
-    static func textDocumentWebView(containing responder: NSResponder?) -> TextDocumentWebView? {
-        guard let view = responder as? NSView else { return nil }
-        return sequence(first: view, next: \.superview)
-            .compactMap { $0 as? TextDocumentWebView }
-            .first
     }
 
     private static func responder(_ responder: NSResponder?, belongsTo ancestor: NSView) -> Bool {

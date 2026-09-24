@@ -56,7 +56,11 @@ extension PresentationSourceRepository {
         }
     }
 
-    func takePDF(_ url: URL) async throws -> PDFPreparedSource {
+    func takePDF(_ url: URL, password: String? = nil) async throws -> PDFPreparedSource {
+        if let password {
+            // An unlocked source belongs only to this opening, never the neighbor cache.
+            return try await PDFPreparedSource.load(url, password: password, memoryBudget: resourceBudget)
+        }
         guard case let .pdf(metadata) = try await take(url, plan: .pdf) else {
             throw PresentationPreparationError.unsupported
         }

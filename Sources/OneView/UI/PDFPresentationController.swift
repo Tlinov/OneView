@@ -3,7 +3,7 @@ import Foundation
 @preconcurrency import PDFKit
 
 @MainActor
-package final class PDFPresentationController: ObservableObject {
+package final class PDFPresentationController: NSObject, ObservableObject {
     typealias FirstFrameReadiness = @MainActor (
         PDFCanvasView,
         PDFLoadingReceipt,
@@ -12,6 +12,22 @@ package final class PDFPresentationController: ObservableObject {
 
     @Published package private(set) var pageIndex: Int
     @Published package private(set) var sourceGeometry: ImageSourceGeometry
+    @Published package private(set) var scale: CGFloat = 1
+    @Published package private(set) var canGoBack = false
+    @Published package private(set) var canGoForward = false
+    @Published package private(set) var canCopy = false
+    @Published package var showsSearch = false
+    @Published var searchResults: [PDFSelection] = []
+    @Published var searchResultIndex: Int?
+    @Published var isSearching = false
+    @Published var searchFocusRequest = 0
+    @Published var outline: [PDFOutlineItem] = []
+    var searchQuery = ""
+    package var windowScaler: ViewerWindowScaler = .inert
+
+    package var allowsPrinting: Bool {
+        ownedDocument?.allowsPrinting == true
+    }
 
     package private(set) var url: URL
     package let pageCount: Int
@@ -19,8 +35,13 @@ package final class PDFPresentationController: ObservableObject {
 
     private var ownedDocument: PDFDocument?
     private var initialPage: PDFPage?
-    private let sourceFingerprint: String
+    var sourceFingerprint: String
+    private let sourceRenameIdentity: String?
+    let readingPositions: PDFReadingPositionStore
+    var readingSaveTask: Task<Void, Never>?
+    var isActive = false
     private let firstFrameReadiness: FirstFrameReadiness
+    private var nativeUpdateScheduled = false
     private var isPrepared = false
     private var isInvalidated = false
 
@@ -29,6 +50,7 @@ package final class PDFPresentationController: ObservableObject {
         document: PDFDocument,
         sourceFingerprint: String,
         pageIndex: Int,
+        readingPositions: PDFReadingPositionStore,
         firstFrameReadiness: @escaping FirstFrameReadiness
     ) throws {
         guard document.pageCount > 0 else {
@@ -37,27 +59,45 @@ package final class PDFPresentationController: ObservableObject {
         guard !document.isLocked else {
             throw PresentationPreparationError.passwordProtected
         }
-        let pageIndex = min(max(pageIndex, 0), document.pageCount - 1)
+        let rememberedPage = readingPositions.position(for: url, fingerprint: sourceFingerprint)?.pageIndex ?? pageIndex
+        let pageIndex = min(max(rememberedPage, 0), document.pageCount - 1)
         guard let page = document.page(at: pageIndex) else {
             throw PresentationPreparationError.unreadable
         }
 
         self.url = url.standardizedFileURL
+        self.readingPositions = readingPositions
         ownedDocument = document
         pageCount = document.pageCount
         self.sourceFingerprint = sourceFingerprint
+        sourceRenameIdentity = FileContentFingerprint.renameStableIdentity(for: url)
         self.pageIndex = pageIndex
         initialPage = page
         self.firstFrameReadiness = firstFrameReadiness
         sourceGeometry = .points(Self.displayedSize(of: page))
         canvasView = PDFCanvasView()
+        super.init()
         canvasView.frame.size = sourceGeometry.size
         canvasView.assetURL = self.url
+        canvasView.pdfView.owner = self
+        for name in [
+            Notification.Name.PDFViewPageChanged, .PDFViewScaleChanged,
+            .PDFViewChangedHistory, .PDFViewSelectionChanged,
+        ] {
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(scheduleNativeStateUpdate),
+                name: name,
+                object: canvasView.pdfView
+            )
+        }
     }
 
     static func load(
         _ source: PDFPreparedSource,
         pageIndex: Int,
+        password: String? = nil,
+        readingPositions: PDFReadingPositionStore = .shared,
         firstFrameReadiness: @escaping FirstFrameReadiness = PDFFirstFrameProbe.wait
     ) async throws -> PDFPresentationController {
         let slot = PDFVisibleDocumentLoadSlot()
@@ -67,7 +107,7 @@ package final class PDFPresentationController: ObservableObject {
                 priority: .visible
             ) {
                 try Task.checkCancellation()
-                try await slot.load(source)
+                try await slot.load(source, password: password)
                 try Task.checkCancellation()
             }
             try Task.checkCancellation()
@@ -76,6 +116,7 @@ package final class PDFPresentationController: ObservableObject {
                 document: slot.take(),
                 sourceFingerprint: source.sourceFingerprint,
                 pageIndex: pageIndex,
+                readingPositions: readingPositions,
                 firstFrameReadiness: firstFrameReadiness
             )
         } catch {
@@ -119,36 +160,90 @@ package final class PDFPresentationController: ObservableObject {
             throw PresentationPreparationError.sourceChangedDuringPreparation
         }
         isPrepared = true
+        observeReadingPosition()
+        prepareNavigation()
     }
 
     @discardableResult
     package func selectPage(at index: Int) -> Bool {
         guard !isInvalidated, let document = ownedDocument,
               index >= 0, index < document.pageCount,
-              index != pageIndex,
               let page = document.page(at: index)
         else { return false }
-        pageIndex = index
-        sourceGeometry = .points(Self.displayedSize(of: page))
-        canvasView.show(page: page, sourceSize: sourceGeometry.size)
+        goToPageTop(page)
         return true
     }
 
+    @objc private func scheduleNativeStateUpdate() {
+        guard !nativeUpdateScheduled, !isInvalidated else { return }
+        nativeUpdateScheduled = true
+        // PDFKit also notifies during SwiftUI/AppKit layout. Publish its final
+        // state after that transaction, never re-enter the reader's view update.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            nativeUpdateScheduled = false
+            nativeStateChanged()
+        }
+    }
+
+    func nativeStateChanged() {
+        let view = canvasView.pdfView
+        guard !isInvalidated, let document = ownedDocument, let page = view.currentPage else { return }
+        let index = document.index(for: page)
+        if pageIndex != index { pageIndex = index }
+        let geometry = ImageSourceGeometry.points(Self.displayedSize(of: page))
+        if sourceGeometry != geometry { sourceGeometry = geometry }
+        if scale != view.scaleFactor { scale = view.scaleFactor }
+        if canGoBack != view.canGoBack { canGoBack = view.canGoBack }
+        if canGoForward != view.canGoForward { canGoForward = view.canGoForward }
+        let copyAllowed = document.allowsCopying && !(view.currentSelection?.string?.isEmpty ?? true)
+        if canCopy != copyAllowed { canCopy = copyAllowed }
+    }
+
     package func move(to url: URL) {
+        readingPositions.rename(from: self.url, to: url)
+        if sourceRenameIdentity == FileContentFingerprint.renameStableIdentity(for: url) {
+            sourceFingerprint = FileContentFingerprint.make(for: url)
+        }
         self.url = url.standardizedFileURL
         canvasView.assetURL = self.url
     }
 
     func invalidate() {
         guard !isInvalidated else { return }
+        saveReadingPosition()
+        readingSaveTask?.cancel()
+        isActive = false
+        ownedDocument?.cancelFindString()
+        searchResults = []
+        outline = []
         isInvalidated = true
+        stopObserving()
         canvasView.invalidate()
         initialPage = nil
         ownedDocument = nil
     }
 
-    private static func displayedSize(of page: PDFPage) -> CGSize {
-        let size = page.bounds(for: .mediaBox).size
+    private func stopObserving() {
+        for name in [
+            Notification.Name.PDFViewPageChanged, .PDFViewScaleChanged,
+            .PDFViewChangedHistory, .PDFViewSelectionChanged,
+        ] {
+            NotificationCenter.default.removeObserver(self, name: name, object: canvasView.pdfView)
+        }
+        for name in [Notification.Name.PDFDocumentDidFindMatch, .PDFDocumentDidEndFind] {
+            NotificationCenter.default.removeObserver(self, name: name, object: ownedDocument)
+        }
+        NotificationCenter.default.removeObserver(
+            self,
+            name: NSView.boundsDidChangeNotification,
+            object: canvasView.pdfView.nativeScrollView?.contentView
+        )
+        NotificationCenter.default.removeObserver(self, name: NSApplication.willTerminateNotification, object: nil)
+    }
+
+    static func displayedSize(of page: PDFPage) -> CGSize {
+        let size = page.bounds(for: .cropBox).size
         let rotation = ((page.rotation % 360) + 360) % 360
         guard rotation == 90 || rotation == 270 else { return size }
         return CGSize(width: size.height, height: size.width)

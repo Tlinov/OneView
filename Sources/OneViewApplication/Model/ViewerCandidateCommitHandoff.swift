@@ -102,6 +102,7 @@ extension ViewerModel {
                 requestRender(maxPixelSize: refinementDemand)
             }
         }
+        openingOrigin = nil
         return true
     }
 
@@ -113,6 +114,7 @@ extension ViewerModel {
         _ previousState: State,
         retainedByNext: Bool
     ) {
+        openingOrigin = nil
         guard !retainedByNext,
               case let .presented(_, presentation) = previousState
         else { return }

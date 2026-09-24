@@ -27,18 +27,27 @@ struct ViewerScreen: View {
         ZStack {
             viewerBackground
 
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            switch viewer.visibleFileState {
-            case let .presented(asset, presentation):
-                ViewerChrome(asset: asset, presentation: presentation)
-                    .transition(.opacity)
-            case let .failed(asset, _):
-                ViewerChrome(asset: asset, presentation: nil)
-                    .transition(.opacity)
-            case .empty:
-                EmptyView()
+            VStack(spacing: 0) {
+                if viewer.showsChrome {
+                    switch viewer.visibleFileState {
+                    case let .presented(asset, presentation):
+                        ViewerFileHeader(asset: asset, presentation: presentation)
+                    case let .failed(asset, _):
+                        ViewerFileHeader(asset: asset, presentation: nil)
+                    case .empty: EmptyView()
+                    }
+                }
+                if viewer.showsOpeningStatus { ViewerOpeningStatus(viewer: viewer) }
+                ZStack {
+                    content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    switch viewer.visibleFileState {
+                    case let .presented(asset, presentation):
+                        ViewerChrome(asset: asset, presentation: presentation)
+                    case let .failed(asset, _):
+                        ViewerChrome(asset: asset, presentation: nil)
+                    case .empty: EmptyView()
+                    }
+                }
             }
 
             if let failure = viewer.replacementFailure {
@@ -53,10 +62,14 @@ struct ViewerScreen: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
+            PDFPasswordPromptView(prompt: viewer.pdfPasswordPrompt)
+
             if isDropTargeted {
                 dropHighlight
             }
         }
+        .onChange(of: viewer.showsChrome) { _, _ in configureGeometry() }
+        .onChange(of: viewer.showsOpeningStatus) { _, _ in configureGeometry() }
         .ignoresSafeArea()
         .dropDestination(for: URL.self) { urls, _ in
             let fileURLs = urls.filter(\.isFileURL)
@@ -213,23 +226,19 @@ struct ViewerScreen: View {
         presentation: PDFPresentationController,
         presentationDidMount: @escaping () -> Void
     ) -> some View {
-        ZoomablePDFCanvas(
+        PDFReaderView(presentation: presentation, canvas: PDFDocumentViewport(
             presentation: presentation,
             presentationID: MediaPresentationID(asset: asset),
             command: controls.command,
-            windowScaler: presentationGeometry?.windowScaler ?? .inert,
+            windowScaler: presentationGeometry?.pdfWindowScaler ?? .inert,
             fitWindow: fitWindow,
             navigateHorizontally: navigateHorizontally,
             canNavigateHorizontally: canNavigateHorizontally,
-            navigatePagesVertically: navigateDocumentVertically,
-            canNavigatePagesVertically: canNavigatePageVertically,
             horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
-            verticalPageNavigationEnabled: preferences.verticalPageSwipeNavigation,
-            singleClick: viewer.handlePrimaryMediaClick,
             accessibilityName: asset.name,
             presentationDidMount: presentationDidMount
-        )
-        .id(asset.presentationSessionID)
+        ), showsControls: viewer.showsChrome)
+            .id(asset.presentationSessionID)
     }
 
     private func systemPreviewContent(
@@ -250,31 +259,6 @@ struct ViewerScreen: View {
             presentationDidMount: presentationDidMount
         )
         .id(asset.presentationSessionID)
-    }
-
-    private func fitWindow(
-        _ presentationID: MediaPresentationID,
-        _ sourceGeometry: ImageSourceGeometry
-    ) -> CGSize? {
-        presentationGeometry?.fitPresentedImage(
-            presentationID,
-            sourceGeometry: sourceGeometry,
-            browsingSessionID: viewer.browsingSessionID
-        )
-    }
-
-    /// A native SVG prepares its exact fitted canvas/page-scale pair before the
-    /// window is revealed, so file-shape changes never animate an old surface.
-    private func fitSVGWindow(
-        _ presentationID: MediaPresentationID,
-        _ sourceGeometry: ImageSourceGeometry
-    ) -> CGSize? {
-        presentationGeometry?.fitPresentedImage(
-            presentationID,
-            sourceGeometry: sourceGeometry,
-            browsingSessionID: viewer.browsingSessionID,
-            animatesWindowTransition: false
-        )
     }
 
     private func navigateHorizontally(_ direction: NavigationDirection) {
@@ -325,6 +309,49 @@ struct ViewerScreen: View {
 }
 
 private extension ViewerScreen {
+    func fitWindow(
+        _ presentationID: MediaPresentationID,
+        _ sourceGeometry: ImageSourceGeometry
+    ) -> CGSize? {
+        presentationGeometry?.configureChrome(
+            shown: viewer.showsChrome,
+            presentation: viewer.committedPresentation,
+            openingStatus: viewer.showsOpeningStatus
+        )
+        return presentationGeometry?.fitPresentedImage(
+            presentationID,
+            sourceGeometry: sourceGeometry,
+            browsingSessionID: viewer.browsingSessionID
+        )
+    }
+
+    /// A native SVG prepares its exact fitted canvas/page-scale pair before the
+    /// window is revealed, so file-shape changes never animate an old surface.
+    func fitSVGWindow(
+        _ presentationID: MediaPresentationID,
+        _ sourceGeometry: ImageSourceGeometry
+    ) -> CGSize? {
+        presentationGeometry?.configureChrome(
+            shown: viewer.showsChrome,
+            presentation: viewer.committedPresentation,
+            openingStatus: viewer.showsOpeningStatus
+        )
+        return presentationGeometry?.fitPresentedImage(
+            presentationID,
+            sourceGeometry: sourceGeometry,
+            browsingSessionID: viewer.browsingSessionID,
+            animatesWindowTransition: false
+        )
+    }
+
+    func configureGeometry() {
+        presentationGeometry?.configureChrome(
+            shown: viewer.showsChrome,
+            presentation: viewer.committedPresentation,
+            openingStatus: viewer.showsOpeningStatus
+        )
+    }
+
     func videoContent(
         asset: ImageAsset,
         presentation: VideoPlaybackController,

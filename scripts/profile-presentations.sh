@@ -116,6 +116,7 @@ launch_oneview() {
         > "$OUTPUT_ROOT/$label.stdout.txt" \
         2> "$OUTPUT_ROOT/$label.stderr.txt" &
     pid=$!
+    print "Waiting for the exposed OneView window: $label (pid $pid)"
     if ! "$TRACE_CLIENT" "$trace_channel" ready 20 \
         > "$OUTPUT_ROOT/$label.ready.txt" \
         2>> "$OUTPUT_ROOT/$label.stderr.txt"

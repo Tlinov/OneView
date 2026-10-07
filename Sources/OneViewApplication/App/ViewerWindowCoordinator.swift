@@ -96,6 +96,7 @@ final class ViewerWindowCoordinator {
         let windowMaterial = configure(window, contentView: hostingView)
         presentationGeometry.attach(to: window)
         self.window = window
+        presentationTraceChannel?.bindWindow(window)
         self.windowMaterial = windowMaterial
         viewerHostingView = hostingView
         binding = ViewerWindowBinding(

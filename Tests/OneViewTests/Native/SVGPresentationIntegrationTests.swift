@@ -28,7 +28,7 @@ struct SVGPresentationIntegrationTests {
                 ]))
             }
         )
-        let presentation = try SVGPresentationController(
+        let presentation = SVGPresentationController(
             source: source,
             autoplay: false,
             frameProbe: frameProbe

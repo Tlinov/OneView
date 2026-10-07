@@ -27,6 +27,11 @@ package struct MediaScrollGestureRouter {
 
     package init() {}
 
+    package var ownsNavigation: Bool {
+        if case .navigation = owner { return true }
+        return false
+    }
+
     package mutating func route(
         _ event: NSEvent,
         viewportCanConsume: (MediaGestureIntent) -> Bool,

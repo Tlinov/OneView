@@ -190,7 +190,7 @@ private struct PDFReaderThumbnails: View {
 }
 
 private struct PDFReaderThumbnail: View {
-    let presentation: PDFPresentationController
+    @ObservedObject var presentation: PDFPresentationController
     let index: Int
     @State private var thumbnail: NSImage?
 

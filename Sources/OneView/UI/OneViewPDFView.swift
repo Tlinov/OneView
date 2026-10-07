@@ -32,12 +32,12 @@ final class OneViewPDFView: PDFView {
         }
     }
 
-    private func handleEvent(_ event: NSEvent) -> NSEvent? {
+    func handleEvent(_ event: NSEvent) -> NSEvent? {
         guard isInteractive, event.window === window, !isHiddenOrHasHiddenAncestor else { return event }
         if event.type == .keyDown {
             guard let responder = window?.firstResponder as? NSView,
                   responder === self || responder.isDescendant(of: self),
-                  !(responder is NSTextView)
+                  (responder as? NSTextView)?.isEditable != true
             else { return event }
             return handleKey(event) ? nil : event
         }
@@ -69,8 +69,18 @@ final class OneViewPDFView: PDFView {
     /// True hands the event to PDFKit; false consumes a navigation or orphan tail.
     func routeScroll(_ event: NSEvent) -> Bool {
         if abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
-            _ = scrollRouter.route(event, viewportCanConsume: { _ in true }, navigationIsAvailable: { _ in false })
-            return true
+            let route = scrollRouter.route(
+                event,
+                viewportCanConsume: { _ in true },
+                navigationIsAvailable: { _ in false }
+            )
+            // Vertical reading starts with the first packet, before the swipe
+            // threshold. A navigation stream or an orphaned inertial tail must
+            // still be consumed, including when its dominant axis changes.
+            return route == .viewport || (
+                !scrollRouter.ownsNavigation && event.momentumPhase.isEmpty
+                    && !event.phase.contains(.cancelled)
+            )
         }
         let route = scrollRouter.route(event, viewportCanConsume: { [weak self] intent in
             guard let scroll = self?.nativeScrollView else { return false }

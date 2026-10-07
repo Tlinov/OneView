@@ -17,6 +17,7 @@ package extension PDFPresentationController {
         let width = viewportSize.width
         guard width > 0 else { return }
         setScale(width / max(sourceGeometry.size.width, 1))
+        windowCoupledScale = canvasView.pdfView.scaleFactor
     }
 
     func fitPage() {
@@ -25,6 +26,7 @@ package extension PDFPresentationController {
             size.width / max(sourceGeometry.size.width, 1),
             size.height / max(sourceGeometry.size.height + 16, 1)
         ))
+        windowCoupledScale = canvasView.pdfView.scaleFactor
         if let page = canvasView.pdfView.currentPage { goToPageTop(page) }
     }
 
@@ -45,8 +47,8 @@ package extension PDFPresentationController {
         let anchor = captureAnchor(at: point)
         let oldSize = view.bounds.size
         let oldScale = view.scaleFactor
-        let coupledScale = viewportSize.width / max(sourceGeometry.size.width, 1)
-        let tolerance = 0.5 / max(sourceGeometry.size.width * (view.window?.backingScaleFactor ?? 1), 1)
+        let coupledScale = windowCoupledScale
+        let tolerance = coupledScale * 0.5 / max(oldSize.width * (view.window?.backingScaleFactor ?? 1), 1)
         if factor < 1, oldScale > coupledScale + tolerance {
             setScale(max(oldScale * factor, coupledScale), at: point)
             return
@@ -71,6 +73,7 @@ package extension PDFPresentationController {
                 canvasView.layoutSubtreeIfNeeded()
                 return
             }
+            windowCoupledScale *= target.width / max(oldSize.width, 1)
         } else {
             view.scaleFactor = min(max(oldScale * factor, view.minScaleFactor), view.maxScaleFactor)
         }

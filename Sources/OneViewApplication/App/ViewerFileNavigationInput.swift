@@ -46,10 +46,15 @@ final class ViewerFileNavigationInput {
         switch event.keyCode {
         case 123: viewer.showPrevious()
         case 124: viewer.showNext()
-        case 126 where viewer.navigableFrameCount > 1: viewer.showPreviousFrame()
-        case 125 where viewer.navigableFrameCount > 1: viewer.showNextFrame()
+        case 126 where ownsPageArrows: viewer.showPreviousFrame()
+        case 125 where ownsPageArrows: viewer.showNextFrame()
         default: return false
         }
         return true
+    }
+
+    private var ownsPageArrows: Bool {
+        if case .pdf = viewer.committedPresentation { return true }
+        return viewer.navigableFrameCount > 1
     }
 }

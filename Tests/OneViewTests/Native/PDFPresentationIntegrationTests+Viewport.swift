@@ -71,6 +71,24 @@ extension PDFPresentationIntegrationTests {
         presentation.zoom(by: 1.1)
         #expect(window.frame.width > width)
         #expect(view.scaleFactor > scale)
+
+        // A smaller current page changes its bounds, not the user's division
+        // between window scale and detail scale. The next pinch still owns the
+        // window, and returning to the wider page keeps the same zoom-out path.
+        let beforePageChange = view.scaleFactor
+        #expect(presentation.selectPage(at: 1))
+        #expect(view.scaleFactor == beforePageChange)
+        let narrowerPageWidth = window.frame.width
+        presentation.zoom(by: 1.1)
+        #expect(window.frame.width > narrowerPageWidth)
+        #expect(view.scaleFactor > beforePageChange)
+        #expect(presentation.selectPage(at: 0))
+        let widerPageWidth = window.frame.width
+        let widerPageScale = view.scaleFactor
+        presentation.zoom(by: 0.9)
+        #expect(window.frame.width < widerPageWidth)
+        #expect(view.scaleFactor < widerPageScale)
+
         let grown = window.frame
         presentation.setScale(view.scaleFactor * 2)
         let detail = view.scaleFactor

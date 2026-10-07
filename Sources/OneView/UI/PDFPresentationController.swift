@@ -24,6 +24,9 @@ package final class PDFPresentationController: NSObject, ObservableObject {
     @Published var outline: [PDFOutlineItem] = []
     var searchQuery = ""
     package var windowScaler: ViewerWindowScaler = .inert
+    /// The content scale reached by window zoom, independent of page geometry.
+    /// Native page changes and sidebar layout must not turn it into detail zoom.
+    var windowCoupledScale: CGFloat = 1
 
     package var allowsPrinting: Bool {
         ownedDocument?.allowsPrinting == true

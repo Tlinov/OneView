@@ -24,22 +24,19 @@ struct ViewerScreen: View {
     }
 
     var body: some View {
-        ZStack {
-            viewerBackground
-
-            VStack(spacing: 0) {
-                if viewer.showsChrome {
-                    switch viewer.visibleFileState {
-                    case let .presented(asset, presentation):
-                        ViewerFileHeader(asset: asset, presentation: presentation)
-                    case let .failed(asset, _):
-                        ViewerFileHeader(asset: asset, presentation: nil)
-                    case .empty: EmptyView()
-                    }
+        VStack(spacing: 0) {
+            if viewer.showsChrome {
+                switch viewer.visibleFileState {
+                case let .presented(asset, presentation):
+                    ViewerFileHeader(asset: asset, presentation: presentation)
+                case let .failed(asset, _):
+                    ViewerFileHeader(asset: asset, presentation: nil)
+                case .empty: EmptyView()
                 }
-                if viewer.showsOpeningStatus { ViewerOpeningStatus(viewer: viewer) }
-                ZStack {
-                    content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            if viewer.showsOpeningStatus { ViewerOpeningStatus(viewer: viewer) }
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay {
                     switch viewer.visibleFileState {
                     case let .presented(asset, presentation):
                         ViewerChrome(asset: asset, presentation: presentation)
@@ -48,8 +45,9 @@ struct ViewerScreen: View {
                     case .empty: EmptyView()
                     }
                 }
-            }
-
+        }
+        .background { viewerBackground }
+        .overlay {
             if let failure = viewer.replacementFailure {
                 ViewerReplacementFailureNotice(
                     assetName: failure.asset.name,
@@ -61,9 +59,9 @@ struct ViewerScreen: View {
                 .padding(.top, 44)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
-
-            PDFPasswordPromptView(prompt: viewer.pdfPasswordPrompt)
-
+        }
+        .overlay { PDFPasswordPromptView(prompt: viewer.pdfPasswordPrompt) }
+        .overlay {
             if isDropTargeted {
                 dropHighlight
             }

@@ -43,6 +43,17 @@ extension PDFPresentationIntegrationTests {
         #expect(unlocked.document?.isLocked == false)
         #expect(firstView.document == nil)
         let owner = try #require(unlocked.owner)
+        try await verifyMountedSearchInput(owner, in: window)
+        #expect(owner.thumbnail(at: 0) != nil)
+        controller.setFileURL(nil)
+        try await waitForPDFPreparation { controller.state == .empty }
+        #expect(unlocked.document == nil)
+        #expect(nativePDF(in: controller.view) == nil)
+        #expect((window.firstResponder as? NSTextView)?.isFieldEditor != true)
+    }
+
+    @MainActor
+    private func verifyMountedSearchInput(_ owner: PDFPresentationController, in window: NSWindow) async throws {
         window.makeKey()
         owner.openSearch()
         try await waitForPDFPreparation {
@@ -54,19 +65,13 @@ extension PDFPresentationIntegrationTests {
         try await waitForPDFPreparation { owner.searchResults.count == 1 && !owner.isSearching }
         #expect(owner.searchQuery == "OneView")
         #expect(owner.searchResults.count == 1)
-        #expect(owner.thumbnail(at: 0) != nil)
         owner.closeSearch()
-        #expect(window.firstResponder === unlocked)
+        #expect(window.firstResponder === owner.canvasView.pdfView)
         owner.openSearch()
         try await waitForPDFPreparation {
             (window.firstResponder as? NSTextView)?.isFieldEditor == true
         }
         #expect(owner.searchQuery == "OneView")
-        controller.setFileURL(nil)
-        try await waitForPDFPreparation { controller.state == .empty }
-        #expect(unlocked.document == nil)
-        #expect(nativePDF(in: controller.view) == nil)
-        #expect((window.firstResponder as? NSTextView)?.isFieldEditor != true)
     }
 
     @MainActor

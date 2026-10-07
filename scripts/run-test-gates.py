@@ -187,7 +187,7 @@ def native_test_runtime(
         raise GateError("SwiftPM returned no test product directory")
 
     product_directory = Path(lines[-1])
-    bundle = product_directory / f"{target}.xctest"
+    bundle = built_test_bundle(product_directory, target)
     info_path = bundle / "Contents" / "Info.plist"
     if not info_path.is_file():
         raise GateError(f"missing built test bundle: {bundle}")
@@ -235,6 +235,18 @@ def native_test_runtime(
             raise GateError(f"missing Thread Sanitizer runtime: {thread_sanitizer}")
         runtime_environment["DYLD_INSERT_LIBRARIES"] = str(thread_sanitizer)
     return NativeTestRuntime(helper, executable, runtime_environment)
+
+
+def built_test_bundle(product_directory: Path, target: str) -> Path:
+    target_bundle = product_directory / f"{target}.xctest"
+    if target_bundle.is_dir():
+        return target_bundle
+    # SwiftPM's native build system produces one package test bundle; its
+    # Xcode build system produces a bundle per target. Both use this runner.
+    bundles = sorted(product_directory.glob("*.xctest"))
+    if len(bundles) != 1:
+        raise GateError(f"cannot identify built test bundle for {target}: {bundles}")
+    return bundles[0]
 
 
 def native_suite_arguments(
@@ -345,6 +357,24 @@ def self_test() -> None:
         raise GateError("self-test accepted an unfinished native suite")
     if selected_suite_completed("✔ Test run passed.", "SVGTests"):
         raise GateError("self-test accepted an empty native selection")
+    with tempfile.TemporaryDirectory(prefix="oneview-test-products.") as temporary:
+        products = Path(temporary)
+        package_bundle = products / "OneViewPackageTests.xctest"
+        package_bundle.mkdir()
+        if built_test_bundle(products, TARGETS["native"]) != package_bundle:
+            raise GateError("self-test lost the package test bundle")
+        target_bundle = products / f"{TARGETS['native']}.xctest"
+        target_bundle.mkdir()
+        if built_test_bundle(products, TARGETS["native"]) != target_bundle:
+            raise GateError("self-test lost the target test bundle")
+        target_bundle.rmdir()
+        (products / "UnrelatedTests.xctest").mkdir()
+        try:
+            built_test_bundle(products, TARGETS["native"])
+        except GateError:
+            pass
+        else:
+            raise GateError("self-test accepted ambiguous test products")
     print("Native presentation test gate self-test passed")
 
 

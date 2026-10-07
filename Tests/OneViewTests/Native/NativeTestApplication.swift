@@ -46,21 +46,38 @@ enum NativeTestApplication {
             throw InputFocusError.activationPolicyRejected
         }
         window.makeKeyAndOrderFront(nil)
+        // Establish the native responder window directly. Application
+        // activation is cooperative and need not grant foreground ownership.
+        window.makeKey()
         await Task.yield()
         if application.keyWindow !== window {
             application.activate()
             window.makeKeyAndOrderFront(nil)
+            window.makeKey()
         }
         let deadline = ContinuousClock.now.advanced(by: .seconds(1))
         while application.keyWindow !== window || !window.isKeyWindow {
-            guard ContinuousClock.now < deadline else { throw InputFocusError.keyWindowUnavailable }
+            guard ContinuousClock.now < deadline else {
+                throw InputFocusError.keyWindowUnavailable(inputFocusDiagnostic(window))
+            }
             try await Task.sleep(for: .milliseconds(5))
         }
         return try await operation()
     }
 
+    private static func inputFocusDiagnostic(_ window: NSWindow) -> String {
+        let application = NSApplication.shared
+        let mode = String(describing: CFRunLoopCopyCurrentMode(CFRunLoopGetMain()))
+        return "running=\(application.isRunning), scheduled=\(scheduledRunLoop), active=\(application.isActive), "
+            + "policy=\(application.activationPolicy().rawValue), canKey=\(window.canBecomeKey), "
+            + "visible=\(window.isVisible), isKey=\(window.isKeyWindow), "
+            + "keyWindow=\(String(describing: application.keyWindow?.windowNumber)), "
+            + "window=\(window.windowNumber), mode=\(mode), "
+            + "foreground=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil")"
+    }
+
     private enum InputFocusError: Error {
         case activationPolicyRejected
-        case keyWindowUnavailable
+        case keyWindowUnavailable(String)
     }
 }

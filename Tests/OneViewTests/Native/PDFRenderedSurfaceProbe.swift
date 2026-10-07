@@ -62,7 +62,19 @@ enum PDFRenderedSurfaceProbe {
                 width: contents.width * CGFloat(tile.image.width),
                 height: contents.height * CGFloat(tile.image.height)
             )
-            if let image = tile.image.cropping(to: source) { context.draw(image, in: rect) }
+            // CALayer samples its normalized contentsRect without integralizing
+            // its origin. CGImage.cropping rounds that rectangle to whole pixels,
+            // shifting a fractional tile before the physical-pixel measurement.
+            if source.width > 0, source.height > 0 {
+                let fullImageRect = CGRect(
+                    x: rect.minX - source.minX * rect.width / source.width,
+                    y: rect.minY - (CGFloat(tile.image.height) - source.maxY) * rect.height / source.height,
+                    width: CGFloat(tile.image.width) * rect.width / source.width,
+                    height: CGFloat(tile.image.height) * rect.height / source.height
+                )
+                context.clip(to: rect)
+                context.draw(tile.image, in: fullImageRect)
+            }
             context.restoreGState()
         }
         return context.makeImage()
@@ -96,9 +108,7 @@ extension PDFRenderedSurfaceProbe {
     struct Mark {
         let bounds: CGRect
         let pixels: Int
-        var center: CGPoint {
-            CGPoint(x: bounds.midX, y: bounds.midY)
-        }
+        let center: CGPoint
     }
 
     /// The snapshot is RGBA8. Relative channel separation tolerates the display
@@ -111,18 +121,30 @@ extension PDFRenderedSurfaceProbe {
         var maxX = -1
         var maxY = -1
         var pixels = 0
+        var coverage = CGFloat.zero
+        var xSum = CGFloat.zero
+        var ySum = CGFloat.zero
         for row in 0 ..< image.height {
             for column in 0 ..< image.width {
                 let offset = row * image.bytesPerRow + column * 4
                 let red = Int(bytes[offset])
                 let green = Int(bytes[offset + 1])
                 let blue = Int(bytes[offset + 2])
-                let matches: Bool = switch kind {
-                case .magenta: red - green > 64 && blue - green > 64
-                case .cyan: green - red > 64 && blue - red > 64
-                case .green: green - red > 64 && green - blue > 64
+                let contrast = switch kind {
+                case .magenta: min(red - green, blue - green)
+                case .cyan: min(green - red, blue - red)
+                case .green: min(green - red, green - blue)
                 }
-                if matches {
+                let weight = max(contrast, 0)
+                // Integrate rendered antialias coverage instead of deriving the
+                // paint center from thresholded first/last pixels. Bounds retain
+                // the existing edge threshold for the rendered-scale checks.
+                if weight > 0 {
+                    coverage += CGFloat(weight)
+                    xSum += (CGFloat(column) + 0.5) * CGFloat(weight)
+                    ySum += (CGFloat(row) + 0.5) * CGFloat(weight)
+                }
+                if weight > 64 {
                     minX = min(minX, column)
                     maxX = max(maxX, column)
                     minY = min(minY, row)
@@ -134,8 +156,29 @@ extension PDFRenderedSurfaceProbe {
         guard pixels > 0 else { return nil }
         return Mark(
             bounds: CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1),
-            pixels: pixels
+            pixels: pixels,
+            center: CGPoint(x: xSum / coverage, y: ySum / coverage)
         )
+    }
+}
+
+extension PDFRenderedSurfaceProbe {
+    static func geometryDescription(_ view: PDFView, page: PDFPage, point: CGPoint) -> String {
+        let backing = view.window?.backingScaleFactor ?? 1
+        let nativePoint = view.convert(point, from: page)
+        let physicalPoint = CGPoint(
+            x: (nativePoint.x - view.bounds.minX) * backing,
+            y: (view.bounds.maxY - nativePoint.y) * backing
+        )
+        let tileGeometry = tiles(in: view).map { tile in
+            let rectangle = view.layer?.convert(tile.layer.bounds, from: tile.layer) ?? .zero
+            return "rect=\(rectangle), contents=\(tile.layer.contentsRect), "
+                + "pixels=\(tile.image.width)x\(tile.image.height), gravity=\(tile.layer.contentsGravity)"
+        }.joined(separator: "; ")
+        let clipBounds: CGRect? = view.documentView?.enclosingScrollView?.contentView.bounds
+        return "backing=\(backing), scale=\(view.scaleFactor), view=\(view.bounds), "
+            + "native=\(nativePoint), physical=\(physicalPoint), "
+            + "clip=\(String(describing: clipBounds)), tiles=[\(tileGeometry)]"
     }
 }
 

@@ -90,9 +90,12 @@ struct SVGWindowViewportIntegrationTests {
             presentation.canvasView.enclosingScrollView as? ImageCanvasScrollView
         )
         let surface = presentation.canvasView.nativeSurfaceGeometry
+        let canvasBounds = presentation.canvasView.bounds
+        let roundedDrawable = CGSize(width: ceil(canvasBounds.width), height: ceil(canvasBounds.height))
         #expect(scrollView.windowTargetViewport == nil)
-        #expect(surface.rendererViewport == presentation.canvasView.bounds.size)
-        #expect(svgFramesMatch(surface.visibleFrame, presentation.canvasView.bounds))
+        #expect(surface.rendererViewport == roundedDrawable)
+        #expect(surface.visibleFrame == canvasBounds)
+        #expect(presentation.canvasView.layer?.masksToBounds == true)
         #expect(presentation.canvasView.renderingView.layer?.affineTransform().isIdentity == true)
         #expect(window.isVisible)
 
@@ -121,8 +124,8 @@ struct SVGWindowViewportIntegrationTests {
         let tolerance = 1 / (magnification * backingScale) + 0.001
         #expect(abs(rootWidth - logicalSize.width) <= tolerance)
         #expect(abs(rootHeight - logicalSize.height) <= tolerance)
-        #expect(abs(viewportWidth - logicalSize.width) <= tolerance)
-        #expect(abs(viewportHeight - logicalSize.height) <= tolerance)
+        #expect(abs(viewportWidth - roundedDrawable.width / magnification) <= tolerance)
+        #expect(abs(viewportHeight - roundedDrawable.height / magnification) <= tolerance)
     }
 
     @MainActor

@@ -220,43 +220,60 @@ extension SVGZoomTransactionIntegrationTests {
         let anchor = CGPoint(x: 100, y: 50)
         let magnifications = [CGFloat(0.04), 0.04, -0.015, 0.04]
         let initialWindowSize = harness.window.contentView?.bounds.size
-        var expectedTarget = CGFloat(1)
+        let imageSize = harness.scrollView.imagePointSize
+        let pixel = 1 / max(harness.window.backingScaleFactor, 1)
+        let scaleTolerance = pixel / max(imageSize.width, imageSize.height)
+        var accumulatedFactor = CGFloat(1)
 
         harness.pinch(.began, magnification: 0, anchor: anchor)
         for magnification in magnifications {
-            expectedTarget *= 1 + magnification
+            accumulatedFactor *= 1 + magnification
             harness.pinch(.changed, magnification: magnification, anchor: anchor)
             harness.scrollView.flushMagnificationGesture()
-            let target = harness.scrollView.presentationMagnification
-            #expect(abs(target - expectedTarget) < 0.001)
+            let state = try #require(harness.scrollView.deferredWindowZoomState)
+            let plan = try #require(state.plan)
+            #expect(state.accumulatedFactor == accumulatedFactor)
+            let windowFactor = plan.magnification / plan.sourceMagnification
+            let residualFactor = max(accumulatedFactor / windowFactor, 1)
+            let expectedTarget = max(
+                plan.contentSize.width / imageSize.width, plan.contentSize.height / imageSize.height
+            ) * residualFactor
+            let targetSize = CGSize(width: imageSize.width * expectedTarget, height: imageSize.height * expectedTarget)
+            #expect(abs(harness.scrollView.presentationMagnification - expectedTarget) <= scaleTolerance)
             #expect(harness.window.contentView?.bounds.size == initialWindowSize)
             #expect(harness.windowCommitCount == 0)
             #expect(harness.windowFrameConfirmationCount == 0)
-            #expect(abs(harness.presentation.canvasView.frame.width - 400 * target) < 0.001)
-            #expect(abs(harness.presentation.canvasView.frame.height - 200 * target) < 0.001)
-            #expect(
-                abs(harness.presentation.canvasView.renderingScale - target) < 0.001
-            )
-            #expect(abs(harness.scrollView.magnification - 1) < 0.001)
+            let canvas = harness.presentation.canvasView
+            #expect(abs(canvas.frame.width - targetSize.width) <= pixel)
+            #expect(abs(canvas.frame.height - targetSize.height) <= pixel)
+            #expect(abs(canvas.renderingScale - expectedTarget) <= scaleTolerance)
+            let surface = canvas.nativeSurfaceGeometry
+            let roundedDrawable = CGSize(width: ceil(canvas.bounds.width), height: ceil(canvas.bounds.height))
+            #expect(surface.rendererViewport == roundedDrawable)
+            #expect(surface.visibleFrame == canvas.bounds)
+            #expect(harness.scrollView.magnification == 1)
             #expect(harness.scrollView.windowTargetViewport == nil)
-            #expect(
-                harness.presentation.canvasView.renderingView.layer?
-                    .affineTransform().isIdentity == true
-            )
+            #expect(canvas.renderingView.layer?.affineTransform().isIdentity == true)
         }
-        let finalTarget = harness.scrollView.presentationMagnification
+        let finalState = try #require(harness.scrollView.deferredWindowZoomState)
+        let finalPlan = try #require(finalState.plan)
+        let finalResidual = max(accumulatedFactor / (finalPlan.magnification / finalPlan.sourceMagnification), 1)
         harness.pinch(.ended, magnification: 0, anchor: anchor)
 
         #expect(await harness.waitForWindowCommit())
         #expect(await harness.waitForSettlement())
-        #expect(
-            abs(harness.scrollView.presentationMagnification - finalTarget)
-                <= harness.physicalPixelTolerance / 200
-        )
+        let achievedViewport = harness.scrollView.contentSize
+        let achievedTarget = max(
+            achievedViewport.width / imageSize.width, achievedViewport.height / imageSize.height
+        ) * finalResidual
+        #expect(abs(achievedViewport.width - finalPlan.contentSize.width) <= pixel)
+        #expect(abs(achievedViewport.height - finalPlan.contentSize.height) <= pixel)
+        #expect(abs(harness.scrollView.presentationMagnification - achievedTarget) <= scaleTolerance)
+        #expect(abs(harness.presentation.canvasView.renderingScale - achievedTarget) <= scaleTolerance)
         #expect(harness.windowCommitCount == 1)
         #expect(harness.windowFrameConfirmationCount == 1)
         harness.expectCoversWindow()
-        #expect(abs(harness.scrollView.magnification - 1) < 0.001)
+        #expect(harness.scrollView.magnification == 1)
         #expect(harness.presentation.canvasView.renderingView.layer?.affineTransform().isIdentity == true)
     }
 

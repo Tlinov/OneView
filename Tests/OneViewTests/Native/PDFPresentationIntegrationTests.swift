@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CoreText
 import Foundation
 @testable import OneView
@@ -221,6 +222,16 @@ struct PDFPresentationIntegrationTests {
         let viewer = ViewerModel(
             pipeline: RasterPipeline(decoder: PDFForbiddenRasterDecoder(probe: probe))
         )
+        let host = PDFPresentationTestWindow.shared.host
+        let pendingMount = viewer.$pendingCandidate.sink { candidate in
+            host.mount(candidate?.presentation)
+        }
+        defer {
+            pendingMount.cancel()
+            viewer.cancelOpening()
+            viewer.committedPresentation?.invalidate()
+            host.mount(nil)
+        }
 
         viewer.open(url)
         let clock = ContinuousClock()
@@ -229,7 +240,7 @@ struct PDFPresentationIntegrationTests {
             try await Task.sleep(for: .milliseconds(5))
         }
 
-        #expect(viewer.hasLivePDF)
+        #expect(viewer.hasLivePDF, "Native PDF opening ended in \(viewer.state)")
         #expect(await probe.calls == 0)
     }
 

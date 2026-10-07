@@ -20,11 +20,20 @@ extension PDFPresentationIntegrationTests {
         presentation.positionDocument(point: point, on: page, at: CGPoint(x: 300, y: 200))
         let before = try await renderedMark(view, page: page)
         let anchor = view.convert(point, from: page)
+        let backing = view.window?.backingScaleFactor ?? 1
+        let maximumError = ReleasePerformanceBudgets.shared.manifest.interaction.maximumAnchorErrorPhysicalPixels
+        print("PDF anchor baseline: center=\(before.center), bounds=\(before.bounds), "
+            + PDFRenderedSurfaceProbe.geometryDescription(view, page: page, point: point))
         for factor in [1.2, 1 / 1.2, 1.1, 1 / 1.1] {
             presentation.zoom(by: factor, at: anchor)
             let after = try await renderedMark(view, page: page)
-            #expect(abs(after.center.x - before.center.x) <= 1)
-            #expect(abs(after.center.y - before.center.y) <= 1)
+            let projected = view.convert(point, from: page)
+            let geometry = PDFRenderedSurfaceProbe.geometryDescription(view, page: page, point: point)
+            print("PDF anchor factor \(factor): center=\(after.center), bounds=\(after.bounds), \(geometry)")
+            #expect(Double(abs(after.center.x - before.center.x)) <= maximumError)
+            #expect(Double(abs(after.center.y - before.center.y)) <= maximumError)
+            #expect(Double(abs(projected.x - anchor.x) * backing) <= maximumError)
+            #expect(Double(abs(projected.y - anchor.y) * backing) <= maximumError)
             let scale = view.scaleFactor
             view.layoutDocumentView()
             #expect(view.scaleFactor == scale)
@@ -36,9 +45,8 @@ extension PDFPresentationIntegrationTests {
             view.convert(point, from: page),
             to: nil
         )))
-        let backing = view.window?.backingScaleFactor ?? 1
-        #expect(abs(projected.x - screenAnchor.x) * backing <= 1)
-        #expect(abs(projected.y - screenAnchor.y) * backing <= 1)
+        #expect(Double(abs(projected.x - screenAnchor.x) * backing) <= maximumError)
+        #expect(Double(abs(projected.y - screenAnchor.y) * backing) <= maximumError)
         #expect(view.scaleFactor == scale)
         _ = try await renderedMark(view, page: page)
     }

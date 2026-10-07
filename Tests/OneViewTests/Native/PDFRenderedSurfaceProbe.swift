@@ -19,6 +19,7 @@ enum PDFRenderedSurfaceProbe {
     }
 
     private static func tiles(in layer: CALayer) -> [Tile] {
+        guard !layer.isHidden, layer.opacity > 0 else { return [] }
         var result: [Tile] = []
         if let surface = layer.contents as? IOSurface, let image = image(surface) {
             result.append(Tile(layer: layer, image: image))
@@ -175,10 +176,22 @@ extension PDFRenderedSurfaceProbe {
             return "rect=\(rectangle), contents=\(tile.layer.contentsRect), "
                 + "pixels=\(tile.image.width)x\(tile.image.height), gravity=\(tile.layer.contentsGravity)"
         }.joined(separator: "; ")
-        let clipBounds: CGRect? = view.documentView?.enclosingScrollView?.contentView.bounds
+        let clip = view.documentView?.enclosingScrollView?.contentView
+        var positioning = "none"
+        if let clip {
+            let actual = clip.convert(nativePoint, from: view)
+            let desired = clip.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), from: view)
+            var proposed = clip.bounds
+            proposed.origin.x += actual.x - desired.x
+            proposed.origin.y += actual.y - desired.y
+            positioning = "class=\(type(of: clip)), frame=\(clip.frame), "
+                + "achieved=\(clip.bounds), proposed=\(proposed), "
+                + "constrained=\(clip.constrainBoundsRect(proposed)), document=\(clip.documentRect)"
+        }
         return "backing=\(backing), scale=\(view.scaleFactor), view=\(view.bounds), "
             + "native=\(nativePoint), physical=\(physicalPoint), "
-            + "clip=\(String(describing: clipBounds)), tiles=[\(tileGeometry)]"
+            + "crop=\(page.bounds(for: .cropBox)), pageRect=\(view.convert(page.bounds(for: .cropBox), from: page)), "
+            + "clip=[\(positioning)], tiles=[\(tileGeometry)]"
     }
 }
 

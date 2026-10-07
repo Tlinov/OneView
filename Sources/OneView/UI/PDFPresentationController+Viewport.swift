@@ -145,7 +145,12 @@ package extension PDFPresentationController {
         var bounds = scroll.contentView.bounds
         bounds.origin.x += actualInClip.x - desiredInClip.x
         bounds.origin.y += actualInClip.y - desiredInClip.y
-        scroll.contentView.scroll(to: scroll.contentView.constrainBoundsRect(bounds).origin)
+        let clip = scroll.contentView
+        // PDFKit magnifies this clip's coordinate system. macOS 26 rounds
+        // scroll(to:) in document points, multiplying its error by the zoom.
+        // Keep the native constraints, then apply the exact native viewport.
+        clip.setBoundsOrigin(clip.constrainBoundsRect(bounds).origin)
+        clip.needsDisplay = true
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 }

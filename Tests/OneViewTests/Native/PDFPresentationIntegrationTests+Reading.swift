@@ -170,11 +170,28 @@ extension PDFPresentationIntegrationTests {
         PDFPresentationTestWindow.shared.host.mount(.pdf(presentation))
         try await presentation.prepare()
         let view = presentation.canvasView.pdfView
-        try await waitForPDFPreparation { !PDFRenderedSurfaceProbe.tiles(in: view).isEmpty }
         let page = try #require(presentation.document.page(at: 0))
-        let rendered = try #require(PDFRenderedSurfaceProbe.snapshot(view, page: page))
+        var paintedSnapshot: CGImage?
+        var colors = LandmarkCounts(magenta: 0, cyan: 0, green: 0)
+        do {
+            // A native tile may exist before PDFKit has painted its contents.
+            // Accept the current CropBox's actual ink, not a blank IOSurface.
+            try await waitForPDFPreparation {
+                guard let image = PDFRenderedSurfaceProbe.snapshot(view, page: page) else { return false }
+                paintedSnapshot = image
+                colors = landmarkPixelCounts(image)
+                return colors.magenta > 20 && colors.cyan > 20
+            }
+        } catch {
+            let geometry = PDFRenderedSurfaceProbe.geometryDescription(view, page: page, point: CGPoint(x: 188, y: 98))
+            Issue.record("""
+            CropBox paint did not arrive: magenta=\(colors.magenta), cyan=\(colors.cyan), green=\(colors.green)
+            \(geometry)
+            """)
+            throw error
+        }
+        let rendered = try #require(paintedSnapshot)
         let image = NSBitmapImageRep(cgImage: rendered)
-        let colors = landmarkPixelCounts(image)
         #expect(colors.magenta > 20)
         #expect(colors.cyan > 20)
         #expect(colors.green == 0)
@@ -190,22 +207,12 @@ extension PDFPresentationIntegrationTests {
     }
 
     @MainActor
-    private func landmarkPixelCounts(_ image: NSBitmapImageRep) -> LandmarkCounts {
-        var magenta = 0
-        var cyan = 0
-        var green = 0
-        for pixelY in 0 ..< image.pixelsHigh {
-            for pixelX in 0 ..< image.pixelsWide {
-                guard let color = image.colorAt(x: pixelX, y: pixelY)?.usingColorSpace(.deviceRGB) else { continue }
-                if color.redComponent - color.greenComponent > 0.25,
-                   color.blueComponent - color.greenComponent > 0.25 { magenta += 1 }
-                if color.greenComponent - color.redComponent > 0.25,
-                   color.blueComponent - color.redComponent > 0.25 { cyan += 1 }
-                if color.greenComponent - color.blueComponent > 0.25,
-                   color.greenComponent - color.redComponent > 0.25 { green += 1 }
-            }
-        }
-        return LandmarkCounts(magenta: magenta, cyan: cyan, green: green)
+    private func landmarkPixelCounts(_ image: CGImage) -> LandmarkCounts {
+        LandmarkCounts(
+            magenta: PDFRenderedSurfaceProbe.landmark(.magenta, in: image)?.pixels ?? 0,
+            cyan: PDFRenderedSurfaceProbe.landmark(.cyan, in: image)?.pixels ?? 0,
+            green: PDFRenderedSurfaceProbe.landmark(.green, in: image)?.pixels ?? 0
+        )
     }
 
     private func makeOutlinedDocument() throws -> URL {

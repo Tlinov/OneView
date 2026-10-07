@@ -261,7 +261,7 @@ private extension SVGPresentationController {
     ) async throws {
         guard !isInvalidated,
               request.rendererSize.width > 0, request.rendererSize.height > 0,
-              dimensionsMatch(webView.bounds.size, request.rendererSize)
+              dimensionsMatch(canvasView.nativeSurfaceGeometry.visibleFrame.size, request.rendererSize)
         else { throw PresentationPreparationError.renderingFailed }
 
         async let receipt = frameProbe.animationFrameViewportReceipt(
@@ -284,7 +284,7 @@ private extension SVGPresentationController {
         _ = try await snapshot
         try deadline.check()
         try Task.checkCancellation()
-        guard dimensionsMatch(webView.bounds.size, request.rendererSize) else {
+        guard dimensionsMatch(canvasView.nativeSurfaceGeometry.visibleFrame.size, request.rendererSize) else {
             throw PresentationPreparationError.renderingFailed
         }
         let magnification = max(webView.magnification, 0.001)
@@ -295,6 +295,10 @@ private extension SVGPresentationController {
         guard dimensionsMatch(
             CGSize(width: metrics.width, height: metrics.height),
             expectedViewport,
+            magnification: magnification
+        ), dimensionsMatch(
+            CGSize(width: metrics.rootWidth, height: metrics.rootHeight),
+            source.sourceGeometry.naturalPointSize(backingScale: 1),
             magnification: magnification
         ) else { throw PresentationPreparationError.renderingFailed }
     }

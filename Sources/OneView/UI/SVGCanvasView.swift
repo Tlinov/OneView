@@ -66,7 +66,14 @@ final class SVGCanvasView: NSView {
     /// value. Relying on a later AppKit autoresizing pass leaves WKWebView one
     /// gesture packet behind and exposes the previous surface at the edges.
     private func synchronizeNativeSurfaceGeometry() {
-        webView.frame = bounds
+        // WebKit sends integer-point view sizes to its remote process. Rounding
+        // down a fractional canvas cuts off rendered pixels on Retina displays.
+        // The canvas is the exact visible clip; only the native drawable extent
+        // is rounded up. The fixed logical SVG size and page scale stay intact.
+        webView.frame = CGRect(
+            origin: bounds.origin,
+            size: CGSize(width: ceil(bounds.width), height: ceil(bounds.height))
+        )
         webView.layoutSubtreeIfNeeded()
         inputSurface.frame = bounds
     }
@@ -82,7 +89,7 @@ final class SVGCanvasView: NSView {
     var nativeSurfaceGeometry: SVGNativeSurfaceGeometry {
         SVGNativeSurfaceGeometry(
             rendererViewport: webView.bounds.size,
-            visibleFrame: webView.frame
+            visibleFrame: webView.frame.intersection(bounds)
         )
     }
 

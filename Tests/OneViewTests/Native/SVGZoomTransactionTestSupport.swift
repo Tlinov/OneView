@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 @testable import OneView
+@testable import OneViewApplication
 import Testing
 @preconcurrency import WebKit
 
@@ -10,6 +11,7 @@ final class SVGZoomHarness {
     let presentation: SVGPresentationController
     let scrollView: ImageCanvasScrollView
     let window: NSWindow
+    private let geometry: ViewerPresentationGeometryController
     private let fixtureCleanup: () -> Void
     private(set) var windowPlanCount = 0
     private(set) var windowCommitCount = 0
@@ -22,15 +24,27 @@ final class SVGZoomHarness {
         1 / max(window.backingScaleFactor, 1) + 0.001
     }
 
+    var logicalViewportTolerance: CGFloat {
+        physicalPixelTolerance / max(presentation.canvasView.renderingScale, 0.001)
+    }
+
+    var logicalRendererViewport: CGSize {
+        let viewport = presentation.canvasView.nativeSurfaceGeometry.rendererViewport
+        let scale = max(presentation.canvasView.renderingScale, 0.001)
+        return CGSize(width: viewport.width / scale, height: viewport.height / scale)
+    }
+
     private init(
         presentation: SVGPresentationController,
         scrollView: ImageCanvasScrollView,
         window: NSWindow,
+        geometry: ViewerPresentationGeometryController,
         fixtureCleanup: @escaping () -> Void
     ) {
         self.presentation = presentation
         self.scrollView = scrollView
         self.window = window
+        self.geometry = geometry
         self.fixtureCleanup = fixtureCleanup
     }
 
@@ -59,12 +73,31 @@ final class SVGZoomHarness {
         )
     }
 
+    static func makeLandmarks(rootTransform: String = "") async throws -> SVGZoomHarness {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("svg-landmarks-\(UUID()).svg")
+        try Data(
+            """
+            <svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 400 200"
+                 style="transform: \(rootTransform.isEmpty ? "none" : rootTransform)">
+              <rect width="100%" height="100%" fill="white"/>
+              <rect x="326" y="44" width="4" height="4" fill="red"/>
+              <rect x="240" y="88" width="4" height="4" fill="lime"/>
+            </svg>
+            """.utf8
+        ).write(to: url)
+        return try await make(
+            sourceURL: url, autoplay: false, readinessPolicy: .production,
+            fixtureCleanup: { try? FileManager.default.removeItem(at: url) }
+        )
+    }
+
     private static func make(
         sourceURL: URL,
         autoplay: Bool,
         readinessPolicy: SVGReadinessPolicy,
         fixtureCleanup: @escaping () -> Void
     ) async throws -> SVGZoomHarness {
+        NativeTestApplication.prepareForVisibleEvidence()
         let presentation = try SVGPresentationController(
             source: SVGPreparedSourceLoader.loadSynchronously(sourceURL),
             autoplay: autoplay,
@@ -77,12 +110,33 @@ final class SVGZoomHarness {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let scrollView = ImageCanvasScrollView(frame: CGRect(origin: .zero, size: viewport))
         scrollView.contentScalingMode = .documentResize
         scrollView.documentView = presentation.canvasView
         scrollView.updateImagePointSize(presentation.source.sourceGeometry.size)
         window.contentView = scrollView
-        window.makeKeyAndOrderFront(nil)
+        let display = try #require(ViewerDisplayContext(window: window))
+        window.setFrameOrigin(CGPoint(
+            x: display.visibleFrame.midX - window.frame.width / 2,
+            y: display.visibleFrame.midY - window.frame.height / 2
+        ))
+        NativeTestApplication.present(window)
+        let displayDeadline = ContinuousClock.now.advanced(by: .seconds(1))
+        while window.backingScaleFactor != display.backingScale, ContinuousClock.now < displayDeadline {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        try #require(window.backingScaleFactor == display.backingScale)
+        let geometry = ViewerPresentationGeometryController()
+        geometry.attach(to: window)
+        // Fit into this fixture's viewport through the real owner. Window zoom
+        // subsequently uses the actual screen bounds and backing scale.
+        _ = try #require(geometry.fit(
+            window: window,
+            assetID: sourceURL,
+            sourceGeometry: presentation.source.sourceGeometry,
+            display: ViewerDisplayContext(visibleFrame: window.frame, backingScale: display.backingScale)
+        ))
         try await presentation.prepare()
         scrollView.layoutSubtreeIfNeeded()
         scrollView.fitImage()
@@ -90,6 +144,7 @@ final class SVGZoomHarness {
             presentation: presentation,
             scrollView: scrollView,
             window: window,
+            geometry: geometry,
             fixtureCleanup: fixtureCleanup
         )
     }
@@ -99,6 +154,7 @@ extension SVGZoomHarness {
     func cleanUp() {
         presentation.invalidate()
         window.orderOut(nil)
+        window.close()
         fixtureCleanup()
     }
 
@@ -133,41 +189,19 @@ extension SVGZoomHarness {
             guard let confirmation else { throw PresentationPreparationError.renderingFailed }
             try await confirmation(request)
         }
+        let native = geometry.windowScaler(for: window, display: ViewerDisplayContext(window: window))
         scrollView.windowScaler = ViewerWindowScaler(
             plan: { [weak self] factor, screenAnchor in
                 guard let self else { return nil }
                 windowPlanCount += 1
-                let sourceFrame = window.frame
-                let sourceSize = sourceFrame.size
-                let targetSize = CGSize(
-                    width: sourceSize.width * factor,
-                    height: sourceSize.height * factor
-                )
-                let anchor = screenAnchor
-                    ?? CGPoint(x: sourceFrame.midX, y: sourceFrame.midY)
-                let horizontalPosition = (anchor.x - sourceFrame.minX) / sourceFrame.width
-                let verticalPosition = (anchor.y - sourceFrame.minY) / sourceFrame.height
-                let targetOrigin = CGPoint(
-                    x: anchor.x - targetSize.width * horizontalPosition,
-                    y: anchor.y - targetSize.height * verticalPosition
-                )
-                return ViewerWindowZoomPlan(
-                    sourceFrame: sourceFrame,
-                    targetFrame: CGRect(origin: targetOrigin, size: targetSize),
-                    contentSize: targetSize,
-                    sourceMagnification: committedWindowMagnification,
-                    magnification: committedWindowMagnification * factor,
-                    anchor: anchor,
-                    backingScale: window.backingScaleFactor
-                )
+                return native.plan(factor, screenAnchor)
             },
             commit: { [weak self] plan in
-                guard let self else { return nil }
+                guard let self, let transition = native.commit(plan) else { return nil }
                 windowCommitCount += 1
-                window.setFrame(plan.targetFrame, display: true)
                 scrollView.layoutSubtreeIfNeeded()
                 committedWindowMagnification = plan.magnification
-                return ViewerWindowZoomTransition(contentSize: scrollView.contentSize)
+                return transition
             }
         )
     }
@@ -180,12 +214,12 @@ extension SVGZoomHarness {
         windowFrameConfirmationDelay = delay
     }
 
-    func expectCoversWindow(_ renderedSize: CGSize) {
+    func expectCoversWindow() {
         let viewport = scrollView.contentSize
-        #expect(renderedSize.width >= viewport.width)
-        #expect(renderedSize.height >= viewport.height)
-        #expect(renderedSize.width - viewport.width <= physicalPixelTolerance)
-        #expect(renderedSize.height - viewport.height <= physicalPixelTolerance)
+        let canvas = presentation.canvasView
+        let visible = canvas.visibleRect.intersection(canvas.bounds).size
+        #expect(abs(visible.width - viewport.width) <= physicalPixelTolerance)
+        #expect(abs(visible.height - viewport.height) <= physicalPixelTolerance)
     }
 
     func screenPoint(
@@ -225,18 +259,24 @@ extension SVGZoomHarness {
         return value as? Bool == true
     }
 
-    func documentFillsResponsiveViewport() async throws -> Bool {
+    func documentFillsVisibleViewport() async throws -> Bool {
+        let canvas = presentation.canvasView
+        let scale = max(canvas.renderingScale, 0.001)
+        let visibleFrame = canvas.nativeSurfaceGeometry.visibleFrame
+        let rendererViewport = logicalRendererViewport
         let value = try await presentation.evaluateInSVGDocument(
             """
             (() => {
               const root = document.documentElement.getBoundingClientRect();
               const viewport = window.visualViewport;
-              const tolerance = 1 / Math.max(window.devicePixelRatio || 1, 1) + 0.001;
+              const tolerance = \(logicalViewportTolerance);
               return {
                 matches: Math.abs(root.width - 400) <= tolerance
                   && Math.abs(root.height - 200) <= tolerance
-                  && Math.abs((viewport?.width ?? window.innerWidth) - 400) <= tolerance
-                  && Math.abs((viewport?.height ?? window.innerHeight) - 200) <= tolerance,
+                  && Math.abs(root.width - \(visibleFrame.width / scale)) <= tolerance
+                  && Math.abs(root.height - \(visibleFrame.height / scale)) <= tolerance
+                  && Math.abs((viewport?.width ?? window.innerWidth) - \(rendererViewport.width)) <= tolerance
+                  && Math.abs((viewport?.height ?? window.innerHeight) - \(rendererViewport.height)) <= tolerance,
                 rootWidth: root.width,
                 rootHeight: root.height,
                 innerWidth: window.innerWidth,
@@ -259,12 +299,18 @@ extension SVGZoomHarness {
         }
         let deadline = ContinuousClock.now.advanced(by: timeout)
         while ContinuousClock.now < deadline {
-            let fillsViewport = await (try? documentFillsResponsiveViewport()) == true
+            let fillsViewport = await (try? documentFillsVisibleViewport()) == true
             if isExactTarget(target), fillsViewport {
                 return true
             }
             try? await Task.sleep(for: .milliseconds(2))
         }
+        let metrics = try? await viewportMetrics()
+        print(
+            "SVG target \(target): canvas=\(presentation.canvasView.bounds.size), "
+                + "scale=\(presentation.canvasView.renderingScale), viewport=\(String(describing: metrics)), "
+                + "backing=\(window.backingScaleFactor), window=\(window.frame)"
+        )
         return false
     }
 
@@ -308,7 +354,7 @@ extension SVGZoomHarness {
     func waitForSettlement(timeout: Duration = .seconds(3)) async -> Bool {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         while ContinuousClock.now < deadline {
-            if await (try? documentFillsResponsiveViewport()) == true {
+            if await (try? documentFillsVisibleViewport()) == true {
                 return true
             }
             try? await Task.sleep(for: .milliseconds(2))
@@ -341,11 +387,10 @@ extension SVGZoomHarness {
         return try #require(value as? NSNumber).doubleValue
     }
 
-    func visibleSnapshot() async throws -> NSImage {
+    func visibleSnapshot(rectangle: CGRect? = nil) async throws -> NSImage {
         let webView = presentation.canvasView.renderingView
-        let visibleCanvasRect = presentation.canvasView.visibleRect.isEmpty
-            ? presentation.canvasView.bounds
-            : presentation.canvasView.visibleRect
+        let visibleCanvasRect = rectangle ?? (presentation.canvasView.visibleRect.isEmpty
+            ? presentation.canvasView.bounds : presentation.canvasView.visibleRect)
         let configuration = WKSnapshotConfiguration()
         configuration.rect = webView.convert(
             visibleCanvasRect,
@@ -366,52 +411,4 @@ extension SVGZoomHarness {
             && abs(presentation.canvasView.bounds.height - expectedSize.height) < 0.001
             && abs(scrollView.magnification - 1) < 0.001
     }
-}
-
-func svgSnapshotDifference(_ lhs: NSImage, _ rhs: NSImage) throws -> (mean: Double, max: Int) {
-    var lhsRect = CGRect(origin: .zero, size: lhs.size)
-    var rhsRect = CGRect(origin: .zero, size: rhs.size)
-    let lhsImage = try #require(lhs.cgImage(forProposedRect: &lhsRect, context: nil, hints: nil))
-    let rhsImage = try #require(rhs.cgImage(forProposedRect: &rhsRect, context: nil, hints: nil))
-    #expect(lhsImage.width == rhsImage.width)
-    #expect(lhsImage.height == rhsImage.height)
-    #expect(lhsImage.bytesPerRow == rhsImage.bytesPerRow)
-    let lhsData = try #require(lhsImage.dataProvider?.data as Data?)
-    let rhsData = try #require(rhsImage.dataProvider?.data as Data?)
-    #expect(lhsData.count == rhsData.count)
-    guard lhsData.count == rhsData.count, !lhsData.isEmpty else { return (.infinity, 255) }
-    var total = 0
-    var maximum = 0
-    for (left, right) in zip(lhsData, rhsData) {
-        let delta = abs(Int(left) - Int(right))
-        total += delta
-        maximum = max(maximum, delta)
-    }
-    return (Double(total) / Double(lhsData.count), maximum)
-}
-
-func svgEdgeTransitionWidth(_ image: NSImage) throws -> Double {
-    var imageRect = CGRect(origin: .zero, size: image.size)
-    let cgImage = try #require(image.cgImage(forProposedRect: &imageRect, context: nil, hints: nil))
-    let bitmap = NSBitmapImageRep(cgImage: cgImage)
-    let centerX = bitmap.pixelsWide / 2
-    let centerY = bitmap.pixelsHigh / 2
-    let xRange = max(centerX - 12, 0) ... min(centerX + 12, bitmap.pixelsWide - 1)
-    let yRange = max(centerY - 2, 0) ... min(centerY + 2, bitmap.pixelsHigh - 1)
-    var transition = 0.0
-    var rows = 0
-    for pixelY in yRange {
-        rows += 1
-        for pixelX in xRange {
-            guard let color = bitmap.colorAt(x: pixelX, y: pixelY)?.usingColorSpace(.deviceRGB) else {
-                continue
-            }
-            let luminance = 0.2126 * color.redComponent
-                + 0.7152 * color.greenComponent
-                + 0.0722 * color.blueComponent
-            let coverage = 1 - luminance
-            transition += 4 * coverage * (1 - coverage)
-        }
-    }
-    return transition / Double(max(rows, 1))
 }

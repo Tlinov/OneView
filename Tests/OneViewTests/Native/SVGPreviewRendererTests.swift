@@ -1,9 +1,31 @@
-import CoreGraphics
+import AppKit
 import Foundation
 @testable import OneView
 import Testing
 
 struct SVGPreviewRendererTests {
+    @Test(arguments: [201, 1601])
+    func physicalPixelLimitPreservesVectorPaintAndTransparency(maxPixelSize: Int) async throws {
+        let url = try temporarySVG(
+            """
+            <svg xmlns="http://www.w3.org/2000/svg" width="320" height="160" viewBox="0 0 320 160">
+              <rect x="80" y="0" width="160" height="160" fill="#0000ff"/>
+            </svg>
+            """
+        )
+        defer { try? FileManager.default.removeItem(at: url) }
+        let preview = try await SVGPreviewRenderer().render(url, itemIndex: 0, maxPixelSize: maxPixelSize)
+        #expect(preview.image.width == maxPixelSize)
+        #expect(preview.image.height == Int((CGFloat(maxPixelSize) / 2).rounded()))
+        let bitmap = NSBitmapImageRep(cgImage: preview.image)
+        let blue = try #require(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2))
+        let clear = try #require(bitmap.colorAt(x: bitmap.pixelsWide / 8, y: bitmap.pixelsHigh / 2))
+        #expect(blue.alphaComponent > 0.99)
+        #expect(blue.blueComponent > 0.99)
+        #expect(blue.redComponent < 0.01)
+        #expect(clear.alphaComponent < 0.01)
+    }
+
     @Test func rasterizesPassiveSVGPreviewAtRequestedResolution() async throws {
         let url = try temporarySVG(
             """

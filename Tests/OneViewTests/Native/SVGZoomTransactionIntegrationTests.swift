@@ -26,7 +26,7 @@ struct SVGZoomTransactionIntegrationTests {
         let target = pow(CGFloat(1.001), 100)
         #expect(abs(harness.scrollView.presentationMagnification - target) < 0.001)
         #expect(abs(harness.presentation.canvasView.renderingScale - target) < 0.001)
-        let fillsResponsiveViewport = try await harness.documentFillsResponsiveViewport()
+        let fillsResponsiveViewport = try await harness.documentFillsVisibleViewport()
         #expect(fillsResponsiveViewport)
 
         harness.pinch(.ended, magnification: 0, anchor: anchor)
@@ -88,8 +88,8 @@ struct SVGZoomTransactionIntegrationTests {
                 <= harness.physicalPixelTolerance
         )
         let metrics = try await harness.viewportMetrics()
-        #expect(abs(metrics.width - 400) <= harness.physicalPixelTolerance)
-        #expect(abs(metrics.height - 200) <= harness.physicalPixelTolerance)
+        #expect(abs(metrics.width - harness.logicalRendererViewport.width) <= harness.logicalViewportTolerance)
+        #expect(abs(metrics.height - harness.logicalRendererViewport.height) <= harness.logicalViewportTolerance)
     }
 
     @MainActor
@@ -129,8 +129,8 @@ struct SVGZoomTransactionIntegrationTests {
                 <= harness.physicalPixelTolerance
         )
         let metrics = try await harness.viewportMetrics()
-        #expect(abs(metrics.width - 400) < 1)
-        #expect(abs(metrics.height - 200) < 1)
+        #expect(abs(metrics.width - harness.logicalRendererViewport.width) <= harness.logicalViewportTolerance)
+        #expect(abs(metrics.height - harness.logicalRendererViewport.height) <= harness.logicalViewportTolerance)
     }
 
     @MainActor
@@ -209,7 +209,7 @@ extension SVGZoomTransactionIntegrationTests {
         #expect(abs(committedTarget - target) <= harness.physicalPixelTolerance / 200)
         #expect(await harness.waitForExactTarget(committedTarget))
         #expect(harness.windowFrameConfirmationCount == 1)
-        harness.expectCoversWindow(harness.presentation.canvasView.frame.size)
+        harness.expectCoversWindow()
     }
 
     @MainActor
@@ -255,7 +255,7 @@ extension SVGZoomTransactionIntegrationTests {
         )
         #expect(harness.windowCommitCount == 1)
         #expect(harness.windowFrameConfirmationCount == 1)
-        harness.expectCoversWindow(harness.presentation.canvasView.frame.size)
+        harness.expectCoversWindow()
         #expect(abs(harness.scrollView.magnification - 1) < 0.001)
         #expect(harness.presentation.canvasView.renderingView.layer?.affineTransform().isIdentity == true)
     }
@@ -397,7 +397,7 @@ extension SVGZoomTransactionIntegrationTests {
             harness.pinch(.began, magnification: magnification, anchor: anchor)
             let target = harness.scrollView.presentationMagnification
             harness.pinch(.ended, magnification: 0, anchor: anchor)
-            #expect(await harness.waitForExactTarget(target, timeout: .seconds(12)))
+            try #require(await harness.waitForExactTarget(target, timeout: .seconds(12)))
         }
 
         #expect(harness.presentation.canvasView.subviews.count == 2)

@@ -21,13 +21,14 @@ package extension PDFPresentationController {
     }
 
     func fitPage() {
+        let page = canvasView.pdfView.currentDestination?.page ?? canvasView.pdfView.currentPage
         let size = viewportSize
         setScale(min(
             size.width / max(sourceGeometry.size.width, 1),
             size.height / max(sourceGeometry.size.height + 16, 1)
         ))
         windowCoupledScale = canvasView.pdfView.scaleFactor
-        if let page = canvasView.pdfView.currentPage { goToPageTop(page) }
+        if let page { goToPageTop(page) }
     }
 
     func setScale(_ value: CGFloat, at point: CGPoint? = nil) {
@@ -117,13 +118,26 @@ package extension PDFPresentationController {
 
     internal func captureAnchor(at point: CGPoint?) -> Anchor? {
         let view = canvasView.pdfView
-        let point = point ?? CGPoint(x: view.bounds.midX, y: view.bounds.midY)
-        guard let page = view.page(for: point, nearest: true) else { return nil }
+        let anchorPoint: CGPoint
+        let page: PDFPage
+        if let point {
+            guard let pointedPage = view.page(for: point, nearest: true) else { return nil }
+            anchorPoint = point
+            page = pointedPage
+        } else {
+            guard let readingPage = view.currentDestination?.page ?? view.currentPage else { return nil }
+            let visible = view.bounds.intersection(view.convert(readingPage.bounds(for: .cropBox), from: readingPage))
+            guard !visible.isEmpty, !visible.isNull else { return nil }
+            // Keyboard zoom follows the reading page even when a large viewport
+            // exposes several pages. Pointer zoom still follows its exact point.
+            anchorPoint = CGPoint(x: visible.midX, y: visible.midY)
+            page = readingPage
+        }
         return Anchor(
             page: page,
-            point: view.convert(point, to: page),
-            viewportPoint: point,
-            screenPoint: view.window?.convertPoint(toScreen: view.convert(point, to: nil))
+            point: view.convert(anchorPoint, to: page),
+            viewportPoint: anchorPoint,
+            screenPoint: view.window?.convertPoint(toScreen: view.convert(anchorPoint, to: nil))
         )
     }
 

@@ -184,8 +184,8 @@
       },
       {
         "artifact": "text-document-runtime.min.js",
-        "bytes": 132144,
-        "sha256": "1fbbd719cf3c5afc80bfe51515f18964b4de613e031dce2fb6576e10cc428af5",
+        "bytes": 132065,
+        "sha256": "c2c4a7c09ab13516573f8b4603725b985885a7b8da795a6be3b31e54bd296026",
         "entryPoint": "scripts/diagram-renderer/src/TextDocumentRuntime.js",
         "imports": [
           "text-document-chunk-TDXWEYRB.js",
@@ -351,13 +351,13 @@
   "rendererArtifacts": [
     {
       "artifact": "text-document-shell.html",
-      "bytes": 4063,
-      "sha256": "1c9c1c05b2debf397dea86b8c31c2f92ab7d4b4a27c6ac239e5475b9dfb44f96"
+      "bytes": 4216,
+      "sha256": "1d4550b55a891c6d8e920eaec3212c021686b66dd953f48474a1b9d526e992c6"
     },
     {
       "artifact": "mermaid-diagram-renderer.min.js",
-      "bytes": 28263,
-      "sha256": "7182ce8db28095afa595fe3a9ad21652994fdafa50256d1e7f7b480aea0e8a8e"
+      "bytes": 28347,
+      "sha256": "799b5938ffe2dc83b76f0a0f6e490dc495f5dc45e832d98238df47b3615ee14f"
     },
     {
       "artifact": "beautiful-mermaid-worker.min.js",
@@ -410,8 +410,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/MermaidDiagramRenderer.js",
-      "bytes": 14845,
-      "sha256": "5c0ac61d504993a4d0bb436b2a5aa81c2bf76c10dd37d3f3c3fae50d9d262eb1"
+      "bytes": 14929,
+      "sha256": "1780a88866115b8552f77e669a6415af367531eef891e3c775a110ba94684430"
     },
     {
       "artifact": "scripts/diagram-renderer/src/BeautifulMermaidWorkerHost.js",
@@ -450,8 +450,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentEditorConfiguration.js",
-      "bytes": 5615,
-      "sha256": "8eced553d3094c053dd83d3355e227f93510576543815c126a7d8cbf94708f78"
+      "bytes": 5521,
+      "sha256": "b8ca72cf605f890b0a13cf3144f29401c760ac17a5328a05aa9edf7a43d9c3f9"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentEditorSupport.js",
@@ -485,8 +485,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentShell.html",
-      "bytes": 4063,
-      "sha256": "1c9c1c05b2debf397dea86b8c31c2f92ab7d4b4a27c6ac239e5475b9dfb44f96"
+      "bytes": 4216,
+      "sha256": "1d4550b55a891c6d8e920eaec3212c021686b66dd953f48474a1b9d526e992c6"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentTransactionLifecycle.js",

@@ -39,9 +39,6 @@ final class EmbeddedPresentationRenderer {
 
     func stage(_ presentation: PreparedPresentation?) {
         preparationHost.frame = view.bounds
-        if case .pdf = presentation {
-            preparationHost.frame.size.height = max(1, view.bounds.height - 36)
-        }
         preparationHost.mount(presentation)
         if preparationHost.superview == nil {
             view.addSubview(

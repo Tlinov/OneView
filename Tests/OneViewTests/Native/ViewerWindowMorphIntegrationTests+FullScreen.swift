@@ -28,11 +28,10 @@ extension ViewerWindowMorphIntegrationTests {
         let preparationViewport = controller.preparationContentSize(
             window: window,
             sourceGeometry: .points(CGSize(width: 360, height: 900)),
-            browsingSessionID: browsingSessionID,
-            reservedHeight: 80
+            browsingSessionID: browsingSessionID
         )
         let contentSize = window.contentRect(forFrameRect: frame).size
-        #expect(preparationViewport == CGSize(width: contentSize.width, height: contentSize.height - 80))
+        #expect(preparationViewport == contentSize)
 
         let viewport = controller.fitPresentedImage(
             .asset(URL(fileURLWithPath: "/tmp/full-screen-second.png")),

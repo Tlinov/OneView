@@ -10,14 +10,76 @@ final class OneViewPDFView: PDFView {
     var horizontalNavigationEnabled = true
     private var scrollRouter = MediaScrollGestureRouter()
     private var eventMonitor: Any?
+    private weak var observedScrollView: NSScrollView?
+    private var scrollerObservations: [NSKeyValueObservation] = []
+    private var applyingViewportPolicy = false
     var isInteractive = false
 
     var nativeScrollView: NSScrollView? {
         documentView?.enclosingScrollView
     }
 
+    override func layoutDocumentView() {
+        super.layoutDocumentView()
+        applyScrollerlessViewport()
+    }
+
+    override func layout() {
+        super.layout()
+        applyScrollerlessViewport()
+    }
+
+    private func applyScrollerlessViewport() {
+        guard !applyingViewportPolicy else { return }
+        applyingViewportPolicy = true
+        defer { applyingViewportPolicy = false }
+        guard let scroll = nativeScrollView else {
+            stopObservingViewport()
+            return
+        }
+        observeViewport(in: scroll)
+        // Legacy scrollers change the clip frame, which asks PDFKit to enable
+        // them again. Overlay topology leaves the native viewport unchanged.
+        if scroll.scrollerStyle != .overlay { scroll.scrollerStyle = .overlay }
+        if scroll.automaticallyAdjustsContentInsets { scroll.automaticallyAdjustsContentInsets = false }
+        let insets = scroll.contentInsets
+        if insets.top != 0 || insets.left != 0 || insets.bottom != 0 || insets.right != 0 {
+            scroll.contentInsets = NSEdgeInsets()
+        }
+        if scroll.hasHorizontalScroller { scroll.hasHorizontalScroller = false }
+        if scroll.hasVerticalScroller { scroll.hasVerticalScroller = false }
+    }
+
+    private func observeViewport(in scroll: NSScrollView) {
+        guard observedScrollView !== scroll else { return }
+        stopObservingViewport()
+        observedScrollView = scroll
+        // PDFKit also changes these flags during scroll reflection and zoom,
+        // outside PDFView.layout. Observe the current native viewport only.
+        for keyPath in [\NSScrollView.hasHorizontalScroller, \NSScrollView.hasVerticalScroller] {
+            scrollerObservations.append(scroll.observe(keyPath, options: [.new]) { [weak self] scroll, change in
+                guard change.newValue == true else { return }
+                MainActor.assumeIsolated {
+                    guard let view = self,
+                          view.observedScrollView === scroll, view.nativeScrollView === scroll
+                    else { return }
+                    view.applyScrollerlessViewport()
+                }
+            })
+        }
+    }
+
+    func stopObservingViewport() {
+        observedScrollView = nil
+        for observation in scrollerObservations {
+            observation.invalidate()
+        }
+        scrollerObservations.removeAll()
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        applyScrollerlessViewport()
         stopMonitoring()
         guard window != nil else { return }
         // PDFKit's document/scroll subviews receive events before PDFView. Intercept

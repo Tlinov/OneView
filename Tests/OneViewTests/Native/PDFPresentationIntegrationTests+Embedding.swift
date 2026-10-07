@@ -24,7 +24,7 @@ extension PDFPresentationIntegrationTests {
         #expect(firstView.enclosingScrollView == nil)
         #expect(firstView.nativeScrollView != nil)
         #expect(firstView.displayMode == .singlePageContinuous)
-        #expect(firstView.frame.height <= controller.view.bounds.height - 36)
+        #expect(firstView.convert(firstView.bounds, to: controller.view) == controller.view.bounds)
         controller.setFileURL(locked)
         try await waitForPDFPreparation { controller.pdfPasswordPrompt.fileName != nil }
         #expect(nativePDF(in: controller.view) === firstView)

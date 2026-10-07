@@ -201,12 +201,10 @@ extension ViewerPresentationGeometryController {
         sourceFrame: CGRect,
         visibleFrame: CGRect
     ) -> CGRect {
-        var sourceContent = window.contentRect(forFrameRect: sourceFrame)
-        sourceContent.size = mediaViewport(in: sourceContent.size)
-        var targetContentAtOrigin = window.contentRect(
+        let sourceContent = window.contentRect(forFrameRect: sourceFrame)
+        let targetContentAtOrigin = window.contentRect(
             forFrameRect: CGRect(origin: .zero, size: size)
         )
-        targetContentAtOrigin.size = mediaViewport(in: targetContentAtOrigin.size)
         guard sourceContent.width > 0, sourceContent.height > 0,
               targetContentAtOrigin.width > 0, targetContentAtOrigin.height > 0
         else {

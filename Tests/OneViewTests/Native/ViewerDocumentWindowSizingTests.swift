@@ -65,24 +65,21 @@ struct ViewerDocumentWindowSizingTests {
     }
 
     @MainActor
-    @Test func preparingDifferentChromeNeverChangesTheVisibleGeometry() throws {
+    @Test func preparingTheFullBleedViewportNeverChangesTheVisibleGeometry() throws {
         let window = makeWindow()
         let sizer = ViewerPresentationGeometryController()
-        sizer.configureChrome(shown: true, presentation: nil)
         let frame = window.frame
-        let visibleViewport = try sizer.mediaViewport(in: #require(window.contentView?.bounds.size))
+        let visibleViewport = try #require(window.contentView?.bounds.size)
         let prepared = try #require(sizer.preparationContentSize(
             window: window,
             sourceGeometry: .points(CGSize(width: 300, height: 600)),
             browsingSessionID: UUID(),
-            reservedHeight: 80,
             display: ViewerDisplayContext(
                 visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000), backingScale: 1
             )
         ))
         #expect(prepared == CGSize(width: 360, height: 720))
-        #expect(sizer.interfaceHeight == 44)
-        #expect(try sizer.mediaViewport(in: #require(window.contentView?.bounds.size)) == visibleViewport)
+        #expect(try #require(window.contentView?.bounds.size) == visibleViewport)
         #expect(window.frame == frame)
     }
 

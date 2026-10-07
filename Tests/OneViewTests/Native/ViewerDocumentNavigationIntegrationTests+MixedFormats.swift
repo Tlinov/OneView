@@ -61,6 +61,12 @@ private extension ViewerDocumentNavigationIntegrationTests {
             Issue.record("Wrong native engine for \(fixture.family): \(fixture.url.lastPathComponent)")
             return
         }
+        let root = try #require(harness.window.contentView)
+        let viewport = surface.enclosingScrollView ?? surface
+        try await waitForPDFPreparation {
+            root.layoutSubtreeIfNeeded()
+            return viewport.convert(viewport.bounds, to: root) == root.bounds
+        }
         #expect(surface.window === harness.window)
         #expect(!surface.isHiddenOrHasHiddenAncestor)
         #expect(ViewerInputFocus.editor(containing: harness.window.firstResponder)?.isEditingDocument != true)
@@ -71,11 +77,15 @@ private extension ViewerDocumentNavigationIntegrationTests {
         let pdf = try #require(harness.pdf)
         let view = pdf.canvasView.pdfView
         #expect(harness.window.makeFirstResponder(view))
+        let root = try #require(harness.window.contentView)
+        let scale = view.scaleFactor
         try sendNavigationKey(3, characters: "f", modifiers: .command, in: harness.window)
         try #require(pdf.showsSearch, "The native Command-F route must open PDF search")
         try await waitForPDFPreparation {
             pdf.showsSearch && (harness.window.firstResponder as? NSTextView)?.isFieldEditor == true
         }
+        #expect(view.convert(view.bounds, to: root) == root.bounds)
+        #expect(view.scaleFactor == scale)
         let editor = try #require(harness.window.firstResponder as? NSTextView)
         #expect(editor.isEditable)
         editor.insertText("OneView", replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -89,6 +99,8 @@ private extension ViewerDocumentNavigationIntegrationTests {
         #expect(harness.viewer.visibleFileContext?.asset.url == file)
         try sendNavigationKey(53, in: harness.window)
         try await waitForPDFPreparation { !pdf.showsSearch && harness.window.firstResponder === view }
+        #expect(view.convert(view.bounds, to: root) == root.bounds)
+        #expect(view.scaleFactor == scale)
     }
 
     func assertTextClickAndEscapeTransferInput(in harness: ViewerDocumentNavigationHarness) async throws {

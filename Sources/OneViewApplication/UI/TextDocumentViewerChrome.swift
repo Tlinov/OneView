@@ -20,6 +20,13 @@ private let textFormattingLabelKeys = [
 struct TextDocumentViewerChrome: View {
     @ObservedObject var presentation: TextPresentationController
     let asset: ImageAsset
+    @ObservedObject private var inputState: TextDocumentWebView
+
+    init(presentation: TextPresentationController, asset: ImageAsset) {
+        self.presentation = presentation
+        self.asset = asset
+        inputState = presentation.inputState
+    }
 
     var body: some View {
         ZStack {
@@ -34,7 +41,7 @@ struct TextDocumentViewerChrome: View {
 
     @ViewBuilder
     private var actionBar: some View {
-        if presentation.supportsMarkdownFormatting {
+        if inputState.isEditingDocument, presentation.supportsMarkdownFormatting {
             markdownFormattingBar
         }
     }
@@ -154,6 +161,15 @@ struct TextDocumentViewerChrome: View {
 
     private func formattingLabel(_ command: TextDocumentFormattingCommand) -> String {
         OneViewL10n.string(textFormattingLabelKeys[command] ?? "text.format.toolbar")
+    }
+}
+
+struct TextDocumentFileActions: View {
+    @ObservedObject var document: EditableTextDocument
+
+    var body: some View {
+        Button(OneViewL10n.string("text.save")) { document.save() }.disabled(!document.isModified)
+        TextDocumentWordCount(document: document)
     }
 }
 

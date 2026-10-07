@@ -3,6 +3,7 @@ import SwiftUI
 package struct TextDocumentCanvas: View {
     @ObservedObject var presentation: TextPresentationController
     let allowsEditing: Bool
+    let showsControls: Bool
     let command: ViewerControls.Event?
     let windowScaler: TextDocumentWindowScaler
     let horizontalNavigationEnabled: Bool
@@ -13,6 +14,7 @@ package struct TextDocumentCanvas: View {
     package init(
         presentation: TextPresentationController,
         allowsEditing: Bool = true,
+        showsControls: Bool = true,
         command: ViewerControls.Event? = nil,
         windowScaler: TextDocumentWindowScaler = .inert,
         horizontalNavigationEnabled: Bool = true,
@@ -22,6 +24,7 @@ package struct TextDocumentCanvas: View {
     ) {
         self.presentation = presentation
         self.allowsEditing = allowsEditing
+        self.showsControls = showsControls
         self.command = command
         self.windowScaler = windowScaler
         self.horizontalNavigationEnabled = horizontalNavigationEnabled
@@ -37,6 +40,7 @@ package struct TextDocumentCanvas: View {
                     presentation: presentation,
                     document: document,
                     allowsEditing: allowsEditing,
+                    showsControls: showsControls,
                     command: command,
                     windowScaler: windowScaler,
                     horizontalNavigationEnabled: horizontalNavigationEnabled,
@@ -56,6 +60,7 @@ private struct ActiveTextDocumentCanvas: View {
     @ObservedObject var document: EditableTextDocument
     @ObservedObject private var finder: TextDocumentFinder
     let allowsEditing: Bool
+    let showsControls: Bool
     let command: ViewerControls.Event?
     let windowScaler: TextDocumentWindowScaler
     let horizontalNavigationEnabled: Bool
@@ -67,6 +72,7 @@ private struct ActiveTextDocumentCanvas: View {
         presentation: TextPresentationController,
         document: EditableTextDocument,
         allowsEditing: Bool,
+        showsControls: Bool,
         command: ViewerControls.Event?,
         windowScaler: TextDocumentWindowScaler,
         horizontalNavigationEnabled: Bool,
@@ -78,6 +84,7 @@ private struct ActiveTextDocumentCanvas: View {
         self.document = document
         _finder = ObservedObject(wrappedValue: presentation.finder)
         self.allowsEditing = allowsEditing
+        self.showsControls = showsControls
         self.command = command
         self.windowScaler = windowScaler
         self.horizontalNavigationEnabled = horizontalNavigationEnabled
@@ -101,7 +108,7 @@ private struct ActiveTextDocumentCanvas: View {
                 presentationDidMount: presentationDidMount
             )
             topBar
-                .padding(.top, 13)
+                .padding(.top, showsControls ? 13 : 62)
                 .padding(.horizontal, 16)
         }
     }
@@ -117,7 +124,7 @@ private struct ActiveTextDocumentCanvas: View {
                         .padding(6)
                         .glassEffect(.regular.interactive(), in: Capsule())
                 }
-            } else {
+            } else if showsControls {
                 utilityControls
             }
         }

@@ -72,7 +72,7 @@ extension PDFPresentationIntegrationTests {
             browsingSessionID: UUID(),
             sourceGeometry: presentation.sourceGeometry
         )
-        presentation.windowScaler = geometry.pdfWindowScaler
+        presentation.windowScaler = geometry.windowScaler
         presentation.fitWidth()
         let width = window.frame.width
         let scale = view.scaleFactor
@@ -107,6 +107,65 @@ extension PDFPresentationIntegrationTests {
     }
 
     @MainActor
+    @Test func scrollerlessNativeViewportKeepsPaintedContinuousScrollingAcrossLayoutAndMount() async throws {
+        let url = try makeDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let presentation = try await loadPDFPresentation(url, pageIndex: 0)
+        defer { presentation.invalidate() }
+        let host = PDFPresentationTestWindow.shared.host
+        host.mount(.pdf(presentation))
+        try await presentation.prepare()
+        let view = presentation.canvasView.pdfView
+        let page = try #require(presentation.document.page(at: 0))
+        try expectFullNativePDFViewport(view)
+        let backing = view.window?.backingScaleFactor ?? 1
+        let maximumError = ReleasePerformanceBudgets.shared.manifest.interaction.maximumAnchorErrorPhysicalPixels
+        #expect(Double(abs(view.convert(page.bounds(for: .cropBox), from: page).width - view.bounds.width) * backing)
+            <= maximumError)
+
+        presentation.setScale(3)
+        let point = CGPoint(x: 188, y: 98)
+        presentation.positionDocument(point: point, on: page, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
+        let before = try await renderedMark(view, page: page)
+        let scroll = try #require(view.nativeScrollView)
+        let origin = scroll.contentView.bounds.origin
+        let wheel = try nativeVerticalPDFScroll(delta: -24, phase: .began)
+        #expect(view.routeScroll(wheel))
+        scroll.scrollWheel(with: wheel)
+        try await waitForPDFPreparation { scroll.contentView.bounds.origin != origin }
+        let after = try await renderedMark(view, page: page)
+        #expect(abs(after.center.y - before.center.y) > backing)
+        let end = try nativeVerticalPDFScroll(delta: 0, phase: .ended)
+        #expect(view.routeScroll(end))
+        scroll.scrollWheel(with: end)
+        try expectFullNativePDFViewport(view)
+
+        presentation.zoom(by: 1.1, at: view.convert(point, from: page))
+        try expectFullNativePDFViewport(view)
+        presentation.canvasView.setFrameSize(CGSize(width: 550, height: 360))
+        try expectFullNativePDFViewport(view)
+        let receipt = PDFViewportLayoutReceipt()
+        let token = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { receipt.boundsChanges += 1 }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        for _ in 0 ..< 4 {
+            presentation.canvasView.setFrameSize(presentation.canvasView.frame.size)
+        }
+        #expect(receipt.boundsChanges == 0)
+        #expect(presentation.selectPage(at: 1))
+        view.layoutDocumentView()
+        view.layoutSubtreeIfNeeded()
+        try expectFullNativePDFViewport(view)
+        host.mount(nil)
+        host.mount(.pdf(presentation))
+        view.layoutSubtreeIfNeeded()
+        try expectFullNativePDFViewport(view)
+    }
+
+    @MainActor
     func renderedMark(_ view: PDFView, page: PDFPage) async throws -> PDFRenderedSurfaceProbe.Mark {
         var result: PDFRenderedSurfaceProbe.Mark?
         try await waitForPDFPreparation {
@@ -116,4 +175,31 @@ extension PDFPresentationIntegrationTests {
         }
         return try #require(result)
     }
+}
+
+@MainActor
+private final class PDFViewportLayoutReceipt {
+    var boundsChanges = 0
+}
+
+@MainActor
+private func expectFullNativePDFViewport(_ view: OneViewPDFView) throws {
+    let scroll = try #require(view.nativeScrollView)
+    #expect(scroll.scrollerStyle == .overlay)
+    #expect(!scroll.hasHorizontalScroller)
+    #expect(!scroll.hasVerticalScroller)
+    #expect(!scroll.automaticallyAdjustsContentInsets)
+    let insets = scroll.contentInsets
+    #expect(insets.top == 0 && insets.left == 0 && insets.bottom == 0 && insets.right == 0)
+    #expect(scroll.documentView === view.documentView)
+    #expect(view.convert(scroll.contentView.frame, from: scroll) == view.bounds)
+    #expect(!scroll.subviews.contains { $0 is NSScroller && !$0.isHiddenOrHasHiddenAncestor })
+}
+
+private func nativeVerticalPDFScroll(delta: Int32, phase: CGScrollPhase) throws -> NSEvent {
+    let event = try #require(CGEvent(
+        scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0
+    ))
+    event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+    return try #require(NSEvent(cgEvent: event))
 }

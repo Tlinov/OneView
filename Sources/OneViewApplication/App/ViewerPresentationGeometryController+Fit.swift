@@ -9,14 +9,10 @@ extension ViewerPresentationGeometryController {
         window: NSWindow,
         sourceGeometry: ImageSourceGeometry,
         browsingSessionID: UUID,
-        reservedHeight: CGFloat? = nil,
         display requestedDisplay: ViewerDisplayContext? = nil
     ) -> CGSize? {
         if window.styleMask.contains(.fullScreen) {
-            return mediaViewport(
-                in: window.contentRect(forFrameRect: window.frame).size,
-                reservedHeight: reservedHeight
-            )
+            return window.contentRect(forFrameRect: window.frame).size
         }
         guard let display = requestedDisplay ?? ViewerDisplayContext(window: window) else {
             return nil
@@ -25,20 +21,17 @@ extension ViewerPresentationGeometryController {
             && preferences.windowBrowsingBehavior == .keepSize
             && fittedRequest?.subject.representsFile == true
         if preservesCurrentFrame {
-            return mediaViewport(
-                in: window.contentRect(forFrameRect: window.frame).size,
-                reservedHeight: reservedHeight
-            )
+            return window.contentRect(forFrameRect: window.frame).size
         }
 
         let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
         let imagePointSize = sourceGeometry.naturalPointSize(
             backingScale: display.backingScale
         )
-        let fittedContentSize = windowContent(containing: policy.fittedContentSize(
+        let fittedContentSize = policy.fittedContentSize(
             imagePointSize: imagePointSize,
-            availableContentSize: mediaViewport(in: availableContentSize, reservedHeight: reservedHeight)
-        ), reservedHeight: reservedHeight)
+            availableContentSize: availableContentSize
+        )
         let fittedFrameSize = window.frameRect(
             forContentRect: CGRect(origin: .zero, size: fittedContentSize)
         ).size
@@ -50,7 +43,7 @@ extension ViewerPresentationGeometryController {
             ),
             backingScale: display.backingScale
         )
-        return mediaViewport(in: window.contentRect(forFrameRect: fittedFrame).size, reservedHeight: reservedHeight)
+        return window.contentRect(forFrameRect: fittedFrame).size
     }
 
     func fitEmpty(
@@ -119,10 +112,10 @@ extension ViewerPresentationGeometryController {
             availableContentSize: window.contentRect(forFrameRect: display.visibleFrame).size,
             backingScale: display.backingScale
         )
-        let contentSize = windowContent(containing: policy.fittedContentSize(
+        let contentSize = policy.fittedContentSize(
             imagePointSize: imagePointSize,
-            availableContentSize: mediaViewport(in: request.availableContentSize)
-        ))
+            availableContentSize: request.availableContentSize
+        )
         return applyFit(
             request,
             geometry: ViewerFitGeometry(
@@ -153,9 +146,9 @@ extension ViewerPresentationGeometryController {
             availableContentSize: availableContentSize,
             backingScale: display.backingScale
         )
-        let contentSize = windowContent(containing: policy.fittedTextDocumentContentSize(
-            availableContentSize: mediaViewport(in: availableContentSize)
-        ))
+        let contentSize = policy.fittedTextDocumentContentSize(
+            availableContentSize: availableContentSize
+        )
         applyFit(
             request,
             geometry: ViewerFitGeometry(

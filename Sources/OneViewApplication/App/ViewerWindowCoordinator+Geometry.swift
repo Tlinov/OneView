@@ -5,14 +5,9 @@ extension ViewerWindowCoordinator {
     func updateDisplay(for window: NSWindow) {
         fitScheduler.cancel()
         guard let display = ViewerDisplayContext(window: window) else { return }
-        presentationGeometry.configureChrome(
-            shown: viewer.showsChrome,
-            presentation: viewer.committedPresentation,
-            openingStatus: viewer.showsOpeningStatus
-        )
         let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
         viewer.updateRenderViewport(
-            size: presentationGeometry.mediaViewport(in: availableContentSize),
+            size: availableContentSize,
             backingScale: display.backingScale
         )
         if case let .presented(asset, presentation) = viewer.state {
@@ -37,7 +32,6 @@ extension ViewerWindowCoordinator {
         display: ViewerDisplayContext? = nil,
         force: Bool = false
     ) {
-        presentationGeometry.configureChrome(shown: viewer.showsChrome, presentation: viewer.committedPresentation)
         switch state {
         case .empty:
             presentationGeometry.fitEmpty(window: window, display: display, force: force)

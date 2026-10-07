@@ -195,15 +195,11 @@ final class ViewerWindowCoordinator {
             preparationHostView?.mount(nil)
             return
         }
-        let reservedHeight = ViewerPresentationGeometryController.reservedHeight(
-            shown: viewer.showsChrome, presentation: presentation
-        )
         if case let .pdf(pdf) = presentation, let window {
             let viewport = presentationGeometry.preparationContentSize(
                 window: window,
                 sourceGeometry: pdf.sourceGeometry,
-                browsingSessionID: viewer.browsingSessionID,
-                reservedHeight: reservedHeight
+                browsingSessionID: viewer.browsingSessionID
             )
             preparationHostView?.mount(presentation, viewport: viewport)
             return
@@ -212,8 +208,7 @@ final class ViewerWindowCoordinator {
             let viewport = presentationGeometry.preparationContentSize(
                 window: window,
                 sourceGeometry: svg.source.sourceGeometry,
-                browsingSessionID: viewer.browsingSessionID,
-                reservedHeight: reservedHeight
+                browsingSessionID: viewer.browsingSessionID
             )
             if let viewport {
                 let canvasSize = svg.stageInitialViewport(

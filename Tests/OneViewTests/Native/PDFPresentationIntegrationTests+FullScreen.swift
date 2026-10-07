@@ -6,7 +6,9 @@ import Testing
 extension PDFPresentationIntegrationTests {
     @MainActor
     @Test func nativeFullScreenHistoryRoundTripKeepsReadingPageAndScale() async throws {
-        let url = try makeOutlinedDocument(firstPageHeight: 120, secondPageHeight: 120, thirdPageHeight: 120)
+        // The first page crosses PDFKit's reading line in the normal window;
+        // fullscreen exposes all three pages and puts that line on a later one.
+        let url = try makeOutlinedDocument(firstPageHeight: 240, secondPageHeight: 120, thirdPageHeight: 120)
         defer { try? FileManager.default.removeItem(at: url) }
         let controller = OneViewContentController(fileURL: url, mode: .read)
         let visible = try #require(NSScreen.main?.visibleFrame)
@@ -53,6 +55,20 @@ private func assertNativeFullScreenReadingRoundTrip(owner: PDFPresentationContro
         // its viewport centre cannot identify the user's reading destination.
         #expect(viewport.contains(view.convert(page.bounds(for: .cropBox), from: page)))
     }
+    let firstPage = try #require(owner.document.page(at: 0))
+    #expect(view.page(for: CGPoint(x: viewport.midX, y: viewport.midY), nearest: true) !== firstPage)
+    #expect(owner.captureAnchor(at: nil)?.page === firstPage)
+    #expect(window.makeFirstResponder(view))
+    let fitWidth = try #require(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: .command,
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil,
+        characters: "2", charactersIgnoringModifiers: "2", isARepeat: false, keyCode: 19
+    ))
+    NSApp.sendEvent(fitWidth)
+    #expect(owner.captureAnchor(at: nil)?.page === firstPage)
+    #expect(view.currentDestination?.page === firstPage)
+    owner.setScale(scale)
     let row = try await openNativeOutline(in: window)
     #expect(row.window === window)
     try await selectNativeOutlineWhitespace(row, owner: owner)
@@ -84,7 +100,7 @@ private func setNativePDFFullScreen(
         window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         return owner.fullScreenReadingAnchor == nil
-            && owner.canvasView.pdfView.bounds.height == (window.contentView?.bounds.height ?? 0) - 36
+            && owner.canvasView.pdfView.bounds.height == (window.contentView?.bounds.height ?? 0)
     }
 }
 

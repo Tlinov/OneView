@@ -1,7 +1,8 @@
 import AppKit
+import Combine
 import WebKit
 
-package final class TextDocumentWebView: WKWebView {
+package final class TextDocumentWebView: WKWebView, ObservableObject {
     private struct PendingArbitration {
         let id: UInt64
         let representationGeneration: UInt64
@@ -13,7 +14,7 @@ package final class TextDocumentWebView: WKWebView {
 
     weak var textFinder: TextDocumentFinder?
     var windowScaler: TextDocumentWindowScaler = .inert
-    package private(set) var isEditingDocument = false
+    @Published package private(set) var isEditingDocument = false
     private var representedDocumentID = ""
     private var representedDocumentURL: URL?
     private var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
@@ -87,7 +88,7 @@ package final class TextDocumentWebView: WKWebView {
         guard representedDocumentID != documentID
             || representedDocumentURL != normalizedURL
         else { return }
-        isEditingDocument = false
+        if isEditingDocument { isEditingDocument = false }
         representedDocumentID = documentID
         representedDocumentURL = normalizedURL
         representationGeneration &+= 1
@@ -99,7 +100,7 @@ package final class TextDocumentWebView: WKWebView {
     }
 
     func updateDocumentFocus(_ focused: Bool, documentID: String) {
-        guard represents(documentID: documentID) else { return }
+        guard represents(documentID: documentID), isEditingDocument != focused else { return }
         isEditingDocument = focused
     }
 

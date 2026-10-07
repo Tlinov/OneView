@@ -9,6 +9,10 @@ extension TextPresentationController {
         if forward { finder.findNext() } else { finder.findPrevious() }
     }
 
+    package var inputState: TextDocumentWebView {
+        surface.webView
+    }
+
     var canvasView: NSView {
         surface.canvasView
     }

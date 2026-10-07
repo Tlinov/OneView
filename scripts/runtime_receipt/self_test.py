@@ -105,7 +105,7 @@ def self_test() -> None:
                 {
                     "name": "committed",
                     "model": model("presented", visible=COMMITTED),
-                    "viewerContentSize": {"width": 640, "height": 404},
+                    "viewerContentSize": {"width": 640, "height": 360},
                     "windowAccessibility": element(
                         "viewer.window", "AXWindow", {COMMITTED}
                     ),
@@ -121,7 +121,7 @@ def self_test() -> None:
                         replacement=HOT_FAILURE,
                         message=failure,
                     ),
-                    "viewerContentSize": {"width": 640, "height": 404},
+                    "viewerContentSize": {"width": 640, "height": 360},
                     "windowAccessibility": element(
                         "viewer.window", "AXWindow", {COMMITTED}
                     ),
@@ -232,9 +232,9 @@ def self_test() -> None:
                 ),
             ),
             (
-                "a header overlapping the fixture",
+                "a reserved header shrinking the fixture viewport",
                 lambda value: value["viewerStages"][2].update(
-                    viewerContentSize={"width": 640, "height": 360}
+                    viewerContentSize={"width": 640, "height": 404}
                 ),
             ),
             ("a missing Settings tab", lambda value: value["settingsTabs"].pop()),

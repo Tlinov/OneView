@@ -30,7 +30,7 @@ struct ViewerMarkdownNavigationIntegrationTests {
         let firstState = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
             description: "first cross-folder document"
-        ) { $0.source == first.source && $0.engines == ["beautiful"] }
+        ) { $0.source == first.source && $0.engines == ["beautiful"] && !$0.pending }
         try await waitForLocalImage(in: webView)
         let firstDocumentID = try await MermaidDiagramIntegrationHarness.evaluate(
             webView,
@@ -41,7 +41,7 @@ struct ViewerMarkdownNavigationIntegrationTests {
         let secondState = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
             description: "second cross-folder document"
-        ) { $0.source == second.source && $0.engines == ["beautiful"] }
+        ) { $0.source == second.source && $0.engines == ["beautiful"] && !$0.pending }
         try await waitForLocalImage(in: webView)
         let imageSource = try await MermaidDiagramIntegrationHarness.evaluate(
             webView,

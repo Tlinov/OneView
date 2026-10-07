@@ -46,7 +46,7 @@ private func clickOutlineWhitespace(
         root.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         return root.bounds.width == width && view.window === window
-            && view.convert(view.bounds, to: root).height == root.bounds.height - 36
+            && view.convert(view.bounds, to: root).height == root.bounds.height
     }
     let row = try await openNativeOutline(in: window)
     #expect((row.window === window) == (width >= 541))
@@ -58,7 +58,7 @@ private func clickOutlineWhitespace(
     }
     try await returnFromOutlineJump(owner: owner, in: window)
     if width >= 541 {
-        try postOutlineNavigationClick(in: window)
+        try postOutlineNavigationCommand(in: window)
         try await waitForPDFPreparation { outlineNativeView(NSSegmentedControl.self, in: root) == nil }
     }
 }
@@ -103,7 +103,7 @@ func selectNativeOutlineWhitespace(
 
 @MainActor
 func openNativeOutline(in window: NSWindow) async throws -> (window: NSWindow, view: NSOutlineView) {
-    try postOutlineNavigationClick(in: window)
+    try postOutlineNavigationCommand(in: window)
     try await waitForPDFPreparation {
         outlineNativeView(NSSegmentedControl.self, in: NSApp.windows.filter(\.isVisible)) != nil
     }
@@ -111,7 +111,7 @@ func openNativeOutline(in window: NSWindow) async throws -> (window: NSWindow, v
     #expect(mode.view.segmentCount == 2)
     if mode.window === window, let root = window.contentView {
         let modeFrame = mode.view.convert(mode.view.bounds, to: root)
-        let gapBelowToolbar = root.bounds.maxY - 36 - modeFrame.maxY
+        let gapBelowToolbar = root.bounds.maxY - 58 - modeFrame.maxY
         #expect(gapBelowToolbar >= 0 && gapBelowToolbar <= 16)
     }
     let point = CGPoint(x: mode.view.bounds.minX + mode.view.bounds.width * 0.75, y: mode.view.bounds.midY)
@@ -132,13 +132,16 @@ func openNativeOutline(in window: NSWindow) async throws -> (window: NSWindow, v
 }
 
 @MainActor
-private func postOutlineNavigationClick(in window: NSWindow) throws {
-    let root = try #require(window.contentView)
-    #expect(!root.isFlipped)
-    // The mounted reader's toolbar reserves exactly 36 pt. Its first native
-    // control is centred at x=20, y=18 in that actual toolbar, not an AX proxy.
-    let point = CGPoint(x: root.bounds.minX + 20, y: root.bounds.maxY - 18)
-    try postOutlineClick(at: window.convertPoint(toScreen: root.convert(point, to: nil)), in: window)
+private func postOutlineNavigationCommand(in window: NSWindow) throws {
+    // Use the sidebar button's native key equivalent. Row activation below
+    // still goes through AppKit's mouse tracking on the rendered outline.
+    let event = try #require(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [.command, .control],
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil,
+        characters: "s", charactersIgnoringModifiers: "s", isARepeat: false, keyCode: 1
+    ))
+    NSApp.sendEvent(event)
 }
 
 @MainActor

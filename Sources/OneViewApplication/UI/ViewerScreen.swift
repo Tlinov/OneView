@@ -24,59 +24,66 @@ struct ViewerScreen: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if viewer.showsChrome {
+        content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
                 switch viewer.visibleFileState {
                 case let .presented(asset, presentation):
-                    ViewerFileHeader(asset: asset, presentation: presentation)
+                    ViewerChrome(asset: asset, presentation: presentation)
                 case let .failed(asset, _):
-                    ViewerFileHeader(asset: asset, presentation: nil)
+                    ViewerChrome(asset: asset, presentation: nil)
                 case .empty: EmptyView()
                 }
             }
-            if viewer.showsOpeningStatus { ViewerOpeningStatus(viewer: viewer) }
-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay {
-                    switch viewer.visibleFileState {
-                    case let .presented(asset, presentation):
-                        ViewerChrome(asset: asset, presentation: presentation)
-                    case let .failed(asset, _):
-                        ViewerChrome(asset: asset, presentation: nil)
-                    case .empty: EmptyView()
+            .overlay(alignment: .top) {
+                VStack(spacing: 8) {
+                    if viewer.showsChrome {
+                        switch viewer.visibleFileState {
+                        case let .presented(asset, presentation):
+                            if case .pdf = presentation { EmptyView() } else {
+                                ViewerFileHeader(asset: asset, presentation: presentation)
+                                    .id(asset.presentationSessionID)
+                            }
+                        case let .failed(asset, _):
+                            ViewerFileHeader(asset: asset, presentation: nil)
+                                .id(asset.presentationSessionID)
+                        case .empty: EmptyView()
+                        }
                     }
                 }
-        }
-        .background { viewerBackground }
-        .overlay {
-            if let failure = viewer.replacementFailure {
-                ViewerReplacementFailureNotice(
-                    assetName: failure.asset.name,
-                    message: failure.message
-                ) {
-                    viewer.presentOpenPanel()
+            }
+            .overlay(alignment: .bottom) {
+                if viewer.showsOpeningStatus {
+                    ViewerOpeningStatus(viewer: viewer).padding(.bottom, transientStatusBottomInset)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .padding(.top, 44)
-                .transition(.move(edge: .top).combined(with: .opacity))
             }
-        }
-        .overlay { PDFPasswordPromptView(prompt: viewer.pdfPasswordPrompt) }
-        .overlay {
-            if isDropTargeted {
-                dropHighlight
+            .background { viewerBackground }
+            .overlay(alignment: .bottom) {
+                if let failure = viewer.replacementFailure {
+                    ViewerReplacementFailureNotice(
+                        assetName: failure.asset.name,
+                        message: failure.message
+                    ) {
+                        viewer.presentOpenPanel()
+                    }
+                    .padding(.bottom, transientStatusBottomInset)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
-        }
-        .onChange(of: viewer.showsChrome) { _, _ in configureGeometry() }
-        .onChange(of: viewer.showsOpeningStatus) { _, _ in configureGeometry() }
-        .ignoresSafeArea()
-        .dropDestination(for: URL.self) { urls, _ in
-            let fileURLs = urls.filter(\.isFileURL)
-            guard !fileURLs.isEmpty else { return false }
-            viewer.open(fileURLs)
-            return true
-        } isTargeted: {
-            isDropTargeted = $0
-        }
+            .overlay { PDFPasswordPromptView(prompt: viewer.pdfPasswordPrompt) }
+            .overlay {
+                if isDropTargeted {
+                    dropHighlight
+                }
+            }
+            .ignoresSafeArea()
+            .dropDestination(for: URL.self) { urls, _ in
+                let fileURLs = urls.filter(\.isFileURL)
+                guard !fileURLs.isEmpty else { return false }
+                viewer.open(fileURLs)
+                return true
+            } isTargeted: {
+                isDropTargeted = $0
+            }
     }
 
     @ViewBuilder
@@ -151,6 +158,7 @@ struct ViewerScreen: View {
         case let .text(presentation):
             TextDocumentCanvas(
                 presentation: presentation,
+                showsControls: false,
                 command: controls.command,
                 windowScaler: presentationGeometry?.textWindowScaler ?? .inert,
                 horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
@@ -228,15 +236,17 @@ struct ViewerScreen: View {
             presentation: presentation,
             presentationID: MediaPresentationID(asset: asset),
             command: controls.command,
-            windowScaler: presentationGeometry?.pdfWindowScaler ?? .inert,
+            windowScaler: presentationGeometry?.windowScaler ?? .inert,
             fitWindow: fitWindow,
             navigateHorizontally: navigateHorizontally,
             canNavigateHorizontally: canNavigateHorizontally,
             horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
             accessibilityName: asset.name,
             presentationDidMount: presentationDidMount
-        ), showsControls: viewer.showsChrome)
-            .id(asset.presentationSessionID)
+        ), showsControls: viewer.showsChrome) { readerControls in
+            ViewerFileHeader(asset: asset, presentation: .pdf(presentation), pdfControls: readerControls)
+        }
+        .id(asset.presentationSessionID)
     }
 
     private func systemPreviewContent(
@@ -307,16 +317,16 @@ struct ViewerScreen: View {
 }
 
 private extension ViewerScreen {
+    var transientStatusBottomInset: CGFloat {
+        if case .text = viewer.committedPresentation { return 80 }
+        return viewer.committedPresentation?.capabilities.playback == nil ? 16 : 80
+    }
+
     func fitWindow(
         _ presentationID: MediaPresentationID,
         _ sourceGeometry: ImageSourceGeometry
     ) -> CGSize? {
-        presentationGeometry?.configureChrome(
-            shown: viewer.showsChrome,
-            presentation: viewer.committedPresentation,
-            openingStatus: viewer.showsOpeningStatus
-        )
-        return presentationGeometry?.fitPresentedImage(
+        presentationGeometry?.fitPresentedImage(
             presentationID,
             sourceGeometry: sourceGeometry,
             browsingSessionID: viewer.browsingSessionID
@@ -329,24 +339,11 @@ private extension ViewerScreen {
         _ presentationID: MediaPresentationID,
         _ sourceGeometry: ImageSourceGeometry
     ) -> CGSize? {
-        presentationGeometry?.configureChrome(
-            shown: viewer.showsChrome,
-            presentation: viewer.committedPresentation,
-            openingStatus: viewer.showsOpeningStatus
-        )
-        return presentationGeometry?.fitPresentedImage(
+        presentationGeometry?.fitPresentedImage(
             presentationID,
             sourceGeometry: sourceGeometry,
             browsingSessionID: viewer.browsingSessionID,
             animatesWindowTransition: false
-        )
-    }
-
-    func configureGeometry() {
-        presentationGeometry?.configureChrome(
-            shown: viewer.showsChrome,
-            presentation: viewer.committedPresentation,
-            openingStatus: viewer.showsOpeningStatus
         )
     }
 

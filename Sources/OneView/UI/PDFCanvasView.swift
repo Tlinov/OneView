@@ -36,6 +36,9 @@ final class PDFCanvasView: NSView {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        // SwiftUI can repeat the same proposal while reflecting PDFKit's
+        // viewport. Repositioning an unchanged canvas would invalidate it again.
+        guard newSize != frame.size else { return }
         let owner = pdfView.owner
         let anchor = owner?.fullScreenReadingAnchor == nil ? owner?.captureAnchor(at: nil) : nil
         super.setFrameSize(newSize)
@@ -113,6 +116,7 @@ final class PDFCanvasView: NSView {
         pdfView.document = nil
         pdfView.owner = nil
         removeFromSuperview()
+        pdfView.stopObservingViewport()
     }
 
     private func completeDisplayCycle(revision: UInt64) {

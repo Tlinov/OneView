@@ -16,7 +16,6 @@ final class ViewerPresentationGeometryController {
     var minimumContentSize: CGSize = .zero
     var fittedDisplayContext: ViewerDisplayContext?
     var zoomState: ViewerWindowZoomState?
-    var interfaceHeight: CGFloat = 0
     var windowMorphOperation: WindowMorphOperation?
 
     init(
@@ -60,6 +59,6 @@ final class ViewerPresentationGeometryController {
                 force: false,
                 intent: animatesWindowTransition ? .visibleImageChange : .immediate
             )
-        ).map { mediaViewport(in: $0) }
+        )
     }
 }

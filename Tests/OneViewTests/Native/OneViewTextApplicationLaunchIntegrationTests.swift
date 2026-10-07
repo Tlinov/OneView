@@ -183,7 +183,7 @@ extension OneViewApplicationLaunchIntegrationTests {
         #expect(abs(webViewFrame.minX - contentBounds.minX) * window.backingScaleFactor <= 1)
         #expect(abs(webViewFrame.minY - contentBounds.minY) * window.backingScaleFactor <= 1)
         #expect(abs(webViewFrame.width - contentBounds.width) * window.backingScaleFactor <= 1)
-        #expect(abs(webViewFrame.height - (contentBounds.height - 44)) * window.backingScaleFactor <= 1)
+        #expect(abs(webViewFrame.height - contentBounds.height) * window.backingScaleFactor <= 1)
         #expect(abs(surface.width - surface.editorWidth) * physicalScale <= 1)
         #expect(abs(surface.height - surface.editorHeight) * physicalScale <= 1)
         #expect(abs(webView.magnification - 1) < 0.000_001)

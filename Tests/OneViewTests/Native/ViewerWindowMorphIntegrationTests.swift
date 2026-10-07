@@ -6,8 +6,8 @@ import Testing
 @Suite(.serialized)
 struct ViewerWindowMorphIntegrationTests {
     @MainActor
-    @Test func visibleImageChangeMorphsTheRealWindowAroundItsCenter() throws {
-        let fixture = try makeFixture(shouldReduceMotion: false)
+    @Test func visibleImageChangeMorphsTheRealWindowAroundItsCenter() async throws {
+        let fixture = try await makeFixture(shouldReduceMotion: false)
         defer { fixture.close() }
 
         let sourceFrame = fixture.window.frame
@@ -28,55 +28,26 @@ struct ViewerWindowMorphIntegrationTests {
         )
         #expect(expectedDuration > 0.24)
 
-        let intermediateFrame = try #require(waitForIntermediateFrame(
+        let intermediateFrame = try #require(await waitForIntermediateFrame(
             in: fixture.window,
             from: sourceFrame,
             to: targetFrame,
             tolerance: fixture.pixelTolerance
         ))
-        #expect(abs(intermediateFrame.midX - sourceFrame.midX) <= fixture.pixelTolerance)
-        #expect(abs(intermediateFrame.midY - sourceFrame.midY) <= fixture.pixelTolerance)
+        expectCenteredNativeMorphFrame(
+            intermediateFrame,
+            from: sourceFrame,
+            backingScale: fixture.window.backingScaleFactor
+        )
 
-        runMainLoop(for: 1.2)
+        try await Task.sleep(for: .seconds(1.2))
         #expect(framesMatch(fixture.window.frame, targetFrame, tolerance: fixture.pixelTolerance))
+        #expect(fixture.controller.windowMorphOperation == nil)
     }
 
     @MainActor
-    @Test func rapidNavigationRetargetsTheExistingMorphToTheLatestShape() throws {
-        let fixture = try makeFixture(shouldReduceMotion: false)
-        defer { fixture.close() }
-
-        _ = fixture.controller.fitPresentedImage(
-            .asset(URL(fileURLWithPath: "/tmp/portrait.png")),
-            sourceGeometry: .points(fixture.portraitSize),
-            browsingSessionID: fixture.browsingSessionID
-        )
-        runMainLoop(for: 0.045)
-        let retargetSourceFrame = fixture.window.frame
-        let squareSide = max(360, min(
-            fixture.availableContentSize.width,
-            fixture.availableContentSize.height
-        ) * 0.42)
-        let squareSize = CGSize(width: squareSide, height: squareSide)
-        let targetContentSize = try #require(fixture.controller.fitPresentedImage(
-            .asset(URL(fileURLWithPath: "/tmp/square.png")),
-            sourceGeometry: .points(squareSize),
-            browsingSessionID: fixture.browsingSessionID
-        ))
-        let targetFrame = expectedFrame(
-            contentSize: targetContentSize,
-            sourceFrame: retargetSourceFrame,
-            window: fixture.window,
-            visibleFrame: fixture.visibleFrame
-        )
-
-        runMainLoop(for: 1.2)
-        #expect(framesMatch(fixture.window.frame, targetFrame, tolerance: fixture.pixelTolerance))
-    }
-
-    @MainActor
-    @Test func hiddenWindowAndReduceMotionApplyTheFinalShapeImmediately() throws {
-        let hiddenFixture = try makeFixture(shouldReduceMotion: false, showWindow: false)
+    @Test func hiddenWindowAndReduceMotionApplyTheFinalShapeImmediately() async throws {
+        let hiddenFixture = try await makeFixture(shouldReduceMotion: false, showWindow: false)
         defer { hiddenFixture.close() }
         let hiddenTarget = try #require(hiddenFixture.controller.fitPresentedImage(
             .asset(URL(fileURLWithPath: "/tmp/hidden-portrait.png")),
@@ -88,7 +59,7 @@ struct ViewerWindowMorphIntegrationTests {
                 == hiddenTarget
         )
 
-        let reducedFixture = try makeFixture(shouldReduceMotion: true)
+        let reducedFixture = try await makeFixture(shouldReduceMotion: true)
         defer { reducedFixture.close() }
         let reducedTarget = try #require(reducedFixture.controller.fitPresentedImage(
             .asset(URL(fileURLWithPath: "/tmp/reduced-portrait.png")),
@@ -102,8 +73,8 @@ struct ViewerWindowMorphIntegrationTests {
     }
 
     @MainActor
-    @Test func pagesRefinementAndKeepSizeStayImmediateAndStable() throws {
-        let fixture = try makeFixture(shouldReduceMotion: false)
+    @Test func pagesRefinementAndKeepSizeStayImmediateAndStable() async throws {
+        let fixture = try await makeFixture(shouldReduceMotion: false)
         defer { fixture.close() }
         let originalFrame = fixture.window.frame
         let pageAsset = ImageAsset(
@@ -135,7 +106,7 @@ struct ViewerWindowMorphIntegrationTests {
 
         let preferences = OneViewPreferences()
         preferences.windowBrowsingBehavior = .keepSize
-        let keepSizeFixture = try makeFixture(
+        let keepSizeFixture = try await makeFixture(
             shouldReduceMotion: false,
             preferences: preferences
         )
@@ -191,8 +162,8 @@ struct ViewerWindowMorphIntegrationTests {
         shouldReduceMotion: Bool,
         showWindow: Bool = true,
         preferences: OneViewPreferences = OneViewPreferences()
-    ) throws -> WindowMorphFixture {
-        _ = NSApplication.shared
+    ) async throws -> WindowMorphFixture {
+        NativeTestApplication.prepareForVisibleEvidence()
         let window = NSWindow(
             contentRect: CGRect(x: 200, y: 200, width: 640, height: 420),
             styleMask: [.titled, .resizable, .fullSizeContentView],
@@ -230,7 +201,12 @@ struct ViewerWindowMorphIntegrationTests {
             browsingSessionID: browsingSessionID
         )
         if showWindow {
-            window.orderFrontRegardless()
+            NativeTestApplication.present(window)
+            let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+            while window.backingScaleFactor != screen.backingScaleFactor, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(window.backingScaleFactor == screen.backingScaleFactor)
         }
         return WindowMorphFixture(
             window: window,
@@ -259,12 +235,8 @@ struct ViewerWindowMorphIntegrationTests {
             around: CGPoint(x: sourceFrame.midX, y: sourceFrame.midY),
             visibleFrame: visibleFrame
         )
-        let scale = max(window.backingScaleFactor, 1)
-        let minX = (proposedFrame.minX * scale).rounded() / scale
-        let minY = (proposedFrame.minY * scale).rounded() / scale
-        let maxX = (proposedFrame.maxX * scale).rounded() / scale
-        let maxY = (proposedFrame.maxY * scale).rounded() / scale
-        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        let scale = (window.screen ?? NSScreen.main)?.backingScaleFactor ?? window.backingScaleFactor
+        return ViewerWindowSizingPolicy().pixelAlignedFrame(proposedFrame, backingScale: scale)
     }
 
     private func decodedPage(
@@ -304,10 +276,10 @@ struct ViewerWindowMorphIntegrationTests {
         from sourceFrame: CGRect,
         to targetFrame: CGRect,
         tolerance: CGFloat
-    ) -> CGRect? {
-        let deadline = Date().addingTimeInterval(1)
-        while Date() < deadline {
-            runMainLoop(for: 0.01)
+    ) async throws -> CGRect? {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        while ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
             let frame = window.frame
             let leftSource = !framesMatch(frame, sourceFrame, tolerance: tolerance)
             let hasNotReachedTarget = !framesMatch(frame, targetFrame, tolerance: tolerance)
@@ -317,10 +289,133 @@ struct ViewerWindowMorphIntegrationTests {
         }
         return nil
     }
+}
+
+extension ViewerWindowMorphIntegrationTests {
+    private func expectCenteredNativeMorphFrame(
+        _ frame: CGRect,
+        from source: CGRect,
+        backingScale: CGFloat
+    ) {
+        // NSWindow's spring rounds origin and size independently to whole
+        // points. Changing odd/even dimensions can shift its center by 0.5 pt.
+        let centeredX = source.midX - frame.width / 2
+        let centeredY = source.midY - frame.height / 2
+        #expect(frame.minX == centeredX.rounded(.down) || frame.minX == centeredX.rounded(.up))
+        #expect(frame.minY == centeredY.rounded(.down) || frame.minY == centeredY.rounded(.up))
+        let maximumError = ReleasePerformanceBudgets.shared.manifest.interaction.maximumAnchorErrorPhysicalPixels
+        #expect(Double(abs(frame.midX - source.midX) * backingScale) <= maximumError)
+        #expect(Double(abs(frame.midY - source.midY) * backingScale) <= maximumError)
+    }
 
     @MainActor
-    private func runMainLoop(for duration: TimeInterval) {
-        RunLoop.main.run(until: Date().addingTimeInterval(duration))
+    @Test func rapidNavigationRetargetsTheExistingMorphToTheLatestShape() async throws {
+        let fixture = try await makeFixture(shouldReduceMotion: false)
+        defer { fixture.close() }
+
+        _ = fixture.controller.fitPresentedImage(
+            .asset(URL(fileURLWithPath: "/tmp/portrait.png")),
+            sourceGeometry: .points(fixture.portraitSize),
+            browsingSessionID: fixture.browsingSessionID
+        )
+        let firstOperationID = try #require(fixture.controller.windowMorphOperation?.id)
+        try await Task.sleep(for: .milliseconds(45))
+        let retargetSourceFrame = fixture.window.frame
+        let squareSide = max(360, min(
+            fixture.availableContentSize.width,
+            fixture.availableContentSize.height
+        ) * 0.42)
+        let squareSize = CGSize(width: squareSide, height: squareSide)
+        let targetContentSize = try #require(fixture.controller.fitPresentedImage(
+            .asset(URL(fileURLWithPath: "/tmp/square.png")),
+            sourceGeometry: .points(squareSize),
+            browsingSessionID: fixture.browsingSessionID
+        ))
+        let targetFrame = expectedFrame(
+            contentSize: targetContentSize,
+            sourceFrame: retargetSourceFrame,
+            window: fixture.window,
+            visibleFrame: fixture.visibleFrame
+        )
+
+        #expect(fixture.controller.windowMorphOperation?.id != firstOperationID)
+        #expect(framesMatch(fixture.window.frame, retargetSourceFrame, tolerance: fixture.pixelTolerance))
+        _ = try #require(await waitForIntermediateFrame(
+            in: fixture.window,
+            from: retargetSourceFrame,
+            to: targetFrame,
+            tolerance: fixture.pixelTolerance
+        ))
+        try await Task.sleep(for: .seconds(1.2))
+        #expect(framesMatch(fixture.window.frame, targetFrame, tolerance: fixture.pixelTolerance))
+        #expect(fixture.controller.windowMorphOperation == nil)
+    }
+
+    @MainActor
+    @Test func immediateReplacementStopsThePreviousMorphAtItsReachedFrame() async throws {
+        let fixture = try await makeFixture(shouldReduceMotion: false)
+        defer { fixture.close() }
+        let sourceFrame = fixture.window.frame
+        let portraitContent = try #require(fixture.controller.fitPresentedImage(
+            .asset(URL(fileURLWithPath: "/tmp/portrait.png")),
+            sourceGeometry: .points(fixture.portraitSize),
+            browsingSessionID: fixture.browsingSessionID
+        ))
+        let portraitFrame = expectedFrame(
+            contentSize: portraitContent, sourceFrame: sourceFrame,
+            window: fixture.window, visibleFrame: fixture.visibleFrame
+        )
+        _ = try #require(await waitForIntermediateFrame(
+            in: fixture.window, from: sourceFrame, to: portraitFrame, tolerance: fixture.pixelTolerance
+        ))
+        let reachedFrame = fixture.window.frame
+        let immediateContent = try #require(fixture.controller.fitPresentedImage(
+            .asset(URL(fileURLWithPath: "/tmp/immediate-square.png")),
+            sourceGeometry: .points(CGSize(width: 500, height: 500)),
+            browsingSessionID: fixture.browsingSessionID,
+            animatesWindowTransition: false
+        ))
+        let immediateFrame = expectedFrame(
+            contentSize: immediateContent, sourceFrame: reachedFrame,
+            window: fixture.window, visibleFrame: fixture.visibleFrame
+        )
+        #expect(fixture.controller.windowMorphOperation == nil)
+        #expect(framesMatch(fixture.window.frame, immediateFrame, tolerance: fixture.pixelTolerance))
+        try await Task.sleep(for: .seconds(1.2))
+        #expect(framesMatch(fixture.window.frame, immediateFrame, tolerance: fixture.pixelTolerance))
+    }
+
+    @MainActor
+    @Test func windowZoomCancelsTheMorphBeforePlanningItsGeometry() async throws {
+        let fixture = try await makeFixture(shouldReduceMotion: false)
+        defer { fixture.close() }
+        let sourceFrame = fixture.window.frame
+        let portraitContent = try #require(fixture.controller.fitPresentedImage(
+            .asset(URL(fileURLWithPath: "/tmp/portrait.png")),
+            sourceGeometry: .points(fixture.portraitSize),
+            browsingSessionID: fixture.browsingSessionID
+        ))
+        let portraitFrame = expectedFrame(
+            contentSize: portraitContent, sourceFrame: sourceFrame,
+            window: fixture.window, visibleFrame: fixture.visibleFrame
+        )
+        _ = try #require(await waitForIntermediateFrame(
+            in: fixture.window, from: sourceFrame, to: portraitFrame, tolerance: fixture.pixelTolerance
+        ))
+        let reachedFrame = fixture.window.frame
+        let plan = try #require(fixture.controller.planWindowZoom(window: fixture.window, factor: 0.85))
+        #expect(fixture.controller.windowMorphOperation == nil)
+        #expect(framesMatch(plan.sourceFrame, reachedFrame, tolerance: fixture.pixelTolerance))
+        let transition = try #require(fixture.controller.commitWindowZoom(window: fixture.window, plan: plan))
+        let zoomedFrame = fixture.window.frame
+        #expect(transition.contentSize == fixture.window.contentRect(forFrameRect: zoomedFrame).size)
+        #expect(abs(zoomedFrame.width - plan.targetFrame.width) <= fixture.pixelTolerance)
+        #expect(abs(zoomedFrame.height - plan.targetFrame.height) <= fixture.pixelTolerance)
+        #expect(fixture.controller.zoomState?.anchor == plan.anchor)
+        try await Task.sleep(for: .seconds(1.2))
+        #expect(fixture.window.frame == zoomedFrame)
+        #expect(fixture.controller.zoomState?.frame == zoomedFrame)
+        #expect(fixture.controller.zoomState?.anchor == plan.anchor)
     }
 }
 

@@ -1,6 +1,5 @@
 import AppKit
 import OneView
-import SwiftUI
 
 @MainActor
 final class ViewerPresentationGeometryController {
@@ -18,6 +17,7 @@ final class ViewerPresentationGeometryController {
     var fittedDisplayContext: ViewerDisplayContext?
     var zoomState: ViewerWindowZoomState?
     var interfaceHeight: CGFloat = 0
+    var windowMorphOperation: WindowMorphOperation?
 
     init(
         preferences: OneViewPreferences = OneViewPreferences(),
@@ -34,7 +34,12 @@ final class ViewerPresentationGeometryController {
     }
 
     func attach(to window: NSWindow) {
+        stopWindowMorph()
         self.window = window
+    }
+
+    isolated deinit {
+        stopWindowMorph()
     }
 
     func fitPresentedImage(

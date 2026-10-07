@@ -233,6 +233,7 @@ extension ViewerPresentationGeometryController {
         intent: ViewerFitIntent = .immediate
     ) -> CGSize {
         guard !window.styleMask.contains(.fullScreen) else {
+            stopWindowMorph()
             return window.contentRect(forFrameRect: window.frame).size
         }
         fittedDisplayContext = ViewerDisplayContext(
@@ -242,6 +243,7 @@ extension ViewerPresentationGeometryController {
         if request == fittedRequest, !force {
             return window.contentRect(forFrameRect: window.frame).size
         }
+        stopWindowMorph()
         let previousRequest = fittedRequest
         let preservesExistingFileFrame = preserveCurrentFrame
             && fittedRequest?.subject.representsFile == true
@@ -292,66 +294,5 @@ extension ViewerPresentationGeometryController {
             previousRequest: previousRequest,
             intent: intent
         )
-    }
-
-    private func applyWindowFrame(
-        _ proposedFrame: CGRect,
-        to window: NSWindow,
-        previousRequest: ViewerFitRequest?,
-        intent: ViewerFitIntent
-    ) -> CGSize {
-        let backingScale = fittedRequest?.backingScale ?? window.backingScaleFactor
-        let targetFrame = policy.pixelAlignedFrame(proposedFrame, backingScale: backingScale)
-        fittedFrameSize = targetFrame.size
-        let shouldMorph = shouldMorphWindow(
-            from: previousRequest,
-            intent: intent,
-            targetFrame: targetFrame,
-            window: window
-        )
-        let achievedFrame: CGRect
-        if shouldMorph {
-            let duration = morphTimingPolicy.duration(from: window.frame, to: targetFrame)
-            let signposter = PresentationInstrumentation.signposter
-            let interval = signposter.beginInterval("WindowMorph", id: signposter.makeSignpostID())
-            NSAnimationContext.animate(.smooth(duration: duration)) {
-                window.animator().setFrame(targetFrame, display: true)
-            } completion: {
-                signposter.endInterval("WindowMorph", interval)
-            }
-            achievedFrame = targetFrame
-        } else {
-            window.setFrame(targetFrame, display: true)
-            achievedFrame = window.frame
-        }
-        zoomState = ViewerWindowZoomState(
-            magnification: 1,
-            frame: achievedFrame,
-            anchor: CGPoint(x: achievedFrame.midX, y: achievedFrame.midY)
-        )
-        return window.contentRect(forFrameRect: achievedFrame).size
-    }
-
-    private func shouldMorphWindow(
-        from previousRequest: ViewerFitRequest?,
-        intent: ViewerFitIntent,
-        targetFrame: CGRect,
-        window: NSWindow
-    ) -> Bool {
-        guard intent == .visibleImageChange,
-              preferences.windowBrowsingBehavior == .fitEachFile,
-              let previousRequest,
-              let request = fittedRequest,
-              case let .mediaSession(previousSessionID) = previousRequest.subject,
-              case let .mediaSession(nextSessionID) = request.subject,
-              previousSessionID != nextSessionID,
-              window.isVisible,
-              !window.isMiniaturized,
-              window.screen != nil,
-              !window.styleMask.contains(.fullScreen),
-              !shouldReduceMotion()
-        else { return false }
-        let tolerance = 0.5 / max(request.backingScale, 1)
-        return !framesMatch(window.frame, targetFrame, tolerance: tolerance)
     }
 }

@@ -69,6 +69,7 @@ extension ViewerPresentationGeometryController {
         window: NSWindow,
         plan: ViewerWindowZoomPlan
     ) -> ViewerWindowZoomTransition? {
+        stopWindowMorph()
         guard preferences.zoomBehavior == .windowThenCanvas,
               fittedRequest != nil,
               !window.styleMask.contains(.fullScreen)
@@ -95,6 +96,7 @@ extension ViewerPresentationGeometryController {
         screenAnchor requestedScreenAnchor: CGPoint?,
         display requestedDisplay: ViewerDisplayContext?
     ) -> ViewerWindowScaleContext? {
+        stopWindowMorph()
         guard preferences.zoomBehavior == .windowThenCanvas,
               fittedRequest != nil,
               !window.styleMask.contains(.fullScreen),
@@ -299,6 +301,7 @@ extension ViewerPresentationGeometryController {
     }
 
     func noteManualResize(of window: NSWindow) {
+        stopWindowMorph()
         guard fittedRequest != nil, !window.styleMask.contains(.fullScreen) else { return }
         fittedFrameSize = window.frame.size
         zoomState = ViewerWindowZoomState(

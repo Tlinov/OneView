@@ -188,16 +188,7 @@ def native_test_runtime(
 
     product_directory = Path(lines[-1])
     bundle = built_test_bundle(product_directory, target)
-    info_path = bundle / "Contents" / "Info.plist"
-    if not info_path.is_file():
-        raise GateError(f"missing built test bundle: {bundle}")
-    with info_path.open("rb") as stream:
-        executable_name = plistlib.load(stream).get("CFBundleExecutable")
-    if not isinstance(executable_name, str) or not executable_name:
-        raise GateError(f"test bundle has no executable: {bundle}")
-    executable = bundle / "Contents" / "MacOS" / executable_name
-    if not executable.is_file():
-        raise GateError(f"missing test bundle executable: {executable}")
+    executable = built_test_executable(bundle)
 
     swift = Path(command_output(["/usr/bin/xcrun", "--find", "swift"]))
     toolchain_usr = swift.parent.parent
@@ -247,6 +238,23 @@ def built_test_bundle(product_directory: Path, target: str) -> Path:
     if len(bundles) != 1:
         raise GateError(f"cannot identify built test bundle for {target}: {bundles}")
     return bundles[0]
+
+
+def built_test_executable(bundle: Path) -> Path:
+    # Native SwiftPM bundles omit Info.plist and name the binary after the
+    # bundle. Xcode-built bundles declare that same executable in their plist.
+    info_path = bundle / "Contents" / "Info.plist"
+    if info_path.is_file():
+        with info_path.open("rb") as stream:
+            executable_name = plistlib.load(stream).get("CFBundleExecutable")
+        if not isinstance(executable_name, str) or not executable_name:
+            raise GateError(f"test bundle has no executable: {bundle}")
+    else:
+        executable_name = bundle.stem
+    executable = bundle / "Contents" / "MacOS" / executable_name
+    if not executable.is_file():
+        raise GateError(f"missing test bundle executable: {executable}")
+    return executable
 
 
 def native_suite_arguments(
@@ -363,6 +371,24 @@ def self_test() -> None:
         package_bundle.mkdir()
         if built_test_bundle(products, TARGETS["native"]) != package_bundle:
             raise GateError("self-test lost the package test bundle")
+        native_binary = package_bundle / "Contents" / "MacOS" / package_bundle.stem
+        native_binary.parent.mkdir(parents=True)
+        native_binary.touch()
+        if built_test_executable(package_bundle) != native_binary:
+            raise GateError("self-test lost the native bundle executable")
+        info_path = package_bundle / "Contents" / "Info.plist"
+        declared_binary = native_binary.with_name("DeclaredTests")
+        declared_binary.touch()
+        info_path.write_bytes(plistlib.dumps({"CFBundleExecutable": declared_binary.name}))
+        if built_test_executable(package_bundle) != declared_binary:
+            raise GateError("self-test ignored the declared bundle executable")
+        declared_binary.unlink()
+        try:
+            built_test_executable(package_bundle)
+        except GateError:
+            pass
+        else:
+            raise GateError("self-test accepted a missing test executable")
         target_bundle = products / f"{TARGETS['native']}.xctest"
         target_bundle.mkdir()
         if built_test_bundle(products, TARGETS["native"]) != target_bundle:

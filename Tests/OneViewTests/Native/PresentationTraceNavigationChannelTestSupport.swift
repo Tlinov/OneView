@@ -47,6 +47,7 @@ func launchTraceViewer(
     delegate: OneViewApplicationDelegate,
     files: [URL]
 ) throws -> NSWindow {
+    NativeTestApplication.prepareForVisibleEvidence()
     let application = NSApplication.shared
     let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
     delegate.application(application, open: files)

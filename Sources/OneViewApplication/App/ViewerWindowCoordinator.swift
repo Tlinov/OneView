@@ -290,7 +290,13 @@ final class ViewerWindowCoordinator {
 
     private func present(_ window: NSWindow) {
         if window.isMiniaturized { window.deminiaturize(nil) }
-        NSApp.activate()
+        if presentationTraceChannel != nil {
+            // The explicit profiling launch has no Launch Services foreground
+            // donor. Qualify its real visible window before measuring frames.
+            NSApp.activate(ignoringOtherApps: true)
+        } else {
+            NSApp.activate()
+        }
         window.makeKeyAndOrderFront(nil)
     }
 

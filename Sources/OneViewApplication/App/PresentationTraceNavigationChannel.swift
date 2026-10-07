@@ -165,15 +165,14 @@ final class PresentationTraceNavigationChannel {
               viewer.pendingCandidate == nil,
               viewer.presentationHandoff == nil
         else { return }
-        let openingUnavailable: Bool
-        switch viewer.state {
+        let openingUnavailable: Bool = switch viewer.state {
         case .failed:
-            openingUnavailable = true
+            true
         case .empty:
             // A startup-ready request can precede the initial file intent.
-            openingUnavailable = pendingRequest.expectedAsset != nil
+            pendingRequest.expectedAsset != nil
         case let .presented(asset, _):
-            openingUnavailable = viewer.replacementFailure != nil
+            viewer.replacementFailure != nil
                 || pendingRequest.expectedAsset.map {
                     $0.presentationSessionID != asset.presentationSessionID
                 } == true

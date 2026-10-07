@@ -10,6 +10,7 @@ struct SVGPresentationIntegrationTests {
     @Test func initialFitStagesOneScaleBeforeReadinessAndConfirmsItsFirstFrame() async throws {
         let fixture = try LiveSVGFixture()
         defer { fixture.cleanUp() }
+        let source = try SVGPreparedSourceLoader.loadSynchronously(fixture.url)
         var liveFrameReceiptCount = 0
         var snapshotCount = 0
         let frameProbe = WebKitFrameProbe(
@@ -22,11 +23,13 @@ struct SVGPresentationIntegrationTests {
                 completion(.success([
                     "width": webView.bounds.width / webView.magnification,
                     "height": webView.bounds.height / webView.magnification,
+                    "rootWidth": source.sourceGeometry.size.width,
+                    "rootHeight": source.sourceGeometry.size.height,
                 ]))
             }
         )
         let presentation = try SVGPresentationController(
-            source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
+            source: source,
             autoplay: false,
             frameProbe: frameProbe
         )
@@ -51,24 +54,21 @@ struct SVGPresentationIntegrationTests {
         try await Task.sleep(for: .milliseconds(20))
         let stagedMagnification = scrollView.presentationMagnification
         #expect(abs(presentation.canvasView.renderingScale - stagedMagnification) < 0.001)
-        #expect(liveFrameReceiptCount == 0)
-        #expect(snapshotCount == 0)
+        #expect(liveFrameReceiptCount == 0 && snapshotCount == 0)
 
         try await presentation.prepare()
 
-        let runtimeViewport = try #require(
-            try await presentation.evaluateInSVGDocument(
-                """
-                ({
-                  overflow: getComputedStyle(document.documentElement).overflow,
-                  installed: Boolean(window.__oneviewViewportStyle)
-                })
-                """
-            ) as? [String: Any]
+        let runtimeValue = try await presentation.evaluateInSVGDocument(
+            """
+            ({
+              overflow: getComputedStyle(document.documentElement).overflow,
+              installed: Boolean(window.__oneviewViewportStyle)
+            })
+            """
         )
+        let runtimeViewport = try #require(runtimeValue as? [String: Any])
         #expect(abs(presentation.canvasView.renderingScale - stagedMagnification) < 0.001)
-        #expect(liveFrameReceiptCount == 1)
-        #expect(snapshotCount == 1)
+        #expect(liveFrameReceiptCount == 1 && snapshotCount == 1)
         #expect(runtimeViewport["overflow"] as? String == "hidden")
         #expect(runtimeViewport["installed"] as? Bool == true)
     }

@@ -207,10 +207,15 @@ extension SVGPresentationIntegrationTests {
         scrollView.changeMagnification(by: 1.5)
 
         let expectedMagnification = fittedMagnification * 1.5
-        for subview in presentation.canvasView.subviews {
-            #expect(abs(subview.frame.width - presentation.canvasView.bounds.width) < 0.001)
-            #expect(abs(subview.frame.height - presentation.canvasView.bounds.height) < 0.001)
-        }
+        let canvas = presentation.canvasView
+        let nativeDrawable = CGRect(
+            origin: canvas.bounds.origin,
+            size: CGSize(width: ceil(canvas.bounds.width), height: ceil(canvas.bounds.height))
+        )
+        #expect(canvas.renderingView.frame == nativeDrawable)
+        #expect(canvas.inputSurface.frame == canvas.bounds)
+        #expect(canvas.nativeSurfaceGeometry.visibleFrame == canvas.bounds)
+        #expect(canvas.layer?.masksToBounds == true)
         let enlargedEdge = CGPoint(
             x: presentation.canvasView.bounds.maxX - 1,
             y: presentation.canvasView.bounds.midY

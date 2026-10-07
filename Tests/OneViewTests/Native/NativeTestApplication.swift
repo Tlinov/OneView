@@ -33,30 +33,39 @@ enum NativeTestApplication {
     ) async throws -> Result {
         let application = NSApplication.shared
         let previousPolicy = application.activationPolicy()
-        let previousForeground = NSWorkspace.shared.frontmostApplication
+        var previousForeground = NSWorkspace.shared.frontmostApplication
         defer {
             let ownsForeground = NSWorkspace.shared.frontmostApplication?.processIdentifier
                 == ProcessInfo.processInfo.processIdentifier
+            let restoresForeground = ownsForeground
+                && previousForeground?.processIdentifier != ProcessInfo.processInfo.processIdentifier
+            if restoresForeground, let previousForeground {
+                application.yieldActivation(to: previousForeground)
+            }
             _ = application.setActivationPolicy(previousPolicy)
-            if ownsForeground, previousForeground?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            if restoresForeground {
                 _ = previousForeground?.activate(options: [])
             }
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        if !application.isRunning {
+            prepareForVisibleEvidence()
+            while !application.isRunning {
+                guard ContinuousClock.now < deadline else {
+                    throw InputFocusError.keyWindowUnavailable(inputFocusDiagnostic(window))
+                }
+                await Task.yield()
+            }
+            previousForeground = NSWorkspace.shared.frontmostApplication
         }
         guard application.setActivationPolicy(.accessory) else {
             throw InputFocusError.activationPolicyRejected
         }
+        // A CLI test host has no foreground donor for cooperative activation.
+        // Input acceptance explicitly owns focus only for this restored scope.
+        application.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        // Establish the native responder window directly. Application
-        // activation is cooperative and need not grant foreground ownership.
-        window.makeKey()
-        await Task.yield()
-        if application.keyWindow !== window {
-            application.activate()
-            window.makeKeyAndOrderFront(nil)
-            window.makeKey()
-        }
-        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
-        while application.keyWindow !== window || !window.isKeyWindow {
+        while !application.isActive || application.keyWindow !== window || !window.isKeyWindow {
             guard ContinuousClock.now < deadline else {
                 throw InputFocusError.keyWindowUnavailable(inputFocusDiagnostic(window))
             }

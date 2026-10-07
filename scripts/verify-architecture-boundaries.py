@@ -141,10 +141,12 @@ def native_input_focus_lines(relative: Path, text: str) -> range:
     saved_state = body[:defer.start()]
     restoration_start = body.index("{", defer.start())
     restoration = body[restoration_start:swift_block_end(body, restoration_start)]
-    if not all(required in saved_state for required in (
-        "let previousPolicy = application.activationPolicy()",
-        "let previousForeground = NSWorkspace.shared.frontmostApplication",
-    )) or not all(required in restoration for required in (
+    captures_foreground = re.search(
+        r"\b(?:let|var)\s+previousForeground\s*=\s*NSWorkspace\.shared\.frontmostApplication\b",
+        saved_state,
+    )
+    if "let previousPolicy = application.activationPolicy()" not in saved_state \
+            or captures_foreground is None or not all(required in restoration for required in (
         "application.setActivationPolicy(previousPolicy)",
         "previousForeground?.activate(options: [])",
     )):
@@ -248,6 +250,7 @@ def self_test() -> None:
             "regular test application": "NSApplication.shared.setActivationPolicy(.regular)\n",
             "accessory test application": "NSApplication.shared.setActivationPolicy(.accessory)\n",
             "active test application": "NSApp.activate()\n",
+            "forced active test application": "NSApp.activate(ignoringOtherApps: true)\n",
         }.items():
             evidence.write_text(mutation, encoding="utf-8")
             try:
@@ -274,20 +277,30 @@ enum NativeTestApplication {
             _ = previousForeground?.activate(options: [])
         }
         _ = application.setActivationPolicy(.accessory)
-        application.activate()
+        application.activate(ignoringOtherApps: true)
         return try await operation()
     }
 }
 """
         input_owner.write_text(scoped_input, encoding="utf-8")
         verify(root, Path("scripts/unchecked.json"))
+        input_owner.write_text(scoped_input.replace("let previousForeground", "var previousForeground"), encoding="utf-8")
+        verify(root, Path("scripts/unchecked.json"))
         for label, mutation in {
             "accessory outside input scope": scoped_input + "application.setActivationPolicy(.accessory)\n",
             "activation outside input scope": scoped_input + "application.activate()\n",
+            "forced activation outside input scope": (
+                scoped_input + "application.activate(ignoringOtherApps: true)\n"
+            ),
             "accessory in render-only preparation": scoped_input.replace(
                 "enum NativeTestApplication {", "enum NativeTestApplication {\n"
                 "    static func prepareForVisibleEvidence() {\n"
                 "        application.setActivationPolicy(.accessory)\n    }"
+            ),
+            "forced activation in render-only preparation": scoped_input.replace(
+                "enum NativeTestApplication {", "enum NativeTestApplication {\n"
+                "    static func prepareForVisibleEvidence() {\n"
+                "        application.activate(ignoringOtherApps: true)\n    }"
             ),
             "regular inside input scope": scoped_input.replace(".accessory", ".regular"),
             "missing deferred policy restoration": scoped_input.replace(
@@ -295,6 +308,10 @@ enum NativeTestApplication {
             ),
             "missing deferred foreground restoration": scoped_input.replace(
                 "previousForeground?.activate(options: [])", "previousForeground?.isActive"
+            ),
+            "missing foreground capture": scoped_input.replace(
+                "let previousForeground = NSWorkspace.shared.frontmostApplication",
+                "let previousForeground: NSRunningApplication? = nil",
             ),
         }.items():
             input_owner.write_text(mutation, encoding="utf-8")

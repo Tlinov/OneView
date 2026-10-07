@@ -105,6 +105,63 @@ struct PresentationTraceNavigationChannelTests {
     }
 
     @MainActor
+    @Test func readyRepliesWhenColdOpeningFailsInsteadOfWaitingForAMount() async throws {
+        let files = try makeTraceRasterFiles()
+        defer { try? FileManager.default.removeItem(at: files.directory) }
+        let factory = PresentationCandidateFactory(buildOverride: { _, _ in
+            throw PresentationPreparationError.unreadable
+        })
+        let viewer = ViewerModel(candidateFactory: factory)
+        let transport = TraceTestTransport()
+        let channel = try #require(PresentationTraceNavigationChannel(
+            namespace: UUID().uuidString.lowercased(),
+            transport: transport
+        ))
+        try channel.start(viewer: viewer)
+        defer { channel.stop() }
+        let requestID = UUID()
+        let response = transport.send(command: .ready, requestID: requestID)
+        #expect(response.responses.isEmpty)
+
+        viewer.open(files.first)
+        try await traceWaitUntil { response.responses.count == 1 }
+        #expect(response.responses.map(\.acknowledgement) == [.unavailable])
+        #expect(response.responses.first?.requestID == requestID)
+        #expect(transport.send(command: .ready, requestID: requestID).responses == response.responses)
+        #expect(transport.send(command: .ready).responses.map(\.acknowledgement) == [.unavailable])
+    }
+
+    @MainActor
+    @Test func readyRepliesWhenColdOpeningIsCancelledWithoutChangingTheEmptySurface() async throws {
+        let files = try makeTraceRasterFiles()
+        defer { try? FileManager.default.removeItem(at: files.directory) }
+        let gate = TraceRasterDecodeGate()
+        let viewer = ViewerModel(
+            pipeline: RasterPipeline(decoder: TraceRasterDecoder(delayedURL: files.first, gate: gate)),
+            presentationResolver: presentationResolverFixture(.raster)
+        )
+        let transport = TraceTestTransport()
+        let channel = try #require(PresentationTraceNavigationChannel(
+            namespace: UUID().uuidString.lowercased(),
+            transport: transport
+        ))
+        try channel.start(viewer: viewer)
+        defer { channel.stop() }
+        viewer.open(files.first)
+        await gate.waitUntilStarted()
+        let response = transport.send(command: .ready)
+        #expect(response.responses.isEmpty)
+
+        viewer.cancelOpening()
+        await gate.release()
+        try await traceWaitUntil { response.responses.count == 1 }
+        #expect(response.responses.map(\.acknowledgement) == [.unavailable])
+        #expect(viewer.pendingAsset == nil)
+        #expect(viewer.pendingCandidate == nil)
+        if case .empty = viewer.state {} else { Issue.record("Cancelled cold opening changed the empty surface") }
+    }
+
+    @MainActor
     @Test func delayedRasterNavigationRepliesOnlyAfterTheExactSurfaceMount() async throws {
         let files = try makeTraceRasterFiles()
         let directory = files.directory

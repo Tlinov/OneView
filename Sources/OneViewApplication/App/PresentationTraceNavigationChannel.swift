@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import OneView
 import OSLog
@@ -9,13 +10,14 @@ import OSLog
 final class PresentationTraceNavigationChannel {
     private struct PendingRequest {
         let request: PresentationTraceWireProtocol.Request
-        let expectedAsset: ImageAsset?
+        var expectedAsset: ImageAsset?
         var responseSinks: [PresentationTraceResponseSink]
     }
 
     private let namespace: String
     private let transport: any PresentationTraceTransport
     private weak var viewer: ViewerModel?
+    private var openingObservation: AnyCancellable?
     private var pendingRequest: PendingRequest?
     private var lastMountedAsset: ImageAsset?
     private var lastMountedFamily: PresentationTraceWireProtocol.Family?
@@ -39,11 +41,24 @@ final class PresentationTraceNavigationChannel {
         try transport.start(namespace: namespace) { [weak self] payload, responseSink in
             self?.receive(payload, responseSink: responseSink)
         }
+        openingObservation = viewer.$pendingAsset.sink { [weak self] asset in
+            guard let self else { return }
+            if let asset, pendingRequest?.expectedAsset == nil {
+                pendingRequest?.expectedAsset = asset
+            }
+            guard asset == nil else { return }
+            // @Published emits before assignment. Inspect the completed opening
+            // after its failure or cancellation has restored the visible state.
+            DispatchQueue.main.async { [weak self] in
+                self?.completeUnavailableOpeningIfNeeded()
+            }
+        }
     }
 
     func stop() {
         endMeasurementIfNeeded()
         transport.stop()
+        openingObservation = nil
         viewer = nil
         pendingRequest = nil
         lastMountedAsset = nil
@@ -137,10 +152,34 @@ final class PresentationTraceNavigationChannel {
         } else {
             pendingRequest = PendingRequest(
                 request: request,
-                expectedAsset: nil,
+                expectedAsset: viewer.pendingAsset ?? viewer.selectedAsset,
                 responseSinks: [responseSink]
             )
+            completeUnavailableOpeningIfNeeded()
         }
+    }
+
+    private func completeUnavailableOpeningIfNeeded() {
+        guard let pendingRequest, let viewer,
+              viewer.pendingAsset == nil,
+              viewer.pendingCandidate == nil,
+              viewer.presentationHandoff == nil
+        else { return }
+        let openingUnavailable: Bool
+        switch viewer.state {
+        case .failed:
+            openingUnavailable = true
+        case .empty:
+            // A startup-ready request can precede the initial file intent.
+            openingUnavailable = pendingRequest.expectedAsset != nil
+        case let .presented(asset, _):
+            openingUnavailable = viewer.replacementFailure != nil
+                || pendingRequest.expectedAsset.map {
+                    $0.presentationSessionID != asset.presentationSessionID
+                } == true
+        }
+        guard openingUnavailable else { return }
+        complete(pendingRequest.request, acknowledgement: .unavailable)
     }
 
     private func receivePause(

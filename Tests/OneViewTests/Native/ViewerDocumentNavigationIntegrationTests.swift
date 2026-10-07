@@ -8,17 +8,17 @@ import Testing
 @Suite(.serialized)
 struct ViewerDocumentNavigationIntegrationTests {
     @Test func nativePDFReadingJourneyKeepsOneOwnerAndFocusBasedNavigation() async throws {
-        let harness = try await PDFNavigationHarness.open()
+        let harness = try await ViewerDocumentNavigationHarness.openPDF()
         defer { harness.close() }
         try await assertContinuousWheelScrolling(harness)
         try await assertPageCommands(harness)
-        assertPageCommandsDuringReplacement(harness)
+        try assertPageCommandsDuringReplacement(harness)
         try await assertThumbnailSize(harness)
         try assertFocusBasedFileNavigation(harness)
     }
 
-    private func assertContinuousWheelScrolling(_ harness: PDFNavigationHarness) async throws {
-        let pdf = harness.pdf
+    private func assertContinuousWheelScrolling(_ harness: ViewerDocumentNavigationHarness) async throws {
+        let pdf = try #require(harness.pdf)
         let view = pdf.canvasView.pdfView
         let scroll = try #require(view.nativeScrollView)
         pdf.setScale(3)
@@ -38,8 +38,8 @@ struct ViewerDocumentNavigationIntegrationTests {
         #expect(!containsImageCanvas(in: pdf.canvasView))
     }
 
-    private func assertPageCommands(_ harness: PDFNavigationHarness) async throws {
-        let pdf = harness.pdf
+    private func assertPageCommands(_ harness: ViewerDocumentNavigationHarness) async throws {
+        let pdf = try #require(harness.pdf)
         let canvas = pdf.canvasView
         pdf.setScale(2)
         let scale = pdf.scale
@@ -63,8 +63,9 @@ struct ViewerDocumentNavigationIntegrationTests {
         #expect(harness.window.frame == frame)
     }
 
-    private func assertPageCommandsDuringReplacement(_ harness: PDFNavigationHarness) {
+    private func assertPageCommandsDuringReplacement(_ harness: ViewerDocumentNavigationHarness) throws {
         let viewer = harness.viewer
+        let pdf = try #require(harness.pdf)
         let originalCatalog = viewer.catalog
         let originalIndex = viewer.selectedIndex
         let next = ImageAsset(url: harness.directory.appendingPathComponent("pending.pdf"))
@@ -79,13 +80,14 @@ struct ViewerDocumentNavigationIntegrationTests {
         #expect(viewer.canShowNextFrame)
         let menu = OneViewMenuController(viewer: viewer, controls: ViewerControls())
         menu.nextFrame()
-        #expect(harness.pdf.pageIndex == 1)
+        #expect(pdf.pageIndex == 1)
         #expect(viewer.pendingAsset?.id == next.id)
         menu.previousFrame()
-        #expect(harness.pdf.pageIndex == 0)
+        #expect(pdf.pageIndex == 0)
     }
 
-    private func assertFocusBasedFileNavigation(_ harness: PDFNavigationHarness) throws {
+    private func assertFocusBasedFileNavigation(_ harness: ViewerDocumentNavigationHarness) throws {
+        let pdf = try #require(harness.pdf)
         let input = ViewerFileNavigationInput(window: harness.window, viewer: harness.viewer)
         let event = try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
@@ -93,21 +95,21 @@ struct ViewerDocumentNavigationIntegrationTests {
             characters: "\u{F703}", charactersIgnoringModifiers: "\u{F703}",
             isARepeat: false, keyCode: 124
         ))
-        harness.window.makeFirstResponder(harness.pdf.canvasView.pdfView)
+        harness.window.makeFirstResponder(pdf.canvasView.pdfView)
         #expect(input.consume(event))
-        #expect(harness.pdf.pageIndex == 0)
+        #expect(pdf.pageIndex == 0)
 
         let field = NSTextField(frame: CGRect(x: 20, y: 20, width: 200, height: 24))
         harness.window.contentView?.addSubview(field)
         harness.window.makeFirstResponder(field)
         #expect(!input.consume(event))
-        #expect(harness.pdf.pageIndex == 0)
+        #expect(pdf.pageIndex == 0)
         harness.window.makeFirstResponder(nil)
         field.removeFromSuperview()
         #expect(input.consume(event))
     }
 
-    private func assertThumbnailSize(_ harness: PDFNavigationHarness) async throws {
+    private func assertThumbnailSize(_ harness: ViewerDocumentNavigationHarness) async throws {
         let asset = try #require(harness.viewer.visibleFileContext?.asset)
         let preview = await harness.viewer.documentPagePreviews.image(for: asset, at: 1, maxPixelSize: 160)
         let image = try #require(preview)
@@ -136,29 +138,30 @@ struct ViewerDocumentNavigationIntegrationTests {
 }
 
 @MainActor
-private final class PDFNavigationHarness {
+final class ViewerDocumentNavigationHarness {
     let viewer: ViewerModel
     let delegate: OneViewApplicationDelegate
     let window: NSWindow
-    let pdf: PDFPresentationController
     let directory: URL
+
+    var pdf: PDFPresentationController? {
+        guard case let .pdf(pdf)? = viewer.committedPresentation else { return nil }
+        return pdf
+    }
 
     init(
         viewer: ViewerModel,
         delegate: OneViewApplicationDelegate,
         window: NSWindow,
-        pdf: PDFPresentationController,
         directory: URL
     ) {
         self.viewer = viewer
         self.delegate = delegate
         self.window = window
-        self.pdf = pdf
         self.directory = directory
     }
 
-    static func open() async throws -> PDFNavigationHarness {
-        NativeTestApplication.prepareForVisibleEvidence()
+    static func openPDF() async throws -> ViewerDocumentNavigationHarness {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pdf-navigation-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent("reading.pdf")
@@ -172,23 +175,41 @@ private final class PDFNavigationHarness {
             context.endPDFPage()
         }
         context.closePDF()
+        let harness = try await open(urls: [url], directory: directory)
+        #expect(harness.pdf?.canvasView.window === harness.window)
+        return harness
+    }
+
+    static func open(urls: [URL], directory: URL) async throws -> ViewerDocumentNavigationHarness {
+        NativeTestApplication.prepareForVisibleEvidence()
         let viewer = ViewerModel()
         let delegate = OneViewApplicationDelegate(viewer: viewer)
         let application = NSApplication.shared
         let existing = application.windows
-        delegate.application(application, open: [url])
+        delegate.application(application, open: urls)
         delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
         let window = try #require(application.windows.first { candidate in
             !existing.contains { $0 === candidate }
         })
+        let harness = ViewerDocumentNavigationHarness(viewer: viewer, delegate: delegate,
+                                                      window: window, directory: directory)
+        do {
+            _ = try await harness.waitForPresentedFile(#require(urls.first))
+            return harness
+        } catch {
+            harness.close()
+            throw error
+        }
+    }
+
+    func waitForPresentedFile(_ url: URL) async throws -> PreparedPresentation {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while ContinuousClock.now < deadline {
-            let mountCompleted = viewer.pendingCandidate == nil && viewer.presentationHandoff == nil
-            if case let .presented(asset, .pdf(pdf)) = viewer.state, asset.url == url, mountCompleted {
-                #expect(pdf.canvasView.window === window)
+            let mountCompleted = viewer.pendingAsset == nil && viewer.pendingCandidate == nil
+                && viewer.presentationHandoff == nil
+            if case let .presented(asset, presentation) = viewer.state, asset.url == url, mountCompleted {
                 window.contentView?.layoutSubtreeIfNeeded()
-                return PDFNavigationHarness(viewer: viewer, delegate: delegate, window: window,
-                                            pdf: pdf, directory: directory)
+                return presentation
             }
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -196,8 +217,13 @@ private final class PDFNavigationHarness {
     }
 
     func close() {
+        viewer.cancelOpening()
+        if case let .presented(_, presentation) = viewer.state { presentation.invalidate() }
         window.orderOut(nil)
         window.close()
+        for asset in viewer.catalog where asset.url.pathExtension == "pdf" {
+            PDFReadingPositionStore.shared.forget(asset.url)
+        }
         try? FileManager.default.removeItem(at: directory)
     }
 }

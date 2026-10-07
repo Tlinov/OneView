@@ -22,6 +22,12 @@ TEST_FOREGROUND_ACTIVATION_PATTERNS = (
     re.compile(r"\.setActivationPolicy\s*\(\s*\.(?:regular|accessory)\s*\)"),
     re.compile(r"\b(?:NSApp|NSApplication\.shared|application)\.activate\s*\("),
 )
+NATIVE_INPUT_OWNER = Path("Tests/OneViewTests/Native/NativeTestApplication.swift")
+INPUT_FOCUS_ACTIVATION_PATTERNS = (
+    re.compile(r"\.setActivationPolicy\s*\(\s*\.accessory\s*\)"),
+    re.compile(r"application\.activate\s*\("),
+)
+SWIFT_NON_CODE_PATTERN = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"')
 ALLOWED_CATEGORIES = {
     "immutableCoreGraphicsValue",
     "immutableAVFoundationValue",
@@ -100,6 +106,54 @@ def scan_unchecked_boundaries(root: Path) -> set[SendableBoundary]:
     return boundaries
 
 
+def swift_block_end(code: str, opening: int) -> int:
+    depth = 0
+    for offset in range(opening, len(code)):
+        if code[offset] == "{":
+            depth += 1
+        elif code[offset] == "}":
+            depth -= 1
+            if depth == 0:
+                return offset + 1
+    raise BoundaryFailure("native input acceptance scope has no closing brace")
+
+
+def native_input_focus_lines(relative: Path, text: str) -> range:
+    if relative != NATIVE_INPUT_OWNER:
+        return range(0)
+    # Keep source offsets and line numbers while ignoring literals/comments.
+    code = SWIFT_NON_CODE_PATTERN.sub(
+        lambda match: re.sub(r"[^\n]", " ", match.group()), text
+    )
+    declarations = list(re.finditer(r"\bstatic\s+func\s+withInputFocus\s*<", code))
+    if not declarations:
+        return range(0)
+    if len(declarations) != 1:
+        raise BoundaryFailure("NativeTestApplication must have one input acceptance scope")
+    opening = code.find("{", declarations[0].end())
+    if opening == -1:
+        raise BoundaryFailure("native input acceptance scope has no body")
+    closing = swift_block_end(code, opening)
+    body = code[opening:closing]
+    defer = re.search(r"\bdefer\s*\{", body)
+    if defer is None:
+        raise BoundaryFailure("native input acceptance must defer focus restoration")
+    saved_state = body[:defer.start()]
+    restoration_start = body.index("{", defer.start())
+    restoration = body[restoration_start:swift_block_end(body, restoration_start)]
+    if not all(required in saved_state for required in (
+        "let previousPolicy = application.activationPolicy()",
+        "let previousForeground = NSWorkspace.shared.frontmostApplication",
+    )) or not all(required in restoration for required in (
+        "application.setActivationPolicy(previousPolicy)",
+        "previousForeground?.activate(options: [])",
+    )):
+        raise BoundaryFailure("native input acceptance must restore policy and previous foreground in defer")
+    first_line = code.count("\n", 0, opening) + 1
+    last_line = code.count("\n", 0, closing) + 1
+    return range(first_line, last_line + 1)
+
+
 def verify(root: Path, manifest_path: Path) -> None:
     failures: list[str] = []
     for path in first_party_files(root):
@@ -111,8 +165,21 @@ def verify(root: Path, manifest_path: Path) -> None:
         if path.suffix == ".swift" and "nonisolated(unsafe)" in text:
             failures.append(f"{relative} contains nonisolated(unsafe)")
         if relative.parts[0] == "Tests" and path.suffix == ".swift":
+            try:
+                input_focus_lines = native_input_focus_lines(relative, text)
+            except BoundaryFailure as error:
+                failures.append(f"{relative}: {error}")
+                input_focus_lines = range(0)
             for line_number, line in enumerate(text.splitlines(), 1):
-                if any(pattern.search(line) for pattern in TEST_FOREGROUND_ACTIVATION_PATTERNS):
+                activations = [
+                    match.group() for pattern in TEST_FOREGROUND_ACTIVATION_PATTERNS
+                    for match in pattern.finditer(line)
+                ]
+                scoped_input = line_number in input_focus_lines and all(
+                    any(pattern.fullmatch(activation) for pattern in INPUT_FOCUS_ACTIVATION_PATTERNS)
+                    for activation in activations
+                )
+                if activations and not scoped_input:
                     failures.append(
                         f"{relative}:{line_number} can activate the test host in the foreground"
                     )
@@ -179,6 +246,7 @@ def self_test() -> None:
         evidence_original = evidence.read_text(encoding="utf-8")
         for label, mutation in {
             "regular test application": "NSApplication.shared.setActivationPolicy(.regular)\n",
+            "accessory test application": "NSApplication.shared.setActivationPolicy(.accessory)\n",
             "active test application": "NSApp.activate()\n",
         }.items():
             evidence.write_text(mutation, encoding="utf-8")
@@ -189,6 +257,53 @@ def self_test() -> None:
             else:
                 raise BoundaryFailure(f"self-test accepted {label}")
         evidence.write_text(evidence_original, encoding="utf-8")
+
+        input_owner = root / NATIVE_INPUT_OWNER
+        input_owner.parent.mkdir(parents=True)
+        scoped_input = """import AppKit
+@MainActor
+enum NativeTestApplication {
+    static func withInputFocus<Result>(
+        in window: NSWindow, operation: @MainActor () async throws -> Result
+    ) async throws -> Result {
+        let application = NSApplication.shared
+        let previousPolicy = application.activationPolicy()
+        let previousForeground = NSWorkspace.shared.frontmostApplication
+        defer {
+            _ = application.setActivationPolicy(previousPolicy)
+            _ = previousForeground?.activate(options: [])
+        }
+        _ = application.setActivationPolicy(.accessory)
+        application.activate()
+        return try await operation()
+    }
+}
+"""
+        input_owner.write_text(scoped_input, encoding="utf-8")
+        verify(root, Path("scripts/unchecked.json"))
+        for label, mutation in {
+            "accessory outside input scope": scoped_input + "application.setActivationPolicy(.accessory)\n",
+            "activation outside input scope": scoped_input + "application.activate()\n",
+            "accessory in render-only preparation": scoped_input.replace(
+                "enum NativeTestApplication {", "enum NativeTestApplication {\n"
+                "    static func prepareForVisibleEvidence() {\n"
+                "        application.setActivationPolicy(.accessory)\n    }"
+            ),
+            "regular inside input scope": scoped_input.replace(".accessory", ".regular"),
+            "missing deferred policy restoration": scoped_input.replace(
+                "application.setActivationPolicy(previousPolicy)", "application.setActivationPolicy(.prohibited)"
+            ),
+            "missing deferred foreground restoration": scoped_input.replace(
+                "previousForeground?.activate(options: [])", "previousForeground?.isActive"
+            ),
+        }.items():
+            input_owner.write_text(mutation, encoding="utf-8")
+            try:
+                verify(root, Path("scripts/unchecked.json"))
+            except BoundaryFailure:
+                pass
+            else:
+                raise BoundaryFailure(f"self-test accepted {label}")
     print("Architecture boundary self-test passed")
 
 

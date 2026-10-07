@@ -69,6 +69,7 @@ extension PDFPresentationIntegrationTests {
         try await waitForPDFPreparation { !presentation.isSearching }
         #expect(presentation.searchResults.count == 1)
         #expect(!presentation.canCopy)
+        try await assertProtectedCopyLeavesTheClipboardUntouched(presentation)
         #expect(presentation.thumbnail(at: 0) != nil)
         #expect(retries == [false, true])
         #expect(prompt.fileName == nil)
@@ -77,6 +78,52 @@ extension PDFPresentationIntegrationTests {
         cancelled.cancel()
         await #expect(throws: CancellationError.self) { _ = try await cancelled.value }
         try await waitForPDFPreparation { prompt.fileName == nil }
+    }
+
+    @MainActor
+    private func assertProtectedCopyLeavesTheClipboardUntouched(
+        _ presentation: PDFPresentationController
+    ) async throws {
+        let view = presentation.canvasView.pdfView
+        let renderWindow = try #require(view.window)
+        let host = try #require(renderWindow.contentView)
+        let originalFrame = host.frame
+        let window = NSWindow(
+            contentRect: CGRect(origin: .zero, size: host.bounds.size),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        renderWindow.contentView = nil
+        window.contentView = host
+        defer {
+            window.makeFirstResponder(nil)
+            window.contentView = nil
+            renderWindow.contentView = host
+            host.frame = originalFrame
+            window.orderOut(nil)
+            window.close()
+        }
+        let selection = try #require(presentation.searchResults.first)
+        try await NativeTestApplication.withInputFocus(in: window) {
+            #expect(view.window === window)
+            #expect(window.makeFirstResponder(view))
+            #expect(NSApp.keyWindow === window)
+            view.setCurrentSelection(selection, animate: false)
+            #expect(view.currentSelection?.string?.isEmpty == false)
+
+            let viewer = ViewerModel()
+            viewer.publishState(.presented(ImageAsset(url: presentation.url), .pdf(presentation)))
+            let menu = OneViewMenuController(viewer: viewer, controls: ViewerControls())
+            let clipboard = NSPasteboard.general
+            let changeCount = clipboard.changeCount
+            let types = clipboard.types
+            view.copy(nil)
+            #expect(clipboard.changeCount == changeCount)
+            #expect(clipboard.types == types)
+            menu.copyContent(nil)
+            #expect(clipboard.changeCount == changeCount)
+            #expect(clipboard.types == types)
+        }
     }
 
     @MainActor

@@ -25,4 +25,42 @@ enum NativeTestApplication {
         prepareForVisibleEvidence()
         window.orderFrontRegardless()
     }
+
+    /// Input acceptance uses an actual key window and restores the user's app
+    /// when the scoped native responder journey finishes, including failures.
+    static func withInputFocus<Result>(
+        in window: NSWindow, operation: @MainActor () async throws -> Result
+    ) async throws -> Result {
+        let application = NSApplication.shared
+        let previousPolicy = application.activationPolicy()
+        let previousForeground = NSWorkspace.shared.frontmostApplication
+        defer {
+            let ownsForeground = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                == ProcessInfo.processInfo.processIdentifier
+            _ = application.setActivationPolicy(previousPolicy)
+            if ownsForeground, previousForeground?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+                _ = previousForeground?.activate(options: [])
+            }
+        }
+        guard application.setActivationPolicy(.accessory) else {
+            throw InputFocusError.activationPolicyRejected
+        }
+        window.makeKeyAndOrderFront(nil)
+        await Task.yield()
+        if application.keyWindow !== window {
+            application.activate()
+            window.makeKeyAndOrderFront(nil)
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        while application.keyWindow !== window || !window.isKeyWindow {
+            guard ContinuousClock.now < deadline else { throw InputFocusError.keyWindowUnavailable }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return try await operation()
+    }
+
+    private enum InputFocusError: Error {
+        case activationPolicyRejected
+        case keyWindowUnavailable
+    }
 }

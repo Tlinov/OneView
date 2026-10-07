@@ -36,9 +36,7 @@ package struct PDFReaderView: View {
                     canvas.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .onChange(of: presentation.searchFocusRequest) { _, _ in searchFocused = true }
         }
-        .onChange(of: presentation.showsSearch) { _, shown in searchFocused = shown }
     }
 
     private func toolbar(usesPopover: Bool, compact: Bool) -> some View {
@@ -103,7 +101,10 @@ package struct PDFReaderView: View {
                 .keyboardShortcut(.defaultAction)
         }
         .padding(16).frame(width: 230)
-        .onAppear { pageFocused = true }
+        .task {
+            await Task.yield()
+            pageFocused = true
+        }
         .onExitCommand { showsPageEntry = false }
     }
 
@@ -132,7 +133,14 @@ package struct PDFReaderView: View {
                 .accessibilityLabel(OneViewL10n.string("pdf.close_search"))
         }
         .buttonStyle(.plain).padding(8).background(.bar)
-        .onAppear { searchFocused = true }
+        .task(id: presentation.searchFocusRequest) {
+            // Focus belongs to the mounted input, after SwiftUI has attached
+            // its native field. Requesting it from the visibility change can
+            // precede that attachment and leave the file button as responder.
+            searchFocused = false
+            await Task.yield()
+            searchFocused = true
+        }
     }
 
     private var searchBackwards: Bool {

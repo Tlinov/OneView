@@ -43,15 +43,30 @@ extension PDFPresentationIntegrationTests {
         #expect(unlocked.document?.isLocked == false)
         #expect(firstView.document == nil)
         let owner = try #require(unlocked.owner)
+        window.makeKey()
         owner.openSearch()
-        owner.search("OneView")
-        try await waitForPDFPreparation { !owner.isSearching }
+        try await waitForPDFPreparation {
+            (window.firstResponder as? NSTextView)?.isFieldEditor == true
+        }
+        let searchEditor = try #require(window.firstResponder as? NSTextView)
+        #expect(searchEditor.isEditable)
+        searchEditor.insertText("OneView", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await waitForPDFPreparation { owner.searchResults.count == 1 && !owner.isSearching }
+        #expect(owner.searchQuery == "OneView")
         #expect(owner.searchResults.count == 1)
         #expect(owner.thumbnail(at: 0) != nil)
+        owner.closeSearch()
+        #expect(window.firstResponder === unlocked)
+        owner.openSearch()
+        try await waitForPDFPreparation {
+            (window.firstResponder as? NSTextView)?.isFieldEditor == true
+        }
+        #expect(owner.searchQuery == "OneView")
         controller.setFileURL(nil)
         try await waitForPDFPreparation { controller.state == .empty }
         #expect(unlocked.document == nil)
         #expect(nativePDF(in: controller.view) == nil)
+        #expect((window.firstResponder as? NSTextView)?.isFieldEditor != true)
     }
 
     @MainActor

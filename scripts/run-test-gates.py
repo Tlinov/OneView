@@ -196,21 +196,10 @@ def native_test_runtime(
     if not helper.is_file():
         raise GateError(f"missing SwiftPM testing helper: {helper}")
     platform = Path(command_output(["/usr/bin/xcrun", "--show-sdk-platform-path"]))
+    developer_library = platform / "Developer" / "Library"
     runtime_environment = {
-        "DYLD_FRAMEWORK_PATH": ":".join(
-            str(path)
-            for path in (
-                platform / "Developer" / "Library" / "Frameworks",
-                platform / "Developer" / "Library" / "PrivateFrameworks",
-            )
-        ),
-        "DYLD_LIBRARY_PATH": ":".join(
-            str(path)
-            for path in (
-                product_directory,
-                platform / "Developer" / "usr" / "lib",
-            )
-        ),
+        "DYLD_FRAMEWORK_PATH": f"{developer_library / 'Frameworks'}:{developer_library / 'PrivateFrameworks'}",
+        "DYLD_LIBRARY_PATH": f"{product_directory}:{platform / 'Developer' / 'usr' / 'lib'}",
     }
     if sanitize:
         thread_sanitizer = (

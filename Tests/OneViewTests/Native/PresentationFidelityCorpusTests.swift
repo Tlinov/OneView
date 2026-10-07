@@ -42,26 +42,45 @@ struct PresentationFidelityCorpusTests {
             in: reference,
             timeout: .seconds(2)
         )
-        _ = try await reference.evaluateJavaScript(
+        _ = try await frameProbe.evaluateJavaScript(
             """
-            document.documentElement.style.cssText +=
-              ';width:100%!important;height:100%!important;overflow:hidden!important'
-            """
+            const viewportStyle = new CSSStyleSheet();
+            viewportStyle.replaceSync(`
+              :root { overflow: hidden !important; }
+              ::-webkit-scrollbar { width: 0; height: 0; display: none; }
+            `);
+            document.adoptedStyleSheets = [viewportStyle];
+            true;
+            """,
+            in: reference,
+            timeout: .seconds(2)
         )
-
         for scale in [CGFloat(1), 2, 4] {
             let size = CGSize(width: 320 * scale, height: 180 * scale)
             presentationWindow.setContentSize(size)
             presentation.canvasView.frame.size = size
             presentation.canvasView.layoutSubtreeIfNeeded()
+            // The live canvas couples its viewport with WebKit page scale;
+            // resizing a bare view alone is not the application's zoom path.
+            presentation.canvasView.imageCanvasSetMagnification(scale, centeredAt: .zero)
+            try await presentation.canvasView.imageCanvasConfirmWindowFrame(
+                ImageCanvasWindowFrameRequest(rendererSize: size, documentRect: CGRect(origin: .zero, size: size))
+            )
+            #expect(abs(presentation.canvasView.renderingScale - scale) < 0.001)
 
             referenceWindow.setContentSize(size)
             reference.frame.size = size
             reference.layoutSubtreeIfNeeded()
-            _ = try await frameProbe.animationFrameViewportReceipt(
+            // Keep the authored SVG viewport in the independent reference too.
+            // Changing CSS width instead would compare reflow against zoom.
+            reference.setMagnification(scale, centeredAt: .zero)
+            let referenceViewport = try await frameProbe.animationFrameViewportReceipt(
                 in: reference,
                 timeout: .seconds(2)
             )
+            #expect(abs(reference.magnification - scale) < 0.001)
+            #expect(referenceViewport.width == 320)
+            #expect(referenceViewport.height == 180)
 
             let actual = try await snapshot(
                 findWebView(in: presentation.canvasView),

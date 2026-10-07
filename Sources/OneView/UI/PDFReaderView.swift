@@ -44,6 +44,7 @@ package struct PDFReaderView: View {
             Button { showsNavigation.toggle() } label: { Image(systemName: "sidebar.left") }
                 .help(OneViewL10n.string("pdf.navigation"))
                 .accessibilityLabel(OneViewL10n.string("pdf.navigation"))
+                .accessibilityIdentifier("viewer.pdf.navigation")
                 .popover(isPresented: Binding(get: { usesPopover && showsNavigation }, set: { showsNavigation = $0 })) {
                     navigation.frame(width: 220, height: 360)
                 }
@@ -159,7 +160,8 @@ package struct PDFReaderView: View {
             Picker(OneViewL10n.string("pdf.navigation_label"), selection: $navigationTab) {
                 Text(OneViewL10n.string("pdf.pages")).tag(0)
                 Text(OneViewL10n.string("pdf.outline")).tag(1)
-            }.pickerStyle(.segmented).padding(8)
+            }.pickerStyle(.segmented).labelsHidden().fixedSize(horizontal: false, vertical: true).padding(8)
+                .accessibilityIdentifier("viewer.pdf.navigation.mode")
             if navigationTab == 0 {
                 PDFReaderThumbnails(presentation: presentation)
             } else if presentation.outline.isEmpty {
@@ -168,13 +170,21 @@ package struct PDFReaderView: View {
             } else {
                 List {
                     OutlineGroup(presentation.outline, children: \.children) { item in
-                        Button(item.title) {
+                        Button {
                             if let destination = item.destination { presentation.go(to: destination) }
-                        }.buttonStyle(.plain).disabled(item.destination == nil)
+                        } label: {
+                            Text(item.title)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(item.title)
+                        .accessibilityIdentifier("viewer.pdf.outline\(item.id)")
+                        .disabled(item.destination == nil)
                     }
                 }.listStyle(.sidebar)
             }
-        }.background(.bar)
+        }.frame(maxHeight: .infinity, alignment: .top).background(.bar)
     }
 }
 

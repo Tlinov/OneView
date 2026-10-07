@@ -71,12 +71,18 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
         bindAccessibility(to: hostingView)
     }
 
-    func windowDidFailToEnterFullScreen(_: NSWindow) {
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
         windowMaterial?.didFailToEnterFullScreen()
+        if case let .presented(_, .pdf(presentation)) = viewer.state {
+            presentation.finishFullScreenResize(in: window)
+        }
     }
 
-    func windowDidFailToExitFullScreen(_: NSWindow) {
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
         windowMaterial?.didFailToExitFullScreen()
+        if case let .presented(_, .pdf(presentation)) = viewer.state {
+            presentation.finishFullScreenResize(in: window)
+        }
     }
 
     private func bindWindowNotifications(

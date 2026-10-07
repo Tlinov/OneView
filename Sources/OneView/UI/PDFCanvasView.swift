@@ -8,6 +8,7 @@ final class PDFCanvasView: NSView {
     var assetURL: URL?
     private var loadingRevision: UInt64 = 0
     private let displayReadiness = PDFDisplayReadinessGate()
+    private weak var observedWindow: NSWindow?
 
     init() {
         super.init(frame: .zero)
@@ -35,12 +36,13 @@ final class PDFCanvasView: NSView {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
-        let anchor = pdfView.owner?.captureAnchor(at: nil)
+        let owner = pdfView.owner
+        let anchor = owner?.fullScreenReadingAnchor == nil ? owner?.captureAnchor(at: nil) : nil
         super.setFrameSize(newSize)
         guard newSize.width > 0, newSize.height > 0 else { return }
         pdfView.frame = bounds
         pdfView.layoutSubtreeIfNeeded()
-        if let anchor { pdfView.owner?.restoreAnchor(anchor) }
+        if owner?.restoreFullScreenReadingAnchor() != true, let anchor { owner?.restoreAnchor(anchor) }
     }
 
     override func layout() {
@@ -48,6 +50,28 @@ final class PDFCanvasView: NSView {
         guard bounds.width > 0, bounds.height > 0 else { return }
         pdfView.frame = bounds
         // Never reassign scale here: layout also follows native links and zoom.
+        if pdfView.owner?.fullScreenReadingAnchor != nil {
+            pdfView.layoutSubtreeIfNeeded()
+            pdfView.owner?.restoreFullScreenReadingAnchor()
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard observedWindow !== window else { return }
+        stopObservingFullScreen()
+        guard let window else { return }
+        observedWindow = window
+        for name in [NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification] {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(fullScreenResizeWillBegin), name: name, object: window
+            )
+        }
+        for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(fullScreenResizeDidEnd), name: name, object: window
+            )
+        }
     }
 
     func beginLoading(document: PDFDocument, page: PDFPage) throws -> PDFLoadingReceipt {
@@ -83,6 +107,7 @@ final class PDFCanvasView: NSView {
     func invalidate() {
         loadingRevision &+= 1
         displayReadiness.cancelAll()
+        stopObservingFullScreen()
         pdfView.stopMonitoring()
         pdfView.onDisplayCycle = nil
         pdfView.document = nil
@@ -93,5 +118,26 @@ final class PDFCanvasView: NSView {
     private func completeDisplayCycle(revision: UInt64) {
         guard revision == loadingRevision, pdfView.document != nil, pdfView.currentPage != nil else { return }
         displayReadiness.acceptDisplay(revision: revision)
+    }
+
+    @objc private func fullScreenResizeWillBegin(_ notification: Notification) {
+        guard notification.object as? NSWindow === window else { return }
+        pdfView.owner?.beginFullScreenResize()
+    }
+
+    @objc private func fullScreenResizeDidEnd(_ notification: Notification) {
+        guard let window, notification.object as? NSWindow === window else { return }
+        pdfView.owner?.finishFullScreenResize(in: window)
+    }
+
+    private func stopObservingFullScreen() {
+        for name in [
+            NSWindow.willEnterFullScreenNotification, NSWindow.didEnterFullScreenNotification,
+            NSWindow.willExitFullScreenNotification, NSWindow.didExitFullScreenNotification,
+        ] {
+            NotificationCenter.default.removeObserver(self, name: name, object: nil)
+        }
+        observedWindow = nil
+        pdfView.owner?.cancelFullScreenResize()
     }
 }

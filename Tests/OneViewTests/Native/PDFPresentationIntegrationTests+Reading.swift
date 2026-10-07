@@ -215,24 +215,33 @@ extension PDFPresentationIntegrationTests {
         )
     }
 
-    private func makeOutlinedDocument() throws -> URL {
+    func makeOutlinedDocument(
+        firstPageHeight: Int = 240, secondPageHeight: Int = 500, thirdPageHeight: Int? = nil
+    ) throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-outline-\(UUID().uuidString).pdf")
-        let first = "BT /F1 28 Tf 40 140 Td (Selectable OneView) Tj ET"
-        let second = "BT /F1 28 Tf 40 400 Td (Second page) Tj ET"
-        let objects = [
+        let first = "BT /F1 28 Tf 40 \(firstPageHeight - 100) Td (Selectable OneView) Tj ET"
+        let second = "BT /F1 28 Tf 40 \(secondPageHeight - 100) Td (Second page) Tj ET"
+        let children = thirdPageHeight == nil ? "3 0 R 4 0 R" : "3 0 R 4 0 R 10 0 R"
+        var objects = [
             "<< /Type /Catalog /Pages 2 0 R /Outlines 7 0 R >>",
-            "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 240]"
+            "<< /Type /Pages /Count \(thirdPageHeight == nil ? 2 : 3) /Kids [\(children)] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 \(firstPageHeight)]"
                 + " /Resources << /Font << /F1 8 0 R >> >> /Contents 5 0 R >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500]"
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 \(secondPageHeight)]"
                 + " /Resources << /Font << /F1 8 0 R >> >> /Contents 6 0 R >>",
             "<< /Length \(first.utf8.count) >>\nstream\n\(first)\nendstream",
             "<< /Length \(second.utf8.count) >>\nstream\n\(second)\nendstream",
             "<< /Type /Outlines /First 9 0 R /Last 9 0 R /Count 1 >>",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-            "<< /Title (Second chapter) /Parent 7 0 R /Dest [4 0 R /XYZ 0 500 null] >>",
+            "<< /Title (Second chapter) /Parent 7 0 R /Dest [4 0 R /XYZ 0 \(secondPageHeight) null] >>",
         ]
+        if let thirdPageHeight {
+            let third = "BT /F1 28 Tf 40 \(thirdPageHeight - 100) Td (Final page) Tj ET"
+            objects.append("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 \(thirdPageHeight)]"
+                + " /Resources << /Font << /F1 8 0 R >> >> /Contents 11 0 R >>")
+            objects.append("<< /Length \(third.utf8.count) >>\nstream\n\(third)\nendstream")
+        }
         var output = "%PDF-1.4\n"
         var offsets: [Int] = []
         for (index, object) in objects.enumerated() {

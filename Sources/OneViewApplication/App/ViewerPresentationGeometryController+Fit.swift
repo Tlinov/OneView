@@ -12,6 +12,12 @@ extension ViewerPresentationGeometryController {
         reservedHeight: CGFloat? = nil,
         display requestedDisplay: ViewerDisplayContext? = nil
     ) -> CGSize? {
+        if window.styleMask.contains(.fullScreen) {
+            return mediaViewport(
+                in: window.contentRect(forFrameRect: window.frame).size,
+                reservedHeight: reservedHeight
+            )
+        }
         guard let display = requestedDisplay ?? ViewerDisplayContext(window: window) else {
             return nil
         }

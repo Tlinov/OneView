@@ -41,7 +41,7 @@ extension PDFPresentationController {
     func readingPosition() -> PDFReadingPosition? {
         let view = canvasView.pdfView
         let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
-        guard let page = view.page(for: center, nearest: true), let document = view.document else { return nil }
+        guard let page = view.currentPage, let document = view.document else { return nil }
         let bounds = page.bounds(for: .cropBox)
         let point = view.convert(center, to: page)
         return PDFReadingPosition(

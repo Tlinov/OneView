@@ -27,6 +27,8 @@ package final class PDFPresentationController: NSObject, ObservableObject {
     /// The content scale reached by window zoom, independent of page geometry.
     /// Native page changes and sidebar layout must not turn it into detail zoom.
     var windowCoupledScale: CGFloat = 1
+    var fullScreenReadingAnchor: FullScreenReadingAnchor?
+    var fullScreenResizeRevision: UInt64 = 0
 
     package var allowsPrinting: Bool {
         ownedDocument?.allowsPrinting == true

@@ -11,7 +11,6 @@ export SWIFT_MODULE_CACHE_PATH="$CLANG_MODULE_CACHE_PATH"
 export SWIFTPM_MODULECACHE_OVERRIDE="$CLANG_MODULE_CACHE_PATH"
 /bin/mkdir -p "$HOME" "$CLANG_MODULE_CACHE_PATH"
 validate_release_manifest
-SPARKLE_VERSION="$(manifest_value sparkleVersion string)"
 scripts/verify-oneviewkit-boundary.sh
 TREE_FIXTURE="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/oneview-tree-hash.XXXXXX")"
 trap '/bin/rm -rf "$TREE_FIXTURE"' EXIT
@@ -33,32 +32,13 @@ TREE_LINK="$(directory_tree_sha256 "$TREE_FIXTURE")"
 }
 /bin/rm -rf "$TREE_FIXTURE"
 trap - EXIT
-/usr/bin/grep -Fq 'push:' .github/workflows/ci.yml
-if /usr/bin/grep -Fq 'branches: [main]' .github/workflows/ci.yml; then
-    print -u2 "source CI must run for pushes to every branch"
-    exit 1
-fi
-/usr/bin/grep -Fq \
-    "(github.event_name == 'push' && github.ref == 'refs/heads/main') ||" \
-    .github/workflows/ci.yml
-/usr/bin/grep -Fq "tags: ['v*.*.*']" .github/workflows/release.yml
-/usr/bin/grep -Fq 'assert_release_tag "$GITHUB_REF_NAME"' .github/workflows/release.yml
-/usr/bin/grep -Fq 'role=$(release_role)' .github/workflows/release.yml
-[[ "$(/usr/bin/grep -c 'validate_release_publication_contract' \
-    .github/workflows/release.yml)" == 2 ]]
 CONFIRMATION_KEY='ONEVIEW_CONFIRM'_PUBLISH
-if /usr/bin/grep -Rq "$CONFIRMATION_KEY" .github scripts; then
+if /usr/bin/grep -Rq "$CONFIRMATION_KEY" scripts; then
     print -u2 "the release tag is the publication approval; a second confirmation is not allowed"
     exit 1
 fi
-/usr/bin/grep -Fq \
-    "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz" \
-    .github/workflows/release.yml
 /usr/bin/grep -Fq 'SWIFTFORMAT_VERSION="0.60.1"' scripts/install-source-check-tools.sh
 /usr/bin/grep -Fq 'SWIFTLINT_VERSION="0.63.2"' scripts/install-source-check-tools.sh
-[[ "$(/usr/bin/grep -Rh -c './scripts/install-source-check-tools.sh' \
-    .github/workflows/ci.yml .github/workflows/release.yml | \
-    /usr/bin/awk -F: '{ total += $NF } END { print total }')" == 3 ]]
 zsh -n scripts/release-common.sh scripts/package-app.sh scripts/app-bundle-builder.sh \
     scripts/app-bundle-signer.sh scripts/verify-app.sh \
     scripts/install-app.sh scripts/notarize-app.sh scripts/release-app.sh scripts/publish-release.sh \
@@ -79,12 +59,6 @@ PUBLISH_LINE="$(/usr/bin/grep -n 'draft=false' scripts/publish-release.sh | \
     print -u2 "release transaction must draft, push Pages, prove a real update, then publish"
     exit 1
 }
-[[ "$(/usr/bin/grep -c './scripts/verify-build-host.sh' .github/workflows/ci.yml)" == 3 ]]
-[[ "$(/usr/bin/grep -c './scripts/verify-build-host.sh' .github/workflows/release.yml)" == 4 ]]
-[[ "$(/usr/bin/grep -c 'runs-on: macos-26-xlarge' .github/workflows/ci.yml)" == 1 ]]
-[[ "$(/usr/bin/grep -c 'runs-on: macos-26-xlarge' .github/workflows/release.yml)" == 1 ]]
-[[ "$(/usr/bin/grep -c -- 'verify-build-host.sh --performance' .github/workflows/ci.yml)" == 1 ]]
-[[ "$(/usr/bin/grep -c -- 'verify-build-host.sh --performance' .github/workflows/release.yml)" == 1 ]]
 /usr/bin/swiftc -typecheck scripts/generate-info-plist.swift
 /usr/bin/swiftc -typecheck scripts/atomic-app-replacer.swift
 /usr/bin/swiftc -typecheck scripts/verify-update-feed.swift

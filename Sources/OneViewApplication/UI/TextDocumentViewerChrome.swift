@@ -165,10 +165,11 @@ struct TextDocumentViewerChrome: View {
 }
 
 struct TextDocumentFileActions: View {
+    @EnvironmentObject private var viewer: ViewerModel
     @ObservedObject var document: EditableTextDocument
 
     var body: some View {
-        Button(OneViewL10n.string("text.save")) { document.save() }.disabled(!document.isModified)
+        Button(OneViewL10n.string("text.save"), action: viewer.saveTextDocument).disabled(!document.isModified)
         TextDocumentWordCount(document: document)
     }
 }

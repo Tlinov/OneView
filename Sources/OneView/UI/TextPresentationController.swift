@@ -255,18 +255,6 @@ package final class TextPresentationController: ObservableObject {
         applyActiveDocumentUpdate()
     }
 
-    package func synchronizeActiveEdits() async -> Bool {
-        guard let document, !isInvalidated, !editTransitionIsActive else { return false }
-        if let sourceSyncTask {
-            await sourceSyncTask.value
-            guard !isInvalidated, terminalSessionFailure == nil else { return false }
-        }
-        return await surface.synchronizeActiveSource(
-            modelSource: document.source,
-            modelSourceRevision: document.sourceRevision
-        )
-    }
-
     package func endEditTransition(allowsEditing: Bool) {
         requestedAllowsEditing = allowsEditing
         editTransitionIsActive = false
@@ -341,6 +329,26 @@ package final class TextPresentationController: ObservableObject {
 }
 
 package extension TextPresentationController {
+    func synchronizeActiveEdits(freezing: Bool = false) async -> Bool {
+        guard let document, !isInvalidated, !editTransitionIsActive else { return false }
+        if let sourceSyncTask {
+            await sourceSyncTask.value
+            guard !isInvalidated, terminalSessionFailure == nil else { return false }
+        }
+        let synchronized = await surface.synchronizeActiveSource(
+            modelSource: document.source,
+            modelSourceRevision: document.sourceRevision,
+            freezing: freezing
+        )
+        guard !isInvalidated, self.document === document else { return false }
+        // The final source and edit lock come from one WebKit turn. Keep the
+        // editor sealed through the write and any recovery choice.
+        if freezing {
+            beginEditTransition()
+        }
+        return synchronized
+    }
+
     func prepareForFileMutation() async -> Bool {
         guard let document, !isInvalidated else { return false }
         if !editTransitionIsActive {

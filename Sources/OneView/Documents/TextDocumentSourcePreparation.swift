@@ -61,7 +61,7 @@ extension TextDocumentLoader {
                     source: decoded.source,
                     fileSnapshot: FileSnapshot(
                         encoding: decoded.encoding,
-                        fingerprint: snapshot.fingerprint
+                        snapshot: snapshot
                     )
                 )
             }

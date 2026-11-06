@@ -16,6 +16,7 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
     private let fileNavigationInput: ViewerFileNavigationInput
     private weak var windowMaterial: ViewerWindowMaterialController?
     private var observations = Set<AnyCancellable>()
+    private var closingWindowTask: Task<Void, Never>?
 
     init(
         viewer: ViewerModel,
@@ -69,6 +70,19 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
         bindChrome(to: window)
         bindFullScreen(to: window, material: windowMaterial)
         bindAccessibility(to: hostingView)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard viewer.requiresTerminationPreparation else { return true }
+        guard closingWindowTask == nil else { return false }
+        closingWindowTask = Task { [weak self, weak sender] in
+            guard let self else { return }
+            defer { closingWindowTask = nil }
+            guard let sender, await viewer.prepareForTermination(in: sender) else { return }
+            viewer.finishClosingTextDocument()
+            sender.close()
+        }
+        return false
     }
 
     func windowDidFailToEnterFullScreen(_ window: NSWindow) {

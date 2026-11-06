@@ -71,11 +71,6 @@ extension ViewerModel {
         selectFrame(index, pausesAnimation: true)
     }
 
-    func saveTextDocument() {
-        guard case let .presented(_, .text(presentation)) = state else { return }
-        presentation.document?.save()
-    }
-
     var canShowPrevious: Bool {
         guard let selectedIndex else { return false }
         return selectedIndex > 0
@@ -104,8 +99,8 @@ extension ViewerModel {
     }
 
     var canSaveTextDocument: Bool {
-        guard case let .presented(_, .text(presentation)) = state else { return false }
-        return presentation.document?.isModified == true
+        guard let presentation = currentTextPresentation, let document = presentation.document else { return false }
+        return document.isModified || presentation.inputState.isEditingDocument
     }
 
     var committedPresentation: PreparedPresentation? {

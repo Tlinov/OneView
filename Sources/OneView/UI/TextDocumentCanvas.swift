@@ -119,7 +119,7 @@ private struct ActiveTextDocumentCanvas: View {
             if finder.isVisible {
                 TextDocumentFindBar(finder: finder)
                     .layoutPriority(1)
-                if allowsEditing {
+                if allowsEditing, showsControls {
                     documentControls
                         .padding(6)
                         .glassEffect(.regular.interactive(), in: Capsule())

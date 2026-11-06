@@ -131,9 +131,8 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
                 sender.reply(toApplicationShouldTerminate: false)
                 return
             }
-            let saved = await viewer.prepareForTermination()
-            terminationTask = nil
-            if !saved { NSSound.beep() }
+            defer { terminationTask = nil }
+            let saved = await viewer.prepareForTermination(in: windowCoordinator.window)
             sender.reply(toApplicationShouldTerminate: saved)
         }
         return .terminateLater

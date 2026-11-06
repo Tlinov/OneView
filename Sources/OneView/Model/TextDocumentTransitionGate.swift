@@ -4,6 +4,7 @@ import Foundation
 @MainActor
 package final class TextDocumentTransitionGate {
     private var task: Task<Void, Never>?
+    package private(set) var isPreparingForTermination = false
 
     package init() {}
 
@@ -12,6 +13,7 @@ package final class TextDocumentTransitionGate {
         saving document: EditableTextDocument?,
         transition: @escaping @MainActor () -> Void
     ) {
+        guard !isPreparingForTermination else { return }
         task?.cancel()
         task = nil
         guard let document else {
@@ -35,14 +37,17 @@ package final class TextDocumentTransitionGate {
         }
     }
 
-    package func prepareForTermination(
-        _ document: EditableTextDocument?,
-        afterSynchronizing synchronize: @MainActor () async -> Bool = { true }
-    ) async -> Bool {
+    package func prepareForTermination(_ prepare: @MainActor () async -> Bool) async -> Bool {
+        guard !isPreparingForTermination else { return false }
+        isPreparingForTermination = true
         task?.cancel()
         task = nil
-        guard let document else { return true }
-        guard await synchronize(), !Task.isCancelled else { return false }
-        return await document.flush()
+        let prepared = await prepare()
+        if !prepared { finishTerminationPreparation() }
+        return prepared
+    }
+
+    package func finishTerminationPreparation() {
+        isPreparingForTermination = false
     }
 }

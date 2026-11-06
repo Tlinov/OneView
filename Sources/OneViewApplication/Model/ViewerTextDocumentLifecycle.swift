@@ -1,3 +1,4 @@
+import AppKit
 import OneView
 
 extension ViewerModel {
@@ -5,14 +6,56 @@ extension ViewerModel {
         currentTextPresentation != nil
     }
 
-    func prepareForTermination() async -> Bool {
-        let presentation = currentTextPresentation
-        return await textDocumentTransitions.prepareForTermination(
-            presentation?.document,
-            afterSynchronizing: {
-                await presentation?.synchronizeActiveEdits() ?? true
+    func saveTextDocument() {
+        guard !textDocumentTransitions.isPreparingForTermination,
+              let presentation = currentTextPresentation,
+              let document = presentation.document,
+              let window = presentation.inputState.window,
+              window.attachedSheet == nil
+        else { return }
+        Task { [weak self, weak window] in
+            let synchronized = await presentation.synchronizeActiveEdits()
+            guard let self, let window, !textDocumentTransitions.isPreparingForTermination,
+                  currentTextDocument === document
+            else { return }
+            if synchronized {
+                _ = await document.flush()
+                guard case .failed = document.saveState else { return }
             }
-        )
+            guard !textDocumentTransitions.isPreparingForTermination, currentTextDocument === document else { return }
+            _ = await TextDocumentSaveRecovery.resolve(
+                document, in: window, synchronized: synchronized, closing: false
+            )
+        }
+    }
+
+    func prepareForTermination(in window: NSWindow? = nil) async -> Bool {
+        await textDocumentTransitions.prepareForTermination {
+            if pendingAsset != nil { cancelOpening() }
+            guard let presentation = currentTextPresentation, let document = presentation.document else { return true }
+            let synchronized = await presentation.synchronizeActiveEdits(freezing: true)
+            guard currentTextDocument === document else { return false }
+            if synchronized {
+                if await document.hasSavedCopyOfCurrentEdits() { return currentTextDocument === document }
+                if await document.flush() { return currentTextDocument === document }
+            }
+            guard currentTextDocument === document else { return false }
+            if let window {
+                let canClose = await TextDocumentSaveRecovery.resolve(
+                    document, in: window, synchronized: synchronized, closing: true
+                )
+                if canClose { return currentTextDocument === document }
+            }
+            presentation.endEditTransition(allowsEditing: true)
+            return false
+        }
+    }
+
+    func finishClosingTextDocument() {
+        defer { textDocumentTransitions.finishTerminationPreparation() }
+        guard currentTextPresentation != nil else { return }
+        cancelOpening()
+        clearCommittedPresentation()
     }
 
     var currentTextPresentation: TextPresentationController? {

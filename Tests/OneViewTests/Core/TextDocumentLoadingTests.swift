@@ -121,6 +121,7 @@ private actor GatedTextDataReader {
         }
         try Task.checkCancellation()
         return .snapshot(StableFileContentSnapshot(
+            url: url,
             data: data,
             fingerprint: FileContentFingerprint.make(for: url)
         ))

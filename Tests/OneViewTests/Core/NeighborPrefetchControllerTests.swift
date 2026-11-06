@@ -343,7 +343,10 @@ private actor NeighborTextSourceLoader {
             source: "prepared",
             fileSnapshot: .init(
                 encoding: .utf8(hasBOM: false),
-                fingerprint: FileContentFingerprint.make(for: url)
+                snapshot: StableFileContentSnapshot(
+                    url: url, data: Data("prepared".utf8),
+                    fingerprint: FileContentFingerprint.make(for: url)
+                )
             )
         )
     }

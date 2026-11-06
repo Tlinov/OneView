@@ -158,6 +158,7 @@ private actor SourceAdmissionReaderProbe {
     ) async throws -> StableFileContentRead {
         readCount += 1
         return try .snapshot(StableFileContentSnapshot(
+            url: url,
             data: Data(contentsOf: url),
             fingerprint: FileContentFingerprint.make(for: url)
         ))

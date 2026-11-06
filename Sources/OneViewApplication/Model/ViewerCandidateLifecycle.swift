@@ -42,7 +42,7 @@ extension ViewerModel {
         return operationEpoch
     }
 
-    private func clearCommittedPresentation() {
+    func clearCommittedPresentation() {
         publishPendingAsset(nil)
         publishReplacementFailure(nil)
         let previous = state

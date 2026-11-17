@@ -14,7 +14,9 @@ struct SVGPresentationIntegrationTests {
         var liveFrameReceiptCount = 0
         var snapshotCount = 0
         let frameProbe = WebKitFrameProbe(
-            snapshotStarter: { webView, _, completion in
+            snapshotStarter: { webView, configuration, completion in
+                #expect(configuration.rect == webView.bounds)
+                #expect(configuration.snapshotWidth?.doubleValue == 320)
                 snapshotCount += 1
                 completion(.success(NSImage(size: webView.bounds.size)))
             },

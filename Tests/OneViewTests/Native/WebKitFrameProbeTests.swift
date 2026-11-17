@@ -147,6 +147,27 @@ struct WebKitFrameProbeTests {
     }
 
     @MainActor
+    @Test(arguments: [
+        (CGSize(width: 2160, height: 1500), 320.0),
+        (CGSize(width: 1000, height: 2000), 160.0),
+        (CGSize(width: 80, height: 40), 80.0),
+        (CGSize(width: 1, height: 1000), 1.0),
+    ])
+    func compositorConfirmationCoversTheRequestedRect(size: CGSize, expectedWidth: Double) async throws {
+        let rect = CGRect(origin: CGPoint(x: 8, y: 14), size: size)
+        var snapshots = 0
+        let probe = WebKitFrameProbe(snapshotStarter: { _, configuration, complete in
+            snapshots += 1
+            #expect(configuration.rect == rect)
+            #expect(configuration.snapshotWidth?.doubleValue == expectedWidth)
+            #expect(configuration.afterScreenUpdates)
+            complete(.success(NSImage(size: CGSize(width: 1, height: 1))))
+        })
+        try await probe.confirmCompositorFrame(in: WKWebView(), rect: rect, timeout: .seconds(1))
+        #expect(snapshots == 1)
+    }
+
+    @MainActor
     @Test func snapshotTimeoutCompletesOnceAndIgnoresTheLateWebKitCallback() async throws {
         var lateCompletion: WebKitFrameProbe.SnapshotCompletion?
         let probe = WebKitFrameProbe(snapshotStarter: { _, _, completion in

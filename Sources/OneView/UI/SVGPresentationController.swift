@@ -271,17 +271,14 @@ private extension SVGPresentationController {
         var snapshotRect = webView.convert(request.documentRect, from: canvasView)
             .intersection(webView.bounds)
         if snapshotRect.isEmpty { snapshotRect = webView.bounds }
-        let configuration = WKSnapshotConfiguration()
-        configuration.rect = snapshotRect
-        configuration.afterScreenUpdates = true
-        async let snapshot = frameProbe.snapshot(
-            of: webView,
-            configuration: configuration,
+        async let painted: Void = frameProbe.confirmCompositorFrame(
+            in: webView,
+            rect: snapshotRect,
             timeout: deadline.remaining()
         )
 
         let metrics = try await receipt
-        _ = try await snapshot
+        try await painted
         try deadline.check()
         try Task.checkCancellation()
         guard dimensionsMatch(canvasView.nativeSurfaceGeometry.visibleFrame.size, request.rendererSize) else {

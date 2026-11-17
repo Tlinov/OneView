@@ -119,7 +119,7 @@ extension TextDocumentViewportController {
         try deadline.check()
     }
 
-    private func waitForSettlement(timeout: Duration) async throws {
+    func waitForSettlement(timeout: Duration) async throws {
         try Task.checkCancellation()
         if isSettled { return }
         let waiterID = UUID()

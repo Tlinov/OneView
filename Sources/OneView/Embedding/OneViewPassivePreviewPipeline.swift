@@ -151,12 +151,15 @@ private extension OneViewPassivePreviewPipeline {
         _ request: OneViewPassivePreviewRequest,
         format: TextDocumentFormat
     ) async throws -> OneViewPassivePreviewResult {
-        let document = try await TextDocumentLoader.loadDocument(
-            request.fileURL,
-            priority: request.priority,
-            memoryBudget: memoryBudget,
-            workPriority: .init(taskPriority: request.priority)
-        )
+        let document: TextDocumentLoader.LoadedDocument
+        do {
+            document = try await TextDocumentLoader.loadDocument(
+                request.fileURL, priority: request.priority, memoryBudget: memoryBudget,
+                workPriority: .init(taskPriority: request.priority)
+            )
+        } catch CocoaError.fileReadInapplicableStringEncoding {
+            return try await renderDocument(request, plan: .systemPreview, with: renderers.system)
+        }
         let workingBytes = memoryPolicy.textRenderWorkingBytes(
             document.source,
             maximumPixelDimension: request.maximumPixelDimension

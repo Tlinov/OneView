@@ -1,6 +1,7 @@
+import { displayedSelection, setDocumentView, jumpToHeading, readingPosition, restoreReadingPosition } from "./TextDocumentReading.js";
 import { TextDocumentEditor } from "./TextDocumentEditor.js";
 
-const BRIDGE_VERSION = 7;
+import { bridgeVersion as BRIDGE_VERSION } from "./TextDocumentEditorSupport.js";
 const root = document.getElementById("document-editor");
 const assets = Object.freeze({
   beautifulWorkerURL: new URL("./beautiful-mermaid-worker.min.js", import.meta.url).href,
@@ -158,6 +159,17 @@ const bridge = Object.freeze({
   rollbackCommit: (revision) => editor.rollbackCommit(revision),
   discardPreparedDocument: (revision) => editor.discardPreparedDocument(revision),
   inspect,
+  activeDocumentID: () => editor.context?.documentID,
+  snapshot: (id, freezing) => {
+    if (id !== editor.context?.documentID) return null;
+    if (freezing) editor.setEditingEnabled(false);
+    return { documentID: id, revision: editor.committedRevision, source: editor.source, composing: editor.view.composing };
+  },
+  setDocumentView: (mode, id) => setDocumentView(editor, mode, id),
+  displayedSelection: () => displayedSelection(editor),
+  readingPosition: () => readingPosition(editor),
+  restoreReadingPosition: value => restoreReadingPosition(editor, value),
+  jumpToHeading: name => jumpToHeading(editor, name),
   selectAll: () => editor.selectAll(),
   undo: () => editor.undo(),
   redo: () => editor.redo(),

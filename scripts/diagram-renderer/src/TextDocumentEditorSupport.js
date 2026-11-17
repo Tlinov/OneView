@@ -1,3 +1,5 @@
+export const bridgeVersion = 8;
+
 export function validateProfile(profile) {
   if (!profile || typeof profile !== "object") throw new TypeError("Document presentation profile is required");
   if (profile.kind === "markdown" || profile.kind === "mermaid") return { kind: profile.kind };
@@ -12,7 +14,7 @@ export function validateProfile(profile) {
 }
 
 export function validateViewportPayload(payload) {
-  if (!payload || payload.version !== 7) {
+  if (!payload || payload.version !== bridgeVersion) {
     throw new TypeError("Unsupported viewport protocol version");
   }
   const numbers = [
@@ -65,12 +67,6 @@ export function bridgeError(code, message) {
   const error = new Error(message);
   error.code = code;
   return error;
-}
-
-export function preferredLineSeparator(source) {
-  const crlf = (source.match(/\r\n/gu) || []).length;
-  const lf = (source.match(/(?<!\r)\n/gu) || []).length;
-  return crlf > lf ? "\r\n" : "\n";
 }
 
 export function firstDiagramFailureCode(results) {

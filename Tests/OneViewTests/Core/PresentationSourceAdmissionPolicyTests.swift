@@ -39,7 +39,7 @@ struct PresentationSourceAdmissionPolicyTests {
             actualBytes: 6,
             maximumBytes: 5
         )) {
-            _ = try await TextDocumentLoader.load(
+            _ = try await TextDocumentLoader.loadDocument(
                 url,
                 readSource: reader.read,
                 admissionPolicy: policy,

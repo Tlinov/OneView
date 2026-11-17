@@ -1,3 +1,4 @@
+import { exactText, fileOffset } from "./TextDocumentLineEndings.js";
 import { redo, undo } from "@codemirror/commands";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState } from "@codemirror/state";
@@ -30,18 +31,20 @@ class TextDocumentEditingMethods {
   receiveViewUpdate(update) {
     if (!update.docChanged || this.applyingNativeState || !this.context) return;
     if (this.suppressedNativeSource !== null) {
-      const nativeSource = this.suppressedNativeSource;
       this.suppressedNativeSource = null;
-      if (nativeSource === this.source) return;
     }
+    const baseRevision = this.committedRevision;
+    const changes = [];
+    update.changes.iterChanges((from, to, nextFrom, nextTo) => {
+      changes.push({ from: fileOffset(update.startState, from), to: fileOffset(update.startState, to), insert: exactText(update.state, nextFrom, nextTo) });
+    });
     this.pendingRevision = Math.max(this.pendingRevision, this.committedRevision) + 1;
     this.committedRevision = this.pendingRevision;
-    this.diagramRenderer.beginRevision(this.committedRevision);
     this.postMessage({
       kind: "sourceChanged",
       documentID: this.context.documentID,
       revision: this.committedRevision,
-      source: this.source,
+      baseRevision, changes, composing: this.view.composing,
       ...this.visibleState(),
     });
     this.scheduleLocalDiagramRender();
@@ -49,13 +52,18 @@ class TextDocumentEditingMethods {
 
   scheduleLocalDiagramRender() {
     const token = ++this.localRenderToken;
+    if (!this.isMarkdown && (this.profile.kind !== "mermaid" || this.displayMode === "source")) return;
     const revision = this.committedRevision;
     setTimeout(async () => {
       if (token !== this.localRenderToken || revision !== this.committedRevision) return;
-      if (this.profile.kind === "markdown") {
+      if (this.isMarkdown) {
         ensureSyntaxTree(this.view.state, this.view.state.doc.length, 100);
       }
-      const blocks = mermaidBlocks(this.view.state, this.profile);
+      const blocks = mermaidBlocks(this.view.state, this.isMarkdown ? { kind: "markdown" } : this.profile);
+      if (samePreparedDiagramBlocks(blocks, this.diagramBlocks, this.diagramResults)) {
+        this.diagramBlocks = blocks;
+        return;
+      }
       const results = await this.renderDiagrams(blocks, revision, this.vocabulary);
       if (token !== this.localRenderToken || revision !== this.committedRevision) return;
       this.diagramBlocks = blocks;
@@ -80,6 +88,16 @@ class TextDocumentEditingMethods {
         value: target.dataset.oneviewReferenceValue,
       });
     }
+    return true;
+  }
+
+  showReferenceMenu(event) {
+    const link = event.target.closest?.("[data-oneview-reference-kind]");
+    if (!link || !this.context) return false;
+    const { oneviewReferenceKind: kind, oneviewReferenceValue: value } = link.dataset;
+    if (kind !== "document" && kind !== "wiki" && !(kind === "url" && value.startsWith("file:"))) return false;
+    this.postMessage({ kind: "referenceMenu", documentID: this.context.documentID, reference: { kind, value } });
+    event.preventDefault();
     return true;
   }
 
@@ -228,6 +246,18 @@ class TextDocumentEditingMethods {
 }
 
 export const textDocumentEditingMethods = extensionMethods(TextDocumentEditingMethods);
+
+function samePreparedDiagramBlocks(nextBlocks, currentBlocks, currentResults) {
+  if (nextBlocks.length !== currentBlocks.length) return false;
+  return nextBlocks.every((block, index) => {
+    const current = currentBlocks[index];
+    return current
+      && block.from === current.from
+      && block.to === current.to
+      && block.source === current.source
+      && currentResults.has(`${block.from}:${block.to}`);
+  });
+}
 
 function extensionMethods(type) {
   const descriptors = Object.getOwnPropertyDescriptors(type.prototype);

@@ -23,23 +23,15 @@ class TextDocumentFormattingMethods {
     if (!this.context || this.context.documentID !== documentID) {
       return { status: "stale", applied: false };
     }
-    if (!this.isEditable || this.profile.kind !== "markdown") {
+    if (!this.isEditable || !this.isMarkdown && !(this.displayMode === "source" && this.profile.kind === "markdown")) {
       return { status: "unavailable", applied: false };
     }
 
-    const selection = this.view.state.selection.main;
-    const formatted = formatMarkdownSelection(this.source, {
-      anchor: selection.anchor,
-      head: selection.head,
-    }, command);
-    if (!formatted.applied) return { status: "unsupported", applied: false };
+    const formatted = markdownFormattingTransaction(this.view.state, command);
+    if (!formatted) return { status: "unsupported", applied: false };
 
     this.view.dispatch({
-      changes: {
-        from: 0,
-        to: this.view.state.doc.length,
-        insert: formatted.source,
-      },
+      changes: formatted.changes,
       selection: EditorSelection.range(
         formatted.selection.anchor,
         formatted.selection.head,
@@ -56,6 +48,38 @@ class TextDocumentFormattingMethods {
 }
 
 export const textDocumentFormattingMethods = extensionMethods(TextDocumentFormattingMethods);
+
+export function markdownFormattingTransaction(state, command) {
+  const selection = state.selection.main;
+  const original = state.doc.toString();
+  const formatted = formatMarkdownSelection(original, {
+    anchor: selection.anchor,
+    head: selection.head,
+  }, command);
+  if (!formatted.applied) return null;
+  return {
+    changes: minimalTextChange(original, formatted.source, state.lineBreak),
+    selection: formatted.selection,
+  };
+}
+
+export function minimalTextChange(previous, next, lineBreak = "\n") {
+  const limit = Math.min(previous.length, next.length);
+  let prefix = 0;
+  while (prefix < limit && previous.charCodeAt(prefix) === next.charCodeAt(prefix)) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < limit - prefix
+    && previous.charCodeAt(previous.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)
+  ) suffix += 1;
+  if (prefix === previous.length && prefix === next.length) return [];
+  const insert = next.slice(prefix, next.length - suffix);
+  return {
+    from: prefix,
+    to: previous.length - suffix,
+    insert: lineBreak === "\n" ? insert : insert.replaceAll("\n", lineBreak),
+  };
+}
 
 export function formatMarkdownSelection(source, rawSelection, command) {
   if (typeof source !== "string" || !validSelection(rawSelection, source.length)) {

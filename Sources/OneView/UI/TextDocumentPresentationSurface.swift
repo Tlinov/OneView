@@ -26,7 +26,9 @@ struct TextDocumentSurfaceUpdate {
     let presentationProfile: TextDocumentPresentationProfile
     let documentURL: URL
     let isEditable: Bool
-    let replaceSource: @MainActor (String) -> Bool
+    let applyEdits: @MainActor ([TextDocumentEdit], Bool) -> Bool
+    let compositionEnded: @MainActor () -> Void
+    let replaceSource: @MainActor (String, Bool) -> Bool
 
     func prepareResourceRoot() async -> EmbeddedDocumentResourceRoot? {
         if case .source = presentationProfile { return nil }
@@ -46,9 +48,15 @@ struct TextDocumentSurfaceUpdate {
         presentationProfile = document.format.presentationProfile
         documentURL = document.url
         isEditable = allowsEditing
-        replaceSource = { source in
+        applyEdits = { edits, composing in
+            guard let next = TextDocumentEdit.apply(edits, to: document.source),
+                  replaceSourceOverride?(next) ?? true else { return false }
+            return document.replaceSource(next, composing: composing)
+        }
+        compositionEnded = { document.scheduleAutosave() }
+        replaceSource = { source, composing in
             guard replaceSourceOverride?(source) ?? true else { return false }
-            return document.replaceSource(source)
+            return document.replaceSource(source, composing: composing)
         }
     }
 }
@@ -148,7 +156,6 @@ final class TextDocumentPresentationSurface {
         self.failureReporter = failureReporter
 
         let coordinator = TextDocumentBridgeCoordinator(
-            replaceSource: { _ in false },
             viewportMemory: viewportMemory,
             shellProvider: shellProvider,
             referenceNavigator: referenceNavigator,

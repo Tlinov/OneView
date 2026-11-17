@@ -5,7 +5,7 @@ import Foundation
 @MainActor
 final class TextDocumentBridgeCoordinator: NSObject {
     static let messageHandlerName = "oneviewDocument"
-    var replaceSource: @MainActor (String) -> Bool
+    var replaceSource: @MainActor (String, Bool) -> Bool = { _, _ in false }
     let resourceSchemeHandler: DocumentResourceSchemeHandler
     private let shellProvider: () throws -> String
     let frameProbe: WebKitFrameProbe
@@ -18,7 +18,10 @@ final class TextDocumentBridgeCoordinator: NSObject {
     var activeDocumentID = ""
     var lastSeenSourceRevision = -1
     var expectsSourceEcho = false
-    private var revisionHighWatermark = 0
+    var revisionHighWatermark = 0
+    var lastRendererRevision = 0
+    var applyEdits: @MainActor ([TextDocumentEdit], Bool) -> Bool = { _, _ in false }
+    var compositionEnded: @MainActor () -> Void = {}
     private var retainedCandidateIDs: Set<String> = []
     private var registeredDocumentIDs: Set<String> = []
     private var runtimeFlight: Task<Void, Error>?
@@ -29,14 +32,12 @@ final class TextDocumentBridgeCoordinator: NSObject {
     private var terminalRuntimeFailure: Error?
     private var runtimeFailureHandler: (@MainActor (Error) -> Void)?
     init(
-        replaceSource: @escaping @MainActor (String) -> Bool,
         viewportMemory: TextDocumentViewportMemory = TextDocumentViewportMemory(),
         shellProvider: @escaping () throws -> String = TextDocumentHTML.shell,
         referenceNavigator: DocumentReferenceNavigator = DocumentReferenceNavigator(),
         frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
         resourceSchemeHandler: DocumentResourceSchemeHandler = DocumentResourceSchemeHandler()
     ) {
-        self.replaceSource = replaceSource
         self.resourceSchemeHandler = resourceSchemeHandler
         viewportTransition = TextDocumentViewportTransition(memory: viewportMemory)
         self.shellProvider = shellProvider
@@ -221,6 +222,8 @@ final class TextDocumentBridgeCoordinator: NSObject {
     ) -> Bool {
         configure(webView, update: update, behavior: behavior)
         replaceSource = update.replaceSource
+        applyEdits = update.applyEdits
+        compositionEnded = update.compositionEnded
         editingGate.updateCurrent(
             documentID: activeDocumentID,
             acceptsEdits: update.isEditable,
@@ -392,9 +395,12 @@ extension TextDocumentBridgeCoordinator {
         loadedDocumentURL = update.documentURL.standardizedFileURL
         loadedBaseURL = loadedDocumentURL?.deletingLastPathComponent()
         activeDocumentID = candidate.document.documentID
+        lastRendererRevision = candidate.document.revision
         lastSeenSourceRevision = update.sourceRevision
         expectsSourceEcho = false
         replaceSource = update.replaceSource
+        applyEdits = update.applyEdits
+        compositionEnded = update.compositionEnded
         retainedCandidateIDs = [activeDocumentID]
         configure(webView, update: update, behavior: behavior)
         editingGate.updateCurrent(
@@ -421,21 +427,6 @@ extension TextDocumentBridgeCoordinator {
         )
         webView.windowScaler = behavior.windowScaler
         webView.consume(behavior.command)
-    }
-
-    func receiveSourceChange(_ body: [String: Any], in webView: WKWebView?) {
-        guard let source = body["source"] as? String,
-              body["documentID"] as? String == activeDocumentID,
-              let revision = body["revision"] as? Int,
-              revision > 0
-        else { return }
-        revisionHighWatermark = max(revisionHighWatermark, revision + 1)
-        guard editingGate.acceptsSourceChanges else { return }
-        guard replaceSource(source) else {
-            editingGate.reconcile(in: webView)
-            return
-        }
-        expectsSourceEcho = true
     }
 
     func retainDocumentResources() {

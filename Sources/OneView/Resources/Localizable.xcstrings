@@ -1888,23 +1888,6 @@
         }
       }
     },
-    "pdf.back_menu": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Back in PDF"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Назад по PDF"
-          }
-        }
-      }
-    },
     "pdf.close_search": {
       "extractionState": "manual",
       "localizations": {
@@ -1969,23 +1952,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Вперёд"
-          }
-        }
-      }
-    },
-    "pdf.forward_menu": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Forward in PDF"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Вперёд по PDF"
           }
         }
       }
@@ -3299,6 +3265,23 @@
         }
       }
     },
+    "text.copy_displayed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Displayed Text"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скопировать отображаемый текст"
+          }
+        }
+      }
+    },
     "text.copy_name": {
       "extractionState": "manual",
       "localizations": {
@@ -3707,6 +3690,40 @@
         }
       }
     },
+    "text.link.choose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a note named “%@”"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть заметку «%@»"
+          }
+        }
+      }
+    },
+    "text.link.missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t find “%@”"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось найти «%@»"
+          }
+        }
+      }
+    },
     "text.renderer.codemirror.control_character": {
       "extractionState": "manual",
       "localizations": {
@@ -4026,6 +4043,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Сохранено"
+          }
+        }
+      }
+    },
+    "text.view_markdown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show as Markdown"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показать как Markdown"
+          }
+        }
+      }
+    },
+    "text.view_source": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Source"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показать исходник"
           }
         }
       }

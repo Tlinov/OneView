@@ -8,8 +8,8 @@ extension OneViewMenuController {
         case #selector(fitWidth): pdfPresentation != nil
         case #selector(findNext),
              #selector(findPrevious): pdfPresentation != nil || viewer.currentTextPresentation != nil
-        case #selector(pdfBack): pdfPresentation?.canGoBack == true
-        case #selector(pdfForward): pdfPresentation?.canGoForward == true
+        case #selector(pdfBack): !viewer.readingHistory.back.isEmpty || pdfPresentation?.canGoBack == true
+        case #selector(pdfForward): !viewer.readingHistory.forward.isEmpty || pdfPresentation?.canGoForward == true
         case #selector(revealInFinder): viewer.visibleFileContext != nil
         case #selector(renameFile), #selector(moveFileToTrash): viewer.visibleFileContext?.allowsMutation == true
         default: nil
@@ -21,6 +21,20 @@ extension OneViewMenuController {
         return nil
     }
 
+    func validateReadingCommand(_ item: NSMenuItem) -> Bool? {
+        let text = viewer.currentTextPresentation
+        switch item.action {
+        case #selector(copyDisplayedText): return text != nil
+        case #selector(toggleTextSource):
+            item.state = text?.viewMode == .source ? .on : .off
+            return text?.offersTextViews == true
+        case #selector(toggleTextMarkdown):
+            item.state = text?.viewMode == .markdown ? .on : .off
+            return viewer.currentTextDocument?.format == .source(.plain)
+        default: return nil
+        }
+    }
+
     @objc func fitWidth() {
         pdfPresentation?.fitWidth()
     }
@@ -30,11 +44,37 @@ extension OneViewMenuController {
     }
 
     @objc func pdfBack() {
-        pdfPresentation?.goBack()
+        if viewer.readingHistory.back.isEmpty {
+            pdfPresentation?.goBack()
+        } else {
+            viewer.moveInReadingHistory(backwards: true)
+        }
     }
 
     @objc func pdfForward() {
-        pdfPresentation?.goForward()
+        if viewer.readingHistory.forward.isEmpty {
+            pdfPresentation?.goForward()
+        } else {
+            viewer.moveInReadingHistory(backwards: false)
+        }
+    }
+
+    @objc func copyDisplayedText() {
+        guard let text = viewer.currentTextPresentation else { return }
+        Task { await text.copyDisplayedSelection() }
+    }
+
+    @objc func toggleTextSource() {
+        toggleTextView(.source)
+    }
+
+    @objc func toggleTextMarkdown() {
+        toggleTextView(.markdown)
+    }
+
+    private func toggleTextView(_ mode: TextDocumentViewMode) {
+        guard let text = viewer.currentTextPresentation else { return }
+        Task { await text.setViewMode(text.viewMode == mode ? .automatic : mode) }
     }
 
     @objc func findNext() {

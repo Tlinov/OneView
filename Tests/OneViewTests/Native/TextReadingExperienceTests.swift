@@ -1,0 +1,272 @@
+import AppKit
+import Foundation
+@testable import OneView
+@testable import OneViewApplication
+import Testing
+import WebKit
+
+extension OneViewApplicationLaunchIntegrationTests {
+    @MainActor
+    @Test func editsAndNavigatesOneLocalTextDocument() async throws {
+        let fixture = try ReadingFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let viewer = ViewerModel()
+        let delegate = OneViewApplicationDelegate(viewer: viewer)
+        let application = NSApplication.shared
+        delegate.application(application, open: [fixture.note])
+        delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        try await waitUntil { viewer.currentTextDocument?.url == fixture.note }
+        let presentation = try #require(viewer.currentTextPresentation)
+        let web = presentation.inputState
+        let window = try #require(web.window)
+        defer {
+            window.orderOut(nil)
+            window.close()
+            withExtendedLifetime(delegate) {}
+        }
+        try await checkPreview(in: web)
+        try await NativeTestApplication.withInputFocus(in: window) {
+            _ = window.makeFirstResponder(web)
+            try await editCell(in: web, window: window, viewer: viewer, fixture: fixture)
+            let link = "[data-oneview-reference-kind=wiki]"
+            try await selectLinkText(in: web)
+            let departure = await presentation.readingPosition()
+            #expect(viewer.currentTextDocument?.url == fixture.note)
+            try await click(at: glyph(in: link, index: 1, web: web), in: window)
+            try await waitUntil { viewer.committedAssetURL == fixture.other }
+            let target = try #require(viewer.currentTextPresentation)
+            try await checkHeadingPlacement(in: target.inputState)
+            let original = try #require(departure)
+            #expect(original.position > 0)
+            let held = try #require(viewer.readingHistory.back.last?.position)
+            #expect(held.position == original.position)
+            viewer.moveInReadingHistory(backwards: true)
+            try await waitUntil { viewer.committedAssetURL == fixture.note }
+            let restored = try #require(viewer.currentTextPresentation)
+            try await expectReadingPosition(original, in: restored)
+            #expect(!viewer.readingHistory.forward.isEmpty)
+        }
+        #expect(try String(contentsOf: fixture.note, encoding: .utf8) == fixture.source)
+        viewer.open(fixture.plain)
+        try await waitUntil { viewer.currentTextDocument?.url == fixture.plain }
+        let title = try await js("return document.querySelector('.oneview-heading-1').textContent", web)
+        #expect(title == "НАМЕРЕНИЕ АМИРА")
+        #expect(try await js("return document.querySelector('.oneview-heading-3').textContent", web) == "Назначение")
+        await presentation.setViewMode(.source)
+        #expect(try await js("return String(document.querySelectorAll('.oneview-heading').length)", web) == "0")
+        await presentation.setViewMode(.markdown)
+        #expect(try await js("return OneViewDocumentBridge.inspect().source", web) == fixture.raw)
+    }
+
+    @MainActor
+    private func checkHeadingPlacement(in web: WKWebView) async throws {
+        let landed = try await js("""
+        for(let i=0; i<60; i++) {
+          const heading=[...document.querySelectorAll('.oneview-heading-2')].find(e=>e.textContent.includes('Итоги'));
+          const y=heading?.getBoundingClientRect().top;
+          if(y>=0 && y<80) return 'aligned';
+          await new Promise(requestAnimationFrame);
+        }
+        const heading=[...document.querySelectorAll('.oneview-heading-2')].find(e=>e.textContent.includes('Итоги'));
+        return JSON.stringify({ top:heading?.getBoundingClientRect().top, place:OneViewDocumentBridge.readingPosition(),
+            first:document.querySelector('.cm-line')?.textContent,
+            document:OneViewDocumentBridge.inspect().source.slice(0,24) });
+        """, web)
+        #expect(landed == "aligned")
+    }
+
+    @MainActor
+    private func expectReadingPosition(
+        _ expected: TextReadingPosition, in presentation: TextPresentationController
+    ) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        var location = await presentation.readingPosition()
+        while location?.position != expected.position || abs((location?.top ?? .infinity) - expected.top) > 2 {
+            guard ContinuousClock.now < deadline else { break }
+            try await Task.sleep(for: .milliseconds(20))
+            location = await presentation.readingPosition()
+        }
+        let actual = try #require(location)
+        #expect(actual.position == expected.position)
+        #expect(abs(actual.top - expected.top) <= 2)
+        #expect(abs(actual.left - expected.left) <= 1)
+    }
+
+    @MainActor
+    private func checkPreview(in web: WKWebView) async throws {
+        #expect(try await js("return String(document.querySelectorAll('.oneview-task-checkbox').length)", web) == "1")
+        let markers = try await js("""
+        return [...document.querySelectorAll('.oneview-list-marker')].map(node => node.textContent).join(',');
+        """, web)
+        #expect(markers == "1.,2.,-")
+        #expect(try await js("return document.querySelector('.oneview-table-row .oneview-strong').textContent", web)
+            == "готово")
+        let displayed = try await js("""
+        OneViewDocumentBridge.selectAll();
+        return OneViewDocumentBridge.displayedSelection();
+        """, web)
+        #expect(displayed.contains("Просто жирный и курсив."))
+        #expect(displayed.contains("Встреча"))
+        #expect(!displayed.contains("[[Meeting"))
+        #expect(displayed.contains("example.org › article"))
+    }
+
+    @MainActor
+    private func editCell(
+        in web: TextDocumentWebView, window: NSWindow, viewer: ViewerModel, fixture: ReadingFixture
+    ) async throws {
+        let paragraph = try await js("""
+        const bridge = OneViewDocumentBridge;
+        bridge.revealSource(bridge.inspect().source.indexOf('Просто') + 2);
+        return [...document.querySelectorAll('.cm-line')].find(line => line.textContent.includes('Просто')).textContent;
+        """, web)
+        #expect(paragraph == "Просто жирный и курсив.")
+        let point = try await glyph(in: ".oneview-table-row [role=cell]", index: 2, web: web)
+        try await click(at: point, in: window)
+        try await waitUntil { web.isEditingDocument }
+        let selection = try await js("return String(OneViewDocumentBridge.inspect().editor.selection.head)", web)
+        let offset = (fixture.source as NSString).range(of: "точно").location
+        #expect((offset ... offset + 5).contains(Int(selection) ?? -1))
+        let afterTab = try await js("""
+        const content=document.querySelector('.cm-content');
+        const tab=shift=>content.dispatchEvent(new KeyboardEvent('keydown', {
+          key:'Tab', code:'Tab', shiftKey:shift, bubbles:true, cancelable:true
+        }));
+        tab(true);
+        const previous=OneViewDocumentBridge.inspect().editor.selection.head;
+        tab(false);
+        return [previous,OneViewDocumentBridge.inspect().editor.selection.head].join(',');
+        """, web)
+        let previous = (fixture.source as NSString).range(of: "| B |").location + 2
+        #expect(afterTab == "\(previous),\(offset)")
+        let input = try #require(window.firstResponder as? NSTextInputClient)
+        input.insertText("!", replacementRange: .init(location: NSNotFound, length: 0))
+        try await waitUntil { (try? String(contentsOf: fixture.note, encoding: .utf8))?.contains("!") == true }
+        let saved = try String(contentsOf: fixture.note, encoding: .utf8)
+        #expect(saved.replacingOccurrences(of: "!", with: "") == fixture.source)
+        _ = try await js("OneViewDocumentBridge.undo(); return 'ok'", web)
+        try await waitUntil { viewer.currentTextDocument?.source == fixture.source }
+        _ = try await js("document.querySelector('.cm-content').blur(); return 'ok'", web)
+    }
+
+    @MainActor
+    private func js(_ script: String, _ web: WKWebView) async throws -> String {
+        try await MermaidDiagramIntegrationHarness.callAsync(web, script)
+    }
+
+    @MainActor
+    private func selectLinkText(in web: WKWebView) async throws {
+        _ = try await js("""
+        const scroller=document.querySelector('.cm-scroller');
+        let stable=0;
+        for (let i=0; i<90 && stable<4; i++) {
+          scroller.scrollTop=scroller.scrollHeight;
+          await new Promise(requestAnimationFrame);
+          const rect=document.querySelector('[data-oneview-reference-kind=wiki]')?.getBoundingClientRect();
+          stable=rect && rect.top>=0 && rect.bottom<innerHeight ? stable+1 : 0;
+        }
+        if(stable<4) throw Error('Wiki link did not become visible at the end of the note');
+        return 'ok';
+        """, web)
+        // AppKit's postEvent does not set the system-wide depressed button mask.
+        // Give WebKit the same pointer and mouse events a held button produces.
+        let result = try await js("""
+        const link = document.querySelector('[data-oneview-reference-kind=wiki]');
+        link.scrollIntoView({block:'nearest'});
+        const range = document.createRange(), node=link.firstChild;
+        const atPoint = at => {
+          range.setStart(node,at); range.setEnd(node,at+1);
+          const rect=range.getBoundingClientRect();
+          return {clientX:rect.x+rect.width/2,clientY:rect.y+rect.height/2};
+        };
+        const start=atPoint(1), end=atPoint(5);
+        const send=(type, point, buttons) => {
+          const target=document.elementFromPoint(point.clientX,point.clientY);
+          const EventType=type.startsWith('pointer') ? PointerEvent : MouseEvent;
+          const event=new EventType(type,{bubbles:true,cancelable:true,buttons,button:0,detail:1,pointerId:1,...point});
+          target.dispatchEvent(event);
+        };
+        send('pointerdown',start,1); send('mousedown',start,1);
+        send('pointermove',end,1); send('mousemove',end,1);
+        send('pointerup',end,0); send('mouseup',end,0); send('click',end,0);
+        return OneViewDocumentBridge.inspect().editor.selectedText;
+        """, web)
+        #expect(!result.isEmpty)
+        #expect("Встреча".contains(result))
+    }
+
+    @MainActor
+    private func glyph(in selector: String, index: Int, web: WKWebView) async throws -> CGPoint {
+        let coords = try await MermaidDiagramIntegrationHarness.callAsync(web, """
+        const element = [...document.querySelectorAll(selector)].at(-1);
+        element.scrollIntoView({block:'nearest'});
+        const node=document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
+        const range=document.createRange(); range.setStart(node,index); range.setEnd(node,index+1);
+        const rect=range.getBoundingClientRect();
+        return [rect.x+rect.width/2,rect.y+rect.height/2,innerWidth].join(',');
+        """, arguments: ["selector": selector, "index": index]).split(separator: ",").compactMap { Double($0) }
+        try #require(coords.count == 3)
+        let scale = web.bounds.width / coords[2]
+        let vertical = coords[1] * scale
+        return web.convert(CGPoint(x: coords[0] * scale, y: web.isFlipped ? vertical : web.bounds.height - vertical),
+                           to: nil)
+    }
+
+    @MainActor
+    private func click(at point: CGPoint, in window: NSWindow) async throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+            ))
+            NSApp.postEvent(event, atStart: false)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+}
+
+private struct ReadingFixture {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    var note: URL {
+        root.appendingPathComponent("Plan.md")
+    }
+
+    var other: URL {
+        root.appendingPathComponent("Meeting.md")
+    }
+
+    var plain: URL {
+        root.appendingPathComponent("README")
+    }
+
+    let raw = "НАМЕРЕНИЕ АМИРА\r\n\r\nНазначение\r\n\r\nСтрока 🙂.\r\n"
+    let source = """
+    # План
+
+    Просто **жирный** и *курсив*.
+    1. первый
+    2. второй
+
+    Пример `[x]` и [x] в абзаце.
+    - [ ] задача
+
+    | Имя | Статус |
+    | --- | --- |
+    | A | **готово** |
+    | B | точно |
+
+    \(String(repeating: "Заметка для чтения.\n\n", count: 30))
+    [[Meeting#Итоги|Встреча]]
+
+    https://example.org/folder/article
+    """
+
+    init() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try source.write(to: note, atomically: true, encoding: .utf8)
+        let paragraphs = String(repeating: "Длинный абзац\n\n", count: 70)
+        let meeting = "# Встреча\n\n" + paragraphs + "## Итоги\n\n" + paragraphs
+        try meeting.write(to: other, atomically: true, encoding: .utf8)
+        try raw.write(to: plain, atomically: true, encoding: .utf8)
+    }
+}

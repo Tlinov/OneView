@@ -46,7 +46,7 @@ enum DocumentLinkPolicy {
     }
 }
 
-private extension URL {
+extension URL {
     var isExistingRegularOpenableFile: Bool {
         guard let values = try? resourceValues(forKeys: [
             .isExecutableKey,

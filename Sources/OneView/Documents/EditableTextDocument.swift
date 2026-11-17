@@ -49,6 +49,8 @@ package final class EditableTextDocument: ObservableObject {
     private var fileSnapshot: TextDocumentLoader.FileSnapshot?
     private(set) var sourceRevision = 0
     private var savedCopy: (revision: Int, file: TextDocumentLoader.FileSnapshot)?
+    private var autosaveTask: Task<Void, Never>?
+    private var autosaveFailure: String?
     private var saveSequence = 0
     private var saveTask: Task<SaveResult, Never>?
     private var writeTail: Task<SaveResult, Never>?
@@ -86,11 +88,28 @@ package final class EditableTextDocument: ObservableObject {
 
     @discardableResult
     func replaceSource(_ source: String) -> Bool {
-        guard self.source != source else { return true }
+        replaceSource(source, composing: false)
+    }
+
+    func replaceSource(_ source: String, composing: Bool) -> Bool {
+        guard !self.source.utf8.elementsEqual(source.utf8) else { return true }
         self.source = source
         sourceRevision += 1
-        saveState = .modified
+        saveState = autosaveFailure.map(SaveState.failed) ?? .modified
+        autosaveTask?.cancel()
+        if !composing { scheduleAutosave() }
         return true
+    }
+
+    func scheduleAutosave() {
+        autosaveTask?.cancel()
+        guard fileSnapshot != nil, autosaveFailure == nil, case .modified = saveState else { return }
+        let revision = sourceRevision
+        autosaveTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
+            guard let self, revision == sourceRevision, case .modified = saveState else { return }
+            enqueueSave()
+        }
     }
 
     package func save() {
@@ -146,6 +165,8 @@ package final class EditableTextDocument: ObservableObject {
 
     @discardableResult
     private func enqueueSave() -> Task<SaveResult, Never> {
+        autosaveTask?.cancel()
+        autosaveTask = nil
         let snapshot = source
         let snapshotRevision = sourceRevision
         let url = url
@@ -193,6 +214,7 @@ package final class EditableTextDocument: ObservableObject {
         saveTask = nil
         writeTail = nil
         fileSnapshot = result.fileSnapshot
+        autosaveFailure = result.errorDescription
         if let errorDescription = result.errorDescription {
             saveState = .failed(errorDescription)
         } else {

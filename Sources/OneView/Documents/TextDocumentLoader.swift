@@ -2,7 +2,6 @@ import Foundation
 
 enum TextDocumentLoader {
     typealias SourceReader = StableSourcePreparation.SourceReader
-    typealias SourceDecoder = @Sendable (_ data: Data) throws -> String
 
     struct LoadedDocument: Equatable {
         let format: TextDocumentFormat
@@ -84,10 +83,6 @@ enum TextDocumentLoader {
             )
         }
 
-        if let utf8 = try? decode(data, as: .utf8(hasBOM: false), stringEncoding: .utf8) {
-            return utf8
-        }
-
         if looksLikeUTF16(data, littleEndian: true) {
             if let utf16 = try? decode(
                 data,
@@ -108,6 +103,10 @@ enum TextDocumentLoader {
             }
         }
 
+        if let utf8 = try? decode(data, as: .utf8(hasBOM: false), stringEncoding: .utf8) {
+            return utf8
+        }
+
         if let legacy = legacyDecodedText(from: data) {
             return legacy
         }
@@ -123,10 +122,32 @@ enum TextDocumentLoader {
         mayEndMidCharacter: Bool
     ) -> Bool {
         if (try? decodedText(from: prefix)) != nil { return true }
-        guard mayEndMidCharacter else { return false }
+        guard mayEndMidCharacter, !prefix.isEmpty else { return false }
         return (1 ... min(3, prefix.count)).contains { suffixByteCount in
             (try? decodedText(from: prefix.dropLast(suffixByteCount))) != nil
         }
+    }
+
+    static func isReadableProse(_ source: String) -> Bool {
+        source.unicodeScalars.allSatisfy { scalar in
+            switch scalar.value {
+            case 0x09, 0x0A, 0x0D: true
+            case 0 ..< 0x20, 0x7F ... 0x9F: false
+            default: true
+            }
+        }
+    }
+
+    static func recognizesUnclassifiedText(_ prefix: Data, truncated: Bool) -> Bool {
+        if prefix.isEmpty { return true }
+        if prefix.starts(with: Data(#"{\rtf"#.utf8)) { return false }
+        let maximumTrim = truncated ? min(3, prefix.count - 1) : 0
+        for trim in 0 ... maximumTrim {
+            if let decoded = try? decodedText(from: prefix.dropLast(trim)), isReadableProse(decoded.source) {
+                return true
+            }
+        }
+        return false
     }
 
     /// Однобайтовые кодировки принимаются по тому же инварианту, что и UTF:

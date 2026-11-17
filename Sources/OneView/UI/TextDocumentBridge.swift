@@ -1,7 +1,7 @@
 import Foundation
 
 enum TextDocumentBridge {
-    static let protocolVersion = 7
+    static let protocolVersion = 8
     private static let diagnosticCodes: Set<String> = [
         "acknowledge_status_mismatch",
         "bridge_internal",
@@ -40,7 +40,7 @@ enum TextDocumentBridge {
     static let operationScript = """
     const bridge = window.OneViewDocumentBridge;
     const requestedOperation = operation;
-    if (!bridge || bridge.version !== 7) {
+    if (!bridge || bridge.version !== \(protocolVersion)) {
       return { ok: false, errorCode: 'protocol_mismatch' };
     }
     const method = bridge[requestedOperation];
@@ -62,7 +62,7 @@ enum TextDocumentBridge {
 
     static let formattingScript = """
     const bridge = window.OneViewDocumentBridge;
-    if (!bridge || bridge.version !== 7 || typeof bridge.applyFormatting !== 'function') {
+    if (!bridge || bridge.version !== \(protocolVersion) || typeof bridge.applyFormatting !== 'function') {
       return { ok: false, errorCode: 'protocol_mismatch' };
     }
     try {

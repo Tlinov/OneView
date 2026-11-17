@@ -53,7 +53,9 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         if menuItem === recentMenuItem {
             return !recentDocuments.urls.isEmpty
         }
-        if let validation = validateDocumentCommand(menuItem.action) { return validation }
+        if let validation = validateReadingCommand(menuItem) ?? validateDocumentCommand(menuItem.action) {
+            return validation
+        }
         return switch menuItem.action {
         case #selector(previous): viewer.canShowPrevious && !activeInputOwnsKeys
         case #selector(next): viewer.canShowNext && !activeInputOwnsKeys
@@ -169,6 +171,7 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
             key: "g",
             modifiers: [.command, .shift]
         ))
+        menu.addItem(item(OneViewL10n.string("text.copy_displayed"), action: #selector(copyDisplayedText)))
         return menu
     }
 
@@ -213,10 +216,12 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         optionSpacePlayback.isAlternate = true
         menu.addItem(optionSpacePlayback)
         menu.addItem(.separator())
+        menu.addItem(item(OneViewL10n.string("text.view_source"), action: #selector(toggleTextSource)))
+        menu.addItem(item(OneViewL10n.string("text.view_markdown"), action: #selector(toggleTextMarkdown)))
         addZoomItems(to: menu)
         menu.addItem(item(OneViewL10n.string("pdf.fit_width"), action: #selector(fitWidth), key: "2"))
-        menu.addItem(item(OneViewL10n.string("pdf.back_menu"), action: #selector(pdfBack), key: "["))
-        menu.addItem(item(OneViewL10n.string("pdf.forward_menu"), action: #selector(pdfForward), key: "]"))
+        menu.addItem(item(OneViewL10n.string("pdf.back"), action: #selector(pdfBack), key: "["))
+        menu.addItem(item(OneViewL10n.string("pdf.forward"), action: #selector(pdfForward), key: "]"))
         menu.addItem(.separator())
         menu.addItem(item(OneViewL10n.string("menu.view.toggle_chrome"), action: #selector(toggleChrome), key: "i"))
         menu.addItem(item(

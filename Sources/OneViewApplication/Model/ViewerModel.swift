@@ -27,6 +27,7 @@ final class ViewerModel: ObservableObject {
     var openingOrigin: OpeningOrigin?
     @Published private(set) var browsingSessionID = UUID()
 
+    let readingHistory = TextReadingHistory()
     let preferences: OneViewPreferences
 
     var isAnimationPlaying: Bool {
@@ -47,7 +48,7 @@ final class ViewerModel: ObservableObject {
     let sourceRepository: PresentationSourceRepository
     let candidateFactory: PresentationCandidateFactory
     private let catalogDiscovery: any FolderCatalogDiscovering
-    private let documentOpened: DocumentOpened
+    let documentOpened: DocumentOpened
     let neighborPrefetch: NeighborPrefetchController
     let documentPagePrefetch: DocumentPagePrefetchController
     enum CatalogScope {
@@ -109,6 +110,9 @@ final class ViewerModel: ObservableObject {
 
     func publishState(_ state: State) {
         self.state = state
+        if case let .presented(asset, presentation) = state {
+            bindReadingNavigation(to: asset, presentation: presentation)
+        }
     }
 
     func publishPendingAsset(_ asset: ImageAsset?) {
@@ -146,6 +150,9 @@ final class ViewerModel: ObservableObject {
 
     func publishReplacementFailure(_ failure: ReplacementFailure?) {
         replacementFailure = failure
+        if let failure, readingHistory.pending?.destination.url == failure.asset.url.standardizedFileURL {
+            readingHistory.pending = nil
+        }
     }
 
     func publishSelectedIndex(_ index: Int?) {
@@ -200,7 +207,7 @@ final class ViewerModel: ObservableObject {
         }
     }
 
-    private var committedAssetURL: URL? {
+    var committedAssetURL: URL? {
         switch state {
         case let .presented(asset, _):
             selectedAsset?.id == asset.id ? asset.url : nil
@@ -209,7 +216,7 @@ final class ViewerModel: ObservableObject {
         }
     }
 
-    private func openImmediately(_ normalizedURL: URL) {
+    func openImmediately(_ normalizedURL: URL) {
         rememberOpeningOrigin()
         rememberCurrentPage()
         beginBrowsingSession()

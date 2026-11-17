@@ -52,7 +52,7 @@
     "w3c-keyname": "2.2.8"
   },
   "runtime": {
-    "protocolVersion": 7,
+    "protocolVersion": 8,
     "entry": "text-document-runtime.min.js",
     "format": "esm",
     "splitting": true,
@@ -67,13 +67,13 @@
         "dynamicImports": []
       },
       {
-        "artifact": "text-document-dist-WRIY3EFP.js",
-        "bytes": 32327,
-        "sha256": "6a8ec4751658e44d8b8beb3c81428393bf332aabd31795ce6136a90279e30a4b",
+        "artifact": "text-document-dist-DVV546LR.js",
+        "bytes": 32328,
+        "sha256": "d498bfc4339ff4f9ad94204165e1f50bfc6f35405bedd27692e09dfa2a209411",
         "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-sql/dist/index.js",
         "imports": [
-          "text-document-chunk-FYX7PJJB.js",
-          "text-document-chunk-PDPB4VVM.js"
+          "text-document-chunk-GBVGNFSO.js",
+          "text-document-chunk-VZICJLV4.js"
         ],
         "dynamicImports": []
       },
@@ -94,22 +94,22 @@
         "dynamicImports": []
       },
       {
-        "artifact": "text-document-dist-RBKDXGKZ.js",
+        "artifact": "text-document-dist-AFIV6LQU.js",
         "bytes": 12698,
-        "sha256": "00a7f98b6de1edf2e3083cb33a136b4d6dc157cc514361f8127b738386c63d9a",
+        "sha256": "9c5f4f91a54e865bd8e6a74079739dd3d7f4a0b177ed060ed8956fa4f999a77d",
         "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-yaml/dist/index.js",
         "imports": [
-          "text-document-chunk-PDPB4VVM.js"
+          "text-document-chunk-VZICJLV4.js"
         ],
         "dynamicImports": []
       },
       {
-        "artifact": "text-document-dist-WUYLYMYW.js",
+        "artifact": "text-document-dist-Q4STVLPK.js",
         "bytes": 2411,
-        "sha256": "75ad33c404e4ccfd37cd06ae6665466cb75ba20a3ccccbd2da0d1dd87f423407",
+        "sha256": "af5d68dc76f1b77c254b38f7972ba153161f9d85e85ee0c0a927d237ad28047d",
         "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-json/dist/index.js",
         "imports": [
-          "text-document-chunk-PDPB4VVM.js"
+          "text-document-chunk-VZICJLV4.js"
         ],
         "dynamicImports": []
       },
@@ -130,37 +130,37 @@
         "dynamicImports": []
       },
       {
-        "artifact": "text-document-dist-SMJ2PNYU.js",
+        "artifact": "text-document-dist-7EP2DGDS.js",
         "bytes": 97935,
-        "sha256": "91e3a53c377ace57f890570d6e7d69050acd11a91716a7ca1be22f715f649746",
+        "sha256": "1930c97e3b8f4b6d35f83ae8c8de63274b78ee755f003c1934d6800289c91282",
         "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-php/dist/index.js",
         "imports": [
-          "text-document-chunk-TDXWEYRB.js",
-          "text-document-chunk-SOOAGBW6.js",
-          "text-document-chunk-YBV4ITXV.js",
-          "text-document-chunk-FYX7PJJB.js",
-          "text-document-chunk-PDPB4VVM.js"
+          "text-document-chunk-VO22SERA.js",
+          "text-document-chunk-ZWDNG7FP.js",
+          "text-document-chunk-BNAALKFH.js",
+          "text-document-chunk-GBVGNFSO.js",
+          "text-document-chunk-VZICJLV4.js"
         ],
         "dynamicImports": []
       },
       {
-        "artifact": "text-document-dist-JAWLCSQG.js",
-        "bytes": 14686,
-        "sha256": "86e093512017a89f4d4888b056887a6777017d9fa96c629dc97587f917f2680b",
+        "artifact": "text-document-dist-MD26DX4H.js",
+        "bytes": 14687,
+        "sha256": "5d5c7049ede322f4b3e81c5a7ed40574d60a546c19df75fedb8e182d112e10d4",
         "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-xml/dist/index.js",
         "imports": [
-          "text-document-chunk-PDPB4VVM.js"
+          "text-document-chunk-VZICJLV4.js"
         ],
         "dynamicImports": []
       },
       {
-        "artifact": "text-document-dist-CXEH4WIT.js",
-        "bytes": 45129,
-        "sha256": "97af1b6263c25e66720643def3b6897f83f87c1e4ff48672b0f80663b43e6935",
+        "artifact": "text-document-dist-LRTTHZYO.js",
+        "bytes": 45130,
+        "sha256": "651f5d863cbf946a7183df973b0aac1c7de6e8b25a1f21f92aa77ecfedb91f95",
         "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-python/dist/index.js",
         "imports": [
-          "text-document-chunk-FYX7PJJB.js",
-          "text-document-chunk-PDPB4VVM.js"
+          "text-document-chunk-GBVGNFSO.js",
+          "text-document-chunk-VZICJLV4.js"
         ],
         "dynamicImports": []
       },
@@ -173,73 +173,73 @@
         "dynamicImports": []
       },
       {
-        "artifact": "text-document-dist-WHORBDCW.js",
+        "artifact": "text-document-dist-WJE255XU.js",
         "bytes": 70800,
-        "sha256": "2f4d68b72cf04bb905c3a805bc29f031469db864659b123942fb68b9a3b02a36",
+        "sha256": "313773ae023fecbc5f3cf8b0a8e31fa4d2fe5337477a4f909083e69b6acc4922",
         "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-rust/dist/index.js",
         "imports": [
-          "text-document-chunk-PDPB4VVM.js"
+          "text-document-chunk-VZICJLV4.js"
         ],
         "dynamicImports": []
       },
       {
         "artifact": "text-document-runtime.min.js",
-        "bytes": 132065,
-        "sha256": "c2c4a7c09ab13516573f8b4603725b985885a7b8da795a6be3b31e54bd296026",
+        "bytes": 148502,
+        "sha256": "7ab844f64beed769a5342c2ddf7ab5955665b54a5cdbd4f385d5d53623dd8b5e",
         "entryPoint": "scripts/diagram-renderer/src/TextDocumentRuntime.js",
         "imports": [
-          "text-document-chunk-TDXWEYRB.js",
-          "text-document-chunk-SOOAGBW6.js",
-          "text-document-chunk-YBV4ITXV.js",
-          "text-document-chunk-FYX7PJJB.js",
-          "text-document-chunk-PDPB4VVM.js"
+          "text-document-chunk-VO22SERA.js",
+          "text-document-chunk-ZWDNG7FP.js",
+          "text-document-chunk-BNAALKFH.js",
+          "text-document-chunk-GBVGNFSO.js",
+          "text-document-chunk-VZICJLV4.js"
         ],
         "dynamicImports": [
-          "text-document-dist-NLNTX3QR.js",
-          "text-document-dist-NLNTX3QR.js",
-          "text-document-dist-UFFIMZJZ.js",
+          "text-document-dist-FNMXOOJX.js",
+          "text-document-dist-FNMXOOJX.js",
+          "text-document-dist-OBO76KLF.js",
           "text-document-go-QSZQ7CQH.js",
-          "text-document-dist-T6P7SRWU.js",
+          "text-document-dist-OQZL67QL.js",
           "text-document-properties-VWD3C4WX.js",
-          "text-document-dist-AZ6NINV4.js",
-          "text-document-dist-TXQVRUCW.js",
-          "text-document-dist-WUYLYMYW.js",
-          "text-document-dist-TXQVRUCW.js",
+          "text-document-dist-WLU5OMD6.js",
+          "text-document-dist-UOG5MKB7.js",
+          "text-document-dist-Q4STVLPK.js",
+          "text-document-dist-UOG5MKB7.js",
           "text-document-clike-3RKATOSV.js",
           "text-document-lua-TA65VGBP.js",
-          "text-document-dist-SMJ2PNYU.js",
-          "text-document-dist-JAWLCSQG.js",
-          "text-document-dist-CXEH4WIT.js",
+          "text-document-dist-7EP2DGDS.js",
+          "text-document-dist-MD26DX4H.js",
+          "text-document-dist-LRTTHZYO.js",
           "text-document-ruby-NTB34I7K.js",
-          "text-document-dist-WHORBDCW.js",
+          "text-document-dist-WJE255XU.js",
           "text-document-shell-OFF36Q2Y.js",
-          "text-document-dist-WRIY3EFP.js",
+          "text-document-dist-DVV546LR.js",
           "text-document-swift-AAUAHD46.js",
           "text-document-toml-HKVA3UCO.js",
-          "text-document-dist-TXQVRUCW.js",
-          "text-document-dist-TXQVRUCW.js",
-          "text-document-dist-JAWLCSQG.js",
-          "text-document-dist-RBKDXGKZ.js"
+          "text-document-dist-UOG5MKB7.js",
+          "text-document-dist-UOG5MKB7.js",
+          "text-document-dist-MD26DX4H.js",
+          "text-document-dist-AFIV6LQU.js"
         ]
       },
       {
-        "artifact": "text-document-dist-NLNTX3QR.js",
+        "artifact": "text-document-dist-FNMXOOJX.js",
         "bytes": 103912,
-        "sha256": "0084409c7a8234c1863e323d4044fc3685d5fbf261dd18ad4e316562271009d4",
+        "sha256": "35f979b207117547d9af53786fd2f0cf5d8d0515983d3737ff7390983364fa9a",
         "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-cpp/dist/index.js",
         "imports": [
-          "text-document-chunk-PDPB4VVM.js"
+          "text-document-chunk-VZICJLV4.js"
         ],
         "dynamicImports": []
       },
       {
-        "artifact": "text-document-dist-UFFIMZJZ.js",
+        "artifact": "text-document-dist-OBO76KLF.js",
         "bytes": 188,
-        "sha256": "cb2822053f72a9eeb346f5db2e55760467e66528d1cedb75fc0ab1a6f4de6c77",
+        "sha256": "9fc18a7c33537166f76728aa3e05f4f6b352955a7af814e185c319c8854c751e",
         "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-css/dist/index.js",
         "imports": [
-          "text-document-chunk-SOOAGBW6.js",
-          "text-document-chunk-PDPB4VVM.js"
+          "text-document-chunk-ZWDNG7FP.js",
+          "text-document-chunk-VZICJLV4.js"
         ],
         "dynamicImports": []
       },
@@ -252,71 +252,71 @@
         "dynamicImports": []
       },
       {
-        "artifact": "text-document-dist-TXQVRUCW.js",
+        "artifact": "text-document-dist-UOG5MKB7.js",
         "bytes": 405,
-        "sha256": "6246c15d7a24bb3fe25194193bbd7685ad2f3e040c5b5465da1208e562fff1e9",
+        "sha256": "53be374be18720cda2399c75613f80368e9ff37200110f292f34711d15a24e43",
         "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-javascript/dist/index.js",
         "imports": [
-          "text-document-chunk-YBV4ITXV.js",
-          "text-document-chunk-FYX7PJJB.js",
-          "text-document-chunk-PDPB4VVM.js"
+          "text-document-chunk-BNAALKFH.js",
+          "text-document-chunk-GBVGNFSO.js",
+          "text-document-chunk-VZICJLV4.js"
         ],
         "dynamicImports": []
       },
       {
-        "artifact": "text-document-dist-T6P7SRWU.js",
+        "artifact": "text-document-dist-OQZL67QL.js",
         "bytes": 337,
-        "sha256": "c82dd1baf9f740f131a6038ce14ca018290ed0574bc566cc3dd73513e8354ef2",
+        "sha256": "828fe80cbf06302e6c4184e8bfbc5df205191eade65303e05378d4f507b1df57",
         "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-html/dist/index.js",
         "imports": [
-          "text-document-chunk-TDXWEYRB.js",
-          "text-document-chunk-SOOAGBW6.js",
-          "text-document-chunk-YBV4ITXV.js",
-          "text-document-chunk-FYX7PJJB.js",
-          "text-document-chunk-PDPB4VVM.js"
+          "text-document-chunk-VO22SERA.js",
+          "text-document-chunk-ZWDNG7FP.js",
+          "text-document-chunk-BNAALKFH.js",
+          "text-document-chunk-GBVGNFSO.js",
+          "text-document-chunk-VZICJLV4.js"
         ],
         "dynamicImports": []
       },
       {
-        "artifact": "text-document-chunk-TDXWEYRB.js",
-        "bytes": 28549,
-        "sha256": "fae3b988dd5588647ce5135c7421c81a8d5de7a71b068b3788b1a58bbc3aecbe",
+        "artifact": "text-document-chunk-VO22SERA.js",
+        "bytes": 28550,
+        "sha256": "99e086be07cf54d69514cdc951fb85dea15f73cba5833aa204a21e161a30c985",
         "entryPoint": null,
         "imports": [
-          "text-document-chunk-SOOAGBW6.js",
-          "text-document-chunk-YBV4ITXV.js",
-          "text-document-chunk-PDPB4VVM.js"
+          "text-document-chunk-ZWDNG7FP.js",
+          "text-document-chunk-BNAALKFH.js",
+          "text-document-chunk-VZICJLV4.js"
         ],
         "dynamicImports": []
       },
       {
-        "artifact": "text-document-chunk-SOOAGBW6.js",
-        "bytes": 28023,
-        "sha256": "cbfbc0e5f03924adad9692ae93b5974e31bda012d886d70fd5b4b4430f1cdc0f",
+        "artifact": "text-document-chunk-ZWDNG7FP.js",
+        "bytes": 28029,
+        "sha256": "ff29fb6ce1ad95493c047af6456028d964a9597ac7a78d58846bf5e0edc3073b",
         "entryPoint": null,
         "imports": [
-          "text-document-chunk-PDPB4VVM.js"
+          "text-document-chunk-VZICJLV4.js"
         ],
         "dynamicImports": []
       },
       {
-        "artifact": "text-document-chunk-YBV4ITXV.js",
-        "bytes": 86822,
-        "sha256": "c98613d5e393b61b3c9330fec08946426afba02eb64039aea09f63d02d09d4fd",
+        "artifact": "text-document-chunk-BNAALKFH.js",
+        "bytes": 86823,
+        "sha256": "ce4657ad06766d24ac5bd6222ecf2d10ba9eadbeec09ba021260d0fa4c780c9a",
         "entryPoint": null,
         "imports": [
-          "text-document-chunk-FYX7PJJB.js",
-          "text-document-chunk-PDPB4VVM.js"
+          "text-document-chunk-GBVGNFSO.js",
+          "text-document-chunk-VZICJLV4.js"
         ],
         "dynamicImports": []
       },
       {
-        "artifact": "text-document-chunk-FYX7PJJB.js",
-        "bytes": 8651,
-        "sha256": "29ba80458c80028a5a0532f851d74c56831101291aa79c0249c4cb85ba075136",
+        "artifact": "text-document-chunk-GBVGNFSO.js",
+        "bytes": 8647,
+        "sha256": "425aad43441ed625a07daf8fdf185227a52d903ff3869530b12d008a220ef854",
         "entryPoint": null,
         "imports": [
-          "text-document-chunk-PDPB4VVM.js"
+          "text-document-chunk-VZICJLV4.js"
         ],
         "dynamicImports": []
       },
@@ -329,19 +329,19 @@
         "dynamicImports": []
       },
       {
-        "artifact": "text-document-dist-AZ6NINV4.js",
+        "artifact": "text-document-dist-WLU5OMD6.js",
         "bytes": 40726,
-        "sha256": "50b2dc684f252832225681d48fb4437f1e70ab947fc10bbe880c495bdffb5a49",
+        "sha256": "4c541376061f21db796197da9c5c5ca5d5ac637561d2ca2e51d2bba4a3d6cec0",
         "entryPoint": "scripts/diagram-renderer/node_modules/@codemirror/lang-java/dist/index.js",
         "imports": [
-          "text-document-chunk-PDPB4VVM.js"
+          "text-document-chunk-VZICJLV4.js"
         ],
         "dynamicImports": []
       },
       {
-        "artifact": "text-document-chunk-PDPB4VVM.js",
-        "bytes": 304049,
-        "sha256": "f11c568e9108f674e9559bc4b471a71ff201a53edc255dc9b32c8b2a702d52f8",
+        "artifact": "text-document-chunk-VZICJLV4.js",
+        "bytes": 302255,
+        "sha256": "eaa9ed18a15e2dc05840e0be6f0b9464c4a9efd89fe92d502149eb3dfbdba9a3",
         "entryPoint": null,
         "imports": [],
         "dynamicImports": []
@@ -351,8 +351,8 @@
   "rendererArtifacts": [
     {
       "artifact": "text-document-shell.html",
-      "bytes": 4216,
-      "sha256": "1d4550b55a891c6d8e920eaec3212c021686b66dd953f48474a1b9d526e992c6"
+      "bytes": 4777,
+      "sha256": "14a66efefc03a73ee5846668bc7d131301de1656a916fc9fd3fbe1c494541ca7"
     },
     {
       "artifact": "mermaid-diagram-renderer.min.js",
@@ -375,23 +375,23 @@
   "sourceArtifacts": [
     {
       "artifact": "scripts/diagram-renderer/build.mjs",
-      "bytes": 10805,
-      "sha256": "5c976ee82649b1ce2739af3e53dcc728177ee0d72c9824e33487bfdcee3cdea5"
+      "bytes": 10998,
+      "sha256": "c68bae7676a93d96870aac18230f74bad0013ab4b4d2a0a4c2a4aea5d45b95b0"
     },
     {
       "artifact": "scripts/diagram-renderer/verify.mjs",
-      "bytes": 18998,
-      "sha256": "c5e49f53f98c1549ad9f29a1b07f2b83a48f1adcfd3c045639f5882473ecbe2b"
+      "bytes": 19341,
+      "sha256": "5c9a6548aaa979c0f0ca5d60bb7f681a89fab8b7d4a3e94bf5fbf189626751de"
     },
     {
       "artifact": "scripts/diagram-renderer/package.json",
-      "bytes": 983,
-      "sha256": "94f693955928854a0c42c94025fd42b425fa5ad5dfc45b1f9fc685bf6cea8cee"
+      "bytes": 1016,
+      "sha256": "997e8e6d6222d387f410f6b2c8f33f3680a6f66dddea98167cb3b4c6222667a9"
     },
     {
       "artifact": "scripts/diagram-renderer/package-lock.json",
-      "bytes": 33807,
-      "sha256": "049d84bbf407babc4b638ddee2c833c575285babd1ffb462a7b7dc0d16c5540c"
+      "bytes": 33844,
+      "sha256": "83d05c4555b2a889dbeb03856cc0b760f75591ca2fcb6f276a1a2b036f20dadc"
     },
     {
       "artifact": "scripts/diagram-renderer/src/BeautifulMermaidWorker.js",
@@ -400,13 +400,13 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/MarkdownReferencePresentation.js",
-      "bytes": 5385,
-      "sha256": "e1c13fa3b4e9416c6e93cebd9105122aca13290eba2501a8ad38ed08e64b9fa6"
+      "bytes": 3720,
+      "sha256": "629b35565aff8ee0a3244a3fb3c25c3987a7b0d21e6a0ae6c5779f580bac6c65"
     },
     {
       "artifact": "scripts/diagram-renderer/src/MarkdownReferenceResolver.js",
-      "bytes": 5322,
-      "sha256": "d0a955aacf8af119c41b531f425ae138669c85ac1bf4be708ff06234485ff29c"
+      "bytes": 4557,
+      "sha256": "3c7c22013931f5dcec28460df2cd1bac52a7264c6f00fd48da3181434475bf9a"
     },
     {
       "artifact": "scripts/diagram-renderer/src/MermaidDiagramRenderer.js",
@@ -445,53 +445,83 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentEditor.js",
-      "bytes": 2573,
-      "sha256": "749901f05a5c0301162e0e7a809868b7091182b9b0789b647e1aeeff84099e2f"
+      "bytes": 2898,
+      "sha256": "663f8abd5802401bc693fb810926fcf7695b81f3906a08a0bd89b5b33aa5818a"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentEditorConfiguration.js",
-      "bytes": 5521,
-      "sha256": "b8ca72cf605f890b0a13cf3144f29401c760ac17a5328a05aa9edf7a43d9c3f9"
+      "bytes": 8083,
+      "sha256": "eb0e901f288f99125db49a745f247baa58c813fa967b2c6ca25e67e07627d1af"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentEditorSupport.js",
-      "bytes": 3386,
-      "sha256": "da93f1cdc52f554f07f796bb53bf19610b7c309cddaafa2057aa2849cb2bd49b"
+      "bytes": 3232,
+      "sha256": "b72ef586be7bf2531041f9cdf0ae7faeab3064ec8a679b720870b38875cba88a"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentEditingLifecycle.js",
-      "bytes": 7715,
-      "sha256": "2a85b6071dd8211f5e836d333fc2cdcdc1927764f4d9f7e0cca0bb38c69683c2"
+      "bytes": 9172,
+      "sha256": "371aefb45fb9c28de6aa9ab49d2fa75a2a39a7561acc7a5e7621435ad3fec2c5"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentFormatting.js",
-      "bytes": 10518,
-      "sha256": "a9456c63b669425e7fe8b677e8d5a215083cdbf1ba3f67a4987d7035c40e6a27"
+      "bytes": 11511,
+      "sha256": "c8d3b476579b3a07a259ad93b13dc4acd27c3b825c93d7fb942dcd934de59c3e"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentLivePreview.js",
-      "bytes": 12298,
-      "sha256": "8173fa984523b36310921b643e754fb869fa098141ae05f92fd7421e54af30a2"
+      "bytes": 14765,
+      "sha256": "04ba8f1b20edbdb86ae73ff524f79593551dab9d3ae7491a52ee124d8a02317c"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentPreviewWidgets.js",
-      "bytes": 6784,
-      "sha256": "325deb7105aeb02b7584d931d78f9a4ae2f40eb8b208e3f36360db4d97c10124"
+      "bytes": 5682,
+      "sha256": "40f6e99876a9ffc2393dcc4857901244d173eb9afd21ccdd1c898968bd598e90"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/MarkdownWikiLinks.js",
+      "bytes": 520,
+      "sha256": "83b1d025a5e4b55db57919269f33f98b012c1bdbb37f47a0aa3bc2af7b285a55"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/TextDocumentLineEndings.js",
+      "bytes": 3241,
+      "sha256": "bb4d5e4bb5d5ddcf6388135b15a2562585efe2f63cc6304e4ad6835c74b11e36"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/TextDocumentProse.js",
+      "bytes": 1621,
+      "sha256": "63cac3341d901e0c6be69b451f14201ecc541e9d541dda4e57d31215fdd182d4"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/TextDocumentReading.js",
+      "bytes": 8002,
+      "sha256": "183ef37b353b867e4f34943353d749ae8a3ae686f2c264bb041e4b0a6e7045ca"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/TextDocumentSelection.js",
+      "bytes": 5150,
+      "sha256": "539fe6060174d22aaa4b2057819f5240b667c47f42178d2c627040b6f464ba43"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/TextDocumentTables.js",
+      "bytes": 4906,
+      "sha256": "43bd344ead9c1820379ccf417fb86587a8d83837f810cf17481e9bddc0f03b0d"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentRuntime.js",
-      "bytes": 7225,
-      "sha256": "b611f6a883eb96987264df952c89257ae1e4dabd00b09a5c39780ad347087cfd"
+      "bytes": 8041,
+      "sha256": "6bc1e982ea971246b3bff9c91bdcdae7a226556871b76a3196dffe84bb2f9d6f"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentShell.html",
-      "bytes": 4216,
-      "sha256": "1d4550b55a891c6d8e920eaec3212c021686b66dd953f48474a1b9d526e992c6"
+      "bytes": 4777,
+      "sha256": "14a66efefc03a73ee5846668bc7d131301de1656a916fc9fd3fbe1c494541ca7"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentTransactionLifecycle.js",
-      "bytes": 8354,
-      "sha256": "3f5fd50cc21887657036c21d743446ac36cd926dcdc678422e53c44ef3fd753d"
+      "bytes": 8472,
+      "sha256": "907413b9533cfa71c5e81301252a48c36e4583e749f150f74aba87f905bfbf5b"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentViewportLifecycle.js",

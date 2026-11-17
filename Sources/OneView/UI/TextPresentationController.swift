@@ -13,6 +13,7 @@ package final class TextPresentationController: ObservableObject {
     typealias SessionFailureHandler = @MainActor (Error) -> Void
 
     @Published package private(set) var document: EditableTextDocument?
+    @Published package internal(set) var viewMode: TextDocumentViewMode = .automatic
     let surface: TextDocumentPresentationSurface
 
     var acceptsUserEdits: Bool {
@@ -192,6 +193,7 @@ package final class TextPresentationController: ObservableObject {
         requestedAllowsEditing = replacement.allowsEditing
         editTransitionIsActive = false
         rendererUpdateWasDeferred = false
+        viewMode = .automatic
         document = nextDocument
         activeReplaceSourceOverride = replacement.replaceSourceOverride
         preparedReplacement = nil
@@ -330,7 +332,7 @@ package final class TextPresentationController: ObservableObject {
 
 package extension TextPresentationController {
     func synchronizeActiveEdits(freezing: Bool = false) async -> Bool {
-        guard let document, !isInvalidated, !editTransitionIsActive else { return false }
+        guard let document, !isInvalidated, freezing || !editTransitionIsActive else { return false }
         if let sourceSyncTask {
             await sourceSyncTask.value
             guard !isInvalidated, terminalSessionFailure == nil else { return false }
@@ -343,7 +345,7 @@ package extension TextPresentationController {
         guard !isInvalidated, self.document === document else { return false }
         // The final source and edit lock come from one WebKit turn. Keep the
         // editor sealed through the write and any recovery choice.
-        if freezing {
+        if freezing, !editTransitionIsActive {
             beginEditTransition()
         }
         return synchronized

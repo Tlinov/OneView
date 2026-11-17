@@ -159,6 +159,7 @@ class TextDocumentTransactionMethods {
     return {
       context: this.context,
       profile: this.profile,
+      displayMode: this.displayMode,
       vocabulary: this.vocabulary,
       state: this.view.state,
       diagramBlocks: this.diagramBlocks,
@@ -177,6 +178,7 @@ class TextDocumentTransactionMethods {
     if (this.context?.documentID !== candidate.payload.documentID) this.view.contentDOM.blur();
     this.context = candidate.payload;
     this.profile = candidate.profile;
+    this.displayMode = "automatic";
     this.vocabulary = candidate.vocabulary;
     this.standaloneMermaidSourceRevealed = false;
     this.diagramBlocks = candidate.blocks;
@@ -194,6 +196,7 @@ class TextDocumentTransactionMethods {
   restorePresentation(previous) {
     this.context = previous.context;
     this.profile = previous.profile;
+    this.displayMode = previous.displayMode;
     this.vocabulary = previous.vocabulary;
     this.diagramBlocks = previous.diagramBlocks;
     this.diagramResults = previous.diagramResults;

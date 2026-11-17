@@ -35,6 +35,21 @@ struct DocumentLinkPolicyTests {
         #expect(DocumentLinkPolicy.action(for: symlink, documentRoot: fixture.root) == nil)
     }
 
+    @Test func wikiLinksUseSiblingFirstAndReturnAllNestedMatches() async throws {
+        let fixture = try DocumentLinkPolicyFixture()
+        let origin = try fixture.write("Plan.md", contents: "")
+        let first = try fixture.write("a/Итоги.md", contents: "")
+        let second = try fixture.write("b/Итоги.md", contents: "")
+        let link = TextDocumentLink(kind: .wiki, value: "Итоги#Общее")
+        let nested = await link.destinations(from: origin)
+        #expect(nested.map(\.url) == [first, second])
+        #expect(nested.allSatisfy { $0.heading == "Общее" })
+        let sibling = try fixture.write("Итоги.md", contents: "")
+        #expect(await link.destinations(from: origin).map(\.url) == [sibling])
+        let direct = TextDocumentLink(kind: .document, value: "a/Итоги.md#Общее")
+        #expect(await direct.destinations(from: origin).map(\.url) == [first])
+    }
+
     @Test func blocksPackagesUnacceptedExecutablesDirectoriesAndMissingFiles() throws {
         let fixture = try DocumentLinkPolicyFixture()
         let app = fixture.root.appendingPathComponent("Tool.app", isDirectory: true)

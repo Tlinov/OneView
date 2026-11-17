@@ -58,7 +58,11 @@ package actor PresentationResolver {
         if type?.conforms(to: .movie) == true, await videoIsPlayable(url) {
             return .video
         }
-        return .systemPreview
+        if let type, type.isDeclared, type != .data, type != .item {
+            guard type.conforms(to: .plainText) || type.conforms(to: .sourceCode) else { return .systemPreview }
+        }
+        return TextDocumentLoader.recognizesUnclassifiedText(prefix.data, truncated: prefix.isTruncated)
+            ? .text(.source(.plain)) : .systemPreview
     }
 
     private func resolveDeclared(

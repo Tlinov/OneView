@@ -1,7 +1,6 @@
 const compactOriginLength = 28;
 const compactDestinationLength = 24;
 const pathPrefixes = ["/", "~/", "./", "../"];
-const pathNavigationURL = "oneview-reference://reveal";
 const leadingBoundary = new Set(["(", "[", "{", "<", "\"", "'"]);
 const trailingBoundary = new Set([")", "]", "}", ">", "\"", "'", ".", ",", ";", ":", "!", "?"]);
 
@@ -49,25 +48,6 @@ export function referenceRanges(source) {
   return ranges;
 }
 
-export function compactRenderedReferences(root) {
-  for (const anchor of root.querySelectorAll("a[href]")) {
-    if (anchor.childElementCount > 0) continue;
-    const authored = anchor.textContent?.trim() ?? "";
-    const label = compactReferenceLabel(authored);
-    if (!label || label === authored) continue;
-    anchor.textContent = label;
-    if (!anchor.hasAttribute("title")) anchor.title = anchor.getAttribute("href") ?? authored;
-  }
-
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  const textNodes = [];
-  while (walker.nextNode()) {
-    const text = walker.currentNode;
-    if (!text.parentElement?.closest("a,code,pre,button,.oneview-diagram")) textNodes.push(text);
-  }
-  for (const text of textNodes) compactTextNodeReferences(text);
-}
-
 function presentURL(authored) {
   if (
     !authored.startsWith("www.")
@@ -101,30 +81,6 @@ function presentURL(authored) {
       ? `${compactText(origin, compactOriginLength)} › ${compactText(destination, compactDestinationLength)}`
       : compactText(origin, compactOriginLength + compactDestinationLength + 1),
   };
-}
-
-function compactTextNodeReferences(textNode) {
-  const source = textNode.data;
-  const paths = referenceRanges(source).filter((range) => range.kind === "path");
-  if (paths.length === 0) return;
-
-  const fragment = document.createDocumentFragment();
-  let cursor = 0;
-  for (const path of paths) {
-    fragment.append(source.slice(cursor, path.from));
-    const label = document.createElement("a");
-    label.className = "oneview-compact-reference";
-    const navigation = new URL(pathNavigationURL);
-    navigation.searchParams.set("path", path.source);
-    label.href = navigation.href;
-    label.dataset.oneviewPath = path.source;
-    label.title = path.source;
-    label.textContent = path.label;
-    fragment.append(label);
-    cursor = path.to;
-  }
-  fragment.append(source.slice(cursor));
-  textNode.replaceWith(fragment);
 }
 
 function pathComponents(path) {

@@ -224,6 +224,29 @@ struct TextDocumentPersistenceTests {
     }
 
     @MainActor
+    @Test func autosaveWaitsForCompositionAndProtectsAnExternalEdit() async throws {
+        let url = temporaryFile(named: "composition.txt")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("original".utf8).write(to: url)
+        let document = try await loadEditable(url)
+        #expect(document.replaceSource("変", composing: true))
+        try await Task.sleep(for: .milliseconds(900))
+        #expect(try String(contentsOf: url, encoding: .utf8) == "original")
+        try Data("external".utf8).write(to: url, options: .atomic)
+        document.scheduleAutosave()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while case .modified = document.saveState, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        while case .saving = document.saveState, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        guard case .failed = document.saveState else { Issue.record("Expected a save conflict"); return }
+        #expect(document.source == "変")
+        #expect(try String(contentsOf: url, encoding: .utf8) == "external")
+    }
+
+    @MainActor
     private func loadEditable(_ url: URL) async throws -> EditableTextDocument {
         let loaded = try await TextDocumentLoader.loadDocument(url)
         return EditableTextDocument(

@@ -41,7 +41,8 @@ extension NSWorkspace: ExternalReferenceWorkspace {
 }
 
 @MainActor
-final class DocumentReferenceNavigator {
+final class DocumentReferenceNavigator: NSObject {
+    var openDocument: (@MainActor (TextDocumentLink) -> Void)?
     private let perform: @MainActor (DocumentLinkAction) -> Void
 
     init(
@@ -86,17 +87,53 @@ final class DocumentReferenceNavigator {
               let value = reference["value"]
         else { return }
 
+        if let openDocument, let link = localLink(kind: kind, value: value, documentRoot: documentRoot) {
+            openDocument(link)
+            return
+        }
         let action: DocumentLinkAction? = switch kind {
         case "url":
             URL(string: value).flatMap {
                 DocumentLinkPolicy.action(for: $0, documentRoot: documentRoot)
             }
-        case "path":
+        case "path", "document":
             DocumentLinkPolicy.action(forPath: value, relativeTo: documentRoot)
         default:
             nil
         }
         if let action { perform(action) }
+    }
+
+    private func localLink(kind: String, value: String, documentRoot: URL?) -> TextDocumentLink? {
+        if let linkKind = TextDocumentLink.Kind(rawValue: kind) {
+            return TextDocumentLink(kind: linkKind, value: value)
+        }
+        guard kind == "url", let url = URL(string: value), url.isFileURL,
+              DocumentLinkPolicy.action(for: url, documentRoot: documentRoot) != nil else { return nil }
+        return TextDocumentLink(kind: .document, value: value)
+    }
+
+    func presentMenu(
+        from message: [String: Any], expectedDocumentID: String, documentRoot: URL?, in webView: WKWebView?
+    ) {
+        guard let webView, let window = webView.window, openDocument != nil,
+              message["documentID"] as? String == expectedDocumentID,
+              let reference = message["reference"] as? [String: String], let kind = reference["kind"],
+              let value = reference["value"],
+              let link = localLink(kind: kind, value: value, documentRoot: documentRoot),
+              link.kind != .heading else { return }
+        let menu = NSMenu()
+        let item = menu.addItem(
+            withTitle: OneViewL10n.string("menu.file.reveal"), action: #selector(revealLink(_:)), keyEquivalent: ""
+        )
+        item.target = self
+        item.representedObject = TextDocumentLink(kind: link.kind, value: value, intent: .reveal)
+        let location = webView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        menu.popUp(positioning: nil, at: location, in: webView)
+    }
+
+    @objc private func revealLink(_ sender: NSMenuItem) {
+        if let link = sender.representedObject as? TextDocumentLink { openDocument?(link) }
     }
 
     private static func openExternally(

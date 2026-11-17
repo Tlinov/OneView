@@ -74,13 +74,21 @@ extension ViewerModel {
         let presentation = currentTextPresentation
         textDocumentTransitions.perform(
             afterSynchronizing: {
-                await presentation?.synchronizeActiveEdits() ?? true
+                await presentation?.synchronizeActiveEdits(freezing: true) ?? true
             },
             saving: document,
-            transition: {
-                presentation?.beginEditTransition()
-                transition()
-            }
+            recover: { [weak self] synchronized in
+                guard let presentation, let document, self?.currentTextDocument === document else { return false }
+                if let window = presentation.inputState.window {
+                    let recovered = await TextDocumentSaveRecovery.resolve(
+                        document, in: window, synchronized: synchronized, closing: false
+                    )
+                    if recovered, self?.currentTextDocument === document { return true }
+                }
+                if !Task.isCancelled { presentation.endEditTransition(allowsEditing: true) }
+                return false
+            },
+            transition: transition
         )
     }
 }

@@ -3,6 +3,7 @@ import { EditorView } from "@codemirror/view";
 import { TextLanguageRegistry } from "./TextLanguageRegistry.js";
 import { textDocumentConfigurationMethods } from "./TextDocumentEditorConfiguration.js";
 import { textDocumentEditingMethods } from "./TextDocumentEditingLifecycle.js";
+import { exactText } from "./TextDocumentLineEndings.js";
 import { emptyVocabulary } from "./TextDocumentEditorSupport.js";
 import { textDocumentFormattingMethods } from "./TextDocumentFormatting.js";
 import { textDocumentTransactionMethods } from "./TextDocumentTransactionLifecycle.js";
@@ -17,6 +18,10 @@ export class TextDocumentEditor {
     this.editableCompartment = new Compartment();
     this.readOnlyCompartment = new Compartment();
     this.wrapCompartment = new Compartment();
+    this.presentationCompartment = new Compartment();
+    this.displayMode = "automatic";
+    this.viewModeRequest = 0;
+    this.readingScrollRequest = 0;
     this.refreshPreviewEffect = StateEffect.define();
     this.profile = { kind: "markdown" };
     this.vocabulary = emptyVocabulary;
@@ -46,7 +51,11 @@ export class TextDocumentEditor {
     this.initializeViewport();
   }
   get source() {
-    return this.view.state.sliceDoc(0, this.view.state.doc.length);
+    return exactText(this.view.state);
+  }
+
+  get isMarkdown() {
+    return this.displayMode === "markdown" || (this.displayMode !== "source" && this.profile.kind === "markdown");
   }
 
   get engines() {

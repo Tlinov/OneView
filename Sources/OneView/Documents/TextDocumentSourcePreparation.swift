@@ -1,35 +1,6 @@
 import Foundation
 
 extension TextDocumentLoader {
-    static func load(
-        _ url: URL,
-        readSource: @escaping SourceReader = StableSourcePreparation.readSource,
-        decodeSource: @escaping SourceDecoder = Self.decode,
-        admissionPolicy: PresentationSourceAdmissionPolicy = .standard,
-        memoryBudget: PresentationMemoryBudget = .shared,
-        workPriority: PresentationMemoryBudget.WorkPriority? = nil
-    ) async throws -> (TextDocumentFormat, String) {
-        try Task.checkCancellation()
-        guard let format = TextDocumentFormat.detect(url) else {
-            throw CocoaError(.fileReadUnsupportedScheme)
-        }
-        let taskPriority = Task.currentPriority
-        let source = try await StableSourcePreparation.prepare(
-            .init(
-                url: url,
-                family: .text,
-                admissionPolicy: admissionPolicy,
-                memoryBudget: memoryBudget,
-                priority: taskPriority,
-                workPriority: workPriority
-            ),
-            readSource: readSource
-        ) { snapshot in
-            try decodeSource(snapshot.data)
-        }
-        return (format, source)
-    }
-
     static func loadDocument(
         _ url: URL,
         priority: TaskPriority = Task.currentPriority,
@@ -41,9 +12,8 @@ extension TextDocumentLoader {
     ) async throws -> LoadedDocument {
         try await PresentationInstrumentation.measure("PrepareSource") {
             try Task.checkCancellation()
-            guard let format = TextDocumentFormat.detect(url) else {
-                throw CocoaError(.fileReadUnsupportedScheme)
-            }
+            let declared = TextDocumentFormat.detect(url)
+            let format = declared ?? .source(.plain)
             return try await StableSourcePreparation.prepare(
                 .init(
                     url: url,
@@ -56,6 +26,9 @@ extension TextDocumentLoader {
                 readSource: readSource
             ) { snapshot in
                 let decoded = try decodeText(snapshot.data)
+                if declared == nil, !isReadableProse(decoded.source) {
+                    throw CocoaError(.fileReadInapplicableStringEncoding)
+                }
                 return LoadedDocument(
                     format: format,
                     source: decoded.source,
@@ -66,9 +39,5 @@ extension TextDocumentLoader {
                 )
             }
         }
-    }
-
-    private static func decode(_ data: Data) throws -> String {
-        try decodedText(from: data).source
     }
 }

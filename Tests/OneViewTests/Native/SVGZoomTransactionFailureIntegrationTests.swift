@@ -52,11 +52,11 @@ extension SVGZoomTransactionIntegrationTests {
         let canvasView = SVGCanvasView(webView: webView)
         canvasView.frame = CGRect(x: 0, y: 0, width: 240, height: 120)
         canvasView.layoutSubtreeIfNeeded()
-        var snapshotCount = 0
+        var snapshotWidths: [Double?] = []
         var receiptCount = 0
         let probe = WebKitFrameProbe(
-            snapshotStarter: { webView, _, completion in
-                snapshotCount += 1
+            snapshotStarter: { webView, configuration, completion in
+                snapshotWidths.append(configuration.snapshotWidth?.doubleValue)
                 completion(.success(NSImage(size: webView.bounds.size)))
             },
             asyncJavaScriptStarter: { _, _, _, completion in
@@ -89,7 +89,7 @@ extension SVGZoomTransactionIntegrationTests {
         #expect(outcomes == [.committed(magnification: 1.5)])
         #expect(appliedMagnifications == [1.5])
         #expect(receiptCount == 1)
-        #expect(snapshotCount == 2)
+        #expect(snapshotWidths == [nil, 240])
         #expect(!transaction.needsRefinement)
         #expect(!transaction.hasTransitionBuffer)
         #expect(!transaction.hasRecoveryCover)

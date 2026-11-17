@@ -27,7 +27,7 @@ struct PresentationReadinessDeadlineTests {
         #expect(try navigation.remaining() == .seconds(2))
 
         let firstFrame = policy.firstFrameDeadline(using: manualClock.clock)
-        #expect(try firstFrame.remaining() == .seconds(2))
+        #expect(try firstFrame.remaining() == .seconds(4))
 
         let zoom = policy.zoomDeadline(using: manualClock.clock)
         manualClock.advance(by: .milliseconds(500))

@@ -8,7 +8,7 @@ struct SVGReadinessPolicy {
 
     static let production = Self(
         navigationTimeout: .seconds(8),
-        firstFrameTimeout: .seconds(2),
+        firstFrameTimeout: .seconds(4),
         zoomTimeout: .milliseconds(750),
         rollbackTimeout: .milliseconds(750)
     )

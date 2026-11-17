@@ -241,10 +241,7 @@ private extension SVGViewportTransaction {
         guard coverView == nil else { return true }
         let snapshot: NSImage
         do {
-            snapshot = try await captureSnapshot(
-                afterScreenUpdates: false,
-                deadline: deadline
-            )
+            snapshot = try await captureCoverSnapshot(deadline: deadline)
         } catch {
             guard isCurrent(requestRevision) else { return false }
             finishUnchanged()
@@ -342,9 +339,10 @@ private extension SVGViewportTransaction {
             in: webView,
             timeout: receiptTimeout
         )
-        async let snapshotProof: Void = proveSnapshot(
-            afterScreenUpdates: true,
-            deadline: deadline
+        async let snapshotProof: Void = frameProbe.confirmCompositorFrame(
+            in: webView,
+            rect: webView.bounds,
+            timeout: deadline.remaining()
         )
         let metrics = try await receipt
         try await snapshotProof
@@ -354,16 +352,13 @@ private extension SVGViewportTransaction {
         }
     }
 
-    private func captureSnapshot(
-        afterScreenUpdates: Bool,
-        deadline: PresentationReadinessDeadline
-    ) async throws -> NSImage {
+    private func captureCoverSnapshot(deadline: PresentationReadinessDeadline) async throws -> NSImage {
         guard let webView, webView.bounds.width > 0, webView.bounds.height > 0 else {
             throw PresentationPreparationError.renderingFailed
         }
         let configuration = WKSnapshotConfiguration()
         configuration.rect = webView.bounds
-        configuration.afterScreenUpdates = afterScreenUpdates
+        configuration.afterScreenUpdates = false
         let image = try await frameProbe.snapshot(
             of: webView,
             configuration: configuration,
@@ -371,16 +366,6 @@ private extension SVGViewportTransaction {
         )
         try deadline.check()
         return image
-    }
-
-    private func proveSnapshot(
-        afterScreenUpdates: Bool,
-        deadline: PresentationReadinessDeadline
-    ) async throws {
-        _ = try await captureSnapshot(
-            afterScreenUpdates: afterScreenUpdates,
-            deadline: deadline
-        )
     }
 
     private func viewportMatches(

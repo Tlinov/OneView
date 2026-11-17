@@ -252,13 +252,7 @@ private extension SVGPresentationController {
         guard bounds.width > 0, bounds.height > 0 else {
             throw PresentationPreparationError.renderingFailed
         }
-        let configuration = WKSnapshotConfiguration()
-        configuration.rect = bounds
-        _ = try await frameProbe.snapshot(
-            of: webView,
-            configuration: configuration,
-            timeout: deadline.remaining()
-        )
+        try await frameProbe.confirmCompositorFrame(in: webView, rect: bounds, timeout: deadline.remaining())
         try deadline.check()
     }
 

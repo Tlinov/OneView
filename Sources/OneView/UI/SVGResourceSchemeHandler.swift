@@ -27,7 +27,7 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         )
     ) {
         sourceData = source.sourceData
-        resourceRoot = try? EmbeddedDocumentResourceRoot(source.resourceRoot)
+        resourceRoot = source.resourceRoot
         presentationURL = Self.makePresentationURL(
             presentationID: presentationID,
             filename: source.sourceURL.lastPathComponent

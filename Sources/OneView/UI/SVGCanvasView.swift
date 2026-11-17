@@ -36,8 +36,8 @@ final class SVGCanvasView: NSView {
 
     override func layout() {
         super.layout()
-        webView.frame = bounds
-        inputSurface.frame = bounds
+        if webView.frame != bounds { webView.frame = bounds }
+        if inputSurface.frame != bounds { inputSurface.frame = bounds }
         viewportTransaction?.synchronizeTransitionViewFrame()
     }
 

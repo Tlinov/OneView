@@ -166,7 +166,8 @@ struct SVGPresentationIntegrationTests {
             pasteboard.data(forType: .init(UTType.svg.identifier)) == document.sourceData
         )
         #expect(pasteboard.string(forType: .fileURL) == relocatedURL.absoluteString)
-        #expect(document.resourceRoot == fixture.directory.resolvingSymlinksInPath())
+        let expectedRoot = try EmbeddedDocumentResourceRoot(fixture.directory)
+        #expect(document.resourceRoot == expectedRoot)
         #expect(try Data(contentsOf: fixture.url) != document.sourceData)
     }
 }

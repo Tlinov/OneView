@@ -181,7 +181,11 @@ final class ViewerWindowCoordinator {
         let presentation = candidate?.mountsPendingSurface == true
             ? candidate?.presentation
             : nil
-        preparationHostView?.mount(presentation)
+        if let presentation {
+            preparationHostView?.mount(presentation)
+        } else {
+            preparationHostView?.unmount(preserving: viewer.committedPresentation)
+        }
     }
 
     private func presentPendingWindowIfReady(

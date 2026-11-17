@@ -28,6 +28,14 @@ struct TextDocumentSurfaceUpdate {
     let isEditable: Bool
     let replaceSource: @MainActor (String) -> Bool
 
+    func prepareResourceRoot() async -> EmbeddedDocumentResourceRoot? {
+        if case .source = presentationProfile { return nil }
+        let root = documentURL.standardizedFileURL.deletingLastPathComponent()
+        return await Task.detached(priority: Task.currentPriority) {
+            try? EmbeddedDocumentResourceRoot(root)
+        }.value
+    }
+
     init(
         _ document: EditableTextDocument,
         allowsEditing: Bool,
@@ -181,10 +189,12 @@ final class TextDocumentPresentationSurface {
         try Task.checkCancellation()
         guard !isInvalidated else { throw CancellationError() }
         await finishCommitFinalization()
+        let resourceRoot = await update.prepareResourceRoot()
         try Task.checkCancellation()
+        guard !isInvalidated else { throw CancellationError() }
         _ = try preparationDeadline.remaining(timedOutAs: TextDocumentBridgeError.timedOut)
         ensureRenderableBounds()
-        let candidate = coordinator.makeCandidate(update, in: webView)
+        let candidate = coordinator.makeCandidate(update, resourceRoot: resourceRoot, in: webView)
         var installed = false
         do {
             _ = try await coordinator.prepare(

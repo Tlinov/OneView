@@ -23,24 +23,26 @@ enum SVGSourceSniffer {
 
 package struct SVGPreparedSource: Equatable {
     let sourceURL: URL
-    let resourceRoot: URL
+    let resourceRoot: EmbeddedDocumentResourceRoot?
     let sourceData: Data
     let sourceFingerprint: String
     let contentHash: String
     package let sourceGeometry: ImageSourceGeometry
     let hasAuthoredScript: Bool
+    let hasDeclarativeAnimation: Bool
+    let hasAuthoredInteraction: Bool
 
     init(
         sourceURL: URL,
         sourceData: Data,
         sourceFingerprint: String,
         sourceGeometry: ImageSourceGeometry,
-        hasAuthoredScript: Bool
+        hasAuthoredScript: Bool,
+        hasDeclarativeAnimation: Bool,
+        hasAuthoredInteraction: Bool
     ) {
         self.sourceURL = sourceURL.standardizedFileURL
-        resourceRoot = sourceURL.standardizedFileURL
-            .deletingLastPathComponent()
-            .resolvingSymlinksInPath()
+        resourceRoot = try? EmbeddedDocumentResourceRoot(self.sourceURL.deletingLastPathComponent())
         self.sourceData = sourceData
         self.sourceFingerprint = sourceFingerprint
         contentHash = SHA256.hash(data: sourceData)
@@ -48,6 +50,8 @@ package struct SVGPreparedSource: Equatable {
             .joined()
         self.sourceGeometry = sourceGeometry
         self.hasAuthoredScript = hasAuthoredScript
+        self.hasDeclarativeAnimation = hasDeclarativeAnimation
+        self.hasAuthoredInteraction = hasAuthoredInteraction
     }
 }
 
@@ -139,7 +143,9 @@ enum SVGPreparedSourceLoader {
             sourceData: data,
             sourceFingerprint: snapshot.fingerprint,
             sourceGeometry: .points(metadata.intrinsicSize),
-            hasAuthoredScript: metadata.hasAuthoredScript
+            hasAuthoredScript: metadata.hasAuthoredScript,
+            hasDeclarativeAnimation: metadata.hasDeclarativeAnimation,
+            hasAuthoredInteraction: metadata.hasAuthoredInteraction
         )
     }
 }
@@ -148,6 +154,8 @@ private final class SVGMetadataParser: NSObject, XMLParserDelegate {
     private var rootAttributes: [String: String]?
     private(set) var isSVG = false
     private(set) var hasAuthoredScript = false
+    private(set) var hasDeclarativeAnimation = false
+    private(set) var hasAuthoredInteraction = false
 
     var intrinsicSize: CGSize {
         let attributes = rootAttributes ?? [:]
@@ -187,6 +195,30 @@ private final class SVGMetadataParser: NSObject, XMLParserDelegate {
         }
         if localName == "script" {
             hasAuthoredScript = true
+        }
+        switch localName {
+        case "animate", "animatemotion", "animatetransform", "set":
+            hasDeclarativeAnimation = true
+        default:
+            break
+        }
+        if !hasAuthoredInteraction {
+            if localName == "foreignobject" {
+                hasAuthoredInteraction = true
+                return
+            }
+            for name in attributeDict.keys {
+                let attributeName = name.lowercased()
+                let isLinkAttribute = localName == "a"
+                    && (attributeName == "href" || attributeName == "xlink:href")
+                let isInteractionAttribute = attributeName == "tabindex"
+                    || attributeName.hasPrefix("on")
+                    || isLinkAttribute
+                if isInteractionAttribute {
+                    hasAuthoredInteraction = true
+                    break
+                }
+            }
         }
     }
 }

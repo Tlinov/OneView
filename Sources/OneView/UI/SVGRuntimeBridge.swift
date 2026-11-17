@@ -5,6 +5,7 @@ struct SVGRuntimeState: Equatable {
     let ready: Bool
     let hasAnimation: Bool
     let hasInteraction: Bool
+    let hasLoadedContentPaint: Bool
 }
 
 /// Owns every JavaScript exchange with the live SVG document. The presentation
@@ -16,6 +17,8 @@ final class SVGRuntimeBridge {
     private let frameProbe: WebKitFrameProbe
     private let allowsJavaScript: Bool
     private let hasAuthoredScript: Bool
+    private let hasDeclarativeAnimation: Bool
+    private let hasAuthoredInteraction: Bool
 
     init(
         webView: WKWebView,
@@ -27,6 +30,39 @@ final class SVGRuntimeBridge {
         self.frameProbe = frameProbe
         allowsJavaScript = scriptPolicy.allowsJavaScript
         hasAuthoredScript = source.hasAuthoredScript
+        hasDeclarativeAnimation = source.hasDeclarativeAnimation
+        hasAuthoredInteraction = source.hasAuthoredInteraction
+        webView.configuration.userContentController.addUserScript(
+            WKUserScript(source: Self.viewportStyle, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+    }
+
+    func prepareFirstCompositorFrame(
+        deadline: PresentationReadinessDeadline, alreadyPainted: Bool
+    ) async throws {
+        let signposter = PresentationInstrumentation.signposter
+        let interval = signposter.beginInterval(
+            "FirstExactFrame",
+            id: signposter.makeSignpostID()
+        )
+        defer { signposter.endInterval("FirstExactFrame", interval) }
+
+        let bounds = webView.bounds
+        guard bounds.width > 0, bounds.height > 0 else {
+            throw PresentationPreparationError.renderingFailed
+        }
+        if alreadyPainted {
+            let viewport = try await frameProbe.animationFrameViewportReceipt(
+                in: webView, timeout: deadline.remaining()
+            )
+            let tolerance = 1 / max(webView.window?.backingScaleFactor ?? 1, 1) + 0.001
+            if abs(viewport.width - bounds.width) <= tolerance, abs(viewport.height - bounds.height) <= tolerance {
+                try deadline.check()
+                return
+            }
+        }
+        try await frameProbe.confirmCompositorFrame(in: webView, rect: webView.bounds, timeout: deadline.remaining())
+        try deadline.check()
     }
 
     func state(deadline: PresentationReadinessDeadline) async throws -> SVGRuntimeState {
@@ -37,17 +73,34 @@ final class SVGRuntimeBridge {
         )
         try deadline.check()
         guard let payload = value as? [String: Any] else {
-            return SVGRuntimeState(ready: false, hasAnimation: false, hasInteraction: false)
+            return SVGRuntimeState(
+                ready: false, hasAnimation: false, hasInteraction: false, hasLoadedContentPaint: false
+            )
         }
         return SVGRuntimeState(
             ready: payload["ready"] as? Bool ?? false,
             hasAnimation: payload["hasAnimation"] as? Bool ?? false,
-            hasInteraction: payload["hasInteraction"] as? Bool ?? false
+            hasInteraction: payload["hasInteraction"] as? Bool ?? false,
+            hasLoadedContentPaint: payload["hasLoadedContentPaint"] as? Bool ?? false
         )
     }
 
+    private static let viewportStyle = """
+    (() => {
+    if (!window.__oneviewViewportStyle
+        && typeof CSSStyleSheet === 'function'
+        && 'adoptedStyleSheets' in document) {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync('::-webkit-scrollbar { width: 0; height: 0; display: none; }');
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+      window.__oneviewViewportStyle = sheet;
+    }
+    })()
+    """
+
     private var stateScript: String {
         let authoredScript = allowsJavaScript && hasAuthoredScript
+        let mayHaveSMIL = hasDeclarativeAnimation || authoredScript || (allowsJavaScript && hasAuthoredInteraction)
         return """
         (() => {
           const root = document.documentElement;
@@ -56,23 +109,17 @@ final class SVGRuntimeBridge {
               || root.localName?.toLowerCase() !== 'svg') {
             return { ready: false, hasAnimation: false, hasInteraction: false };
           }
-          if (!window.__oneviewViewportStyle
-              && typeof CSSStyleSheet === 'function'
-              && 'adoptedStyleSheets' in document) {
-            const sheet = new CSSStyleSheet();
-            sheet.replaceSync('::-webkit-scrollbar { width: 0; height: 0; display: none; }');
-            document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-            window.__oneviewViewportStyle = sheet;
-          }
-          const smil = document.querySelector('animate, animateMotion, animateTransform, set');
+          const mayHaveInteraction = \(hasAuthoredInteraction || authoredScript ? "true" : "false");
+          const mayHaveSMIL = \(mayHaveSMIL ? "true" : "false");
+          const smil = mayHaveSMIL && document.querySelector('animate, animateMotion, animateTransform, set');
           const animations = document.getAnimations ? document.getAnimations() : [];
-          const authoredLink = document.querySelector('[tabindex], foreignObject')
+          const authoredLink = mayHaveInteraction && (document.querySelector('[tabindex], foreignObject')
             || Array.from(document.querySelectorAll('a')).some(link =>
               link.hasAttribute('href')
               || link.hasAttributeNS('http://www.w3.org/1999/xlink', 'href')
-            );
+            ));
           const authoredScript = \(authoredScript ? "true" : "false");
-          const authoredHandler = \(allowsJavaScript ? "true" : "false")
+          const authoredHandler = mayHaveInteraction && \(allowsJavaScript ? "true" : "false")
             && Array.from(document.querySelectorAll('*')).some(element =>
               Array.from(element.attributes || []).some(attribute =>
                 attribute.name.toLowerCase().startsWith('on')
@@ -90,8 +137,13 @@ final class SVGRuntimeBridge {
               return false;
             }
           });
+          const navigation = performance.getEntriesByType('navigation')[0];
+          const paint = performance.getEntriesByName('first-contentful-paint', 'paint')[0];
           return {
             ready: true,
+            hasLoadedContentPaint: Boolean(window.__oneviewViewportStyle && navigation?.loadEventEnd > 0
+              && paint?.startTime >= navigation.loadEventEnd && document.fonts?.status === 'loaded'
+              && performance.getEntriesByType('resource').length === 0),
             hasAnimation: Boolean(smil || animations.length),
             hasInteraction: Boolean(
               authoredLink || authoredScript || authoredHandler || interactiveStyle

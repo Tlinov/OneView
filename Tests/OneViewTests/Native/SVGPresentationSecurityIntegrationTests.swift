@@ -100,7 +100,10 @@ extension SVGPresentationIntegrationTests {
     @Test func firstCompositorFrameCannotWaitForever() async throws {
         let fixture = try StaticStyledSVGFixture()
         defer { fixture.cleanUp() }
-        let probe = WebKitFrameProbe(snapshotStarter: { _, _, _ in })
+        let probe = WebKitFrameProbe(
+            snapshotStarter: { _, _, _ in },
+            javaScriptStarter: { _, _, complete in complete(.success(["ready": true, "hasLoadedContentPaint": false])) }
+        )
         let policy = SVGReadinessPolicy(
             navigationTimeout: .seconds(2),
             firstFrameTimeout: .milliseconds(200),

@@ -103,16 +103,13 @@ extension TextDocumentPresentationSurface {
             in: webView,
             timeout: deadline.remaining()
         )
-        let configuration = WKSnapshotConfiguration()
-        configuration.rect = webView.bounds
-        configuration.afterScreenUpdates = true
-        async let snapshot = try frameProbe.snapshot(
-            of: webView,
-            configuration: configuration,
+        async let painted: Void = frameProbe.confirmCompositorFrame(
+            in: webView,
+            rect: webView.bounds,
             timeout: deadline.remaining()
         )
         let receipt = try await bridgeReceipt
-        _ = try await snapshot
+        try await painted
         try deadline.check()
         guard receipt.visibleDocumentID == documentID,
               receipt.visibleGeneration == generation

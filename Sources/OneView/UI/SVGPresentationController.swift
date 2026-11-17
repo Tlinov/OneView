@@ -209,6 +209,8 @@ private extension SVGPresentationController {
         webView.configuration.userContentController.removeAllContentRuleLists()
         webView.configuration.userContentController.add(networkIsolationRule)
         try navigationDeadline.check()
+        let stagedBounds = webView.bounds
+        let stagedScale = webView.magnification
         guard let navigation = webView.load(URLRequest(url: resourceHandler.presentationURL)) else {
             throw PresentationPreparationError.renderingFailed
         }
@@ -228,7 +230,12 @@ private extension SVGPresentationController {
             isWindowMorphing: isWindowMorphing,
             deadline: firstFrameDeadline
         )
-        try await prepareFirstCompositorFrame(deadline: firstFrameDeadline)
+        let alreadyPainted = state.hasLoadedContentPaint && !hasAnimation && !hasInteractiveDocument
+            && !source.hasAuthoredScript && !isWindowMorphing && webView.bounds == stagedBounds
+            && stagedScale == 1 && webView.magnification == 1
+        try await runtimeBridge.prepareFirstCompositorFrame(
+            deadline: firstFrameDeadline, alreadyPainted: alreadyPainted
+        )
         isPrepared = true
     }
 
@@ -236,24 +243,6 @@ private extension SVGPresentationController {
         guard isWindowMorphing != isActive else { return }
         isWindowMorphing = isActive
         applyMorphState()
-    }
-
-    private func prepareFirstCompositorFrame(
-        deadline: PresentationReadinessDeadline
-    ) async throws {
-        let signposter = PresentationInstrumentation.signposter
-        let interval = signposter.beginInterval(
-            "FirstExactFrame",
-            id: signposter.makeSignpostID()
-        )
-        defer { signposter.endInterval("FirstExactFrame", interval) }
-
-        let bounds = webView.bounds
-        guard bounds.width > 0, bounds.height > 0 else {
-            throw PresentationPreparationError.renderingFailed
-        }
-        try await frameProbe.confirmCompositorFrame(in: webView, rect: bounds, timeout: deadline.remaining())
-        try deadline.check()
     }
 
     private func beginViewportRecovery(at magnification: CGFloat) {

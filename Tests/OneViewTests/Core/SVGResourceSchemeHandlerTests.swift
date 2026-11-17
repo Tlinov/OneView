@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 @testable import OneView
 import Testing
@@ -25,6 +26,10 @@ struct SVGResourceSchemeHandlerTests {
         #expect(consumer.error == nil)
         #expect(consumer.data == original)
         #expect(consumer.response?.mimeType == "image/svg+xml")
+        let directoryIsOpen = try withExtendedLifetime(handler) {
+            try hasOpenDirectoryDescriptor(for: fixture.directory)
+        }
+        #expect(!directoryIsOpen)
     }
 
     @Test func relativeResourcesStayInsideTheCurrentDocumentFolder() async throws {
@@ -46,6 +51,10 @@ struct SVGResourceSchemeHandlerTests {
         #expect(consumer.error == nil)
         #expect(consumer.data == stylesheet)
         #expect(consumer.response?.mimeType == "text/css")
+        let directoryIsOpen = try withExtendedLifetime(handler) {
+            try hasOpenDirectoryDescriptor(for: fixture.directory)
+        }
+        #expect(directoryIsOpen)
     }
 
     @Test func literalEncodedAndMixedTraversalAreRejectedDeterministically() async throws {
@@ -197,6 +206,20 @@ struct SVGResourceSchemeHandlerTests {
         #expect(!consumer.finished)
         #expect(consumer.data.isEmpty)
         #expect((consumer.error as? URLError)?.code == .noPermissionsToReadFile)
+    }
+}
+
+/// Observe the actual process descriptors for this test's unique directory.
+private func hasOpenDirectoryDescriptor(for url: URL) throws -> Bool {
+    var directory = stat()
+    guard url.withUnsafeFileSystemRepresentation({ Darwin.lstat($0, &directory) }) == 0 else {
+        throw CocoaError(.fileReadUnknown)
+    }
+    let descriptors = try FileManager.default.contentsOfDirectory(atPath: "/dev/fd").compactMap(Int32.init)
+    return descriptors.contains { descriptor in
+        var entry = stat()
+        return fstat(descriptor, &entry) == 0
+            && entry.st_dev == directory.st_dev && entry.st_ino == directory.st_ino
     }
 }
 

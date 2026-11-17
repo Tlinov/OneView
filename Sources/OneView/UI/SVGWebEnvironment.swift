@@ -1,36 +1,20 @@
 import AppKit
 @preconcurrency import WebKit
 
-/// Owns one reusable WebKit process seed for SVG presentations.
-///
-/// One nonpersistent store lets WebKit reuse its process, while a unique custom
-/// origin and a fresh user-content controller isolate every document. A blank
-/// WebView keeps process-start work alive without receiving document bytes.
-/// Memory pressure releases the store and seed; the next presentation rebuilds
-/// both before loading.
+/// Reuses one ephemeral configuration across independently routed SVG documents.
+/// Only a document being presented creates a WebView. Existing views retain
+/// their own configuration when memory pressure drops the shared store.
 @MainActor
 final class SVGWebEnvironment {
     private let memoryBudget: PresentationMemoryBudget
     private let pressureOwnerID = UUID()
     private let resourceRouter: SVGResourceSchemeRouter
-    private var websiteDataStore: WKWebsiteDataStore
-    private var configuration: WKWebViewConfiguration
-    private var dormantProcessSeed: WKWebView?
+    private var configuration: WKWebViewConfiguration?
     private var pressureReleaseIsRegistered = false
-    private(set) var configurationGeneration: UInt64 = 0
 
     init(memoryBudget: PresentationMemoryBudget = .shared) {
         self.memoryBudget = memoryBudget
         resourceRouter = SVGResourceSchemeRouter()
-        let websiteDataStore = WKWebsiteDataStore.nonPersistent()
-        self.websiteDataStore = websiteDataStore
-        configuration = Self.makeConfiguration(
-            resourceRouter: resourceRouter,
-            websiteDataStore: websiteDataStore
-        )
-        dormantProcessSeed = Self.makeDormantProcessSeed(
-            websiteDataStore: websiteDataStore
-        )
     }
 
     deinit {
@@ -45,7 +29,7 @@ final class SVGWebEnvironment {
         guard !pressureReleaseIsRegistered else { return }
         pressureReleaseIsRegistered = true
         await memoryBudget.registerPressureRelease(owner: pressureOwnerID) { [weak self] in
-            await self?.releaseDormantProcessSeed()
+            await self?.releaseConfiguration()
         }
     }
 
@@ -54,7 +38,8 @@ final class SVGWebEnvironment {
         resourceHandler: SVGResourceSchemeHandler,
         scriptPolicy: SVGScriptPolicy
     ) -> WKWebView {
-        ensureDormantProcessSeed()
+        let configuration = configuration ?? Self.makeConfiguration(resourceRouter: resourceRouter)
+        self.configuration = configuration
         resourceRouter.register(resourceHandler)
         configuration.userContentController = WKUserContentController()
         let webpagePreferences = WKWebpagePreferences()
@@ -71,49 +56,19 @@ final class SVGWebEnvironment {
         resourceRouter.containsRoute(for: resourceHandler)
     }
 
-    var processSeedIdentity: ObjectIdentifier? {
-        dormantProcessSeed.map(ObjectIdentifier.init)
-    }
-
-    private func releaseDormantProcessSeed() {
-        dormantProcessSeed?.stopLoading()
-        dormantProcessSeed = nil
-        websiteDataStore = .nonPersistent()
-        configuration = Self.makeConfiguration(
-            resourceRouter: resourceRouter,
-            websiteDataStore: websiteDataStore
-        )
-        configurationGeneration &+= 1
-    }
-
-    private func ensureDormantProcessSeed() {
-        guard dormantProcessSeed == nil else { return }
-        dormantProcessSeed = Self.makeDormantProcessSeed(
-            websiteDataStore: websiteDataStore
-        )
+    private func releaseConfiguration() {
+        configuration = nil
     }
 
     private static func makeConfiguration(
-        resourceRouter: SVGResourceSchemeRouter,
-        websiteDataStore: WKWebsiteDataStore
+        resourceRouter: SVGResourceSchemeRouter
     ) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = websiteDataStore
+        configuration.websiteDataStore = .nonPersistent()
         configuration.setURLSchemeHandler(
             resourceRouter,
             forURLScheme: SVGResourceSchemeHandler.scheme
         )
         return configuration
-    }
-
-    private static func makeDormantProcessSeed(
-        websiteDataStore: WKWebsiteDataStore
-    ) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = websiteDataStore
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-        let webView = WKWebView(frame: .zero, configuration: configuration)
-        webView.loadHTMLString("<!doctype html><meta charset=utf-8>", baseURL: nil)
-        return webView
     }
 }

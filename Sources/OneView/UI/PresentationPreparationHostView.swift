@@ -17,7 +17,25 @@ package final class PresentationPreparationHostView: NSView {
     }
 
     package func mount(_ presentation: PreparedPresentation?) {
-        let nextCanvas: NSView? = switch presentation {
+        let nextCanvas = canvas(for: presentation)
+        if subviews.first === nextCanvas { return }
+        subviews.forEach { $0.removeFromSuperview() }
+        guard let nextCanvas else { return }
+        nextCanvas.removeFromSuperview()
+        nextCanvas.frame = bounds
+        nextCanvas.autoresizingMask = [.width, .height]
+        addSubview(nextCanvas)
+    }
+
+    /// SwiftUI takes this same native view on mount. Keep it attached to the
+    /// window during the intervening run loop so its rendered layers survive.
+    package func unmount(preserving presentation: PreparedPresentation?) {
+        guard let mounted = subviews.first, mounted !== canvas(for: presentation) else { return }
+        mounted.removeFromSuperview()
+    }
+
+    private func canvas(for presentation: PreparedPresentation?) -> NSView? {
+        switch presentation {
         case let .svg(svg):
             svg.canvasView
         case let .pdf(pdf):
@@ -31,12 +49,5 @@ package final class PresentationPreparationHostView: NSView {
         case .raster, nil:
             nil
         }
-        if subviews.first === nextCanvas { return }
-        subviews.forEach { $0.removeFromSuperview() }
-        guard let nextCanvas else { return }
-        nextCanvas.removeFromSuperview()
-        nextCanvas.frame = bounds
-        nextCanvas.autoresizingMask = [.width, .height]
-        addSubview(nextCanvas)
     }
 }

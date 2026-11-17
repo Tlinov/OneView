@@ -18,7 +18,6 @@ struct SVGWebEnvironmentTests {
             first.cleanUp()
             second.cleanUp()
         }
-        let seed = try #require(environment.processSeedIdentity)
         let firstView = environment.makeWebView(
             frame: .zero,
             resourceHandler: first.handler,
@@ -30,7 +29,6 @@ struct SVGWebEnvironmentTests {
             scriptPolicy: .disabled
         )
 
-        #expect(environment.processSeedIdentity == seed)
         #expect(firstView.configuration.websiteDataStore === secondView.configuration.websiteDataStore)
         #expect(firstView.configuration.userContentController !== secondView.configuration.userContentController)
         #expect(first.handler.presentationURL.host != second.handler.presentationURL.host)
@@ -93,32 +91,39 @@ struct SVGWebEnvironmentTests {
         second.invalidate()
     }
 
-    @Test func memoryPressureReleasesTheDormantProcessSeedUntilTheNextUse() async throws {
-        let memoryBudget = PresentationMemoryBudget(
-            maximumRetainedBytes: 1024,
-            maximumTransientBytes: 1024
-        )
-        let environment = SVGWebEnvironment(memoryBudget: memoryBudget)
-        await environment.prepareForUse()
-        #expect(environment.processSeedIdentity != nil)
+    @Test func preparationHostKeepsOnlyTheCanvasBeingHandedOff() throws {
+        let document = try fixture(marker: "handoff")
+        defer { document.cleanUp() }
+        let presentation = SVGPresentationController(source: document.source, autoplay: false)
+        defer { presentation.invalidate() }
+        let host = PresentationPreparationHostView(frame: NSRect(x: 0, y: 0, width: 120, height: 80))
+        host.mount(.svg(presentation))
+        host.unmount(preserving: .svg(presentation))
+        #expect(presentation.canvasView.superview === host)
+        host.unmount(preserving: nil)
+        #expect(presentation.canvasView.superview == nil)
+    }
 
-        await memoryBudget.handleMemoryPressure()
-
-        #expect(environment.configurationGeneration == 1)
-        #expect(environment.processSeedIdentity == nil)
-
-        let fixture = try fixture(marker: "replacement")
+    @Test func memoryPressureReplacesTheStoreOnTheNextDocument() async throws {
+        let budget = PresentationMemoryBudget(maximumRetainedBytes: 1024, maximumTransientBytes: 1024)
+        let environment = SVGWebEnvironment(memoryBudget: budget)
+        let first = try fixture(marker: "first")
+        let next = try fixture(marker: "next")
         defer {
-            environment.retire(fixture.handler)
-            fixture.cleanUp()
+            environment.retire(first.handler)
+            environment.retire(next.handler)
+            first.cleanUp()
+            next.cleanUp()
         }
-        _ = environment.makeWebView(
-            frame: .zero,
-            resourceHandler: fixture.handler,
-            scriptPolicy: .isolated
-        )
-        #expect(environment.processSeedIdentity != nil)
-        #expect(environment.configurationGeneration == 1)
+        let activeView = environment.makeWebView(frame: .zero, resourceHandler: first.handler, scriptPolicy: .isolated)
+        let originalStore = activeView.configuration.websiteDataStore
+        await environment.prepareForUse()
+        await budget.handleMemoryPressure()
+
+        let nextView = environment.makeWebView(frame: .zero, resourceHandler: next.handler, scriptPolicy: .isolated)
+        #expect(activeView.configuration.websiteDataStore === originalStore)
+        #expect(nextView.configuration.websiteDataStore !== originalStore)
+        #expect(environment.containsRoute(for: first.handler))
     }
 
     private func fixture(marker: String) throws -> SVGEnvironmentFixture {

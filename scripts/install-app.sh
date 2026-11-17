@@ -116,7 +116,9 @@ install_application() {
 
     /usr/bin/ditto "$source" "$staging"
     "$verifier" --policy="$policy" "$staging"
-    /usr/bin/swift "$ROOT/scripts/atomic-app-replacer.swift" terminate com.oneview.viewer
+    local bundle_identifier
+    bundle_identifier="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$staging/Contents/Info.plist")"
+    /usr/bin/swift "$ROOT/scripts/atomic-app-replacer.swift" terminate "$bundle_identifier"
 
     local installed_backup
     ONEVIEW_INSTALL_TRANSACTION_STATE=replacing
@@ -190,6 +192,8 @@ create_fixture_app() {
     local app="$1"
     local marker="$2"
     /bin/mkdir -p "$app/Contents"
+    /usr/bin/plutil -create xml1 "$app/Contents/Info.plist"
+    /usr/bin/plutil -insert CFBundleIdentifier -string "com.oneview.installer-fixture.$$" "$app/Contents/Info.plist"
     print -rn -- "$marker" > "$app/marker"
 }
 

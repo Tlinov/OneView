@@ -204,7 +204,17 @@ struct ViewerWindowMorphIntegrationTests {
             visibleFrame: visibleFrame
         )
         let scale = (window.screen ?? NSScreen.main)?.backingScaleFactor ?? window.backingScaleFactor
-        return ViewerWindowSizingPolicy().pixelAlignedFrame(proposedFrame, backingScale: scale)
+        let requested = ViewerWindowSizingPolicy().pixelAlignedFrame(proposedFrame, backingScale: scale)
+        // NSWindow may snap fractional global origins to a whole point even on
+        // Retina. Compare the animated window with a directly positioned one.
+        let reference = NSWindow(
+            contentRect: sourceFrame, styleMask: window.styleMask,
+            backing: .buffered, defer: false, screen: window.screen
+        )
+        reference.isReleasedWhenClosed = false
+        defer { reference.close() }
+        reference.setFrame(requested, display: false)
+        return reference.frame
     }
 
     private func decodedPage(

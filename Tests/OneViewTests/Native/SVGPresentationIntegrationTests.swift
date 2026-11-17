@@ -56,6 +56,15 @@ struct SVGPresentationIntegrationTests {
 
         try await presentation.prepare()
 
+        let runtimeViewport = try await viewportStyle(in: presentation)
+        #expect(abs(presentation.canvasView.renderingScale - stagedMagnification) < 0.001)
+        #expect(liveFrameReceiptCount == 1 && snapshotCount == 1)
+        #expect(runtimeViewport["overflow"] as? String == "hidden")
+        #expect(runtimeViewport["installed"] as? Bool == true)
+    }
+
+    @MainActor
+    private func viewportStyle(in presentation: SVGPresentationController) async throws -> [String: Any] {
         let runtimeValue = try await presentation.evaluateInSVGDocument(
             """
             ({
@@ -64,11 +73,7 @@ struct SVGPresentationIntegrationTests {
             })
             """
         )
-        let runtimeViewport = try #require(runtimeValue as? [String: Any])
-        #expect(abs(presentation.canvasView.renderingScale - stagedMagnification) < 0.001)
-        #expect(liveFrameReceiptCount == 1 && snapshotCount == 1)
-        #expect(runtimeViewport["overflow"] as? String == "hidden")
-        #expect(runtimeViewport["installed"] as? Bool == true)
+        return try #require(runtimeValue as? [String: Any])
     }
 
     @MainActor

@@ -30,11 +30,7 @@ struct SVGPresentationIntegrationTests {
                 ]))
             }
         )
-        let presentation = SVGPresentationController(
-            source: source,
-            autoplay: false,
-            frameProbe: frameProbe
-        )
+        let presentation = SVGPresentationController(source: source, autoplay: false, frameProbe: frameProbe)
         let viewport = CGSize(width: 420, height: 240)
         let window = NSWindow(
             contentRect: CGRect(origin: CGPoint(x: 100, y: 100), size: viewport),
@@ -206,7 +202,8 @@ struct SVGPresentationIntegrationTests {
             pasteboard.data(forType: .init(UTType.svg.identifier)) == document.sourceData
         )
         #expect(pasteboard.string(forType: .fileURL) == relocatedURL.absoluteString)
-        #expect(document.resourceRoot == fixture.directory.resolvingSymlinksInPath())
+        let expectedRoot = try EmbeddedDocumentResourceRoot(fixture.directory)
+        #expect(document.resourceRoot == expectedRoot)
         #expect(try Data(contentsOf: fixture.url) != document.sourceData)
     }
 }

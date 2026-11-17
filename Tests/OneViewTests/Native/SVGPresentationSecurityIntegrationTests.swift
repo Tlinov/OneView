@@ -149,14 +149,23 @@ extension SVGPresentationIntegrationTests {
     }
 
     @MainActor
-    @Test func openingConfirmsOneFirstFrameWithoutRetainingABitmapCover() async throws {
+    @Test(arguments: [false, true])
+    func firstFrameReusesOnlyAReportedDocumentPaint(hasPaint: Bool) async throws {
         let fixture = try StaticStyledSVGFixture()
         defer { fixture.cleanUp() }
         var snapshotCount = 0
-        let probe = WebKitFrameProbe(snapshotStarter: { webView, _, completion in
-            snapshotCount += 1
-            completion(.success(NSImage(size: webView.bounds.size)))
-        })
+        let probe = WebKitFrameProbe(
+            snapshotStarter: { webView, _, completion in
+                snapshotCount += 1
+                completion(.success(NSImage(size: webView.bounds.size)))
+            },
+            javaScriptStarter: { _, _, completion in
+                completion(.success([
+                    "ready": true, "hasAnimation": false, "hasInteraction": false,
+                    "hasLoadedContentPaint": hasPaint,
+                ]))
+            }
+        )
         let policy = SVGReadinessPolicy(
             navigationTimeout: .seconds(2),
             documentReadyTimeout: .seconds(2)
@@ -176,7 +185,7 @@ extension SVGPresentationIntegrationTests {
         let started = clock.now
 
         try await presentation.prepare()
-        #expect(snapshotCount == 1)
+        #expect(snapshotCount == (hasPaint ? 0 : 1))
         #expect(presentation.canvasView.subviews.compactMap { $0 as? NSImageView }.isEmpty)
         #expect(started.duration(to: clock.now) < .seconds(3))
     }

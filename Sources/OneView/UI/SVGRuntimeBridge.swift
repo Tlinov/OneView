@@ -5,6 +5,7 @@ struct SVGRuntimeState: Equatable {
     let ready: Bool
     let hasAnimation: Bool
     let hasInteraction: Bool
+    let hasLoadedContentPaint: Bool
 }
 
 /// Owns every JavaScript exchange with the live SVG document. The presentation
@@ -18,7 +19,6 @@ final class SVGRuntimeBridge {
     private let hasAuthoredScript: Bool
     private let hasDeclarativeAnimation: Bool
     private let hasAuthoredInteraction: Bool
-    private let logicalViewportSize: CGSize
 
     init(
         webView: WKWebView,
@@ -32,7 +32,14 @@ final class SVGRuntimeBridge {
         hasAuthoredScript = source.hasAuthoredScript
         hasDeclarativeAnimation = source.hasDeclarativeAnimation
         hasAuthoredInteraction = source.hasAuthoredInteraction
-        logicalViewportSize = source.sourceGeometry.naturalPointSize(backingScale: 1)
+        let viewportSize = source.sourceGeometry.naturalPointSize(backingScale: 1)
+        webView.configuration.userContentController.addUserScript(
+            WKUserScript(
+                source: Self.viewportStyle(for: viewportSize),
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            )
+        )
     }
 
     func state(deadline: PresentationReadinessDeadline) async throws -> SVGRuntimeState {
@@ -49,11 +56,35 @@ final class SVGRuntimeBridge {
             let state = SVGRuntimeState(
                 ready: payload["ready"] as? Bool ?? false,
                 hasAnimation: payload["hasAnimation"] as? Bool ?? false,
-                hasInteraction: payload["hasInteraction"] as? Bool ?? false
+                hasInteraction: payload["hasInteraction"] as? Bool ?? false,
+                hasLoadedContentPaint: payload["hasLoadedContentPaint"] as? Bool ?? false
             )
             if state.ready { return state }
             try await Task.sleep(for: .milliseconds(10))
         }
+    }
+
+    private static func viewportStyle(for size: CGSize) -> String {
+        """
+        (() => {
+          const svgDocument = document, svgWindow = window;
+          if (!svgWindow.__oneviewViewportStyle
+              && typeof svgWindow.CSSStyleSheet === 'function'
+              && 'adoptedStyleSheets' in svgDocument) {
+            const sheet = new svgWindow.CSSStyleSheet();
+            sheet.replaceSync(`
+              :root {
+                width: \(size.width)px !important;
+                height: \(size.height)px !important;
+                overflow: hidden !important;
+              }
+              ::-webkit-scrollbar { width: 0; height: 0; display: none; }
+            `);
+            svgDocument.adoptedStyleSheets = [...svgDocument.adoptedStyleSheets, sheet];
+            svgWindow.__oneviewViewportStyle = sheet;
+          }
+        })()
+        """
     }
 
     private var stateScript: String {
@@ -67,21 +98,6 @@ final class SVGRuntimeBridge {
               || !root
               || root.localName?.toLowerCase() !== 'svg') {
             return { ready: false, hasAnimation: false, hasInteraction: false };
-          }
-          if (!svgWindow.__oneviewViewportStyle
-              && typeof svgWindow.CSSStyleSheet === 'function'
-              && 'adoptedStyleSheets' in svgDocument) {
-            const sheet = new svgWindow.CSSStyleSheet();
-            sheet.replaceSync(`
-              :root {
-                width: \(logicalViewportSize.width)px !important;
-                height: \(logicalViewportSize.height)px !important;
-                overflow: hidden !important;
-              }
-              ::-webkit-scrollbar { width: 0; height: 0; display: none; }
-            `);
-            svgDocument.adoptedStyleSheets = [...svgDocument.adoptedStyleSheets, sheet];
-            svgWindow.__oneviewViewportStyle = sheet;
           }
           const animations = svgDocument.getAnimations ? svgDocument.getAnimations() : [];
           const declarativeAnimation = \(hasDeclarativeAnimation ? "true" : "false");
@@ -99,8 +115,13 @@ final class SVGRuntimeBridge {
               return false;
             }
           });
+          const navigation = performance.getEntriesByType('navigation')[0];
+          const paint = performance.getEntriesByName('first-contentful-paint', 'paint')[0];
           return {
             ready: true,
+            hasLoadedContentPaint: Boolean(svgWindow.__oneviewViewportStyle && navigation?.loadEventEnd > 0
+              && paint?.startTime >= navigation.loadEventEnd && svgDocument.fonts?.status === 'loaded'
+              && performance.getEntriesByType('resource').length === 0),
             hasAnimation: Boolean(declarativeAnimation || animations.length),
             hasInteraction: Boolean(
               authoredInteraction || authoredScript || interactiveStyle

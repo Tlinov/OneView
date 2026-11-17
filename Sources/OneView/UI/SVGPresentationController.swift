@@ -222,6 +222,8 @@ private extension SVGPresentationController {
         webView.configuration.userContentController.removeAllContentRuleLists()
         webView.configuration.userContentController.add(networkIsolationRule)
         try navigationDeadline.check()
+        let stagedSize = webView.bounds.size
+        let stagedScale = webView.magnification
         guard let navigation = webView.load(URLRequest(url: resourceHandler.sourceURL)) else {
             throw PresentationPreparationError.renderingFailed
         }
@@ -231,7 +233,9 @@ private extension SVGPresentationController {
         // Main-frame navigation may reset page scale. Restore the staged value
         // before runtime inspection so both authored layout and the first
         // accepted paint are produced for the final logical viewport.
-        canvasView.reapplyIntendedMagnification()
+        let preservedViewport = stagedSize == webView.bounds.size
+            && stagedScale == 1 && canvasView.intendedMagnification == 1 && webView.magnification == 1
+        if !preservedViewport { canvasView.reapplyIntendedMagnification() }
         let documentReadyDeadline = readinessPolicy.documentReadyDeadline(using: readinessClock)
         let state = try await runtimeBridge.state(deadline: documentReadyDeadline)
         guard state.ready else { throw PresentationPreparationError.renderingFailed }
@@ -250,14 +254,17 @@ private extension SVGPresentationController {
                 rendererSize: canvasView.bounds.size,
                 documentRect: canvasView.bounds
             ),
-            deadline: firstFrameDeadline
+            deadline: firstFrameDeadline,
+            alreadyPainted: state.hasLoadedContentPaint && preservedViewport
+                && !state.hasAnimation && !state.hasInteraction && !source.hasAuthoredScript
         )
         isPrepared = true
     }
 
     func proveWindowFrame(
         _ request: ImageCanvasWindowFrameRequest,
-        deadline: PresentationReadinessDeadline
+        deadline: PresentationReadinessDeadline,
+        alreadyPainted: Bool = false
     ) async throws {
         guard !isInvalidated,
               request.rendererSize.width > 0, request.rendererSize.height > 0,
@@ -268,17 +275,12 @@ private extension SVGPresentationController {
             in: webView,
             timeout: deadline.remaining()
         )
-        var snapshotRect = webView.convert(request.documentRect, from: canvasView)
-            .intersection(webView.bounds)
-        if snapshotRect.isEmpty { snapshotRect = webView.bounds }
-        async let painted: Void = frameProbe.confirmCompositorFrame(
-            in: webView,
-            rect: snapshotRect,
-            timeout: deadline.remaining()
-        )
-
+        if !alreadyPainted {
+            var rect = webView.convert(request.documentRect, from: canvasView).intersection(webView.bounds)
+            if rect.isEmpty { rect = webView.bounds }
+            try await frameProbe.confirmCompositorFrame(in: webView, rect: rect, timeout: deadline.remaining())
+        }
         let metrics = try await receipt
-        try await painted
         try deadline.check()
         try Task.checkCancellation()
         guard dimensionsMatch(canvasView.nativeSurfaceGeometry.visibleFrame.size, request.rendererSize) else {

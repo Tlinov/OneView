@@ -23,7 +23,7 @@ enum SVGSourceSniffer {
 
 package struct SVGPreparedSource: Equatable {
     let sourceURL: URL
-    let resourceRoot: URL
+    let resourceRoot: EmbeddedDocumentResourceRoot?
     let sourceData: Data
     let sourceFingerprint: String
     let contentHash: String
@@ -42,9 +42,7 @@ package struct SVGPreparedSource: Equatable {
         hasAuthoredInteraction: Bool
     ) {
         self.sourceURL = sourceURL.standardizedFileURL
-        resourceRoot = sourceURL.standardizedFileURL
-            .deletingLastPathComponent()
-            .resolvingSymlinksInPath()
+        resourceRoot = try? EmbeddedDocumentResourceRoot(self.sourceURL.deletingLastPathComponent())
         self.sourceData = sourceData
         self.sourceFingerprint = sourceFingerprint
         contentHash = SHA256.hash(data: sourceData)

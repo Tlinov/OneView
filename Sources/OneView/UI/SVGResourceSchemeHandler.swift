@@ -28,7 +28,7 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         )
     ) {
         sourceData = source.sourceData
-        resourceRoot = try? EmbeddedDocumentResourceRoot(source.resourceRoot)
+        resourceRoot = source.resourceRoot
         sourceURL = Self.makeURL(
             presentationID: presentationID,
             path: "/document.svg"

@@ -21,9 +21,8 @@ final class DocumentResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         self.queue = queue
     }
 
-    func register(documentID: String, root: URL) -> URL {
-        let openedRoot = try? EmbeddedDocumentResourceRoot(root)
-        roots.register(openedRoot, for: documentID)
+    func register(documentID: String, root: EmbeddedDocumentResourceRoot?) -> URL {
+        roots.register(root, for: documentID)
         return URL(string: "\(Self.scheme)://resource/\(documentID)/")!
     }
 

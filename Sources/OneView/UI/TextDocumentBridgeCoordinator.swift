@@ -49,14 +49,14 @@ final class TextDocumentBridgeCoordinator: NSObject {
         if let terminalRuntimeFailure { handler(terminalRuntimeFailure) }
     }
 
-    func makeCandidate(_ update: TextDocumentSurfaceUpdate) -> TextDocumentBridgeCandidate {
+    func makeCandidate(
+        _ update: TextDocumentSurfaceUpdate,
+        resourceRoot: EmbeddedDocumentResourceRoot?
+    ) -> TextDocumentBridgeCandidate {
         revisionHighWatermark += 1
         let documentID = UUID().uuidString
         let documentRoot = update.documentURL.standardizedFileURL.deletingLastPathComponent()
-        let resourceBaseURL = resourceSchemeHandler.register(
-            documentID: documentID,
-            root: documentRoot
-        )
+        let resourceBaseURL = resourceSchemeHandler.register(documentID: documentID, root: resourceRoot)
         registeredDocumentIDs.insert(documentID)
         retainedCandidateIDs.insert(documentID)
         let initialScrollTop = viewportTransition.prepare(

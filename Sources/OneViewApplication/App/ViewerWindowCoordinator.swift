@@ -191,8 +191,8 @@ final class ViewerWindowCoordinator {
         let presentation = candidate?.mountsPendingSurface == true
             ? candidate?.presentation
             : nil
-        guard candidate != nil, let presentation else {
-            preparationHostView?.mount(nil)
+        guard let presentation else {
+            preparationHostView?.unmount(preserving: viewer.committedPresentation)
             return
         }
         if case let .pdf(pdf) = presentation, let window {

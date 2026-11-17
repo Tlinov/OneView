@@ -70,12 +70,15 @@ final class SVGCanvasView: NSView {
         // down a fractional canvas cuts off rendered pixels on Retina displays.
         // The canvas is the exact visible clip; only the native drawable extent
         // is rounded up. The fixed logical SVG size and page scale stay intact.
-        webView.frame = CGRect(
+        let drawable = CGRect(
             origin: bounds.origin,
             size: CGSize(width: ceil(bounds.width), height: ceil(bounds.height))
         )
-        webView.layoutSubtreeIfNeeded()
-        inputSurface.frame = bounds
+        if webView.frame != drawable {
+            webView.frame = drawable
+            webView.layoutSubtreeIfNeeded()
+        }
+        if inputSurface.frame != bounds { inputSurface.frame = bounds }
     }
 
     var renderingView: WKWebView {

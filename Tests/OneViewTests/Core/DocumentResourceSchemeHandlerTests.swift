@@ -35,7 +35,7 @@ struct DocumentResourceSchemeHandlerTests {
             outside.cleanUp()
         }
         let handler = DocumentResourceSchemeHandler()
-        let base = handler.register(documentID: "doc", root: root.url)
+        let base = try handler.register(documentID: "doc", root: EmbeddedDocumentResourceRoot(root.url))
         let externalURL = outside.url.appendingPathComponent("outside.png")
         try Data([0x89, 0x50, 0x4E, 0x47]).write(to: externalURL)
         let consumer = MockResourceConsumer()
@@ -56,7 +56,7 @@ struct DocumentResourceSchemeHandlerTests {
         let root = try TemporaryDirectory(prefix: "oneview-resource-traversal")
         defer { root.cleanUp() }
         let handler = DocumentResourceSchemeHandler()
-        let base = handler.register(documentID: "doc", root: root.url)
+        let base = try handler.register(documentID: "doc", root: EmbeddedDocumentResourceRoot(root.url))
         let rootPath = root.url.path
         let targetSpellings = [
             "\(rootPath)/../secret.png",
@@ -122,7 +122,7 @@ struct DocumentResourceSchemeHandlerTests {
         let original = Data([0x89, 0x50, 0x4E, 0x47])
         try original.write(to: requestedFile)
         let handler = DocumentResourceSchemeHandler(chunkSize: 1)
-        let base = handler.register(documentID: "doc", root: root)
+        let base = try handler.register(documentID: "doc", root: EmbeddedDocumentResourceRoot(root))
 
         try FileManager.default.moveItem(at: root, to: movedRoot)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -147,7 +147,7 @@ struct DocumentResourceSchemeHandlerTests {
             outside.cleanUp()
         }
         let handler = DocumentResourceSchemeHandler()
-        let base = handler.register(documentID: "doc", root: fixture.directory.url)
+        let base = try handler.register(documentID: "doc", root: EmbeddedDocumentResourceRoot(fixture.directory.url))
         let outsideFile = outside.url.appendingPathComponent("outside.png")
         try Data("outside-secret".utf8).write(to: outsideFile)
         let link = fixture.directory.url.appendingPathComponent("linked.png")
@@ -243,7 +243,7 @@ struct DocumentResourceSchemeHandlerTests {
         try await blockingConsumer.waitUntilBlocked()
 
         let secondConsumer = MockResourceConsumer()
-        let base = handler.register(documentID: "doc", root: fixture.directory.url)
+        let base = try handler.register(documentID: "doc", root: EmbeddedDocumentResourceRoot(fixture.directory.url))
         try handler.startLoad(
             request: URLRequest(url: resourceURL(base: base, file: secondURL)),
             consumer: secondConsumer
@@ -258,8 +258,8 @@ struct DocumentResourceSchemeHandlerTests {
         let fixture = try ResourceFixture(fileName: "pixel.png", bytes: [0x89, 0x50, 0x4E, 0x47])
         defer { fixture.cleanUp() }
         let handler = DocumentResourceSchemeHandler()
-        let bases = (0 ..< 5).map { index in
-            handler.register(documentID: "doc-\(index)", root: fixture.directory.url)
+        let bases = try (0 ..< 5).map { index in
+            try handler.register(documentID: "doc-\(index)", root: EmbeddedDocumentResourceRoot(fixture.directory.url))
         }
 
         let retainedConsumer = MockResourceConsumer()
@@ -415,7 +415,7 @@ private struct ResourceFixture {
 
     @MainActor
     func request(handler: DocumentResourceSchemeHandler, range: String? = nil) throws -> URLRequest {
-        let base = handler.register(documentID: "doc", root: directory.url)
+        let base = try handler.register(documentID: "doc", root: EmbeddedDocumentResourceRoot(directory.url))
         var request = try URLRequest(url: resourceURL(base: base, file: fileURL))
         if let range { request.setValue(range, forHTTPHeaderField: "Range") }
         return request

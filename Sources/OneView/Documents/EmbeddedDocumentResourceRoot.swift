@@ -1,29 +1,85 @@
 import Darwin
 import Foundation
+import Synchronization
 
-/// A retained directory descriptor and its capability boundary. Resource
-/// lookup walks from this descriptor with `openat`; authorization and opening
-/// therefore name the same filesystem object even while paths are renamed.
-final class EmbeddedDocumentResourceRoot: Sendable {
-    private let descriptor: Int32
+/// Captures directory identity during source preparation. Opening a selected
+/// document never requires read access to its whole folder. Only a request for
+/// a linked file acquires the traversal descriptor, on the resource worker.
+final class EmbeddedDocumentResourceRoot: Sendable, Equatable {
+    private enum Handle {
+        case reference(CFURL)
+        case opened(Int32)
+    }
+
+    private let canonicalRoot: URL
+    private let identity: DirectoryIdentity
     private let authorizedRootPrefixes: [[String]]
+    private let handle: Mutex<Handle>
 
     init(_ rootURL: URL) throws {
         let requestedRoot = rootURL.standardizedFileURL
-        let requestedComponents = try EmbeddedDocumentResourcePath.fileComponents(
-            of: requestedRoot
-        )
+        let requestedComponents = try EmbeddedDocumentResourcePath.fileComponents(of: requestedRoot)
         let canonicalComponents = try Self.canonicalComponents(of: requestedRoot)
+        canonicalRoot = URL(fileURLWithPath: "/" + canonicalComponents.joined(separator: "/"), isDirectory: true)
+        var metadata = stat()
+        guard canonicalRoot.withUnsafeFileSystemRepresentation({ Darwin.lstat($0, &metadata) }) == 0,
+              metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR)
+        else { throw URLError(.noPermissionsToReadFile) }
+        identity = DirectoryIdentity(metadata)
         authorizedRootPrefixes = [requestedComponents, canonicalComponents]
-            .reduce(into: []) { prefixes, components in
-                if !prefixes.contains(components) { prefixes.append(components) }
-            }
             .sorted(by: { $0.count > $1.count })
-        descriptor = try Self.openDirectoryTree(components: canonicalComponents)
+
+        // A file reference follows a moved directory. Volumes without that
+        // facility need a descriptor from registration to preserve its identity.
+        let reference = CFURLCreateFileReferenceURL(nil, canonicalRoot as CFURL, nil)?.takeRetainedValue()
+        if let reference, CFURLIsFileReferenceURL(reference) {
+            handle = Mutex(.reference(reference))
+        } else {
+            handle = try Mutex(.opened(Self.openDirectory(at: canonicalRoot, matching: identity)))
+        }
     }
 
     deinit {
-        Darwin.close(descriptor)
+        handle.withLock {
+            if case let .opened(descriptor) = $0 { Darwin.close(descriptor) }
+        }
+    }
+
+    static func == (lhs: EmbeddedDocumentResourceRoot, rhs: EmbeddedDocumentResourceRoot) -> Bool {
+        lhs.canonicalRoot == rhs.canonicalRoot && lhs.identity == rhs.identity
+    }
+
+    private func directoryDescriptor() throws -> Int32 {
+        try handle.withLock { handle in
+            switch handle {
+            case let .opened(descriptor):
+                return descriptor
+            case let .reference(reference):
+                guard let url = CFURLCreateFilePathURL(nil, reference, nil)?.takeRetainedValue() else {
+                    throw URLError(.noPermissionsToReadFile)
+                }
+                let descriptor = try Self.openDirectory(at: url as URL, matching: identity)
+                handle = .opened(descriptor)
+                return descriptor
+            }
+        }
+    }
+
+    private static func openDirectory(at url: URL, matching identity: DirectoryIdentity) throws -> Int32 {
+        let opened = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else { return -1 }
+            return Darwin.open(path, O_SEARCH | O_NOFOLLOW_ANY | O_CLOEXEC | O_NONBLOCK)
+        }
+        guard opened >= 0 else { throw URLError(.noPermissionsToReadFile) }
+        var metadata = stat()
+        guard Darwin.fstat(opened, &metadata) == 0,
+              metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR),
+              DirectoryIdentity(metadata) == identity
+        else {
+            Darwin.close(opened)
+            throw URLError(.noPermissionsToReadFile)
+        }
+        return opened
     }
 
     func authorizeAndOpen(
@@ -61,7 +117,7 @@ final class EmbeddedDocumentResourceRoot: Sendable {
             throw URLError(.noPermissionsToReadFile)
         }
         let mimeType = try policy.mimeType(forFileName: fileName)
-        var directoryDescriptor = descriptor
+        var directoryDescriptor = try directoryDescriptor()
         var ownsDirectoryDescriptor = false
         defer {
             if ownsDirectoryDescriptor { Darwin.close(directoryDescriptor) }
@@ -74,7 +130,7 @@ final class EmbeddedDocumentResourceRoot: Sendable {
             let nextDescriptor = try Self.openat(
                 directoryDescriptor: directoryDescriptor,
                 component: component,
-                flags: O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK
+                flags: O_SEARCH | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK
             )
             do {
                 try Self.requireDirectory(nextDescriptor)
@@ -101,36 +157,6 @@ final class EmbeddedDocumentResourceRoot: Sendable {
             )
         } catch {
             Darwin.close(fileDescriptor)
-            throw error
-        }
-    }
-
-    private static func openDirectoryTree(components: [String]) throws -> Int32 {
-        var descriptor = Darwin.open(
-            "/",
-            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK
-        )
-        guard descriptor >= 0 else { throw URLError(.noPermissionsToReadFile) }
-        do {
-            try requireDirectory(descriptor)
-            for component in components {
-                let nextDescriptor = try openat(
-                    directoryDescriptor: descriptor,
-                    component: component,
-                    flags: O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK
-                )
-                do {
-                    try requireDirectory(nextDescriptor)
-                } catch {
-                    Darwin.close(nextDescriptor)
-                    throw error
-                }
-                Darwin.close(descriptor)
-                descriptor = nextDescriptor
-            }
-            return descriptor
-        } catch {
-            Darwin.close(descriptor)
             throw error
         }
     }
@@ -177,6 +203,18 @@ final class EmbeddedDocumentResourceRoot: Sendable {
               UInt64(metadata.st_size) <= UInt64(Int.max)
         else { throw URLError(.noPermissionsToReadFile) }
         return Int(metadata.st_size)
+    }
+}
+
+private struct DirectoryIdentity: Equatable {
+    let device: dev_t
+    let inode: ino_t
+    let generation: UInt32
+
+    init(_ metadata: stat) {
+        device = metadata.st_dev
+        inode = metadata.st_ino
+        generation = metadata.st_gen
     }
 }
 

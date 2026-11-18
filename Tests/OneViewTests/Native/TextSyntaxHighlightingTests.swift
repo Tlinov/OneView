@@ -62,7 +62,7 @@ extension TextDocumentEditorIntegrationTests {
         let code = ["function": "#ff9ed0", "greet": "#f1d395", "hello": "#a6dba0", "42": "#efbc86"]
         try await expectTokenColors(code, in: web)
         try await expectTokenColors([
-            "##": "#b1a9be", "План": "#8dd2ff", "https://": "#8cdbdb", "аргумент": "#e9c09b",
+            "##": "#c0b8ca", "План": "#8dd2ff", "https://": "#8cdbdb", "аргумент": "#e9c09b",
             "return untouched": "body",
         ], in: web)
         #expect(doc.source == source && !doc.isModified)
@@ -81,7 +81,7 @@ extension TextDocumentEditorIntegrationTests {
         return JSON.stringify(b.inspect().language.loads);
         """)
         #expect(languages == #"{"javascript":1}"#)
-        try await expectTokenColors(["##": "#b1a9be", "План": "#8dd2ff"], in: web)
+        try await expectTokenColors(["##": "#c0b8ca", "План": "#8dd2ff"], in: web)
         try await expectTokenColors(code, in: web)
         #expect(doc.source == source)
     }

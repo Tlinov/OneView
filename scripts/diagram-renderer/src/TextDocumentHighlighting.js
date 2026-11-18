@@ -13,10 +13,10 @@ const tokens = HighlightStyle.define([
   { tag: [tags.typeName, tags.className, tags.tagName], color: "#8dd2ff" },
   { tag: [tags.propertyName, tags.attributeName, tags.labelName], color: "#c8bff7" },
   { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "#f1d395" },
-  { tag: tags.comment, color: "#acb8c5" },
+  { tag: tags.comment, color: "#b0bdca" },
   { tag: tags.meta, class: "oneview-syntax-mark" },
   { tag: tags.operator, color: "#a7d8de" },
-  { tag: tags.separator, color: "#a6b4c6" },
+  { tag: tags.separator, color: "#b1bdcb" },
   { tag: tags.invalid, color: "#ffa69d" },
 ]);
 
@@ -39,7 +39,7 @@ const markup = EditorView.baseTheme({
   ".oneview-syntax-code": { color: "#e9c09b" },
   ".oneview-syntax-link": { color: "#8cdbdb" },
   ".oneview-syntax-strike": { textDecoration: "line-through" },
-  ".oneview-syntax-mark": { color: "#b1a9be" },
+  ".oneview-syntax-mark": { color: "#c0b8ca" },
 });
 
 export const documentHighlighting = [syntaxHighlighting(tokens), markup];

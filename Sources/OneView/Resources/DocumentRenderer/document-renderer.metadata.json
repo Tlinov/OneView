@@ -195,7 +195,7 @@
       {
         "artifact": "text-document-runtime.min.js",
         "bytes": 159276,
-        "sha256": "3870417fc0967825d8e693f0ad0995e1920ea681f00fea7d51d9e53090c28a34",
+        "sha256": "681fd2b63c5f0da70cf354d0f75326ec898bbab39ce9a7e0e4992c989de7eafc",
         "entryPoint": "scripts/diagram-renderer/src/TextDocumentRuntime.js",
         "imports": [
           "text-document-chunk-PWBZUZEU.js",
@@ -483,7 +483,7 @@
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentHighlighting.js",
       "bytes": 2800,
-      "sha256": "1d8da8d8cb08be8d4ca836df59e3298f7cdcf0046a27f0ddac1a6362613cc19f"
+      "sha256": "07100d383d1104e4fcaa9a0008710ecdc74f6bc646098d4ad4a1cf03a7909f26"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentLivePreview.js",

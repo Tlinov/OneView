@@ -96,7 +96,16 @@ function buildDecorations(view, editor, vocabulary) {
       from: viewport.from,
       to: viewport.to,
       enter(node) {
-        if (!node.type.isTop && showsSource(sourceBlocks, node.from, node.to)) return false;
+        const level = headingLevel(node.name);
+        if (!node.type.isTop && showsSource(sourceBlocks, node.from, node.to)) {
+          if (level) {
+            decorations.push(headingLine(level).range(state.doc.lineAt(node.from).from));
+            for (const mark of node.node.getChildren("HeaderMark")) {
+              decorations.push(Decoration.mark({ class: "oneview-source-marker" }).range(mark.from, mark.to));
+            }
+          }
+          return false;
+        }
         const line = state.doc.lineAt(node.from);
         const diagram = diagramByRange.get(`${node.from}:${node.to}`);
         if (diagram) {
@@ -140,8 +149,8 @@ function buildDecorations(view, editor, vocabulary) {
           covered.push({ from: node.from, to: node.to });
           return false;
         }
-        if (headingLevel(node.name)) {
-          decorations.push(Decoration.line({ class: `oneview-heading oneview-heading-${headingLevel(node.name)}` }).range(line.from));
+        if (level) {
+          decorations.push(headingLine(level).range(line.from));
         } else if (node.name === "Blockquote" && !showsSource(sourceBlocks, line.from, line.to)) {
           decorations.push(Decoration.line({ class: "oneview-blockquote" }).range(line.from));
         } else if (node.name === "ListItem" && !showsSource(sourceBlocks, line.from, line.to)) {
@@ -170,7 +179,7 @@ function buildDecorations(view, editor, vocabulary) {
           return false;
         }
         if (isMarkdownMarker(node.name) && node.from < node.to) {
-          decorations.push(Decoration.replace({}).range(node.from, node.to));
+          decorations.push(Decoration.replace({}).range(node.from, markdownMarkerEnd(state, node.node)));
         }
       },
     });
@@ -292,9 +301,22 @@ function remapDiagramBlocks(editor, changes) {
   editor.diagramResults = nextResults;
 }
 
+function headingLine(level) {
+  return Decoration.line({ class: `oneview-heading oneview-heading-${level}` });
+}
+
 function headingLevel(name) {
   const match = name.match(/^(?:ATX|Setext)Heading([1-6])$/u);
   return match ? Number(match[1]) : 0;
+}
+
+export function markdownMarkerEnd(state, node) {
+  if (node.name === "HeaderMark" && node.from === node.parent.from && node.parent.name.startsWith("ATXHeading")) {
+    const line = state.doc.lineAt(node.to);
+    const separator = line.text.slice(node.to - line.from).match(/^[ \t]+/u);
+    return node.to + (separator?.[0].length ?? 0);
+  }
+  return node.to;
 }
 
 function isMarkdownMarker(name) {

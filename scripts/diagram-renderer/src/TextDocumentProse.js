@@ -1,42 +1,171 @@
-import { Decoration, ViewPlugin } from "@codemirror/view";
-import { activeSourceBlocks, showsSource } from "./TextDocumentSourceBlocks.js";
+import { invertedEffects } from "@codemirror/commands";
+import { ChangeSet, EditorState, StateEffect, StateField } from "@codemirror/state";
+import { Decoration, EditorView } from "@codemirror/view";
+import { DocInput } from "@codemirror/language";
+import { GFM, parser } from "@lezer/markdown";
+import { exactText, fileOffset } from "./TextDocumentLineEndings.js";
 
-function headingClass(doc, number) {
-  const text = doc.line(number).text;
-  const title = text.trim();
-  if (!title || text !== title || title.length > 72 || /[.!?;:,]$/u.test(title)) return null;
-  const hasCase = /\p{L}/u.test(title) && title.toLocaleUpperCase() !== title.toLocaleLowerCase();
-  const capitals = hasCase && title === title.toLocaleUpperCase();
-  if (number === 1 && capitals) return "oneview-heading oneview-heading-1";
-  if (/^\d+(?:\.\d+)*[.)]\s/u.test(title) && capitals) return "oneview-heading oneview-heading-2";
-  const isolated = number > 1 && number + 1 < doc.lines
-    && !doc.line(number - 1).text.trim() && !doc.line(number + 1).text.trim();
-  if (isolated && /^\p{Lu}/u.test(title) && title.split(/\s+/u).length <= 6) return "oneview-heading oneview-heading-3";
-  return null;
+const proseParser = parser.configure(GFM);
+
+function inferredLevel(doc, line, title = line.text) {
+  if (!title || title.length > 72 || !/^(?:\p{Lu}|\d)/u.test(title) ||
+      title.trimEnd() !== title || /[.!?;:,]$/u.test(title)) return 0;
+  const capitals = title === title.toLocaleUpperCase() && title !== title.toLocaleLowerCase();
+  if (line.number === 1 && capitals) return 1;
+  if (capitals && /^\d+(?:\.\d+)*[.)]\s/u.test(title)) return 2;
+  if (line.number > 1 && line.number < doc.lines && /^\p{Lu}/u.test(title) &&
+      title.split(/\s+/u).length <= 6 && !doc.line(line.number - 1).text.trim() &&
+      !doc.line(line.number + 1).text.trim()) return 3;
+  return 0;
 }
 
-function decorate(view) {
-  const lines = new Set();
-  for (const range of view.visibleRanges) {
-    for (let n = view.state.doc.lineAt(range.from).number; n <= view.state.doc.lineAt(range.to).number; ++n) lines.add(n);
-  }
-  const marks = [];
-  for (const n of lines) {
-    const style = headingClass(view.state.doc, n);
-    if (!style) continue;
-    const line = view.state.doc.line(n);
-    const editing = showsSource(view.state.field(activeSourceBlocks), line.from, line.to);
-    marks.push(Decoration.line({ class: editing ? "oneview-source-block" : style }).range(line.from));
-  }
-  return Decoration.set(marks, true);
+// Each range covers actual, editable characters in CodeMirror. Only its presence
+// in this set distinguishes a suggested heading marker from bytes in the file.
+const suggest = StateEffect.define({
+  map(range, changes) {
+    const from = changes.mapPos(range.from, 1), to = changes.mapPos(range.to, -1);
+    return from < to ? { from, to } : undefined;
+  },
+});
+
+function projection(ranges, length) {
+  return { ranges, omit: ChangeSet.of(ranges, length) };
 }
 
-export const proseHeadings = ViewPlugin.fromClass(class {
-  constructor(view) { this.decorations = decorate(view); }
-  update(update) {
-    if (update.docChanged || update.viewportChanged ||
-        update.startState.field(activeSourceBlocks, false) !== update.state.field(activeSourceBlocks)) {
-      this.decorations = decorate(update.view);
+const suggestions = StateField.define({
+  create: state => projection([], state.doc.length),
+  update(previous, tr) {
+    if (!tr.docChanged && !tr.effects.some(effect => effect.is(suggest))) return previous;
+    const ranges = previous.ranges.filter(range => keepsSuggestion(tr, range)).map(range => ({
+      from: tr.changes.mapPos(range.from, 1), to: tr.changes.mapPos(range.to, -1),
+    }));
+    for (const effect of tr.effects) if (effect.is(suggest)) ranges.push(effect.value);
+    ranges.sort((a, b) => a.from - b.from);
+    return projection(ranges, tr.newDoc.length);
+  },
+});
+
+function editsHeading(tr, range) {
+  const line = tr.startState.doc.lineAt(range.from);
+  if (!tr.changes.touchesRange(line.from, line.to)) return false;
+  let edited = false;
+  tr.changes.iterChanges((from, to, _nextFrom, _nextTo, inserted) => {
+    if (from < line.to && to > line.from) edited = true;
+    if (from === line.from && inserted.length && inserted.line(inserted.lines).length) edited = true;
+    if (from === line.to && inserted.length && inserted.line(1).length) edited = true;
+  });
+  return edited;
+}
+
+function keepsSuggestion(tr, range) {
+  if (!editsHeading(tr, range)) return true;
+  if (!tr.startState.field(rawMarkers, false)) return false;
+  const from = tr.changes.mapPos(range.from, 1), to = tr.changes.mapPos(range.to, -1);
+  const line = tr.newDoc.lineAt(from), length = range.to - range.from;
+  return line.from === from && to - from === length &&
+    line.text.startsWith("#".repeat(length - 1) + " ") &&
+    inferredLevel(tr.newDoc, line, line.text.slice(length)) === length - 1;
+}
+
+const rememberSuggestions = invertedEffects.of(tr => tr.docChanged
+  ? tr.startState.field(suggestions).ranges.filter(range => !keepsSuggestion(tr, range)).map(range => suggest.of(range))
+  : []);
+
+// Use Markdown's block parser to leave fenced code, Setext headings, tables and
+// quoted blocks alone. An uppercase numbered section may parse as a list item.
+export function proseDocument(doc) {
+  const insertions = [];
+  let tree;
+  for (let number = 1; number <= doc.lines; number++) {
+    const line = doc.line(number), level = inferredLevel(doc, line);
+    if (!level) continue;
+    tree ??= proseParser.parse(new DocInput(doc));
+    let node = tree.resolve(line.from, 1);
+    while (node.parent && !node.parent.type.isTop) node = node.parent;
+    if (node.name === "Paragraph" || (level === 2 && node.name === "OrderedList")) {
+      insertions.push({ from: line.from, insert: "#".repeat(level) + " " });
     }
   }
-}, { decorations: value => value.decorations });
+  if (!insertions.length) return {};
+  const changes = ChangeSet.of(insertions, doc.length), ranges = [];
+  changes.iterChangedRanges((_a, _b, from, to) => ranges.push({ from, to }));
+  return { changes, extensions: [suggestions.init(state => projection(ranges, state.doc.length)),
+    rememberSuggestions, removeHiddenFragments] };
+}
+
+function omitted(state) { return state.field(suggestions, false)?.omit; }
+
+export function sourcePosition(state, pos) {
+  return omitted(state)?.mapPos(pos) ?? pos;
+}
+
+export function editorPosition(state, pos) {
+  const omit = omitted(state);
+  const clamped = Math.min(Math.max(0, Number(pos) || 0), omit?.newLength ?? state.doc.length);
+  return omit ? omit.invertedDesc.mapPos(clamped, 1) : clamped;
+}
+
+export function storedText(state, from = 0, to = state.doc.length) {
+  const ranges = state.field(suggestions, false)?.ranges;
+  if (!ranges?.length) return exactText(state, from, to);
+  let start = from, text = "";
+  for (const range of ranges) {
+    if (range.from >= to) break;
+    if (range.to <= from) continue;
+    text += exactText(state, start, Math.max(start, range.from));
+    start = Math.min(to, range.to);
+  }
+  return text + exactText(state, start, to);
+}
+
+export function storedChanges(before, after, edits) {
+  const old = omitted(before), next = omitted(after);
+  const delta = old && (!old.empty || !next.empty)
+    ? old.invert(before.doc).compose(edits).compose(next) : edits;
+  const result = [];
+  function offset(pos) {
+    const at = editorPosition(before, pos);
+    return pos + fileOffset(before, at) - at;
+  }
+  delta.iterChangedRanges((from, to, nextFrom, nextTo) => {
+    const insert = storedText(after, editorPosition(after, nextFrom), editorPosition(after, nextTo));
+    if (from !== to || insert) result.push({ from: offset(from), to: offset(to), insert });
+  });
+  return result;
+}
+
+const hidden = Decoration.replace({});
+function hiddenMarkers(state) {
+  return Decoration.set((state.field(suggestions, false)?.ranges ?? []).map(({ from, to }) => hidden.range(from, to)));
+}
+const rawMarkers = StateField.define({
+  create: hiddenMarkers,
+  update(value, tr) {
+    return tr.state.field(suggestions, false) === tr.startState.field(suggestions, false)
+      ? value : hiddenMarkers(tr.state);
+  },
+  provide: field => [EditorView.decorations.from(field), EditorView.atomicRanges.of(view => view.state.field(field))],
+});
+
+export const literalProse = rawMarkers;
+
+// A join may move an untouched suggestion into the middle of a paragraph.
+// Literal-source edits also consume only the real file text. Remove surviving
+// pieces of those prefixes in the same undoable transaction as the edit.
+const removeHiddenFragments = EditorState.transactionFilter.of(tr => {
+  if (!tr.docChanged) return tr;
+  const literal = !!tr.startState.field(rawMarkers, false);
+  const deletions = [];
+  for (const range of tr.startState.field(suggestions).ranges) {
+    const line = tr.startState.doc.lineAt(range.from);
+    if (!tr.changes.touchesRange(line.from, line.to)) continue;
+    const start = tr.changes.mapPos(range.from, 1);
+    const joined = !editsHeading(tr, range) && tr.newDoc.lineAt(start).from !== start;
+    if (!joined && (!literal || keepsSuggestion(tr, range))) continue;
+    tr.changes.iterGaps((old, next, length) => {
+      const from = Math.max(old, range.from), to = Math.min(old + length, range.to);
+      if (from < to) deletions.push({ from: next + from - old, to: next + to - old });
+    });
+  }
+  return deletions.length ? [tr, { changes: deletions, sequential: true }] : tr;
+});

@@ -41,7 +41,7 @@ const rememberRemovedEndings = invertedEffects.of(tr => {
   return restore;
 });
 
-export function documentText(source) {
+export function documentText(source, present) {
   const lines = [], endings = [];
   const counts = new Map();
   let offset = 0, last = 0;
@@ -58,7 +58,14 @@ export function documentText(source) {
   for (const [ending, count] of counts) if (count > most) { preferred = ending; most = count; }
   const initial = RangeSet.of(endings.filter(end => end.value !== preferred)
     .map(end => new LineEnding(end.value).range(end.at, end.at + 1)));
-  return { doc: Text.of(lines), extensions: [EditorState.lineSeparator.of(preferred), exceptions.init(() => initial), rememberRemovedEndings] };
+  const original = Text.of(lines);
+  const presentation = present?.(original);
+  const changes = presentation?.changes;
+  return {
+    doc: changes ? changes.apply(original) : original,
+    extensions: [EditorState.lineSeparator.of(preferred), exceptions.init(() => changes ? initial.map(changes) : initial),
+      rememberRemovedEndings, presentation?.extensions ?? []],
+  };
 }
 
 export function exactText(state, from = 0, to = state.doc.length) {

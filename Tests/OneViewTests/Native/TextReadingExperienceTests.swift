@@ -49,14 +49,47 @@ extension OneViewApplicationLaunchIntegrationTests {
         #expect(try String(contentsOf: fixture.note, encoding: .utf8) == fixture.source)
         viewer.open(fixture.plain)
         try await waitUntil { viewer.currentTextDocument?.url == fixture.plain }
-        let title = try await js("return document.querySelector('.oneview-heading-1').textContent", web)
-        #expect(title == "НАМЕРЕНИЕ АМИРА")
+        let plain = try #require(viewer.currentTextPresentation)
+        try await NativeTestApplication.withInputFocus(in: window) {
+            try await editPlainHeading(in: plain, window: window, fixture: fixture)
+        }
+    }
+
+    @MainActor
+    private func editPlainHeading(
+        in presentation: TextPresentationController, window: NSWindow, fixture: ReadingFixture
+    ) async throws {
+        let web = presentation.inputState
+        let title = "НАМЕРЕНИЕ АМИРА"
+        #expect(try await js("return document.querySelector('.oneview-heading-1').textContent", web) == title)
         #expect(try await js("return document.querySelector('.oneview-heading-3').textContent", web) == "Назначение")
-        _ = try await js("OneViewDocumentBridge.revealSource(2); return 'ok'", web)
-        try await expectSourceBlock("НАМЕРЕНИЕ АМИРА", in: web)
+        try await click(at: glyph(in: ".oneview-heading-1", index: 3, web: web), in: window)
+        try await expectSourceBlock("# " + title, in: web)
+        let before = try await js("""
+        const bridge = OneViewDocumentBridge;
+        return bridge.snapshot(bridge.activeDocumentID(), false).source;
+        """, web)
+        #expect(before == fixture.raw)
+        _ = try await js("""
+        document.querySelector('.cm-content').dispatchEvent(new KeyboardEvent('keydown', {key:'Escape',bubbles:true}));
+        return 'ok';
+        """, web)
+        try await expectSourceBlock("", in: web)
         await presentation.setViewMode(.source)
-        #expect(try await js("return String(document.querySelectorAll('.oneview-heading').length)", web) == "0")
-        await presentation.setViewMode(.markdown)
+        #expect(try await js("return document.querySelector('.cm-line').textContent", web) == title)
+        await presentation.setViewMode(.automatic)
+        try await click(at: glyph(in: ".oneview-heading-1", index: 3, web: web), in: window)
+        try await expectSourceBlock("# " + title, in: web)
+        try await click(at: glyph(in: ".oneview-source-block", index: 0, web: web), in: window)
+        let input = try #require(window.firstResponder as? NSTextInputClient)
+        input.insertText("#", replacementRange: .init(location: NSNotFound, length: 0))
+        try await expectSourceBlock("## " + title, in: web)
+        let changed = "## " + fixture.raw
+        try await waitUntil { (try? Data(contentsOf: fixture.plain)) == Data(changed.utf8) }
+        _ = try await js("document.querySelector('.cm-content').blur(); return 'ok'", web)
+        #expect(try await js("return document.querySelector('.oneview-heading-2').textContent", web) == title)
+        _ = try await js("OneViewDocumentBridge.undo(); return 'ok'", web)
+        try await waitUntil { (try? Data(contentsOf: fixture.plain)) == Data(fixture.raw.utf8) }
         #expect(try await js("return OneViewDocumentBridge.inspect().source", web) == fixture.raw)
     }
 
@@ -257,10 +290,10 @@ private struct ReadingFixture {
     }
 
     var plain: URL {
-        root.appendingPathComponent("README")
+        root.appendingPathComponent("Note.txt")
     }
 
-    let raw = "НАМЕРЕНИЕ АМИРА\r\n\r\nНазначение\r\n\r\nСтрока 🙂.\r\n"
+    let raw = "НАМЕРЕНИЕ АМИРА\r\nПодзаголовок\nСтрока без пустого разделителя.\r\n\r\nНазначение\r\n\r\nСтрока 🙂.\r\n"
     let source = """
     # План
 

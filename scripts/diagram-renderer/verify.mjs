@@ -3,6 +3,7 @@ import { readFile, readdir } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { compactReferenceLabel } from './src/MarkdownReferencePresentation.js'
+import { verifyProseEditing } from './verify-prose.mjs'
 import { verifyFormattingCommands } from './verify-formatting.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -101,6 +102,7 @@ await verifyEditorModuleBindings()
 await verifyViewportSchedulingBoundary()
 verifyReferenceLabels()
 verifyFormattingCommands()
+verifyProseEditing()
 
 const rendererText = await readFile(resolve(outDir, 'mermaid-diagram-renderer.min.js'), 'utf8')
 ;(0, eval)(rendererText)

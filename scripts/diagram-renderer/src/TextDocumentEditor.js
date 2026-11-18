@@ -3,8 +3,8 @@ import { EditorView } from "@codemirror/view";
 import { TextLanguageRegistry } from "./TextLanguageRegistry.js";
 import { textDocumentConfigurationMethods } from "./TextDocumentEditorConfiguration.js";
 import { textDocumentEditingMethods } from "./TextDocumentEditingLifecycle.js";
-import { exactText } from "./TextDocumentLineEndings.js";
-import { emptyVocabulary } from "./TextDocumentEditorSupport.js";
+import { storedText } from "./TextDocumentProse.js";
+import { emptyVocabulary, readsMarkdown } from "./TextDocumentEditorSupport.js";
 import { textDocumentFormattingMethods } from "./TextDocumentFormatting.js";
 import { textDocumentTransactionMethods } from "./TextDocumentTransactionLifecycle.js";
 import { textDocumentViewportMethods } from "./TextDocumentViewportLifecycle.js";
@@ -50,11 +50,11 @@ export class TextDocumentEditor {
     this.initializeViewport();
   }
   get source() {
-    return exactText(this.view.state);
+    return storedText(this.view.state);
   }
 
   get isMarkdown() {
-    return this.displayMode === "markdown" || (this.displayMode !== "source" && this.profile.kind === "markdown");
+    return this.displayMode !== "source" && readsMarkdown(this.profile);
   }
 
   get engines() {

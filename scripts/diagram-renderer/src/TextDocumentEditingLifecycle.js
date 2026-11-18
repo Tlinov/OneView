@@ -1,5 +1,5 @@
 import { sourceFocus } from "./TextDocumentSourceBlocks.js";
-import { exactText, fileOffset } from "./TextDocumentLineEndings.js";
+import { sourcePosition, storedChanges } from "./TextDocumentProse.js";
 import { redo, undo } from "@codemirror/commands";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState } from "@codemirror/state";
@@ -31,14 +31,10 @@ class TextDocumentEditingMethods {
 
   receiveViewUpdate(update) {
     if (!update.docChanged || this.applyingNativeState || !this.context) return;
-    if (this.suppressedNativeSource !== null) {
-      this.suppressedNativeSource = null;
-    }
+    const changes = storedChanges(update.startState, update.state, update.changes);
+    if (!changes.length) return;
+    this.suppressedNativeSource = null;
     const baseRevision = this.committedRevision;
-    const changes = [];
-    update.changes.iterChanges((from, to, nextFrom, nextTo) => {
-      changes.push({ from: fileOffset(update.startState, from), to: fileOffset(update.startState, to), insert: exactText(update.state, nextFrom, nextTo) });
-    });
     this.pendingRevision = Math.max(this.pendingRevision, this.committedRevision) + 1;
     this.committedRevision = this.pendingRevision;
     this.postMessage({
@@ -238,8 +234,8 @@ class TextDocumentEditingMethods {
     return {
       status: this.context ? (this.isEditable ? "editing" : "disabled") : "idle",
       source: this.source,
-      sourceLength: this.view.state.doc.length,
-      selection: { from: selection.from, to: selection.to, head: selection.head },
+      sourceLength: sourcePosition(this.view.state, this.view.state.doc.length),
+      selection: Object.fromEntries(["from", "to", "head"].map(key => [key, sourcePosition(this.view.state, selection[key])])),
       selectedText: this.view.state.sliceDoc(selection.from, selection.to),
       editorCount: this.parent.querySelectorAll(".cm-editor").length,
       editable: this.isEditable,

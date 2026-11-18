@@ -59,6 +59,14 @@ export function clamp(value, minimum, maximum) {
   return Math.min(Math.max(Number.isFinite(value) ? value : minimum, minimum), maximum);
 }
 
+export function plainProse(profile) {
+  return profile.kind === "source" && profile.language === "plain";
+}
+
+export function readsMarkdown(profile) {
+  return profile.kind === "markdown" || plainProse(profile);
+}
+
 export function profileWrapsLines(profile) {
   return profile.kind !== "source" || profile.wrapsLines;
 }

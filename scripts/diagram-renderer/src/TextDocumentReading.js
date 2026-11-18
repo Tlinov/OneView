@@ -1,15 +1,16 @@
+import { markdownMarkerEnd } from "./TextDocumentLivePreview.js";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
+import { editorPosition, sourcePosition, storedText } from "./TextDocumentProse.js";
 import { exactText } from "./TextDocumentLineEndings.js";
 import { compactReferenceLabel, referenceRanges } from "./MarkdownReferencePresentation.js";
 import { linkLabelRange } from "./MarkdownReferenceResolver.js";
 
 export async function setDocumentView(editor, mode, id) {
-  if (!["automatic", "source", "markdown"].includes(mode) || id !== editor.context?.documentID) return false;
-  if (mode === "markdown" && editor.profile.kind !== "markdown" && editor.profile.language !== "plain") return false;
-  const profile = mode === "markdown" ? { kind: "markdown" } : editor.profile;
+  if (!["automatic", "source"].includes(mode) || id !== editor.context?.documentID) return false;
   const request = ++editor.viewModeRequest;
-  const language = await editor.languageExtension(profile);
+  if (mode === editor.displayMode) return true;
+  const language = mode === "source" && editor.profile.language === "plain" ? [] : await editor.languageExtension(editor.profile);
   if (request !== editor.viewModeRequest || id !== editor.context?.documentID) return false;
   const scroll = editor.view.scrollSnapshot();
   editor.displayMode = mode;
@@ -33,17 +34,17 @@ export function readingPosition(editor) {
   for (const line of view.contentDOM.querySelectorAll(".cm-line")) {
     const rect = line.getBoundingClientRect();
     if (!rect.height || rect.bottom <= top) continue;
-    return { position: view.state.doc.lineAt(view.posAtDOM(line)).from,
+    return { position: sourcePosition(view.state, view.state.doc.lineAt(view.posAtDOM(line)).from),
       top: (top - rect.top) / view.scaleY, left: scroller.scrollLeft };
   }
   const block = view.lineBlockAtHeight(Math.max(0, top - view.documentTop));
-  return { position: block.from, top: (top - view.documentTop - block.top) / view.scaleY, left: scroller.scrollLeft };
+  return { position: sourcePosition(view.state, block.from), top: (top - view.documentTop - block.top) / view.scaleY, left: scroller.scrollLeft };
 }
 
 export async function restoreReadingPosition(editor, location) {
   const view = editor.view, id = editor.context?.documentID;
   const scroller = view.scrollDOM, token = ++editor.readingScrollRequest;
-  const position = view.state.doc.lineAt(Math.min(Math.max(0, location.position), view.state.doc.length)).from;
+  const position = view.state.doc.lineAt(editorPosition(view.state, location.position)).from;
   view.dispatch({ effects: EditorView.scrollIntoView(position, { y: "start", yMargin: 0 }) });
   // The first scroll virtualizes the target into the DOM. Its measured line
   // can be taller than the estimate, particularly for a formatted heading.
@@ -83,12 +84,12 @@ export async function jumpToHeading(editor, target) {
     if ((count ? `${base}-${count}` : base) === slug) position = line.from;
   }});
   if (position === undefined) return false;
-  await restoreReadingPosition(editor, { position, top: -18, left: editor.view.scrollDOM.scrollLeft });
+  await restoreReadingPosition(editor, { position: sourcePosition(state, position), top: -18, left: editor.view.scrollDOM.scrollLeft });
   return true;
 }
 
 function shownText(state, selection, markdown) {
-  if (!markdown) return exactText(state, selection.from, selection.to);
+  if (!markdown) return storedText(state, selection.from, selection.to);
   const replacements = [];
   function replace(from, to, label = "") {
     if (to <= selection.from || from >= selection.to || from >= to) return;
@@ -133,7 +134,7 @@ function shownText(state, selection, markdown) {
         else replace(node.from, node.to);
         return false;
       case "HeaderMark": case "EmphasisMark": case "StrikethroughMark": case "QuoteMark": case "CodeMark":
-        replace(node.from, node.to); return false;
+        replace(node.from, markdownMarkerEnd(state, node)); return false;
     }
   }});
   const authored = new Set(["InlineCode", "CodeBlock", "FencedCode", "LinkReference",

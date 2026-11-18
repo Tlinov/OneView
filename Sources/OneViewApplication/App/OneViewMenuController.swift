@@ -217,7 +217,6 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         menu.addItem(optionSpacePlayback)
         menu.addItem(.separator())
         menu.addItem(item(OneViewL10n.string("text.view_source"), action: #selector(toggleTextSource)))
-        menu.addItem(item(OneViewL10n.string("text.view_markdown"), action: #selector(toggleTextMarkdown)))
         addZoomItems(to: menu)
         menu.addItem(item(OneViewL10n.string("pdf.fit_width"), action: #selector(fitWidth), key: "2"))
         menu.addItem(item(OneViewL10n.string("pdf.back"), action: #selector(pdfBack), key: "["))

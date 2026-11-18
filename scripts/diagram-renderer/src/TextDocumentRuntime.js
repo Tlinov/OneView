@@ -1,3 +1,4 @@
+import { editorPosition } from "./TextDocumentProse.js";
 import { displayedSelection, setDocumentView, jumpToHeading, readingPosition, restoreReadingPosition } from "./TextDocumentReading.js";
 import { TextDocumentEditor } from "./TextDocumentEditor.js";
 
@@ -179,7 +180,7 @@ const bridge = Object.freeze({
   setEditingEnabled: (enabled) => editor.setEditingEnabled(enabled),
   find: (query, backwards = false) => editor.find(query, backwards),
   applyFormatting: (command, documentID) => editor.applyFormatting(command, documentID),
-  revealSource: (position) => editor.revealSource(position),
+  revealSource: (position) => editor.revealSource(editorPosition(editor.view.state, position)),
   svgForBlock,
   analyzeDiagram: (source) => renderer.analyze(source),
 });

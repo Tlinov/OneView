@@ -1,6 +1,6 @@
 import { ensureSyntaxTree } from "@codemirror/language";
 import { mermaidBlocks } from "./TextDocumentLivePreview.js";
-import { bridgeError, firstDiagramFailureCode, validateProfile } from "./TextDocumentEditorSupport.js";
+import { bridgeError, firstDiagramFailureCode, readsMarkdown, validateProfile } from "./TextDocumentEditorSupport.js";
 
 class TextDocumentTransactionMethods {
   async prepareDocument(payload) {
@@ -23,10 +23,10 @@ class TextDocumentTransactionMethods {
       false,
       vocabulary
     );
-    if (profile.kind === "markdown") {
+    if (readsMarkdown(profile)) {
       ensureSyntaxTree(nextState, nextState.doc.length, 250);
     }
-    const blocks = mermaidBlocks(nextState, profile);
+    const blocks = mermaidBlocks(nextState, readsMarkdown(profile) ? { kind: "markdown" } : profile);
     const diagramResults = await this.renderDiagrams(blocks, requestRevision, vocabulary);
     if (requestRevision !== this.preparationRevision) return this.result("stale");
 

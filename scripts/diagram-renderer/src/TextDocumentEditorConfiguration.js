@@ -9,15 +9,15 @@ import { GFM } from "@lezer/markdown";
 import { livePreviewExtension } from "./TextDocumentLivePreview.js";
 import { wikiLinks } from "./MarkdownWikiLinks.js";
 import { tableEditing } from "./TextDocumentTables.js";
-import { proseHeadings } from "./TextDocumentProse.js";
+import { literalProse, proseDocument, storedText } from "./TextDocumentProse.js";
 import { activeSourceBlocks, sourceInteraction } from "./TextDocumentSourceBlocks.js";
 import { textSelection, secondaryCarets, clickAndDrag } from "./TextDocumentSelection.js";
 import { documentText, exactText } from "./TextDocumentLineEndings.js";
-import { profileWrapsLines } from "./TextDocumentEditorSupport.js";
+import { plainProse, readsMarkdown, profileWrapsLines } from "./TextDocumentEditorSupport.js";
 
 class TextDocumentConfigurationMethods {
   createState(source, profile, languageExtension, editable, vocabulary) {
-    const text = documentText(source);
+    const text = documentText(source, plainProse(profile) ? proseDocument : undefined);
     return EditorState.create({
       doc: text.doc,
       selection: EditorSelection.cursor(0),
@@ -36,7 +36,9 @@ class TextDocumentConfigurationMethods {
         EditorView.clipboardInputFilter.of((value, state) => value.replace(/\r\n?|\n/gu, state.lineBreak)),
         EditorView.clipboardOutputFilter.of((text, state) => {
           const ranges = state.selection.ranges.filter(range => !range.empty);
-          return ranges.length ? ranges.map(r => exactText(state, r.from, r.to)).join(state.lineBreak) : text;
+          const editing = state.field(activeSourceBlocks, false) ?? [];
+          return ranges.length ? ranges.map(r => editing.some(block => r.from >= block.from && r.to <= block.to)
+            ? exactText(state, r.from, r.to) : storedText(state, r.from, r.to)).join(state.lineBreak) : text;
         }),
         keymap.of([{ key: "Escape", run: (view) => {
           view.contentDOM.blur();
@@ -70,19 +72,16 @@ class TextDocumentConfigurationMethods {
   }
 
   presentationExtensions(profile, language, vocabulary, mode) {
-    const prose = profile.kind === "source" && profile.language === "plain";
-    const isMarkdown = mode === "markdown" || profile.kind === "markdown";
-    const code = mode === "source" || profile.kind === "mermaid" || (!prose && !isMarkdown && profile.kind === "source");
-    const extensions = [EditorView.editorAttributes.of({ "data-oneview-typography": code ? "code" : "prose" }), language];
-    if (mode === "source") return extensions;
+    const isMarkdown = readsMarkdown(profile) && mode !== "source";
+    const extensions = [EditorView.editorAttributes.of({ "data-oneview-typography": isMarkdown ? "prose" : "code" }), language];
+    if (mode === "source") return plainProse(profile) ? [...extensions, literalProse] : extensions;
     if (isMarkdown) return [...extensions, activeSourceBlocks, tableEditing, livePreviewExtension(this, vocabulary)];
     if (profile.kind === "mermaid") return [...extensions, livePreviewExtension(this, vocabulary, true)];
-    if (prose) extensions.push(activeSourceBlocks, proseHeadings);
     return extensions;
   }
 
   async languageExtension(profile) {
-    if (profile.kind === "markdown") return markdown({ extensions: [GFM, wikiLinks] });
+    if (readsMarkdown(profile)) return markdown({ extensions: [GFM, wikiLinks] });
     if (profile.kind !== "source") return [];
     return this.languageRegistry.extension(profile.language);
   }
@@ -153,6 +152,8 @@ const editorTheme = EditorView.theme({
     lineHeight: "1.2",
     letterSpacing: "-0.025em",
   },
+  ".oneview-source-block.oneview-heading": { fontFamily: "inherit" },
+  ".oneview-source-marker": { color: "var(--muted)" },
   ".oneview-heading span": { textDecoration: "none !important" },
   ".oneview-heading .oneview-reference": { textDecoration: "underline !important" },
   ".oneview-heading-1": { fontSize: "2.55rem", paddingTop: ".48em", paddingBottom: ".24em" },

@@ -4047,23 +4047,6 @@
         }
       }
     },
-    "text.view_markdown": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show as Markdown"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Показать как Markdown"
-          }
-        }
-      }
-    },
     "text.view_source": {
       "extractionState": "manual",
       "localizations": {

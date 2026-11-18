@@ -28,9 +28,6 @@ extension OneViewMenuController {
         case #selector(toggleTextSource):
             item.state = text?.viewMode == .source ? .on : .off
             return text?.offersTextViews == true
-        case #selector(toggleTextMarkdown):
-            item.state = text?.viewMode == .markdown ? .on : .off
-            return viewer.currentTextDocument?.format == .source(.plain)
         default: return nil
         }
     }
@@ -65,16 +62,8 @@ extension OneViewMenuController {
     }
 
     @objc func toggleTextSource() {
-        toggleTextView(.source)
-    }
-
-    @objc func toggleTextMarkdown() {
-        toggleTextView(.markdown)
-    }
-
-    private func toggleTextView(_ mode: TextDocumentViewMode) {
         guard let text = viewer.currentTextPresentation else { return }
-        Task { await text.setViewMode(text.viewMode == mode ? .automatic : mode) }
+        Task { await text.setViewMode(text.viewMode == .source ? .automatic : .source) }
     }
 
     @objc func findNext() {

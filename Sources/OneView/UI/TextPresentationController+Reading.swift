@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 
-package enum TextDocumentViewMode: String { case automatic, source, markdown }
+package enum TextDocumentViewMode: String { case automatic, source }
 
 package struct TextReadingPosition: Equatable {
     let position: Int

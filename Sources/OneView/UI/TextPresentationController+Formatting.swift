@@ -2,7 +2,7 @@ import Foundation
 
 package extension TextPresentationController {
     var supportsMarkdownFormatting: Bool {
-        acceptsUserEdits && (document?.format == .markdown || viewMode == .markdown)
+        acceptsUserEdits && offersTextViews && (viewMode != .source || document?.format == .markdown)
     }
 
     func applyFormatting(_ command: TextDocumentFormattingCommand) {

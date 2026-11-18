@@ -52,6 +52,8 @@ extension OneViewApplicationLaunchIntegrationTests {
         let title = try await js("return document.querySelector('.oneview-heading-1').textContent", web)
         #expect(title == "НАМЕРЕНИЕ АМИРА")
         #expect(try await js("return document.querySelector('.oneview-heading-3').textContent", web) == "Назначение")
+        _ = try await js("OneViewDocumentBridge.revealSource(2); return 'ok'", web)
+        try await expectSourceBlock("НАМЕРЕНИЕ АМИРА", in: web)
         await presentation.setViewMode(.source)
         #expect(try await js("return String(document.querySelectorAll('.oneview-heading').length)", web) == "0")
         await presentation.setViewMode(.markdown)
@@ -115,18 +117,17 @@ extension OneViewApplicationLaunchIntegrationTests {
     private func editCell(
         in web: TextDocumentWebView, window: NSWindow, viewer: ViewerModel, fixture: ReadingFixture
     ) async throws {
-        let paragraph = try await js("""
-        const bridge = OneViewDocumentBridge;
-        bridge.revealSource(bridge.inspect().source.indexOf('Просто') + 2);
-        return [...document.querySelectorAll('.cm-line')].find(line => line.textContent.includes('Просто')).textContent;
-        """, web)
-        #expect(paragraph == "Просто жирный и курсив.")
+        let paragraphPoint = try await glyph(in: ".cm-line:has(.oneview-emphasis)", index: 2, web: web)
+        try await click(at: paragraphPoint, in: window)
+        try await expectSourceBlock("Просто **жирный** и *курсив*.", in: web)
         let point = try await glyph(in: ".oneview-table-row [role=cell]", index: 2, web: web)
         try await click(at: point, in: window)
         try await waitUntil { web.isEditingDocument }
+        try await expectSourceBlock("| Имя | Статус |\n| --- | --- |\n| A | **готово** |\n| B | точно |", in: web)
+        #expect(try await js("return document.querySelector('.oneview-emphasis').textContent", web) == "курсив")
         let selection = try await js("return String(OneViewDocumentBridge.inspect().editor.selection.head)", web)
         let offset = (fixture.source as NSString).range(of: "точно").location
-        #expect((offset ... offset + 5).contains(Int(selection) ?? -1))
+        #expect(Int(selection) == offset + 1)
         let afterTab = try await js("""
         const content=document.querySelector('.cm-content');
         const tab=shift=>content.dispatchEvent(new KeyboardEvent('keydown', {
@@ -147,6 +148,17 @@ extension OneViewApplicationLaunchIntegrationTests {
         _ = try await js("OneViewDocumentBridge.undo(); return 'ok'", web)
         try await waitUntil { viewer.currentTextDocument?.source == fixture.source }
         _ = try await js("document.querySelector('.cm-content').blur(); return 'ok'", web)
+    }
+
+    @MainActor
+    private func expectSourceBlock(_ expected: String, in web: WKWebView) async throws {
+        let value = try await MermaidDiagramIntegrationHarness.callAsync(web, """
+        const read = () => [...document.querySelectorAll('.oneview-source-block')]
+          .filter(line => line.getBoundingClientRect().height > 0).map(line => line.innerText).join('\\n');
+        for (let i = 0; i < 20 && read() !== expected; ++i) await new Promise(requestAnimationFrame);
+        return read();
+        """, arguments: ["expected": expected])
+        #expect(value == expected)
     }
 
     @MainActor
@@ -198,12 +210,21 @@ extension OneViewApplicationLaunchIntegrationTests {
     @MainActor
     private func glyph(in selector: String, index: Int, web: WKWebView) async throws -> CGPoint {
         let coords = try await MermaidDiagramIntegrationHarness.callAsync(web, """
-        const element = [...document.querySelectorAll(selector)].at(-1);
-        element.scrollIntoView({block:'nearest'});
-        const node=document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
-        const range=document.createRange(); range.setStart(node,index); range.setEnd(node,index+1);
-        const rect=range.getBoundingClientRect();
-        return [rect.x+rect.width/2,rect.y+rect.height/2,innerWidth].join(',');
+        const target = () => [...document.querySelectorAll(selector)].at(-1);
+        target().scrollIntoView({block:'nearest'});
+        let last;
+        for (let i = 0; i < 30; i++) {
+          await new Promise(requestAnimationFrame);
+          const element = target();
+          const node = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
+          const range = document.createRange(); range.setStart(node,index); range.setEnd(node,index+1);
+          const rect = range.getBoundingClientRect(), x = rect.x + rect.width / 4, y = rect.y + rect.height / 2;
+          const point = [x,y,innerWidth].join(',');
+          if (last === point && element.contains(document.elementFromPoint(x,y))) return point;
+          last = point;
+        }
+        throw Error('The requested glyph was not at a stable, visible click position.');
+
         """, arguments: ["selector": selector, "index": index]).split(separator: ",").compactMap { Double($0) }
         try #require(coords.count == 3)
         let scale = web.bounds.width / coords[2]

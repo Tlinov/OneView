@@ -1,5 +1,6 @@
 import { syntaxTree } from "@codemirror/language";
 import { StateField } from "@codemirror/state";
+import { activeSourceBlocks, showsSource, sourceInteraction } from "./TextDocumentSourceBlocks.js";
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view";
 import {
   compactReferenceLabel,
@@ -16,27 +17,28 @@ import {
   TaskWidget,
 } from "./TextDocumentPreviewWidgets.js";
 
-export function livePreviewExtension(editor, vocabulary) {
+export function livePreviewExtension(editor, vocabulary, standalone = false) {
   const blockDecorations = StateField.define({
-    create(state) {
-      return buildBlockDecorations(state, editor, vocabulary);
-    },
+    // The candidate owns its diagrams only after the editor installs its state.
+    create: () => Decoration.none,
     update(value, transaction) {
       if (transaction.docChanged && !editor.applyingNativeState) {
         remapDiagramBlocks(editor, transaction.changes);
       }
       if (
-        transaction.docChanged
+        transaction.docChanged || transaction.reconfigured
         || transaction.effects.some((effect) => effect.is(editor.refreshPreviewEffect))
-        || (!transaction.startState.selection.eq(transaction.state.selection)
-          && selectionAffectsBlockDecorations(value, transaction, editor))
+        || transaction.startState.field(activeSourceBlocks, false) !== transaction.state.field(activeSourceBlocks, false)
+        || (standalone && (transaction.startState.readOnly !== transaction.state.readOnly ||
+          transaction.startState.field(sourceInteraction).focused !== transaction.state.field(sourceInteraction).focused))
       ) {
-        return buildBlockDecorations(transaction.state, editor, vocabulary);
+        return buildBlockDecorations(transaction.state, editor, vocabulary, standalone);
       }
       return value;
     },
     provide: (field) => EditorView.decorations.from(field),
   });
+  if (standalone) return blockDecorations;
   const inlineDecorations = ViewPlugin.fromClass(class {
     constructor(view) {
       this.decorations = buildDecorations(view, editor, vocabulary);
@@ -45,7 +47,8 @@ export function livePreviewExtension(editor, vocabulary) {
     update(update) {
       if (
         update.docChanged
-        || update.selectionSet
+        || update.startState.field(activeSourceBlocks, false) !== update.state.field(activeSourceBlocks, false)
+        || syntaxTree(update.startState) !== syntaxTree(update.state)
         || update.viewportChanged
         || update.geometryChanged
         || update.transactions.some((transaction) => transaction.effects.some(
@@ -81,11 +84,8 @@ export function mermaidBlocks(state, profile) {
 }
 
 function buildDecorations(view, editor, vocabulary) {
-  if (!editor.isMarkdown && editor.profile.kind !== "mermaid") return Decoration.none;
   const state = view.state;
-  const carets = view.hasFocus && !editor.selectingWithPointer
-    ? state.selection.ranges.filter(range => range.empty).map(range => range.head) : [];
-  const touches = node => carets.some(pos => pos >= node.from && pos <= node.to);
+  const sourceBlocks = state.field(activeSourceBlocks, false) || [];
   const decorations = [];
   const covered = [];
   const visible = mergedVisibleRanges(view);
@@ -96,8 +96,8 @@ function buildDecorations(view, editor, vocabulary) {
       from: viewport.from,
       to: viewport.to,
       enter(node) {
+        if (!node.type.isTop && showsSource(sourceBlocks, node.from, node.to)) return false;
         const line = state.doc.lineAt(node.from);
-        const active = touches(node);
         const diagram = diagramByRange.get(`${node.from}:${node.to}`);
         if (diagram) {
           covered.push({ from: node.from, to: node.to });
@@ -117,20 +117,18 @@ function buildDecorations(view, editor, vocabulary) {
               "data-oneview-reference-kind": "wiki", "data-oneview-reference-value": value,
               "data-oneview-source-from": String(node.from), title: value,
             }}).range(from, to));
-            if (!active) {
-              decorations.push(Decoration.replace({}).range(node.from, from));
-              decorations.push(Decoration.replace({}).range(to, node.to));
-            }
+            decorations.push(Decoration.replace({}).range(node.from, from));
+            decorations.push(Decoration.replace({}).range(to, node.to));
           }
           covered.push({ from: node.from, to: node.to });
           return false;
         }
-        if (node.name === "TaskMarker" && !active) {
+        if (node.name === "TaskMarker") {
           const checked = state.sliceDoc(node.from, node.to).toLowerCase() === "[x]";
           decorations.push(Decoration.replace({ widget: new TaskWidget(checked, node.from, node.to, editor, vocabulary) }).range(node.from, node.to));
           return false;
         }
-        if (node.name === "Image" && !active) {
+        if (node.name === "Image") {
           decorations.push(Decoration.replace({
             widget: new ImageWidget(
               state.sliceDoc(node.from, node.to),
@@ -144,9 +142,9 @@ function buildDecorations(view, editor, vocabulary) {
         }
         if (headingLevel(node.name)) {
           decorations.push(Decoration.line({ class: `oneview-heading oneview-heading-${headingLevel(node.name)}` }).range(line.from));
-        } else if (node.name === "Blockquote") {
+        } else if (node.name === "Blockquote" && !showsSource(sourceBlocks, line.from, line.to)) {
           decorations.push(Decoration.line({ class: "oneview-blockquote" }).range(line.from));
-        } else if (node.name === "ListItem") {
+        } else if (node.name === "ListItem" && !showsSource(sourceBlocks, line.from, line.to)) {
           decorations.push(Decoration.line({ class: "oneview-list-line" }).range(line.from));
         } else if (node.name === "FencedCode") {
           for (let number = line.number; number <= state.doc.lineAt(node.to).number; number += 1) {
@@ -168,11 +166,10 @@ function buildDecorations(view, editor, vocabulary) {
         }
 
         if (node.name === "Link" || node.name === "Autolink") {
-          if (active) decorateActiveLink(node.node, state, decorations);
-          else decorateLink(node.node, state, editor, decorations, covered);
+          decorateLink(node.node, state, editor, decorations, covered);
           return false;
         }
-        if (isMarkdownMarker(node.name) && !touches(node.node.parent || node) && node.from < node.to) {
+        if (isMarkdownMarker(node.name) && node.from < node.to) {
           decorations.push(Decoration.replace({}).range(node.from, node.to));
         }
       },
@@ -180,10 +177,14 @@ function buildDecorations(view, editor, vocabulary) {
 
     for (let number = state.doc.lineAt(viewport.from).number; number <= state.doc.lineAt(viewport.to).number; number += 1) {
       const line = state.doc.line(number);
+      if (showsSource(sourceBlocks, line.from, line.to)) {
+        decorations.push(Decoration.line({ class: "oneview-source-block" }).range(line.from));
+        continue;
+      }
       for (const reference of referenceRanges(line.text)) {
         const from = line.from + reference.from;
         const to = line.from + reference.to;
-        if (touches({ from, to }) || covered.some((range) => overlaps(range, { from, to }))) continue;
+        if (covered.some((range) => overlaps(range, { from, to }))) continue;
         const action = reference.kind === "url"
           ? { kind: "url", value: normalizedURL(reference.source) }
           : { kind: "path", value: reference.source };
@@ -197,13 +198,10 @@ function buildDecorations(view, editor, vocabulary) {
   return Decoration.set(decorations, true);
 }
 
-function buildBlockDecorations(state, editor, vocabulary) {
-  if (!editor.isMarkdown && editor.profile.kind !== "mermaid") {
-    return Decoration.none;
-  }
-  if (editor.profile.kind === "mermaid") {
+function buildBlockDecorations(state, editor, vocabulary, standalone) {
+  if (standalone) {
     const diagram = editor.diagramBlocks[0];
-    if (!diagram || editor.standaloneMermaidSourceRevealed || diagram.from === diagram.to) {
+    if (!diagram || (!state.readOnly && state.field(sourceInteraction).focused) || diagram.from === diagram.to) {
       return Decoration.none;
     }
     const prepared = editor.diagramResults.get(`${diagram.from}:${diagram.to}`);
@@ -215,29 +213,20 @@ function buildBlockDecorations(state, editor, vocabulary) {
     ], true);
   }
   if (!editor.diagramBlocks.length) return Decoration.none;
+  const sourceBlocks = state.field(activeSourceBlocks, false) || [];
   const decorations = [];
-  const diagramByRange = new Map(editor.diagramBlocks.map((block) => [`${block.from}:${block.to}`, block]));
-  syntaxTree(state).iterate({
-    enter(node) {
-      const key = `${node.from}:${node.to}`;
-      const diagram = diagramByRange.get(key);
-      const selectionRevealsSource = !editor.selectingWithPointer && editor.view?.hasFocus
-        && rangeTouchesSelection(state, node.from, node.to);
-      if (diagram && !selectionRevealsSource) {
-        decorations.push(Decoration.replace({
-          block: true,
-          widget: new MermaidWidget(
-            diagram,
-            editor.diagramResults.get(key),
-            editor,
-            vocabulary
-          ),
-        }).range(node.from, node.to));
-        return false;
-      }
-
-    },
-  });
+  const tree = syntaxTree(state);
+  for (const block of editor.diagramBlocks) {
+    if (showsSource(sourceBlocks, block.from, block.to)) continue;
+    let node = tree.resolve(block.from, 1);
+    while (node && node.name !== "FencedCode") node = node.parent;
+    if (node?.from !== block.from || node.to !== block.to) continue;
+    const key = `${block.from}:${block.to}`;
+    decorations.push(Decoration.replace({
+      block: true,
+      widget: new MermaidWidget(block, editor.diagramResults.get(key), editor, vocabulary),
+    }).range(block.from, block.to));
+  }
   return Decoration.set(decorations, true);
 }
 
@@ -283,32 +272,11 @@ function decorateLink(node, state, editor, decorations, covered) {
   covered.push({ from: node.from, to: node.to });
 }
 
-function decorateActiveLink(node, state, decorations) {
-  const resolved = markdownReferenceAtPosition(state, Math.min(node.from + 1, node.to), undefined);
-  if (!resolved?.action) return;
-  const label = linkLabelRange(state, node);
-  const range = label || { from: node.from, to: node.to };
-  decorations.push(Decoration.mark({
-    class: "oneview-reference",
-    attributes: {
-      role: "link", tabindex: "0",
-      "data-oneview-reference-kind": resolved.action.kind,
-      "data-oneview-reference-value": resolved.action.value,
-      "data-oneview-source-from": String(node.from),
-      title: resolved.action.value,
-    },
-  }).range(range.from, range.to));
-}
-
 function mergedVisibleRanges(view) {
   return view.visibleRanges.map((range) => ({
     from: view.state.doc.lineAt(range.from).from,
     to: view.state.doc.lineAt(range.to).to,
   }));
-}
-
-function rangeTouchesSelection(state, from, to) {
-  return state.selection.ranges.some((range) => range.empty && range.head <= to && range.head >= from);
 }
 
 function remapDiagramBlocks(editor, changes) {
@@ -323,37 +291,6 @@ function remapDiagramBlocks(editor, changes) {
   });
   editor.diagramResults = nextResults;
 }
-
-function selectionAffectsBlockDecorations(decorations, transaction, editor) {
-  if (!editor.isMarkdown) return false;
-  return stateSelectionTouchesBlock(transaction.startState, decorations, editor)
-    || stateSelectionTouchesBlock(transaction.state, decorations, editor);
-}
-
-function stateSelectionTouchesBlock(state, decorations, editor) {
-  const tree = syntaxTree(state);
-  for (const range of state.selection.ranges) {
-    if (!range.empty) continue;
-    let touchesDecoration = false;
-    decorations.between(range.from, range.to, () => {
-      touchesDecoration = true;
-      return false;
-    });
-    if (touchesDecoration) return true;
-    if (editor.diagramBlocks.some((block) => range.from <= block.to && range.to >= block.from)) {
-      return true;
-    }
-    for (const side of [-1, 1]) {
-      let node = tree.resolveInner(range.head, side);
-      while (node) {
-        if (node.name === "FencedCode") return true;
-        node = node.parent;
-      }
-    }
-  }
-  return false;
-}
-
 
 function headingLevel(name) {
   const match = name.match(/^(?:ATX|Setext)Heading([1-6])$/u);

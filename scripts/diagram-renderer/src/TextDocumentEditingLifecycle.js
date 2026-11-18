@@ -1,3 +1,4 @@
+import { sourceFocus } from "./TextDocumentSourceBlocks.js";
 import { exactText, fileOffset } from "./TextDocumentLineEndings.js";
 import { redo, undo } from "@codemirror/commands";
 import { ensureSyntaxTree } from "@codemirror/language";
@@ -143,12 +144,12 @@ class TextDocumentEditingMethods {
   }
 
   revealSource(position) {
-    if (this.profile.kind === "mermaid") this.standaloneMermaidSourceRevealed = true;
     const head = Math.max(0, Math.min(Number(position) || 0, this.view.state.doc.length));
     this.view.focus();
     this.view.dispatch({
       selection: EditorSelection.cursor(head),
       effects: [
+        sourceFocus.of(this.view.contentDOM === this.view.root.activeElement),
         EditorView.scrollIntoView(head, { y: "center" }),
         this.refreshPreviewEffect.of(null),
       ],
@@ -180,8 +181,8 @@ class TextDocumentEditingMethods {
   }
 
   selectAll() {
-    this.view.dispatch({ selection: EditorSelection.range(0, this.view.state.doc.length) });
     this.view.focus();
+    this.view.dispatch({ selection: EditorSelection.range(0, this.view.state.doc.length) });
     return true;
   }
 
@@ -200,7 +201,10 @@ class TextDocumentEditingMethods {
   }
 
   refreshPreview() {
-    this.view.dispatch({ effects: this.refreshPreviewEffect.of(null) });
+    this.view.dispatch({ effects: [
+      sourceFocus.of(this.view.contentDOM === this.view.root.activeElement),
+      this.refreshPreviewEffect.of(null),
+    ] });
   }
 
   postVisibleDocument() {

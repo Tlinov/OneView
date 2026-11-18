@@ -102,6 +102,15 @@ extension TextDocumentEditorIntegrationTests {
             "window.OneViewDocumentBridge.revealSource(0); return 'revealed';"
         )
         #expect(try await diagramCount(in: webView) == 0)
+        let visible = try await MermaidDiagramIntegrationHarness.callAsync(webView, """
+        const text=[...document.querySelectorAll('.cm-line')].map(line=>line.textContent).join('\\n');
+        document.querySelector('.cm-content').blur();
+        return text;
+        """)
+        #expect(visible == source)
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(webView, description: "diagram after editing") {
+            $0.diagrams.count == 1 && $0.source == source
+        }
         #expect(try await currentSource(in: webView) == source)
     }
 

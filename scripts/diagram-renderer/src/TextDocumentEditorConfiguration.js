@@ -10,6 +10,7 @@ import { livePreviewExtension } from "./TextDocumentLivePreview.js";
 import { wikiLinks } from "./MarkdownWikiLinks.js";
 import { tableEditing } from "./TextDocumentTables.js";
 import { proseHeadings } from "./TextDocumentProse.js";
+import { activeSourceBlocks, sourceInteraction } from "./TextDocumentSourceBlocks.js";
 import { textSelection, secondaryCarets, clickAndDrag } from "./TextDocumentSelection.js";
 import { documentText, exactText } from "./TextDocumentLineEndings.js";
 import { profileWrapsLines } from "./TextDocumentEditorSupport.js";
@@ -27,6 +28,7 @@ class TextDocumentConfigurationMethods {
         history(),
         textSelection,
         secondaryCarets,
+        sourceInteraction,
         clickAndDrag(this),
         dropCursor(),
         highlightActiveLine(),
@@ -70,12 +72,12 @@ class TextDocumentConfigurationMethods {
   presentationExtensions(profile, language, vocabulary, mode) {
     const prose = profile.kind === "source" && profile.language === "plain";
     const isMarkdown = mode === "markdown" || profile.kind === "markdown";
-    const code = mode === "source" || (!prose && !isMarkdown && profile.kind === "source");
+    const code = mode === "source" || profile.kind === "mermaid" || (!prose && !isMarkdown && profile.kind === "source");
     const extensions = [EditorView.editorAttributes.of({ "data-oneview-typography": code ? "code" : "prose" }), language];
     if (mode === "source") return extensions;
-    if (isMarkdown) return [...extensions, tableEditing, livePreviewExtension(this, vocabulary)];
-    if (profile.kind === "mermaid") return [...extensions, livePreviewExtension(this, vocabulary)];
-    if (prose) extensions.push(proseHeadings);
+    if (isMarkdown) return [...extensions, activeSourceBlocks, tableEditing, livePreviewExtension(this, vocabulary)];
+    if (profile.kind === "mermaid") return [...extensions, livePreviewExtension(this, vocabulary, true)];
+    if (prose) extensions.push(activeSourceBlocks, proseHeadings);
     return extensions;
   }
 
@@ -144,6 +146,7 @@ const editorTheme = EditorView.theme({
   },
   "&[data-oneview-typography=code] .cm-scroller": { fontFamily: "'SFMono-Regular', Menlo, monospace", lineHeight: "1.5" },
   "&[data-oneview-typography=code] .cm-content": { tabSize: "4" },
+  ".oneview-source-block": { fontFamily: "'SFMono-Regular', Menlo, monospace", fontVariantLigatures: "none" },
   ".oneview-heading": {
     color: "var(--ink)",
     fontWeight: "700",

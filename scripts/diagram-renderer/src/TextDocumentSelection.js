@@ -1,5 +1,6 @@
 import { EditorSelection } from "@codemirror/state";
 import { layer, RectangleMarker, ViewPlugin } from "@codemirror/view";
+import { pointerSelection } from "./TextDocumentSourceBlocks.js";
 
 const highlightName = "oneview-selected-text";
 
@@ -75,7 +76,7 @@ export function clickAndDrag(editor) {
         if (event.button !== 0) return;
         origin = event;
         dragged = false;
-        editor.selectingWithPointer = true;
+        view.dispatch({ effects: pointerSelection.of(true) });
         if (view.hasFocus || !view.state.selection.main.empty || event.shiftKey || event.metaKey) return;
         const caret = view.dom.ownerDocument.caretRangeFromPoint(event.clientX, event.clientY);
         const node = caret?.startContainer;
@@ -96,9 +97,8 @@ export function clickAndDrag(editor) {
       const finish = event => {
         if (origin?.pointerId !== event.pointerId) return;
         origin = null;
-        editor.selectingWithPointer = false;
         window.requestAnimationFrame(() => {
-          if (!this.events.signal.aborted && !origin && view.hasFocus) editor.refreshPreview();
+          if (!this.events.signal.aborted && !origin) view.dispatch({ effects: pointerSelection.of(false) });
         });
       };
       window.addEventListener("pointerup", finish, options);
@@ -114,7 +114,6 @@ export function clickAndDrag(editor) {
 
     destroy() {
       this.events.abort();
-      editor.selectingWithPointer = false;
     }
   });
 }

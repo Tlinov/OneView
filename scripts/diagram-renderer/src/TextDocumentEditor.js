@@ -40,7 +40,6 @@ export class TextDocumentEditor {
     this.visibleGeneration = 0;
     this.localRenderToken = 0;
     this.lastError = null;
-    this.standaloneMermaidSourceRevealed = false;
     this.view = new EditorView({
       parent,
       state: this.createState("", this.profile, [], false, this.vocabulary),

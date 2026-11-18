@@ -36,6 +36,12 @@ struct TextDocumentFormattingIntegrationTests {
         try await waitUntil("heading source reaches the native document") {
             fixture.document.source == "# **Format me**"
         }
+        let active = try await MermaidDiagramIntegrationHarness.callAsync(fixture.webView, """
+        const raw = document.querySelector('.oneview-source-block')?.textContent ?? '';
+        document.querySelector('.cm-content').blur();
+        return raw;
+        """)
+        #expect(active == "# **Format me**")
         #expect(try await headingUsesOnlyAuthoredUnderlines(in: fixture.webView))
         #expect(try await editorCount(in: fixture.webView) == 1)
     }

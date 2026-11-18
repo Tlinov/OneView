@@ -1,4 +1,5 @@
 import { Decoration, ViewPlugin } from "@codemirror/view";
+import { activeSourceBlocks, showsSource } from "./TextDocumentSourceBlocks.js";
 
 function headingClass(doc, number) {
   const text = doc.line(number).text;
@@ -22,7 +23,10 @@ function decorate(view) {
   const marks = [];
   for (const n of lines) {
     const style = headingClass(view.state.doc, n);
-    if (style) marks.push(Decoration.line({ class: style }).range(view.state.doc.line(n).from));
+    if (!style) continue;
+    const line = view.state.doc.line(n);
+    const editing = showsSource(view.state.field(activeSourceBlocks), line.from, line.to);
+    marks.push(Decoration.line({ class: editing ? "oneview-source-block" : style }).range(line.from));
   }
   return Decoration.set(marks, true);
 }
@@ -30,6 +34,9 @@ function decorate(view) {
 export const proseHeadings = ViewPlugin.fromClass(class {
   constructor(view) { this.decorations = decorate(view); }
   update(update) {
-    if (update.docChanged || update.viewportChanged) this.decorations = decorate(update.view);
+    if (update.docChanged || update.viewportChanged ||
+        update.startState.field(activeSourceBlocks, false) !== update.state.field(activeSourceBlocks)) {
+      this.decorations = decorate(update.view);
+    }
   }
 }, { decorations: value => value.decorations });

@@ -1,6 +1,7 @@
 import { syntaxTree } from "@codemirror/language";
 import { EditorSelection, Prec, StateField } from "@codemirror/state";
 import { BlockWrapper, Decoration, EditorView, keymap, WidgetType } from "@codemirror/view";
+import { activeSourceBlocks } from "./TextDocumentSourceBlocks.js";
 
 function cellsOf(row) {
   const separators = row.getChildren("TableDelimiter");
@@ -88,18 +89,44 @@ function moveCell(view, direction) {
   return true;
 }
 
+const tables = StateField.define({
+  create: tableLayout,
+  update(layout, tr) {
+    return tr.docChanged || syntaxTree(tr.state) !== syntaxTree(tr.startState) ? tableLayout(tr.state) : layout;
+  },
+});
+
+function visibleTables(state) {
+  const layout = state.field(tables);
+  let { wraps, cells, structure } = layout;
+  for (const block of state.field(activeSourceBlocks)) {
+    layout.wraps.between(block.from, block.to, (from, to) => {
+      if (from < block.from || to > block.to) return;
+      const hide = { filterFrom: from, filterTo: to, filter: (a, b) => a < from || b > to };
+      wraps = wraps.update(hide);
+      cells = cells.update(hide);
+      structure = structure.update(hide);
+    });
+  }
+  return wraps === layout.wraps ? layout : { wraps, cells, structure };
+}
+
+const displayed = StateField.define({
+  create: visibleTables,
+  update(value, tr) {
+    if (tr.startState.field(tables, false) === tr.state.field(tables)
+        && tr.startState.field(activeSourceBlocks, false) === tr.state.field(activeSourceBlocks)) return value;
+    return visibleTables(tr.state);
+  },
+  provide: field => [
+    EditorView.blockWrappers.from(field, x => x.wraps),
+    EditorView.outerDecorations.from(field, x => x.cells),
+    EditorView.decorations.from(field, x => x.structure),
+  ],
+});
+
 export const tableEditing = [
-  StateField.define({
-    create: tableLayout,
-    update(value, tr) {
-      return tr.docChanged || syntaxTree(tr.state) !== syntaxTree(tr.startState) ? tableLayout(tr.state) : value;
-    },
-    provide: field => [
-      EditorView.blockWrappers.from(field, x => x.wraps),
-      EditorView.outerDecorations.from(field, x => x.cells),
-      EditorView.decorations.from(field, x => x.structure),
-    ],
-  }),
+  tables, displayed,
   Prec.high(keymap.of([
     { key: "Tab", run: view => moveCell(view, 1) },
     { key: "Shift-Tab", run: view => moveCell(view, -1) },

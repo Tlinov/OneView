@@ -166,7 +166,6 @@ class TextDocumentTransactionMethods {
       diagramResults: this.diagramResults,
       lastError: this.lastError,
       isEditable: this.isEditable,
-      standaloneMermaidSourceRevealed: this.standaloneMermaidSourceRevealed,
       visibleGeneration: this.visibleGeneration,
       pendingRevision: this.pendingRevision,
       committedRevision: this.committedRevision,
@@ -180,7 +179,6 @@ class TextDocumentTransactionMethods {
     this.profile = candidate.profile;
     this.displayMode = "automatic";
     this.vocabulary = candidate.vocabulary;
-    this.standaloneMermaidSourceRevealed = false;
     this.diagramBlocks = candidate.blocks;
     this.diagramResults = candidate.diagramResults;
     this.lastError = candidate.lastError;
@@ -202,7 +200,6 @@ class TextDocumentTransactionMethods {
     this.diagramResults = previous.diagramResults;
     this.lastError = previous.lastError;
     this.isEditable = previous.isEditable;
-    this.standaloneMermaidSourceRevealed = previous.standaloneMermaidSourceRevealed;
     this.visibleGeneration = previous.visibleGeneration;
     this.pendingRevision = previous.pendingRevision;
     this.committedRevision = previous.committedRevision;

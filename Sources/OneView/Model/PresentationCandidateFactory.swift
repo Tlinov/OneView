@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// The complete intent needed to prepare one interactive presentation.
@@ -124,12 +125,18 @@ private extension PresentationCandidateFactory {
         options: PresentationCandidateOptions
     ) async throws -> PresentationCandidate {
         let source = try await sourceRepository.takeSVG(asset.url)
+        let openingImage: CGImage? = if source.usesOpeningImage {
+            await SVGOpeningImageCache.shared.image(for: SVGOpeningImage.cacheKey(for: source))
+        } else {
+            nil
+        }
         try Task.checkCancellation()
         let controller = SVGPresentationController(
             source: source,
             autoplay: options.autoplayAnimations,
             scriptPolicy: options.svgScriptPolicy,
-            webEnvironment: svgWebEnvironment
+            webEnvironment: svgWebEnvironment,
+            openingImage: openingImage
         )
         let sessionFailure = options.sessionFailure
         controller.onSessionFailure { [weak controller] error in

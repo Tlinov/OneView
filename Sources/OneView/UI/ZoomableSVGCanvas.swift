@@ -53,9 +53,13 @@ package struct ZoomableSVGCanvas: NSViewRepresentable {
     }
 
     package func updateNSView(_ scrollView: ImageCanvasScrollView, context: Context) {
-        context.coordinator.mountReceipt.update(onFirstMount: presentationDidMount) {
-            update(scrollView, coordinator: context.coordinator)
-        }
+        context.coordinator.mountReceipt.update(
+            onFirstMount: {
+                presentationDidMount()
+                presentation.revealFullDetail()
+            },
+            operation: { update(scrollView, coordinator: context.coordinator) }
+        )
     }
 
     private func makeScrollView() -> ImageCanvasScrollView {

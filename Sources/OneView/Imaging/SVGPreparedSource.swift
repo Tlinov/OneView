@@ -31,6 +31,7 @@ package struct SVGPreparedSource: Equatable {
     let hasAuthoredScript: Bool
     let hasDeclarativeAnimation: Bool
     let hasAuthoredInteraction: Bool
+    let usesOpeningImage: Bool
 
     init(
         sourceURL: URL,
@@ -39,7 +40,8 @@ package struct SVGPreparedSource: Equatable {
         sourceGeometry: ImageSourceGeometry,
         hasAuthoredScript: Bool,
         hasDeclarativeAnimation: Bool,
-        hasAuthoredInteraction: Bool
+        hasAuthoredInteraction: Bool,
+        usesOpeningImage: Bool
     ) {
         self.sourceURL = sourceURL.standardizedFileURL
         resourceRoot = try? EmbeddedDocumentResourceRoot(self.sourceURL.deletingLastPathComponent())
@@ -52,6 +54,7 @@ package struct SVGPreparedSource: Equatable {
         self.hasAuthoredScript = hasAuthoredScript
         self.hasDeclarativeAnimation = hasDeclarativeAnimation
         self.hasAuthoredInteraction = hasAuthoredInteraction
+        self.usesOpeningImage = usesOpeningImage
     }
 }
 
@@ -128,7 +131,7 @@ enum SVGPreparedSourceLoader {
     ) throws -> SVGPreparedSource {
         let data = snapshot.data
 
-        let metadata = SVGMetadataParser()
+        let metadata = SVGMetadataParser(data: data)
         let parser = XMLParser(data: data)
         parser.shouldProcessNamespaces = false
         parser.shouldReportNamespacePrefixes = false
@@ -138,24 +141,43 @@ enum SVGPreparedSourceLoader {
             throw PresentationPreparationError.unreadable
         }
 
+        let size = metadata.intrinsicSize
         return SVGPreparedSource(
             sourceURL: url,
             sourceData: data,
             sourceFingerprint: snapshot.fingerprint,
-            sourceGeometry: .points(metadata.intrinsicSize),
+            sourceGeometry: .points(size),
             hasAuthoredScript: metadata.hasAuthoredScript,
             hasDeclarativeAnimation: metadata.hasDeclarativeAnimation,
-            hasAuthoredInteraction: metadata.hasAuthoredInteraction
+            hasAuthoredInteraction: metadata.hasAuthoredInteraction,
+            usesOpeningImage: size.width * size.height >= 512 * 512
+                && metadata.openingImage?.isEligible == true && !metadata.hasAuthoredInteraction
+                && !metadata.hasAuthoredScript && !metadata.hasDeclarativeAnimation
         )
     }
 }
 
 private final class SVGMetadataParser: NSObject, XMLParserDelegate {
+    private static let turbulenceName = Data("feTurbulence".utf8)
+    private(set) var openingImage: SVGOpeningImageEligibility?
+
+    init(data: Data) {
+        // Ordinary SVGs skip the per-element image-mode checks. Let XMLParser
+        // identify the elements directly for UTF-16 and UTF-32 encodings.
+        if data.prefix(4).contains(0) || data.range(of: Self.turbulenceName) != nil {
+            openingImage = SVGOpeningImageEligibility()
+        }
+    }
+
     private var rootAttributes: [String: String]?
     private(set) var isSVG = false
     private(set) var hasAuthoredScript = false
     private(set) var hasDeclarativeAnimation = false
     private(set) var hasAuthoredInteraction = false
+
+    func parser(_: XMLParser, foundProcessingInstructionWithTarget _: String, data _: String?) {
+        openingImage = nil
+    }
 
     var intrinsicSize: CGSize {
         let attributes = rootAttributes ?? [:]
@@ -189,6 +211,7 @@ private final class SVGMetadataParser: NSObject, XMLParserDelegate {
         attributes attributeDict: [String: String] = [:]
     ) {
         let localName = elementName.split(separator: ":").last?.lowercased() ?? ""
+        openingImage?.inspect(element: localName, attributes: attributeDict)
         if rootAttributes == nil {
             isSVG = localName == "svg"
             rootAttributes = attributeDict

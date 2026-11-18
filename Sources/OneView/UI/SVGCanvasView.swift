@@ -7,6 +7,12 @@ final class SVGCanvasView: NSView {
     weak var viewportTransaction: SVGViewportTransaction?
 
     private let webView: WKWebView
+    private var openingCover: NSImageView?
+
+    var showsOpeningImage: Bool {
+        openingCover != nil
+    }
+
     private(set) var presentsInteractiveDocument = false
     private var interactionMonitor: Any?
 
@@ -52,6 +58,24 @@ final class SVGCanvasView: NSView {
 
     var lastZoomRefinementUsedBuffer: Bool {
         viewportTransaction?.lastRefinementUsedBuffer == true
+    }
+
+    func showOpeningImage(_ image: CGImage) {
+        let cover = NSImageView(frame: bounds)
+        cover.image = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        cover.imageScaling = .scaleAxesIndependently
+        cover.autoresizingMask = [.width, .height]
+        cover.setAccessibilityElement(false)
+        webView.alphaValue = 0
+        addSubview(cover, positioned: .below, relativeTo: inputSurface)
+        openingCover = cover
+    }
+
+    func removeOpeningImage() {
+        guard let cover = openingCover else { return }
+        webView.alphaValue = 1
+        cover.removeFromSuperview()
+        openingCover = nil
     }
 
     var renderingView: WKWebView {

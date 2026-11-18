@@ -6,6 +6,75 @@ import Testing
 
 extension SVGPresentationIntegrationTests {
     @MainActor
+    @Test func filteredImageResolvesFineStripesAtTheZoomedVectorScale() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).svg")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let drawing = """
+        <svg xmlns="http://www.w3.org/2000/svg" width="640" height="480">
+          <defs><filter id="texture"><feTurbulence baseFrequency=".1"/></filter>
+            <pattern id="lines" width="2" height="2" patternUnits="userSpaceOnUse">
+              <rect width="1" height="2"/>
+            </pattern>
+          </defs>
+          <rect width="640" height="480" fill="white"/>
+          <rect width="640" height="480" fill="url(#lines)"/>
+          <rect x="300" width="20" height="20" filter="url(#texture)"/>
+        </svg>
+        """
+        try Data(drawing.utf8).write(to: file)
+        let source = try SVGPreparedSourceLoader.loadSynchronously(file)
+        let cacheDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: cacheDirectory) }
+        let presentation = SVGPresentationController(
+            source: source, autoplay: false, openingImageCache: SVGOpeningImageCache(directory: cacheDirectory)
+        )
+        let window = mountedWindow(for: presentation)
+        defer {
+            presentation.invalidate()
+            window.orderOut(nil)
+        }
+        try await presentation.prepare()
+        presentation.revealFullDetail()
+        let canvas = presentation.canvasView
+        try await waitUntil("scalable image mounted before zoom") {
+            let ready = try? await canvas.renderingView.evaluateJavaScript(
+                "window.__oneviewOpeningImage?.layer?.firstElementChild?.localName === 'img'"
+            )
+            return ready as? Bool == true
+        }
+        canvas.frame.size = CGSize(width: 1280, height: 960)
+        canvas.layoutSubtreeIfNeeded()
+        canvas.imageCanvasSetMagnification(2, centeredAt: .zero)
+        let webView = canvas.renderingView
+        let drawingRestored = try await webView.evaluateJavaScript("!window.__oneviewOpeningImage")
+        #expect(drawingRestored as? Bool == true)
+        #expect(abs(webView.magnification - 2) < 0.001)
+        let imagePixels = try await stripeSample(in: webView)
+        _ = try await presentation.evaluateInSVGDocument("document.querySelector('pattern').id")
+        let documentPixels = try await stripeSample(in: webView)
+        let light = try #require(documentPixels.max())
+        let dark = try #require(documentPixels.min())
+        #expect(light - dark > 0.8)
+        let difference = zip(imagePixels, documentPixels).map { abs($0 - $1) }
+        #expect(imagePixels.count == documentPixels.count)
+        #expect(difference.reduce(0, +) / CGFloat(difference.count) < 0.035)
+    }
+
+    @MainActor
+    private func stripeSample(in webView: WKWebView) async throws -> [CGFloat] {
+        let configuration = WKSnapshotConfiguration()
+        configuration.rect = CGRect(x: 24, y: 24, width: 128, height: 8)
+        configuration.afterScreenUpdates = true
+        let image = try await webView.takeSnapshot(configuration: configuration)
+        let cgImage = try #require(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let pixels = NSBitmapImageRep(cgImage: cgImage)
+        return try (0 ..< pixels.pixelsWide).map { column in
+            let color = try #require(pixels.colorAt(x: column, y: pixels.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+            return color.redComponent
+        }
+    }
+
+    @MainActor
     @Test func texturedDrawingHandsOffToItsOriginalVectorOnFirstAndCachedOpen() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -30,10 +99,10 @@ extension SVGPresentationIntegrationTests {
             firstWindow.orderOut(nil)
         }
         try await first.prepare()
-        let initialCanvas = try await first.canvasView.renderingView.evaluateJavaScript(
-            "window.__oneviewOpeningImage?.canvas?.width"
+        let vectorImageWidth = try await first.canvasView.renderingView.evaluateJavaScript(
+            "window.__oneviewOpeningImage?.image?.naturalWidth"
         )
-        #expect(initialCanvas as? Int == 900)
+        #expect(vectorImageWidth as? Int == 900)
         first.revealFullDetail()
         try await waitUntil("painted opening image saved") { await cache.image(for: key) != nil }
         let image = try #require(await cache.image(for: key))

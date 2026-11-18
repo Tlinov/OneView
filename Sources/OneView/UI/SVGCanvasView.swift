@@ -8,6 +8,8 @@ final class SVGCanvasView: NSView {
 
     private let webView: WKWebView
     private var openingCover: NSImageView?
+    private var fittedDrawingScale: CGFloat?
+    private(set) var requiresAuthoredVector = false
 
     var showsOpeningImage: Bool {
         openingCover != nil
@@ -58,6 +60,18 @@ final class SVGCanvasView: NSView {
 
     var lastZoomRefinementUsedBuffer: Bool {
         viewportTransaction?.lastRefinementUsedBuffer == true
+    }
+
+    func trackFittedDrawingScale() {
+        if fittedDrawingScale == nil { fittedDrawingScale = webView.magnification }
+    }
+
+    private func restoreDrawingForZoom(_ magnification: CGFloat) {
+        guard let fittedDrawingScale, !requiresAuthoredVector,
+              abs(magnification - fittedDrawingScale) > max(0.000_001, fittedDrawingScale * 0.000_001)
+        else { return }
+        requiresAuthoredVector = true
+        webView.evaluateJavaScript(SVGOpeningImage.restoreAuthoredDrawing, completionHandler: nil)
     }
 
     func showOpeningImage(_ image: CGImage) {
@@ -178,6 +192,7 @@ extension SVGCanvasView: ImageCanvasWindowTargetResponding {
 extension SVGCanvasView: ImageCanvasDocumentScaling {
     func imageCanvasSetMagnification(_ magnification: CGFloat, centeredAt point: CGPoint) {
         guard magnification.isFinite, magnification > 0 else { return }
+        restoreDrawingForZoom(magnification)
         if let viewportTransaction {
             viewportTransaction.setImmediately(magnification, centeredAt: point)
         } else {
@@ -204,6 +219,7 @@ extension SVGCanvasView: ImageCanvasDeferredDocumentScaling {
         applyGeometry: @escaping @MainActor (CGFloat) -> CGPoint?,
         completion: @escaping @MainActor (SVGViewportTransaction.Outcome) -> Void
     ) {
+        restoreDrawingForZoom(magnification)
         guard let viewportTransaction else {
             if let point = applyGeometry(magnification) {
                 webView.setMagnification(magnification, centeredAt: point)

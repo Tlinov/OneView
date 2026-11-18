@@ -61,7 +61,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
     ) {
         self.source = source
         self.openingImageCache = openingImageCache
-        openingCacheKey = source.usesOpeningImage ? SVGOpeningImage.cacheKey(for: source) : nil
+        openingCacheKey = source.usesOpeningImage && openingImage == nil ? SVGOpeningImage.cacheKey(for: source) : nil
         fileURL = source.sourceURL
         self.scriptPolicy = scriptPolicy
         self.webEnvironment = webEnvironment
@@ -84,7 +84,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
             frameProbe: frameProbe,
             scriptPolicy: scriptPolicy,
             source: source,
-            usesOpeningImage: source.usesOpeningImage && openingImage == nil
+            hasCachedOpeningImage: openingImage != nil
         )
         canvasView = SVGCanvasView(webView: webView)
         super.init()
@@ -194,7 +194,8 @@ package final class SVGPresentationController: NSObject, ObservableObject {
 
     func revealFullDetail() {
         hasMounted = true
-        guard let openingCacheKey, !isInvalidated else { return }
+        guard source.usesOpeningImage, !isInvalidated else { return }
+        canvasView.trackFittedDrawingScale()
         if canvasView.showsOpeningImage {
             guard refinementTask == nil else { return }
             refinementTask = Task { @MainActor [weak self] in
@@ -206,8 +207,8 @@ package final class SVGPresentationController: NSObject, ObservableObject {
                 }
                 refinementTask = nil
             }
-        } else if isPrepared {
-            SVGOpeningImage.revealVector(in: webView, key: openingCacheKey, cache: openingImageCache)
+        } else if isPrepared, let openingCacheKey {
+            SVGOpeningImage.revealAndCache(in: webView, key: openingCacheKey, cache: openingImageCache)
         }
     }
 
@@ -258,7 +259,9 @@ private extension SVGPresentationController {
         try navigationDeadline.check()
         try Task.checkCancellation()
         let firstFrameDeadline = readinessPolicy.firstFrameDeadline(using: readinessClock)
-        let state = try await runtimeBridge.state(deadline: firstFrameDeadline)
+        let state = try await runtimeBridge.state(
+            deadline: firstFrameDeadline, restoringAuthoredDrawing: canvasView.requiresAuthoredVector
+        )
         guard state.ready else { throw PresentationPreparationError.renderingFailed }
         hasAnimation = state.hasAnimation
         hasInteractiveDocument = state.hasInteraction
@@ -280,7 +283,7 @@ private extension SVGPresentationController {
         if canvasView.showsOpeningImage {
             canvasView.removeOpeningImage()
         } else if hasMounted, let openingCacheKey {
-            SVGOpeningImage.revealVector(in: webView, key: openingCacheKey, cache: openingImageCache)
+            SVGOpeningImage.revealAndCache(in: webView, key: openingCacheKey, cache: openingImageCache)
         }
     }
 

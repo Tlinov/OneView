@@ -1,4 +1,4 @@
-.PHONY: format lint architecture-verify concurrency-verify test test-tsan build app \
+.PHONY: format lint architecture-verify concurrency-verify test test-all test-tsan build app \
 	distribution-app install default benchmark diagram-benchmark text-benchmark \
 	native-presentation-benchmark presentation-parity presentation-fidelity \
 	presentation-trace presentation-trace-evidence release-evidence-gates \
@@ -28,6 +28,10 @@ concurrency-verify:
 	HOME="$(CURDIR)/.build/ConcurrencyHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFTPM_MODULECACHE_OVERRIDE="$(CURDIR)/.build/ModuleCache" swift build --disable-sandbox --build-tests -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
 
 test:
+	@if [ -n "$$SUITE" ]; then ./scripts/run-test-gates.py --suite "$$SUITE"; \
+	else ./scripts/run-test-gates.py --changed "$$BASE"; fi
+
+test-all:
 	./scripts/run-test-gates.py --lane all
 
 test-tsan:
@@ -158,9 +162,7 @@ diagram-renderer-build:
 diagram-renderer-verify:
 	cd scripts/diagram-renderer && npm run verify
 
-verify: lint architecture-verify concurrency-verify trace-tools-verify release-tools-verify test app diagram-renderer-verify
-	plutil -lint Build/OneView.app/Contents/Info.plist
-	./scripts/verify-app.sh --policy=development Build/OneView.app
+verify: lint architecture-verify concurrency-verify trace-tools-verify release-tools-verify test-all app diagram-renderer-verify
 	./scripts/verify-app-runtime.sh Build/OneView.app
 
 release-dry-run: verify

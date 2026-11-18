@@ -335,7 +335,7 @@ extension OneViewApplicationLaunchIntegrationTests {
     }
 
     @MainActor
-    private func click(at point: CGPoint, in window: NSWindow) async throws {
+    func click(at point: CGPoint, in window: NSWindow) async throws {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try #require(NSEvent.mouseEvent(
                 with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,

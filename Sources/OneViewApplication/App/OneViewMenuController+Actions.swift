@@ -27,7 +27,7 @@ extension OneViewMenuController {
         case #selector(copyDisplayedText): return text != nil
         case #selector(toggleTextSource):
             item.state = text?.viewMode == .source ? .on : .off
-            return text?.offersTextViews == true && viewer.pendingAsset == nil
+            return viewer.canToggleTextViewMode
         default: return nil
         }
     }
@@ -62,8 +62,7 @@ extension OneViewMenuController {
     }
 
     @objc func toggleTextSource() {
-        guard let text = viewer.currentTextPresentation else { return }
-        viewer.selectTextViewMode(text.viewMode == .source ? .automatic : .source)
+        viewer.toggleTextViewMode()
     }
 
     @objc func findNext() {

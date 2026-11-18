@@ -67,8 +67,16 @@ extension ViewerModel {
         currentTextPresentation?.document
     }
 
-    func selectTextViewMode(_ mode: TextDocumentViewMode) {
-        guard pendingAsset == nil, let text = currentTextPresentation, text.offersTextViews else { return }
+    var canToggleTextViewMode: Bool {
+        guard case let .presented(asset, .text(text)) = visibleFileState,
+              text === currentTextPresentation, text.offersTextViews else { return false }
+        guard let pendingAsset else { return true }
+        return pendingAsset.presentationSessionID == asset.presentationSessionID
+    }
+
+    func toggleTextViewMode() {
+        guard canToggleTextViewMode, let text = currentTextPresentation else { return }
+        let mode: TextDocumentViewMode = preferences.textViewMode == .source ? .automatic : .source
         preferences.textViewMode = mode
         Task { await text.setViewMode(mode) }
     }

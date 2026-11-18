@@ -164,27 +164,65 @@ struct TextDocumentViewerChrome: View {
     }
 }
 
-struct TextViewModePicker: View {
+struct TextViewModeButton: View {
     @EnvironmentObject private var viewer: ViewerModel
     @ObservedObject var presentation: TextPresentationController
 
     var body: some View {
         if presentation.offersTextViews {
-            Picker(OneViewL10n.string("text.view.mode"), selection: Binding(
-                get: { presentation.viewMode }, set: viewer.selectTextViewMode
-            )) {
-                Text(OneViewL10n.string("text.view.reading")).tag(TextDocumentViewMode.automatic)
-                Text(OneViewL10n.string("text.view.source")).tag(TextDocumentViewMode.source)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .fixedSize()
-            .disabled(viewer.pendingAsset != nil)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(OneViewL10n.string("text.view.mode"))
-            .accessibilityIdentifier("viewer.text.viewMode")
+            TextViewModeControl(
+                showsSource: presentation.viewMode == .source,
+                isEnabled: viewer.canToggleTextViewMode,
+                toggle: viewer.toggleTextViewMode
+            )
+            .frame(width: 28, height: 28)
         }
+    }
+}
+
+private struct TextViewModeControl: NSViewRepresentable {
+    let showsSource: Bool
+    let isEnabled: Bool
+    let toggle: () -> Void
+
+    final class Button: NSButton {
+        var toggle: (() -> Void)?
+
+        @objc func switchMode() {
+            toggle?()
+        }
+
+        override func acceptsFirstMouse(for _: NSEvent?) -> Bool {
+            true
+        }
+
+        override var alignmentRectInsets: NSEdgeInsets {
+            .init()
+        }
+    }
+
+    func makeNSView(context _: Context) -> Button {
+        let button = Button()
+        button.setButtonType(.momentaryChange)
+        button.isBordered = false
+        button.title = ""
+        button.imagePosition = .imageOnly
+        button.contentTintColor = .labelColor
+        button.target = button
+        button.action = #selector(Button.switchMode)
+        button.setAccessibilityIdentifier("viewer.text.viewMode")
+        return button
+    }
+
+    func updateNSView(_ button: Button, context _: Context) {
+        let action = OneViewL10n.string(showsSource ? "text.view.show_reading" : "text.view_source")
+        button.image = NSImage(systemSymbolName: showsSource ? "book" : "chevron.left.forwardslash.chevron.right",
+                               accessibilityDescription: nil)
+        button.toolTip = action
+        button.setAccessibilityLabel(action)
+        button.setAccessibilityValue(OneViewL10n.string(showsSource ? "text.view.source" : "text.view.reading"))
+        button.isEnabled = isEnabled
+        button.toggle = toggle
     }
 }
 

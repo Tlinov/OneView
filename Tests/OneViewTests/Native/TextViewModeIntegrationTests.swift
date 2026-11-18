@@ -8,6 +8,7 @@ import WebKit
 extension OneViewApplicationLaunchIntegrationTests {
     @MainActor
     @Test func textViewChoiceSurvivesNavigationAndANewSession() async throws {
+        NativeTestApplication.prepareForVisibleEvidence()
         let suite = "oneview-text-mode-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -30,12 +31,7 @@ extension OneViewApplicationLaunchIntegrationTests {
         let window = try #require(text.inputState.window)
         defer { window.orderOut(nil); window.close(); withExtendedLifetime(delegate) {} }
         #expect(text.viewMode == .automatic)
-        window.contentView?.layoutSubtreeIfNeeded()
-        let picker = try #require(modePicker(in: window.contentView))
-        #expect(picker.selectedSegment == 0)
-        picker.selectedSegment = 1
-        let pickerAction = try #require(picker.action)
-        #expect(NSApplication.shared.sendAction(pickerAction, to: picker.target, from: picker))
+        try await pressModeButton(in: window, action: "text.view_source", current: "text.view.reading")
         try await waitUntil { text.viewMode == .source }
         let menus = OneViewMenuController(viewer: viewer, controls: ViewerControls())
         let viewMenu = try #require(menus.makeMainMenu().item(withTitle: OneViewL10n.string("menu.view"))?.submenu)
@@ -56,7 +52,7 @@ extension OneViewApplicationLaunchIntegrationTests {
         let next = try #require(viewer.currentTextPresentation)
         #expect(next.viewMode == .source)
         try await expectLiteralDocument(marked, in: next.inputState)
-        viewMenu.performActionForItem(at: viewMenu.index(of: item))
+        try await pressModeButton(in: window, action: "text.view.show_reading", current: "text.view.source")
         try await waitUntil { next.viewMode == .automatic }
         viewMenu.performActionForItem(at: viewMenu.index(of: item))
         try await waitUntil { next.viewMode == .source }
@@ -65,12 +61,28 @@ extension OneViewApplicationLaunchIntegrationTests {
     }
 
     @MainActor
-    private func modePicker(in view: NSView?) -> NSSegmentedControl? {
-        if let picker = view as? NSSegmentedControl, picker.segmentCount == 2 { return picker }
-        for child in view?.subviews ?? [] {
-            if let picker = modePicker(in: child) { return picker }
+    private func pressModeButton(in window: NSWindow, action: String, current: String) async throws {
+        func modeButtons(in view: NSView) -> [NSButton] {
+            if let button = view as? NSButton, button.accessibilityIdentifier() == "viewer.text.viewMode" {
+                return [button]
+            }
+            return view.subviews.flatMap { modeButtons(in: $0) }
         }
-        return nil
+        let content = try #require(window.contentView)
+        try await waitUntil {
+            content.layoutSubtreeIfNeeded()
+            return modeButtons(in: content).contains { $0.isEnabled && $0.toolTip == OneViewL10n.string(action) }
+        }
+        let buttons = modeButtons(in: content)
+        #expect(buttons.count == 1)
+        let button = try #require(buttons.first)
+        #expect(button.bounds.width == 28 && button.bounds.height == 28)
+        #expect(button.accessibilityLabel() == OneViewL10n.string(action))
+        #expect(button.accessibilityValue() as? String == OneViewL10n.string(current))
+        try await NativeTestApplication.withInputFocus(in: window) {
+            let center = CGPoint(x: button.bounds.midX, y: button.bounds.midY)
+            try await click(at: button.convert(center, to: nil), in: window)
+        }
     }
 
     @MainActor
@@ -91,7 +103,7 @@ extension OneViewApplicationLaunchIntegrationTests {
         return b.inspect().source;
         """)
         #expect(edited == source.replacingOccurrences(of: "Точный", with: "Новый"))
-        viewer.selectTextViewMode(.automatic)
+        viewer.toggleTextViewMode()
         try await waitUntil { text.viewMode == .automatic }
         let restored = try await MermaidDiagramIntegrationHarness.callAsync(text.inputState, """
         const b = OneViewDocumentBridge;

@@ -14,7 +14,7 @@ struct ViewerFileHeader: View {
                 .frame(minWidth: 28, alignment: .leading)
             if let pdfControls { pdfControls.inlineControls }
             if case let .text(text) = presentation {
-                TextViewModePicker(presentation: text)
+                TextViewModeButton(presentation: text)
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {

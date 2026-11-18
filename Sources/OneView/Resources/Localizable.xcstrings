@@ -4047,19 +4047,19 @@
         }
       }
     },
-    "text.view.mode": {
+    "text.view.show_reading": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Text view"
+            "value": "Switch to Reading View"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Вид текста"
+            "value": "Перейти к чтению"
           }
         }
       }

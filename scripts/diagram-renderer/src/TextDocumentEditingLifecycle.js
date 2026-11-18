@@ -141,15 +141,12 @@ class TextDocumentEditingMethods {
 
   revealSource(position) {
     const head = Math.max(0, Math.min(Number(position) || 0, this.view.state.doc.length));
-    this.view.focus();
     this.view.dispatch({
       selection: EditorSelection.cursor(head),
-      effects: [
-        sourceFocus.of(this.view.contentDOM === this.view.root.activeElement),
-        EditorView.scrollIntoView(head, { y: "center" }),
-        this.refreshPreviewEffect.of(null),
-      ],
+      effects: EditorView.scrollIntoView(head, { y: "center" }),
     });
+    this.view.focus();
+    this.refreshPreview();
   }
 
   publishDocumentFocus() {

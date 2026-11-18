@@ -98,6 +98,7 @@ function buildDecorations(view, editor, vocabulary) {
       enter(node) {
         const level = headingLevel(node.name);
         if (!node.type.isTop && showsSource(sourceBlocks, node.from, node.to)) {
+          if (node.name === "FencedCode" || node.name === "CodeBlock") decorateCodeLines(state, node, viewport, decorations);
           if (level) {
             decorations.push(headingLine(level).range(state.doc.lineAt(node.from).from));
             for (const mark of node.node.getChildren("HeaderMark")) {
@@ -155,10 +156,8 @@ function buildDecorations(view, editor, vocabulary) {
           decorations.push(Decoration.line({ class: "oneview-blockquote" }).range(line.from));
         } else if (node.name === "ListItem" && !showsSource(sourceBlocks, line.from, line.to)) {
           decorations.push(Decoration.line({ class: "oneview-list-line" }).range(line.from));
-        } else if (node.name === "FencedCode") {
-          for (let number = line.number; number <= state.doc.lineAt(node.to).number; number += 1) {
-            decorations.push(Decoration.line({ class: "oneview-code-line" }).range(state.doc.line(number).from));
-          }
+        } else if (node.name === "FencedCode" || node.name === "CodeBlock") {
+          decorateCodeLines(state, node, viewport, decorations);
         }
 
         if (node.name === "ListMark") {
@@ -279,6 +278,14 @@ function decorateLink(node, state, editor, decorations, covered) {
   }
   if (label.to < node.to) decorations.push(Decoration.replace({}).range(label.to, node.to));
   covered.push({ from: node.from, to: node.to });
+}
+
+function decorateCodeLines(state, node, viewport, decorations) {
+  const first = state.doc.lineAt(Math.max(node.from, viewport.from)).number;
+  const last = state.doc.lineAt(Math.min(node.to, viewport.to)).number;
+  for (let number = first; number <= last; number++) {
+    decorations.push(Decoration.line({ class: "oneview-code-line" }).range(state.doc.line(number).from));
+  }
 }
 
 function mergedVisibleRanges(view) {

@@ -56,6 +56,73 @@ extension OneViewApplicationLaunchIntegrationTests {
     }
 
     @MainActor
+    @Test func mousePressPlacesTheVisibleCaretAtTheClickedCharacter() async throws {
+        let source = "ЗАМЕТКА\n\nПервая строка.\n\nВторая **строка** для ввода.\n\nПоследняя строка."
+        let document = EditableTextDocument(
+            url: URL(fileURLWithPath: "/tmp/caret-\(UUID().uuidString).txt"), format: .source(.plain), source: source
+        )
+        let (window, web) = try await MermaidDiagramIntegrationHarness.hostedWindow(for: document)
+        defer { window.orderOut(nil) }
+        window.setContentSize(CGSize(width: 820, height: 640))
+        window.contentView?.layoutSubtreeIfNeeded()
+        try await NativeTestApplication.withInputFocus(in: window) {
+            let last = ".cm-content > .cm-line:last-child"
+            try await checkCaretPress(last, index: 2, text: "Последняя строка.", source: source, web: web)
+            try await checkCaretPress(".oneview-strong", index: 2, text: "строка**", source: source, web: web)
+            try await expectSourceBlock("Вторая **строка** для ввода.", in: web)
+            let selected = try await js("""
+            OneViewDocumentBridge.find("Первая");
+            document.querySelector('.cm-content').blur();
+            return OneViewDocumentBridge.inspect().editor.selectedText;
+            """, web)
+            #expect(selected == "Первая")
+            try await checkCaretPress(last, index: 5, text: "Последняя строка.", source: source, web: web)
+        }
+        #expect(document.source == source)
+        #expect(!document.isModified)
+    }
+
+    @MainActor
+    private func checkCaretPress(
+        _ selector: String, index: Int, text: String, source: String, web: WKWebView
+    ) async throws {
+        let point = try await glyph(in: selector, index: index, web: web)
+        let window = try #require(web.window)
+        let expected = (source as NSString).range(of: text).location + index
+        _ = try await js("""
+        window.caretPress = null;
+        document.querySelector('.cm-content').addEventListener('pointerdown', event => {
+          const head = OneViewDocumentBridge.inspect().editor.selection.head;
+          requestAnimationFrame(() => {
+            const marker = document.querySelector('.cm-cursor-primary');
+            const rect = marker?.getBoundingClientRect();
+            const near = rect?.height > 0 && Number(getComputedStyle(marker.parentElement).opacity) > 0 &&
+              getComputedStyle(marker).visibility === 'visible' && Math.abs(event.clientX - rect.left) < 9 &&
+              event.clientY >= rect.top - 2 && event.clientY <= rect.bottom + 2;
+            const details = {pointer:[event.clientX,event.clientY], caret:rect?.toJSON(),
+              focused:document.activeElement.className};
+            window.caretPress = [head, near ? 'visible' : JSON.stringify(details)].join(',');
+          });
+        }, {once:true});
+        return 'ok';
+        """, web)
+        let events = try [NSEvent.EventType.leftMouseDown, .leftMouseUp].map { kind in
+            try #require(NSEvent.mouseEvent(
+                with: kind, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+                pressure: kind == .leftMouseDown ? 1 : 0
+            ))
+        }
+        NSApp.postEvent(events[0], atStart: false)
+        defer { NSApp.postEvent(events[1], atStart: false) }
+        let result = try await js("""
+        for(let i=0;i<40 && !window.caretPress;i++) await new Promise(requestAnimationFrame);
+        return String(window.caretPress);
+        """, web)
+        #expect(result == "\(expected),visible")
+    }
+
+    @MainActor
     private func editPlainHeading(
         in presentation: TextPresentationController, window: NSWindow, fixture: ReadingFixture
     ) async throws {
@@ -228,7 +295,8 @@ extension OneViewApplicationLaunchIntegrationTests {
         const send=(type, point, buttons) => {
           const target=document.elementFromPoint(point.clientX,point.clientY);
           const EventType=type.startsWith('pointer') ? PointerEvent : MouseEvent;
-          const event=new EventType(type,{bubbles:true,cancelable:true,buttons,button:0,detail:1,pointerId:1,...point});
+          const event=new EventType(type,{bubbles:true,cancelable:true,buttons,button:0,detail:1,
+            pointerId:1,pointerType:'mouse',...point});
           target.dispatchEvent(event);
         };
         send('pointerdown',start,1); send('mousedown',start,1);
@@ -256,7 +324,7 @@ extension OneViewApplicationLaunchIntegrationTests {
           if (last === point && element.contains(document.elementFromPoint(x,y))) return point;
           last = point;
         }
-        throw Error('The requested glyph was not at a stable, visible click position.');
+        throw Error('Glyph '+selector+' did not stabilize at a visible position: '+last);
 
         """, arguments: ["selector": selector, "index": index]).split(separator: ",").compactMap { Double($0) }
         try #require(coords.count == 3)

@@ -23,7 +23,7 @@ class EmptyCell extends WidgetType {
     cell.className = "oneview-table-cell";
     cell.style.gridColumn = String(this.column);
     cell.setAttribute("role", "cell");
-    cell.onclick = () => { view.focus(); view.dispatch({ selection: EditorSelection.cursor(this.position) }); };
+    cell.onclick = () => { view.dispatch({ selection: EditorSelection.cursor(this.position) }); view.focus(); };
     return cell;
   }
 }

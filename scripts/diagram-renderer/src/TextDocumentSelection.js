@@ -53,16 +53,38 @@ export const textSelection = ViewPlugin.fromClass(class {
   }
 });
 
-export const secondaryCarets = layer({
+// Keep WebKit's real DOM selection for input, accessibility and the IME.
+// Paint the insertion point from that same editor selection on the layout frame.
+export const documentCarets = layer({
   above: true,
-  class: "oneview-secondary-carets",
+  class: "cm-cursorLayer",
   markers(view) {
-    if (!view.hasFocus) return [];
-    return view.state.selection.ranges.filter(range => range.empty && range !== view.state.selection.main)
-      .flatMap(range => RectangleMarker.forRange(view, "cm-cursor", range));
+    if (view.state.readOnly) return [];
+    const { main, ranges } = view.state.selection;
+    return ranges.filter(range => range.empty).flatMap(range => RectangleMarker.forRange(
+      view, range === main ? "cm-cursor cm-cursor-primary" : "cm-cursor cm-cursor-secondary", range
+    ));
   },
-  update(update) { return update.selectionSet || update.docChanged || update.focusChanged || update.viewportChanged; },
+  update(update, dom) {
+    if (update.selectionSet || update.focusChanged) {
+      dom.style.animationName = dom.style.animationName === "cm-blink" ? "cm-blink2" : "cm-blink";
+    }
+    return update.selectionSet || update.docChanged || update.focusChanged || update.viewportChanged ||
+      update.startState.readOnly !== update.state.readOnly;
+  },
 });
+
+function pressedCaret(view, event) {
+  if (event.pointerType !== "mouse" || event.shiftKey || event.metaKey || event.altKey || event.ctrlKey ||
+      view.state.readOnly || view.compositionStarted || !view.contentDOM.contains(event.target) ||
+      event.target.closest("[contenteditable=false], button, input, select, textarea")) return null;
+  const hit = view.posAndSideAtCoords({ x: event.clientX, y: event.clientY });
+  if (!hit) return null;
+  const selection = view.state.selection.main;
+  // Preserve native dragging of existing selected text.
+  if (!selection.empty && hit.pos >= selection.from && hit.pos <= selection.to) return null;
+  return EditorSelection.cursor(hit.pos, hit.assoc);
+}
 
 export function clickAndDrag(editor) {
   return ViewPlugin.fromClass(class {
@@ -70,24 +92,26 @@ export function clickAndDrag(editor) {
       this.events = new AbortController();
       const options = { capture: true, signal: this.events.signal };
       const window = view.dom.ownerDocument.defaultView;
-      let origin, dragged = false;
+      let origin, pressedText = false, dragged = false;
       view.dom.addEventListener("pointerdown", event => {
         editor.readingScrollRequest++;
         if (event.button !== 0) return;
         origin = event;
         dragged = false;
-        view.dispatch({ effects: pointerSelection.of(true) });
-        if (view.hasFocus || !view.state.selection.main.empty || event.shiftKey || event.metaKey) return;
-        const caret = view.dom.ownerDocument.caretRangeFromPoint(event.clientX, event.clientY);
-        const node = caret?.startContainer;
-        if (node?.nodeType !== Node.TEXT_NODE || !view.contentDOM.contains(node) ||
-            node.parentElement.closest("[contenteditable=false]")) return;
-        // A reader can scroll far away from the parked caret. Place it under
-        // the pointer before WebKit focuses the editable element.
+        const caret = pressedCaret(view, event);
+        pressedText = caret !== null && !event.target.closest("[role=link]");
+        if (!caret) {
+          view.dispatch({ effects: pointerSelection.of(true) });
+          return;
+        }
+        // Hit-test the displayed glyph before focus or Markdown can change its layout.
+        // select.pointer also synchronizes the DOM selection before WebKit takes focus.
         const { scrollTop, scrollLeft } = view.scrollDOM;
-        view.dispatch({ selection: EditorSelection.cursor(view.posAtDOM(node, caret.startOffset)) });
-        view.focus();
-        view.scrollDOM.scrollTo(scrollLeft, scrollTop);
+        view.dispatch({ selection: caret, effects: pointerSelection.of(true), userEvent: "select.pointer" });
+        if (!view.hasFocus) {
+          view.focus();
+          view.scrollDOM.scrollTo(scrollLeft, scrollTop);
+        }
       }, options);
       view.dom.addEventListener("wheel", () => { editor.readingScrollRequest++; }, { ...options, passive: true });
       window.addEventListener("pointermove", event => {
@@ -97,9 +121,11 @@ export function clickAndDrag(editor) {
       const finish = event => {
         if (origin?.pointerId !== event.pointerId) return;
         origin = null;
-        window.requestAnimationFrame(() => {
+        const release = () => {
           if (!this.events.signal.aborted && !origin) view.dispatch({ effects: pointerSelection.of(false) });
-        });
+        };
+        if (pressedText) release();
+        else window.requestAnimationFrame(release); // Interactive widgets handle their click before the preview changes.
       };
       window.addEventListener("pointerup", finish, options);
       window.addEventListener("pointercancel", finish, options);

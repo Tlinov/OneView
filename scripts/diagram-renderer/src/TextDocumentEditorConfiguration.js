@@ -11,7 +11,7 @@ import { wikiLinks } from "./MarkdownWikiLinks.js";
 import { tableEditing } from "./TextDocumentTables.js";
 import { literalProse, proseDocument, storedText } from "./TextDocumentProse.js";
 import { activeSourceBlocks, sourceInteraction } from "./TextDocumentSourceBlocks.js";
-import { textSelection, secondaryCarets, clickAndDrag } from "./TextDocumentSelection.js";
+import { textSelection, documentCarets, clickAndDrag } from "./TextDocumentSelection.js";
 import { documentText, exactText } from "./TextDocumentLineEndings.js";
 import { plainProse, readsMarkdown, profileWrapsLines } from "./TextDocumentEditorSupport.js";
 
@@ -27,7 +27,7 @@ class TextDocumentConfigurationMethods {
         EditorState.phrases.of(vocabulary.codeMirrorPhrases),
         history(),
         textSelection,
-        secondaryCarets,
+        documentCarets,
         sourceInteraction,
         clickAndDrag(this),
         dropCursor(),
@@ -59,12 +59,20 @@ class TextDocumentConfigurationMethods {
             return true;
           },
           click: (event, view) => this.handleClick(event, view),
-          compositionend: () => {
+          compositionstart: (_event, view) => {
+            view.dom.setAttribute("data-oneview-composing", "");
+            return false;
+          },
+          compositionend: (_event, view) => {
+            view.dom.removeAttribute("data-oneview-composing");
             queueMicrotask(() => this.context && this.postMessage({ kind: "compositionEnded", documentID: this.context.documentID }));
             return false;
           },
           focus: () => this.refreshPreviewForFocusChange(),
-          blur: () => this.refreshPreviewForFocusChange(),
+          blur: (_event, view) => {
+            view.dom.removeAttribute("data-oneview-composing");
+            return this.refreshPreviewForFocusChange();
+          },
         }),
         editorTheme,
       ],
@@ -157,11 +165,13 @@ const editorTheme = EditorView.theme({
       "clamp(38px, calc(var(--oneview-page-width, 680px) * 0.075), 68px)",
       "clamp(132px, calc(var(--oneview-page-width, 680px) * 0.2), 154px)",
     ].join(" "),
-    caretColor: "var(--accent)",
+    caretColor: "var(--oneview-caret-color, transparent) !important",
   },
   ".cm-line": {
     padding: "0",
   },
+  "&[data-oneview-composing]": { "--oneview-caret-color": "var(--accent)" },
+  "&[data-oneview-composing] .cm-cursor-primary": { visibility: "hidden" },
   ".cm-cursor, .cm-dropCursor": {
     borderLeftColor: "var(--accent)",
   },
@@ -170,14 +180,12 @@ const editorTheme = EditorView.theme({
   },
   "&[data-oneview-typography=code] .cm-scroller": { fontFamily: "'SFMono-Regular', Menlo, monospace", lineHeight: "1.5" },
   "&[data-oneview-typography=code] .cm-content": { tabSize: "4" },
-  ".oneview-source-block": { fontFamily: "'SFMono-Regular', Menlo, monospace", fontVariantLigatures: "none" },
   ".oneview-heading": {
     color: "var(--ink)",
     fontWeight: "700",
     lineHeight: "1.2",
     letterSpacing: "-0.025em",
   },
-  ".oneview-source-block.oneview-heading": { fontFamily: "inherit" },
   ".oneview-source-marker": { color: "var(--muted)" },
   ".oneview-heading span": { textDecoration: "none !important" },
   ".oneview-heading .oneview-reference": { textDecoration: "underline !important" },

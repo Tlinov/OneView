@@ -15,7 +15,7 @@ export async function setDocumentView(editor, mode, id) {
   const scroll = editor.view.scrollSnapshot();
   editor.displayMode = mode;
   editor.view.dispatch({ effects: [
-    editor.presentationCompartment.reconfigure(editor.presentationExtensions(editor.profile, language, editor.vocabulary, mode)),
+    editor.presentationCompartment.reconfigure(editor.presentationExtensions(editor.profile, language, editor.vocabulary, mode, editor.view.state.doc)),
     scroll,
   ] });
   if (mode !== "source") editor.scheduleLocalDiagramRender();

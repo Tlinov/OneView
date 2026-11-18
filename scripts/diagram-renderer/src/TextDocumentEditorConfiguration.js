@@ -1,7 +1,7 @@
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { markdown } from "@codemirror/lang-markdown";
-import { EditorSelection, EditorState } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { search } from "@codemirror/search";
 import { dropCursor, EditorView, highlightActiveLine, keymap } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
@@ -49,7 +49,7 @@ class TextDocumentConfigurationMethods {
         this.editableCompartment.of(EditorView.editable.of(editable)),
         this.readOnlyCompartment.of(EditorState.readOnly.of(!editable)),
         this.wrapCompartment.of(profileWrapsLines(profile) ? EditorView.lineWrapping : []),
-        this.presentationCompartment.of(this.presentationExtensions(profile, languageExtension, vocabulary, "automatic")),
+        this.presentationCompartment.of(this.presentationExtensions(profile, languageExtension, vocabulary, "automatic", text.doc)),
         EditorView.updateListener.of((update) => this.receiveViewUpdate(update)),
         EditorView.domEventHandlers({
           contextmenu: event => this.showReferenceMenu(event),
@@ -71,9 +71,10 @@ class TextDocumentConfigurationMethods {
     });
   }
 
-  presentationExtensions(profile, language, vocabulary, mode) {
+  presentationExtensions(profile, language, vocabulary, mode, doc) {
     const isMarkdown = readsMarkdown(profile) && mode !== "source";
-    const extensions = [EditorView.editorAttributes.of({ "data-oneview-typography": isMarkdown ? "prose" : "code" }), language];
+    const grammar = isMarkdown && plainProse(profile) ? proseMarkdownLanguage(doc, language) : language;
+    const extensions = [EditorView.editorAttributes.of({ "data-oneview-typography": isMarkdown ? "prose" : "code" }), grammar];
     if (mode === "source") return plainProse(profile) ? [...extensions, literalProse] : extensions;
     if (isMarkdown) return [...extensions, activeSourceBlocks, tableEditing, livePreviewExtension(this, vocabulary)];
     if (profile.kind === "mermaid") return [...extensions, livePreviewExtension(this, vocabulary, true)];
@@ -94,6 +95,30 @@ function extensionMethods(type) {
   const descriptors = Object.getOwnPropertyDescriptors(type.prototype);
   delete descriptors.constructor;
   return descriptors;
+}
+
+// A TXT can be a single paragraph many thousands of lines long. Parsing it
+// after each keystroke costs time even when every character is literal. Load
+// the full grammar on the first possible Markdown token, including on paste.
+export function proseMarkdownLanguage(doc, grammar) {
+  const parser = new Compartment();
+  function hasSyntax(text, first, last) {
+    for (const line of text.iterLines(first, last + 1)) {
+      if (/[#*_~\x60[\]<>|\\&@:]|\bwww\.|^(?:[ \t]*[-+=]| {0,3}\d{1,9}[.)](?:\s|$)| {4}|\t)| {2}$/u.test(line)) return true;
+    }
+    return false;
+  }
+  return [
+    parser.of(hasSyntax(doc, 1, doc.lines) ? grammar : []),
+    EditorState.transactionExtender.of(tr => {
+      if (!tr.docChanged || parser.get(tr.startState) === grammar) return null;
+      let activate = false;
+      tr.changes.iterChangedRanges((_from, _to, from, to) => {
+        if (!activate) activate = hasSyntax(tr.newDoc, tr.newDoc.lineAt(from).number, tr.newDoc.lineAt(to).number);
+      });
+      return activate ? { effects: parser.reconfigure(grammar) } : null;
+    }),
+  ];
 }
 
 const documentHighlight = HighlightStyle.define([

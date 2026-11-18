@@ -1,10 +1,22 @@
 import assert from 'node:assert/strict'
+import { markdown } from '@codemirror/lang-markdown'
+import { language, syntaxTree } from '@codemirror/language'
+import { proseMarkdownLanguage } from './src/TextDocumentEditorConfiguration.js'
 import { history, redo, undo } from '@codemirror/commands'
 import { Compartment, EditorState } from '@codemirror/state'
 import { documentText } from './src/TextDocumentLineEndings.js'
 import { editorPosition, literalProse, proseDocument, sourcePosition, storedChanges, storedText } from './src/TextDocumentProse.js'
 
 export function verifyProseEditing() {
+  const literal = documentText('Текст без разметки.\nЕщё текст.')
+  const grammar = markdown()
+  let plain = EditorState.create({ doc: literal.doc, extensions: proseMarkdownLanguage(literal.doc, grammar) })
+  assert.equal(plain.facet(language), null)
+  plain = plain.update({ changes: { from: 0, insert: 'Ещё ' } }).state
+  assert.equal(plain.facet(language), null)
+  plain = plain.update({ changes: { from: 0, insert: '## ' } }).state
+  assert.equal(syntaxTree(plain).topNode.firstChild.name, 'ATXHeading2')
+
   const original = 'ЗАГОЛОВОК\r\nПодзаголовок 🙂\nАбзац.\r\n\r\nНазначение\r\n\r\n1. ОБЩАЯ ЦЕЛЬ\n'
   const presentation = new Compartment()
   function open(source) {
@@ -77,6 +89,6 @@ export function verifyProseEditing() {
   assert.ok(undo(target))
   assert.equal(file, original.replace('Назначение', 'Назначение проекта'))
 
-  const markdown = '# TITLE\n\n~~~\n\n1. EXAMPLE\n\n~~~\n\nSetext\n------\n'
-  assert.equal(open(markdown).doc.toString(), markdown, 'existing Markdown structures must stay literal')
+  const authored = '# TITLE\n\n~~~\n\n1. EXAMPLE\n\n~~~\n\nSetext\n------\n'
+  assert.equal(open(authored).doc.toString(), authored, 'existing Markdown structures must stay literal')
 }

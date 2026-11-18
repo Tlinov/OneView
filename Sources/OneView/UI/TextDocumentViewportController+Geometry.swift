@@ -89,7 +89,8 @@ extension TextDocumentViewportController {
     }
 
     private func nativeViewportSize(in webView: TextDocumentWebView) -> CGSize {
-        let insets = webView.safeAreaInsets
+        // A transparent title bar contributes to AppKit's safe area. WebKit reports the actual viewport insets.
+        let insets = webView.obscuredContentInsets
         return CGSize(
             width: max(1, webView.bounds.width - insets.left - insets.right),
             height: max(1, webView.bounds.height - insets.top - insets.bottom)

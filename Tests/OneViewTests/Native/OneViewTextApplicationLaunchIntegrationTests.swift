@@ -163,11 +163,7 @@ extension OneViewApplicationLaunchIntegrationTests {
         try await Task.sleep(for: .milliseconds(250))
         let viewport = try #require(await webView.captureViewport())
         let physicalScale = window.backingScaleFactor
-        let insets = webView.safeAreaInsets
-        let nativeViewport = CGSize(
-            width: webView.bounds.width - insets.left - insets.right,
-            height: webView.bounds.height - insets.top - insets.bottom
-        )
+        let nativeViewport = webView.bounds.size
         let webViewFrame = webView.convert(webView.bounds, to: window.contentView)
         let contentBounds = try #require(window.contentView?.bounds)
         let surface = try await viewportSurfaceGeometry(in: webView)

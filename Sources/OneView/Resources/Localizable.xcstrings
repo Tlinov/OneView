@@ -4489,23 +4489,6 @@
         }
       }
     },
-    "viewer.reveal_file": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show %@ in Finder"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Показать %@ в Finder"
-          }
-        }
-      }
-    },
     "viewer.unmute": {
       "extractionState": "manual",
       "localizations": {

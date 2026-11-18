@@ -139,12 +139,8 @@ private final class ViewportCallbackFixture {
         webView.autoresizingMask = [.width, .height]
         NativeTestApplication.present(window)
         window.contentView?.layoutSubtreeIfNeeded()
-        let viewportSize = CGSize(
-            width: max(1, webView.bounds.width - webView.safeAreaInsets.left - webView.safeAreaInsets.right),
-            height: max(1, webView.bounds.height - webView.safeAreaInsets.top - webView.safeAreaInsets.bottom)
-        )
         bridge = ViewportJavaScriptBridge(
-            initialViewportSize: viewportSize,
+            initialViewportSize: webView.bounds.size,
             hold: hold,
             failure: failure
         )

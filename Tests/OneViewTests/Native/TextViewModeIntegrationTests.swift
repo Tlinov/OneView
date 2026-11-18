@@ -61,6 +61,51 @@ extension OneViewApplicationLaunchIntegrationTests {
     }
 
     @MainActor
+    @Test(arguments: [3, 160])
+    func sourceGutterReachesTheWindowEdge(lineCount: Int) async throws {
+        NativeTestApplication.prepareForVisibleEvidence()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("gutter-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try (1 ... lineCount).map { "Line \($0)" }.joined(separator: "\n")
+            .write(to: url, atomically: true, encoding: .utf8)
+        let viewer = ViewerModel()
+        viewer.preferences.textViewMode = .source
+        let delegate = OneViewApplicationDelegate(viewer: viewer)
+        delegate.application(NSApplication.shared, open: [url])
+        delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        try await waitUntil { viewer.currentTextDocument?.url == url && viewer.pendingAsset == nil }
+        let web = try #require(viewer.currentTextPresentation?.inputState)
+        let window = try #require(web.window)
+        defer { window.orderOut(nil); window.close(); withExtendedLifetime(delegate) {} }
+        try await expectGutterAtWindowEdge(web, in: window, scrollToEnd: false)
+        let resized = CGSize(width: 480, height: 400)
+        window.setContentSize(resized)
+        try await expectGutterAtWindowEdge(web, in: window, scrollToEnd: true)
+        #expect(window.contentView?.bounds.size == resized)
+    }
+
+    @MainActor
+    private func expectGutterAtWindowEdge(
+        _ web: TextDocumentWebView, in window: NSWindow, scrollToEnd: Bool
+    ) async throws {
+        let content = try #require(window.contentView)
+        content.layoutSubtreeIfNeeded()
+        _ = try await waitForAppliedViewport(in: web)
+        let coversEdge = try await MermaidDiagramIntegrationHarness.callAsync(web, """
+        const scroller = document.querySelector('.cm-scroller');
+        scroller.scrollTop = scrollToEnd ? scroller.scrollHeight : 0;
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        const gutter = scroller.querySelector('.cm-gutters');
+        const box = gutter.getBoundingClientRect();
+        const gutterHit = document.elementFromPoint(box.left + box.width / 2, height - 1);
+        const textHit = document.elementFromPoint(scroller.clientWidth / 2, height - 1);
+        return String(gutter.contains(gutterHit) && scroller.contains(textHit));
+        """, arguments: ["height": content.bounds.height, "scrollToEnd": scrollToEnd])
+        #expect(coversEdge == "true")
+    }
+
+    @MainActor
     private func pressModeButton(in window: NSWindow, action: String, current: String) async throws {
         func modeButtons(in view: NSView) -> [NSButton] {
             if let button = view as? NSButton, button.accessibilityIdentifier() == "viewer.text.viewMode" {

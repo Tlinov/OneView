@@ -69,12 +69,9 @@ extension TextDocumentWindowZoomIntegrationTests {
         #expect(fixture.window.frame == display.visibleFrame)
         #expect(abs(webView.magnification - 1) < 0.000_001)
         #expect(abs(after.scrollTop - before.scrollTop) <= 1)
-        #expect(abs(after.viewportWidth - Double(
-            webView.bounds.width - webView.safeAreaInsets.left - webView.safeAreaInsets.right
-        )) <= 1)
-        #expect(abs(after.viewportHeight - Double(
-            webView.bounds.height - webView.safeAreaInsets.top - webView.safeAreaInsets.bottom
-        )) <= 1)
+        let viewport = try await viewportGeometry(in: webView)
+        #expect(abs(after.viewportWidth - viewport.visualWidth) <= 1)
+        #expect(abs(after.viewportHeight - viewport.visualHeight) <= 1)
     }
 
     @MainActor

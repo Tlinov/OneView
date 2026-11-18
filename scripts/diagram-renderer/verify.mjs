@@ -36,6 +36,7 @@ const expectedSources = [
   'scripts/diagram-renderer/src/TextDocumentEditorSupport.js',
   'scripts/diagram-renderer/src/TextDocumentEditingLifecycle.js',
   'scripts/diagram-renderer/src/TextDocumentFormatting.js',
+  'scripts/diagram-renderer/src/TextDocumentHighlighting.js',
   'scripts/diagram-renderer/src/TextDocumentLivePreview.js',
   'scripts/diagram-renderer/src/TextDocumentPreviewWidgets.js',
   'scripts/diagram-renderer/src/MarkdownWikiLinks.js',
@@ -49,6 +50,7 @@ const expectedSources = [
   'scripts/diagram-renderer/src/TextDocumentTransactionLifecycle.js',
   'scripts/diagram-renderer/src/TextDocumentViewportLifecycle.js',
   'scripts/diagram-renderer/src/TextLanguageRegistry.js',
+  'scripts/diagram-renderer/src/TextStructuredLanguages.js',
 ]
 
 requireValue(metadata.schemaVersion === 2, 'document renderer metadata schema is not version 2')

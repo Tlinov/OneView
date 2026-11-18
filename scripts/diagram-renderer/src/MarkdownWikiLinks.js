@@ -1,5 +1,7 @@
+import { tags } from "@lezer/highlight";
+
 export const wikiLinks = {
-  defineNodes: ["WikiLink"],
+  defineNodes: [{ name: "WikiLink", style: tags.link }],
   parseInline: [{
     name: "WikiLink", before: "Link",
     parse(cx, next, pos) {

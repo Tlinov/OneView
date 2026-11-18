@@ -1,13 +1,12 @@
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { markdown } from "@codemirror/lang-markdown";
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { search } from "@codemirror/search";
 import { dropCursor, EditorView, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
-import { tags } from "@lezer/highlight";
 import { GFM } from "@lezer/markdown";
 import { livePreviewExtension } from "./TextDocumentLivePreview.js";
 import { wikiLinks } from "./MarkdownWikiLinks.js";
+import { documentHighlighting, markdownSourceStyles, sourceMarkup } from "./TextDocumentHighlighting.js";
 import { tableEditing } from "./TextDocumentTables.js";
 import { literalProse, proseDocument, storedText } from "./TextDocumentProse.js";
 import { activeSourceBlocks, sourceInteraction } from "./TextDocumentSourceBlocks.js";
@@ -31,7 +30,7 @@ class TextDocumentConfigurationMethods {
         sourceInteraction,
         clickAndDrag(this),
         dropCursor(),
-        syntaxHighlighting(documentHighlight, { fallback: true }),
+        documentHighlighting,
         EditorView.clipboardInputFilter.of((value, state) => value.replace(/\r\n?|\n/gu, state.lineBreak)),
         EditorView.clipboardOutputFilter.of((text, state) => {
           const ranges = state.selection.ranges.filter(range => !range.empty);
@@ -80,20 +79,27 @@ class TextDocumentConfigurationMethods {
 
   presentationExtensions(profile, language, vocabulary, mode, doc) {
     const isMarkdown = readsMarkdown(profile) && mode !== "source";
-    const grammar = isMarkdown && plainProse(profile) ? proseMarkdownLanguage(doc, language) : language;
+    const grammar = plainProse(profile) ? proseMarkdownLanguage(doc, language) : language;
     const extensions = [EditorView.editorAttributes.of({
       "data-oneview-typography": isMarkdown ? "prose" : "code", "data-oneview-view": mode,
     }), grammar];
-    if (mode === "source") return [...extensions, lineNumbers(), highlightActiveLineGutter(), sourceActiveRow,
+    if (mode === "source") return [...extensions, sourceMarkup, lineNumbers(), highlightActiveLineGutter(), sourceActiveRow,
       plainProse(profile) ? literalProse : []];
     if (isMarkdown) return [...extensions, activeSourceBlocks, tableEditing, livePreviewExtension(this, vocabulary)];
     if (profile.kind === "mermaid") return [...extensions, livePreviewExtension(this, vocabulary, true)];
-    return extensions;
+    return [...extensions, sourceMarkup];
   }
 
   async languageExtension(profile, mode = "automatic") {
-    if (mode === "source" && plainProse(profile)) return [];
-    if (readsMarkdown(profile)) return markdown({ extensions: [GFM, wikiLinks] });
+    if (readsMarkdown(profile)) {
+      const support = markdown({
+        extensions: [GFM, wikiLinks, markdownSourceStyles],
+        codeLanguages: name => this.languageRegistry.find(name),
+      });
+      // A literal TXT needs the parser for color, but Enter and paste must stay plain text.
+      return mode === "source" && plainProse(profile) ? support.language : support;
+    }
+    if (profile.kind === "mermaid" && mode === "source") return this.languageRegistry.extension("mermaid");
     if (profile.kind !== "source") return [];
     return this.languageRegistry.extension(profile.language);
   }
@@ -131,16 +137,6 @@ export function proseMarkdownLanguage(doc, grammar) {
     }),
   ];
 }
-
-const documentHighlight = HighlightStyle.define([
-  { tag: [tags.keyword, tags.modifier, tags.controlKeyword], color: "#ff9ed0" },
-  { tag: [tags.string, tags.regexp, tags.special(tags.string)], color: "#a6dba0" },
-  { tag: [tags.number, tags.bool, tags.null], color: "#efbc86" },
-  { tag: [tags.typeName, tags.className, tags.tagName], color: "#82c9f4" },
-  { tag: [tags.comment, tags.meta], color: "#acb4c4" },
-  { tag: [tags.propertyName, tags.attributeName], color: "#c2bcf5" },
-  { tag: tags.link, textDecoration: "underline" },
-]);
 
 const editorTheme = EditorView.theme({
   "&": {
@@ -199,7 +195,6 @@ const editorTheme = EditorView.theme({
     lineHeight: "1.2",
     letterSpacing: "-0.025em",
   },
-  ".oneview-source-marker": { color: "var(--muted)" },
   ".oneview-heading span": { textDecoration: "none !important" },
   ".oneview-heading .oneview-reference": { textDecoration: "underline !important" },
   ".oneview-heading-1": { fontSize: "2.55rem", paddingTop: ".48em", paddingBottom: ".24em" },

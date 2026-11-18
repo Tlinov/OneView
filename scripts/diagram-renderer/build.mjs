@@ -34,6 +34,7 @@ const sourceFiles = [
   'src/TextDocumentEditorSupport.js',
   'src/TextDocumentEditingLifecycle.js',
   'src/TextDocumentFormatting.js',
+  'src/TextDocumentHighlighting.js',
   'src/TextDocumentLivePreview.js',
   'src/TextDocumentPreviewWidgets.js',
   'src/MarkdownWikiLinks.js',
@@ -47,6 +48,7 @@ const sourceFiles = [
   'src/TextDocumentTransactionLifecycle.js',
   'src/TextDocumentViewportLifecycle.js',
   'src/TextLanguageRegistry.js',
+  'src/TextStructuredLanguages.js',
 ]
 
 const packageLock = JSON.parse(await readFile(resolve(here, 'package-lock.json'), 'utf8'))

@@ -2,6 +2,7 @@ import { syntaxTree } from "@codemirror/language";
 import { StateField } from "@codemirror/state";
 import { activeSourceBlocks, showsSource, sourceInteraction } from "./TextDocumentSourceBlocks.js";
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view";
+import { highlightEditingBlocks } from "./TextDocumentHighlighting.js";
 import {
   compactReferenceLabel,
   referenceRanges,
@@ -89,22 +90,19 @@ function buildDecorations(view, editor, vocabulary) {
   const decorations = [];
   const covered = [];
   const visible = mergedVisibleRanges(view);
+  const tree = syntaxTree(state);
   const diagramByRange = new Map(editor.diagramBlocks.map((block) => [`${block.from}:${block.to}`, block]));
 
   for (const viewport of visible) {
-    syntaxTree(state).iterate({
+    highlightEditingBlocks(tree, sourceBlocks, viewport, decorations);
+    tree.iterate({
       from: viewport.from,
       to: viewport.to,
       enter(node) {
         const level = headingLevel(node.name);
         if (!node.type.isTop && showsSource(sourceBlocks, node.from, node.to)) {
           if (node.name === "FencedCode" || node.name === "CodeBlock") decorateCodeLines(state, node, viewport, decorations);
-          if (level) {
-            decorations.push(headingLine(level).range(state.doc.lineAt(node.from).from));
-            for (const mark of node.node.getChildren("HeaderMark")) {
-              decorations.push(Decoration.mark({ class: "oneview-source-marker" }).range(mark.from, mark.to));
-            }
-          }
+          if (level) decorations.push(headingLine(level).range(state.doc.lineAt(node.from).from));
           return false;
         }
         const line = state.doc.lineAt(node.from);

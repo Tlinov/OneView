@@ -1,14 +1,15 @@
 import { invertedEffects } from "@codemirror/commands";
 import { ChangeSet, EditorState, StateEffect, StateField } from "@codemirror/state";
-import { Decoration, EditorView } from "@codemirror/view";
-import { DocInput } from "@codemirror/language";
+import { Decoration, EditorView, ViewPlugin } from "@codemirror/view";
+import { DocInput, language, syntaxTree } from "@codemirror/language";
 import { GFM, parser } from "@lezer/markdown";
 import { exactText, fileOffset } from "./TextDocumentLineEndings.js";
 
 const proseParser = parser.configure(GFM);
+const maxHeadingLength = 72;
 
 function inferredLevel(doc, line, title = line.text) {
-  if (!title || title.length > 72 || !/^(?:\p{Lu}|\d)/u.test(title) ||
+  if (!title || title.length > maxHeadingLength || !/^(?:\p{Lu}|\d)/u.test(title) ||
       title.trimEnd() !== title || /[.!?;:,]$/u.test(title)) return 0;
   const capitals = title === title.toLocaleUpperCase() && title !== title.toLocaleLowerCase();
   if (line.number === 1 && capitals) return 1;
@@ -17,6 +18,14 @@ function inferredLevel(doc, line, title = line.text) {
       title.split(/\s+/u).length <= 6 && !doc.line(line.number - 1).text.trim() &&
       !doc.line(line.number + 1).text.trim()) return 3;
   return 0;
+}
+
+// A numbered heading can be parsed as a list. Titles inside fences, quotes
+// and tables belong to those blocks, even when they look like prose headings.
+function isHeadingContext(tree, pos, level) {
+  let node = tree.resolve(pos, 1);
+  while (node.parent && !node.parent.type.isTop) node = node.parent;
+  return node.name === "Paragraph" || (level === 2 && node.name === "OrderedList");
 }
 
 // Each range covers actual, editable characters in CodeMirror. Only its presence
@@ -89,8 +98,6 @@ const rememberSuggestions = invertedEffects.of(tr => {
   ];
 });
 
-// Use Markdown's block parser to leave fenced code, Setext headings, tables and
-// quoted blocks alone. An uppercase numbered section may parse as a list item.
 function inferredMarkers(doc) {
   const insertions = [];
   let tree;
@@ -98,9 +105,7 @@ function inferredMarkers(doc) {
     const line = doc.line(number), level = inferredLevel(doc, line);
     if (!level) continue;
     tree ??= proseParser.parse(new DocInput(doc));
-    let node = tree.resolve(line.from, 1);
-    while (node.parent && !node.parent.type.isTop) node = node.parent;
-    if (node.name === "Paragraph" || (level === 2 && node.name === "OrderedList")) {
+    if (isHeadingContext(tree, line.from, level)) {
       insertions.push({ from: line.from, insert: "#".repeat(level) + " " });
     }
   }
@@ -188,7 +193,37 @@ const rawMarkers = StateField.define({
   provide: field => [EditorView.decorations.from(field), EditorView.atomicRanges.of(view => view.state.field(field))],
 });
 
-export const literalProse = rawMarkers;
+const headingInk = Decoration.mark({ class: "oneview-syntax-heading" });
+
+function visibleHeadingInk(view) {
+  const { state } = view, doc = state.doc, ranges = [];
+  const tree = state.facet(language) ? syntaxTree(state) : null;
+  let previousLine = 0;
+  for (const { from, to } of view.visibleRanges) {
+    const lastLine = doc.lineAt(to).number;
+    for (let n = Math.max(previousLine + 1, doc.lineAt(from).number); n <= lastLine; n++) {
+      const line = doc.line(n);
+      if (line.length > maxHeadingLength) continue;
+      const level = inferredLevel(doc, line);
+      if (level && (!tree || isHeadingContext(tree, line.from, level))) {
+        ranges.push(headingInk.range(line.from, line.to));
+      }
+    }
+    previousLine = lastLine;
+  }
+  return Decoration.set(ranges);
+}
+
+const literalHeadings = ViewPlugin.fromClass(class {
+  constructor(view) { this.decorations = visibleHeadingInk(view); }
+  update({ view, docChanged, viewportChanged, startState, state }) {
+    if (docChanged || viewportChanged || syntaxTree(startState) !== syntaxTree(state)) {
+      this.decorations = visibleHeadingInk(view);
+    }
+  }
+}, { decorations: plugin => plugin.decorations });
+
+export const literalProse = [rawMarkers, literalHeadings];
 
 // A join may move an untouched suggestion into the middle of a paragraph.
 // Literal-source edits also consume only the real file text. Remove surviving

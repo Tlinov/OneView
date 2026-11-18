@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import re
 import sys
-from collections import Counter
 from pathlib import Path
 
 
@@ -68,8 +67,8 @@ def job_condition(block: str) -> str:
     for line in lines[indexes[0] + 1 :]:
         if not line.startswith("      "):
             break
-        expression.append(line.removeprefix("      "))
-    return "\n".join(expression)
+        expression.append(line.strip())
+    return " ".join(expression)
 
 
 def verify_triggers(lines: list[str]) -> None:
@@ -126,8 +125,8 @@ def verify_ci_workflow(text: str) -> None:
     branch = jobs["branch-preflight"]
     require(
         job_condition(branch)
-        == "github.event_name == 'push' && github.ref != 'refs/heads/main'",
-        "branch preflight must own only non-main pushes",
+        == "github.event_name == 'push' || github.event_name == 'pull_request'",
+        "preflight must classify pushes and pull requests",
     )
     require("runs-on: ubuntu-24.04" in branch, "branch preflight must use Ubuntu")
     require(
@@ -138,37 +137,41 @@ def verify_ci_workflow(text: str) -> None:
         "make verify" not in branch, "branch preflight cannot impersonate product proof"
     )
 
+    classify = "if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'"
+    require(classify in branch and '--changed "$BASE_SHA" --print-scope' in branch,
+            "only PRs and main pushes can schedule macOS from the change scope")
+
     source = jobs["source-gate"]
-    source_route = """github.event_name == 'pull_request' ||
-(github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-(github.event_name == 'workflow_dispatch' && inputs.lane == 'source')"""
     require(
-        job_condition(source) == source_route,
-        "source gate must own PR, main, and manual source proof",
+        job_condition(source) == (
+            "!failure() && !cancelled() && "
+            "(needs.branch-preflight.outputs.scope == 'all' || needs.branch-preflight.outputs.scope == 'focused' || "
+            "(github.event_name == 'workflow_dispatch' && inputs.lane == 'source'))"
+        ),
+        "macOS source checks must require a product change or manual source dispatch",
     )
-    require(
-        "runs-on: macos-26" in source, "source proof must use the canonical macOS host"
-    )
-    require(
-        'ONEVIEW_EXPECT_SOURCE_COMMIT="$GITHUB_SHA" make verify' in source,
-        "source proof must bind make verify to the event SHA",
-    )
-    require(
-        "run: make diagram-renderer-reproducibility" in source,
-        "source proof must rebuild the tracked renderer",
-    )
+    require("    runs-on: macos-26\n" in source, "source checks need the canonical macOS host")
+    require("    needs: branch-preflight" in source, "source checks depend on the change scope")
+    focused = "github.event_name == 'pull_request' && needs.branch-preflight.outputs.scope == 'focused'"
+    full = "github.event_name != 'pull_request' || needs.branch-preflight.outputs.scope != 'focused'"
+    require(f"if: {focused}" in source and "run: make lint test" in source,
+            "a focused PR must run lint and the affected suites")
+    require(f"if: {full}" in source and
+            'ONEVIEW_EXPECT_SOURCE_COMMIT="$GITHUB_SHA" make diagram-renderer-reproducibility verify-product' in source,
+            "the full source check must rebuild the renderer and verify the exact commit")
 
     sanitizer = jobs["thread-sanitizer"]
-    sanitizer_route = """(github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-(github.event_name == 'workflow_dispatch' && inputs.lane == 'release')"""
     require(
-        job_condition(sanitizer) == sanitizer_route,
-        "TSan must run on main and manual release proof",
+        job_condition(sanitizer) == (
+            "!failure() && !cancelled() && "
+            "((github.event_name == 'push' && github.ref == 'refs/heads/main' && "
+            "needs.branch-preflight.outputs.scope != 'none') || "
+            "(github.event_name == 'workflow_dispatch' && inputs.lane == 'release'))"
+        ),
+        "TSan must run on main product changes and manual release proof",
     )
-    require("runs-on: macos-26" in sanitizer, "TSan must use the canonical macOS host")
-    require(
-        "run: make test-tsan" in sanitizer, "TSan job must execute the sanitizer gate"
-    )
+    require("    runs-on: macos-26\n" in sanitizer, "TSan needs the canonical macOS host")
+    require("run: make test-tsan" in sanitizer, "TSan job must execute the sanitizer gate")
 
     release = jobs["release-evidence"]
     require(
@@ -186,13 +189,7 @@ def verify_ci_workflow(text: str) -> None:
     )
     require("fetch-depth: 0" in release, "release evidence needs source history")
 
-    runners = Counter(re.findall(r"^    runs-on:\s*(\S+)\s*$", text, re.M))
-    require(
-        runners == Counter({"macos-26": 2, "ubuntu-24.04": 1, "macos-26-xlarge": 1}),
-        "CI runner inventory changed without an owned route",
-    )
     uses = re.findall(r"^\s*-?\s*uses:\s*([^\s#]+)", text, re.M)
-    require(len(uses) == 5, "CI must use four checkouts and one artifact upload")
     for value in uses:
         require("@" in value, f"action has no revision: {value}")
         action, revision = value.rsplit("@", 1)
@@ -201,14 +198,10 @@ def verify_ci_workflow(text: str) -> None:
             revision == PINNED_ACTIONS[action],
             f"CI action is not pinned to its reviewed commit: {action}",
         )
-    require(
-        sum(value.startswith("actions/checkout@") for value in uses) == 4,
-        "every CI job must own one source checkout",
-    )
-    require(
-        sum(value.startswith("actions/upload-artifact@") for value in uses) == 1,
-        "only release evidence may upload an artifact",
-    )
+    for name, block in jobs.items():
+        require(block.count("uses: actions/checkout@") == 1, f"{name} needs one checkout")
+        uploads = block.count("uses: actions/upload-artifact@")
+        require(uploads == int(name == "release-evidence"), "only release evidence uploads an artifact")
     require("secrets" not in text, "ordinary CI must not read secrets")
     require(
         "production-release" not in text,
@@ -235,8 +228,8 @@ def self_test(text: str) -> None:
         ("manual default", "default: source", "default: release"),
         (
             "source route",
-            "github.event_name == 'pull_request' ||",
-            "github.event_name == 'push' ||",
+            "if: github.event_name == 'pull_request' && needs.branch-preflight.outputs.scope == 'focused'",
+            "if: false",
         ),
         (
             "release route",

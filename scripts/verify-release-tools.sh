@@ -33,10 +33,9 @@ TREE_LINK="$(directory_tree_sha256 "$TREE_FIXTURE")"
 }
 /bin/rm -rf "$TREE_FIXTURE"
 trap - EXIT
+scripts/verify-source-preflight.py --self-test
 scripts/verify-ci-workflow.py --self-test
-scripts/verify-ci-workflow.py
 scripts/verify-release-workflow.py --self-test
-scripts/verify-release-workflow.py
 [[ "$(/usr/bin/grep -c 'validate_release_publication_contract' \
     .github/workflows/release.yml)" == 2 ]]
 CONFIRMATION_KEY='ONEVIEW_CONFIRM'_PUBLISH
@@ -50,9 +49,6 @@ fi
 /usr/bin/grep -Fq 'SWIFTFORMAT_VERSION="0.60.1"' scripts/install-source-check-tools.sh
 /usr/bin/grep -Fq 'SWIFTLINT_VERSION="0.63.2"' scripts/install-source-check-tools.sh
 /usr/bin/grep -Fq 'ACTIONLINT_VERSION="1.7.12"' scripts/install-source-check-tools.sh
-/usr/bin/grep -Fq 'run: make diagram-renderer-reproducibility' .github/workflows/ci.yml
-[[ "$(/usr/bin/grep -Fc 'ONEVIEW_EXPECT_SOURCE_COMMIT="$GITHUB_SHA" make' \
-    .github/workflows/ci.yml)" == 2 ]]
 [[ "$(/usr/bin/grep -Rh -c './scripts/install-source-check-tools.sh' \
     .github/workflows/ci.yml .github/workflows/release.yml | \
     /usr/bin/awk -F: '{ total += $NF } END { print total }')" == 3 ]]

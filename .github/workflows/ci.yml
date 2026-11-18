@@ -23,34 +23,58 @@ concurrency:
 
 jobs:
   branch-preflight:
-    if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
+    outputs:
+      scope: ${{ steps.changes.outputs.scope }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
       - name: Verify portable source contracts
         run: make source-preflight
+      - name: Select checks for this change
+        id: changes
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          scope=all
+          if git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            scope=$(./scripts/run-test-gates.py --changed "$BASE_SHA" --print-scope)
+          fi
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
 
   source-gate:
+    needs: branch-preflight
     if: >-
-      github.event_name == 'pull_request' ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' && inputs.lane == 'source')
+      !failure() && !cancelled() &&
+      (needs.branch-preflight.outputs.scope == 'all' || needs.branch-preflight.outputs.scope == 'focused' ||
+       (github.event_name == 'workflow_dispatch' && inputs.lane == 'source'))
     runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
       - name: Verify macOS 26 arm64 host
         run: ./scripts/verify-build-host.sh
       - name: Install source check tools
         run: ./scripts/install-source-check-tools.sh >> "$GITHUB_PATH"
-      - name: Rebuild tracked renderer from reviewed source
-        run: make diagram-renderer-reproducibility
+      - name: Check changed product behavior
+        if: github.event_name == 'pull_request' && needs.branch-preflight.outputs.scope == 'focused'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: make lint test
       - name: Verify source and packaged development app
-        run: ONEVIEW_EXPECT_SOURCE_COMMIT="$GITHUB_SHA" make verify
+        if: github.event_name != 'pull_request' || needs.branch-preflight.outputs.scope != 'focused'
+        run: ONEVIEW_EXPECT_SOURCE_COMMIT="$GITHUB_SHA" make diagram-renderer-reproducibility verify-product
 
   thread-sanitizer:
+    needs: branch-preflight
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' && inputs.lane == 'release')
+      !failure() && !cancelled() &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.branch-preflight.outputs.scope != 'none') ||
+       (github.event_name == 'workflow_dispatch' && inputs.lane == 'release'))
     runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

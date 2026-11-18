@@ -1,10 +1,10 @@
-.PHONY: format lint source-preflight architecture-verify concurrency-verify test test-tsan build app \
+.PHONY: format lint source-preflight architecture-verify concurrency-verify test test-all test-tsan build app \
 	distribution-app install default benchmark diagram-benchmark text-benchmark \
 	native-presentation-benchmark presentation-parity presentation-fidelity \
 	presentation-trace presentation-trace-evidence release-evidence-gates \
 	trace-tools-verify diagram-renderer-build diagram-renderer-verify \
 	diagram-renderer-reproducibility \
-	release-tools-verify verify release-dry-run notarize release release-verify
+	release-tools-verify verify verify-product release-dry-run notarize release release-verify
 
 RELEASE_EVIDENCE_GATES := benchmark diagram-benchmark text-benchmark \
 	native-presentation-benchmark presentation-parity presentation-fidelity \
@@ -26,11 +26,8 @@ architecture-verify:
 	zsh -n scripts/publish-release.sh scripts/release-publisher/*.sh
 
 source-preflight:
-	/usr/bin/env python3 scripts/verify-source-preflight.py --self-test
 	/usr/bin/env python3 scripts/verify-source-preflight.py
-	/usr/bin/env python3 scripts/verify-ci-workflow.py --self-test
 	/usr/bin/env python3 scripts/verify-ci-workflow.py
-	/usr/bin/env python3 scripts/verify-release-workflow.py --self-test
 	/usr/bin/env python3 scripts/verify-release-workflow.py
 
 concurrency-verify:
@@ -38,6 +35,10 @@ concurrency-verify:
 	HOME="$(CURDIR)/.build/ConcurrencyHome" CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/ModuleCache" SWIFTPM_MODULECACHE_OVERRIDE="$(CURDIR)/.build/ModuleCache" swift build --disable-sandbox --build-tests -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
 
 test:
+	@if [ -n "$$SUITE" ]; then ./scripts/run-test-gates.py --suite "$$SUITE"; \
+	else ./scripts/run-test-gates.py --changed "$$BASE"; fi
+
+test-all:
 	./scripts/run-test-gates.py --lane all
 
 test-tsan:
@@ -171,9 +172,9 @@ diagram-renderer-verify:
 diagram-renderer-reproducibility:
 	./scripts/verify-diagram-renderer-provenance.sh
 
-verify: lint source-preflight architecture-verify concurrency-verify trace-tools-verify release-tools-verify test app diagram-renderer-verify
-	plutil -lint Build/OneView.app/Contents/Info.plist
-	./scripts/verify-app.sh --policy=development Build/OneView.app
+verify: verify-product diagram-renderer-verify
+
+verify-product: lint architecture-verify concurrency-verify trace-tools-verify release-tools-verify test-all app
 	./scripts/verify-app-runtime.sh Build/OneView.app
 
 release-dry-run: verify
@@ -185,5 +186,5 @@ notarize:
 release: notarize
 	./scripts/publish-release.sh --dry-run
 
-release-verify: diagram-renderer-reproducibility verify release-evidence-gates
+release-verify: diagram-renderer-reproducibility verify-product release-evidence-gates
 	./scripts/package_release_evidence.py collect

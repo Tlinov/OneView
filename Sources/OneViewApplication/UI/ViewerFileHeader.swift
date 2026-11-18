@@ -29,7 +29,7 @@ struct ViewerFileHeader: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .fixedSize(horizontal: false, vertical: true)
-        .glassEffect(.regular.interactive(), in: Capsule())
+        .glassEffect(.regular, in: Capsule())
         .frame(maxWidth: 640, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, 80)

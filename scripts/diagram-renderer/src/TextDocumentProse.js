@@ -24,9 +24,11 @@ function inferredLevel(doc, line, title = line.text) {
 const suggest = StateEffect.define({
   map(range, changes) {
     const from = changes.mapPos(range.from, 1), to = changes.mapPos(range.to, -1);
-    return from < to ? { from, to } : undefined;
+    return from < to ? { ...range, from, to } : undefined;
   },
 });
+
+const makeAuthored = StateEffect.define();
 
 function projection(ranges, length) {
   return { ranges, omit: ChangeSet.of(ranges, length) };
@@ -35,11 +37,18 @@ function projection(ranges, length) {
 const suggestions = StateField.define({
   create: state => projection([], state.doc.length),
   update(previous, tr) {
-    if (!tr.docChanged && !tr.effects.some(effect => effect.is(suggest))) return previous;
-    const ranges = previous.ranges.filter(range => keepsSuggestion(tr, range)).map(range => ({
-      from: tr.changes.mapPos(range.from, 1), to: tr.changes.mapPos(range.to, -1),
-    }));
-    for (const effect of tr.effects) if (effect.is(suggest)) ranges.push(effect.value);
+    if (!tr.docChanged && !tr.effects.some(effect => effect.is(suggest) || effect.is(makeAuthored))) return previous;
+    const history = tr.isUserEvent("undo") || tr.isUserEvent("redo");
+    const ranges = previous.ranges.filter(range => history || keepsSuggestion(tr, range)).map(range => ({
+      ...range, from: tr.changes.mapPos(range.from, 1), to: tr.changes.mapPos(range.to, -1),
+    })).filter(range => range.from < range.to);
+    for (const effect of tr.effects) {
+      if (!effect.is(suggest) && !effect.is(makeAuthored)) continue;
+      const id = effect.is(suggest) ? effect.value.id : effect.value;
+      const index = ranges.findIndex(range => range.id === id);
+      if (index >= 0) ranges.splice(index, 1);
+      if (effect.is(suggest)) ranges.push(effect.value);
+    }
     ranges.sort((a, b) => a.from - b.from);
     return projection(ranges, tr.newDoc.length);
   },
@@ -67,9 +76,15 @@ function keepsSuggestion(tr, range) {
     inferredLevel(tr.newDoc, line, line.text.slice(length)) === length - 1;
 }
 
-const rememberSuggestions = invertedEffects.of(tr => tr.docChanged
-  ? tr.startState.field(suggestions).ranges.filter(range => !keepsSuggestion(tr, range)).map(range => suggest.of(range))
-  : []);
+const rememberSuggestions = invertedEffects.of(tr => {
+  if (!tr.docChanged) return [];
+  const previous = tr.startState.field(suggestions).ranges, next = tr.state.field(suggestions).ranges;
+  const before = new Set(previous.map(range => range.id)), after = new Set(next.map(range => range.id));
+  return [
+    ...previous.filter(range => !after.has(range.id)).map(range => suggest.of(range)),
+    ...next.filter(range => !before.has(range.id)).map(range => makeAuthored.of(range.id)),
+  ];
+});
 
 // Use Markdown's block parser to leave fenced code, Setext headings, tables and
 // quoted blocks alone. An uppercase numbered section may parse as a list item.
@@ -88,7 +103,7 @@ export function proseDocument(doc) {
   }
   if (!insertions.length) return {};
   const changes = ChangeSet.of(insertions, doc.length), ranges = [];
-  changes.iterChangedRanges((_a, _b, from, to) => ranges.push({ from, to }));
+  changes.iterChangedRanges((_a, _b, from, to) => ranges.push({ from, to, id: from }));
   return { changes, extensions: [suggestions.init(state => projection(ranges, state.doc.length)),
     rememberSuggestions, removeHiddenFragments] };
 }

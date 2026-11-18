@@ -184,8 +184,8 @@
       },
       {
         "artifact": "text-document-runtime.min.js",
-        "bytes": 152462,
-        "sha256": "541aebf0735f05eec91374cf4e5edd2ba4b8e5ac14896d8c700429379b9b305c",
+        "bytes": 152973,
+        "sha256": "8937e612df964919d9c86369430f01e4bc611d9f9ec0cb5c6f043d2300586510",
         "entryPoint": "scripts/diagram-renderer/src/TextDocumentRuntime.js",
         "imports": [
           "text-document-chunk-BTMV2S2F.js",
@@ -485,13 +485,13 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentLineEndings.js",
-      "bytes": 3482,
-      "sha256": "ee9c692e207c537c809eea0e6eaa8d3f4916e290cf17a18b68f8314b8d844e6e"
+      "bytes": 3717,
+      "sha256": "8be346cac59fb6131a44aa911de43ef4e2dc7d30b6f25f7ec41c491ee9613418"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentProse.js",
-      "bytes": 7599,
-      "sha256": "62c89603f3e36c8c9984ac4d32d6b660d44cedc2742032a2e0a6c7943841591c"
+      "bytes": 8382,
+      "sha256": "7bd082549c5b00516b12e96504b63c569721ae37660c162fbbc20c88b4a00c66"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentReading.js",

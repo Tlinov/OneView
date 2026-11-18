@@ -21,7 +21,13 @@ const restoreEnding = StateEffect.define({
 const exceptions = StateField.define({
   create() { return RangeSet.empty; },
   update(previous, tr) {
-    let ranges = previous.map(tr.changes);
+    let ranges = previous;
+    if (ranges.size) tr.changes.iterChangedRanges((from, to) => {
+      if (to > from) ranges = ranges.update({
+        filterFrom: from, filterTo: to, filter: (at, end) => at < from || end > to,
+      });
+    });
+    ranges = ranges.map(tr.changes);
     const restored = tr.effects.filter(effect => effect.is(restoreEnding)).map(effect => effect.value);
     if (restored.length) ranges = ranges.update({ add: restored, sort: true });
     return ranges;

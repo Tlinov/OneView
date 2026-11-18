@@ -37,9 +37,22 @@ export function verifyProseEditing() {
   assert.equal(storedText(open(file)), file)
   assert.ok(undo(target))
   assert.equal(file, original)
+  target.dispatch(state.update({ effects: presentation.reconfigure(literalProse) }))
   assert.ok(redo(target))
   assert.equal(file, '## ' + original)
+  target.dispatch(state.update({ effects: presentation.reconfigure([]) }))
   assert.ok(undo(target))
+
+  edit({ from: state.doc.line(5).to, insert: ' проекта' })
+  const renamed = original.replace('Назначение', '### Назначение проекта')
+  assert.equal(file, renamed)
+  target.dispatch(state.update({ effects: presentation.reconfigure(literalProse) }))
+  assert.ok(undo(target))
+  assert.equal(file, original)
+  assert.ok(redo(target))
+  assert.equal(file, renamed)
+  assert.ok(undo(target))
+  target.dispatch(state.update({ effects: presentation.reconfigure([]) }))
 
   edit({ from: state.doc.line(3).to, to: state.doc.line(5).from })
   assert.equal(file, original.replace('Абзац.\r\n\r\nНазначение', 'Абзац.Назначение'))
@@ -56,6 +69,12 @@ export function verifyProseEditing() {
   assert.ok(undo(target))
   assert.equal(file, original)
   assert.ok(redo(target))
+  assert.equal(file, original.replace('Назначение', 'Назначение проекта'))
+
+  const joined = state.doc.line(2).to
+  edit({ from: joined, to: joined + 1, insert: ' — ' })
+  assert.equal(file, original.replace('Назначение', 'Назначение проекта').replace('🙂\n', '🙂 — '))
+  assert.ok(undo(target))
   assert.equal(file, original.replace('Назначение', 'Назначение проекта'))
 
   const markdown = '# TITLE\n\n~~~\n\n1. EXAMPLE\n\n~~~\n\nSetext\n------\n'

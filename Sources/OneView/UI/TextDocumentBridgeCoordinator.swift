@@ -72,6 +72,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
                 revision: revisionHighWatermark,
                 source: update.source,
                 presentationProfile: update.presentationProfile,
+                viewMode: update.viewMode,
                 documentBaseURL: documentRoot,
                 resourceBaseURL: resourceBaseURL,
                 isEditable: update.isEditable

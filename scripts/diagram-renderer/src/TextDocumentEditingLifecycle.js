@@ -1,5 +1,5 @@
 import { sourceFocus } from "./TextDocumentSourceBlocks.js";
-import { sourcePosition, storedChanges } from "./TextDocumentProse.js";
+import { editorPosition, literalDocument, sourcePosition, storedChanges, storedText } from "./TextDocumentProse.js";
 import { redo, undo } from "@codemirror/commands";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState } from "@codemirror/state";
@@ -189,7 +189,30 @@ class TextDocumentEditingMethods {
 
   find(query, backwards = false) {
     if (typeof query !== "string" || query.length === 0) return false;
-    this.view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: query })) });
+    const state = this.view.state;
+    const search = new SearchQuery({ search: query, literal: this.displayMode === "source" });
+    const doc = this.displayMode === "source" ? literalDocument(state) : state.doc;
+    // A TXT that has already been formatted can carry inferred prefixes in
+    // editor coordinates. Search the file exactly as the source view displays it.
+    if (doc !== state.doc) {
+      const selected = state.selection.main;
+      const start = sourcePosition(state, backwards ? selected.from : selected.to);
+      const ranges = backwards ? [[0, start], [start, doc.length]] : [[start, doc.length], [0, start]];
+      for (const [from, to] of ranges) {
+        let match;
+        for (const result of search.getCursor(doc, from, to)) {
+          match = result;
+          if (!backwards) break;
+        }
+        if (match) {
+          this.view.dispatch({ selection: EditorSelection.range(editorPosition(state, match.from), editorPosition(state, match.to)),
+            scrollIntoView: true, userEvent: "select.search" });
+          return true;
+        }
+      }
+      return false;
+    }
+    this.view.dispatch({ effects: setSearchQuery.of(search) });
     return backwards ? findPrevious(this.view) : findNext(this.view);
   }
 
@@ -233,7 +256,8 @@ class TextDocumentEditingMethods {
       source: this.source,
       sourceLength: sourcePosition(this.view.state, this.view.state.doc.length),
       selection: Object.fromEntries(["from", "to", "head"].map(key => [key, sourcePosition(this.view.state, selection[key])])),
-      selectedText: this.view.state.sliceDoc(selection.from, selection.to),
+      selectedText: this.displayMode === "source" ? storedText(this.view.state, selection.from, selection.to)
+        : this.view.state.sliceDoc(selection.from, selection.to),
       editorCount: this.parent.querySelectorAll(".cm-editor").length,
       editable: this.isEditable,
       profile: this.profile,

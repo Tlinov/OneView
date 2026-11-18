@@ -41,7 +41,7 @@ struct TextDocumentViewerChrome: View {
 
     @ViewBuilder
     private var actionBar: some View {
-        if inputState.isEditingDocument, presentation.supportsMarkdownFormatting {
+        if inputState.isEditingDocument, presentation.viewMode == .automatic, presentation.supportsMarkdownFormatting {
             markdownFormattingBar
         }
     }
@@ -161,6 +161,30 @@ struct TextDocumentViewerChrome: View {
 
     private func formattingLabel(_ command: TextDocumentFormattingCommand) -> String {
         OneViewL10n.string(textFormattingLabelKeys[command] ?? "text.format.toolbar")
+    }
+}
+
+struct TextViewModePicker: View {
+    @EnvironmentObject private var viewer: ViewerModel
+    @ObservedObject var presentation: TextPresentationController
+
+    var body: some View {
+        if presentation.offersTextViews {
+            Picker(OneViewL10n.string("text.view.mode"), selection: Binding(
+                get: { presentation.viewMode }, set: viewer.selectTextViewMode
+            )) {
+                Text(OneViewL10n.string("text.view.reading")).tag(TextDocumentViewMode.automatic)
+                Text(OneViewL10n.string("text.view.source")).tag(TextDocumentViewMode.source)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+            .fixedSize()
+            .disabled(viewer.pendingAsset != nil)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(OneViewL10n.string("text.view.mode"))
+            .accessibilityIdentifier("viewer.text.viewMode")
+        }
     }
 }
 

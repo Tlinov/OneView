@@ -22,6 +22,7 @@ package struct PresentationCandidateOptions {
     package var autoplayVideos = false
     package var svgScriptPolicy = SVGScriptPolicy.isolated
     package var textAllowsEditing = true
+    package var textViewMode = TextDocumentViewMode.automatic
     package var textPresentation: TextPresentationController?
     package var textViewportMemory = TextDocumentViewportMemory()
     package var reuseMatchingTextDocument = false
@@ -353,7 +354,8 @@ private extension PresentationCandidateFactory {
             preparation: {
                 try await controller.prepareReplacement(
                     document,
-                    allowsEditing: options.textAllowsEditing
+                    allowsEditing: options.textAllowsEditing,
+                    viewMode: options.textViewMode
                 )
             },
             commitPreparation: {

@@ -1,7 +1,9 @@
 import { markdownMarkerEnd } from "./TextDocumentLivePreview.js";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
-import { editorPosition, sourcePosition, storedText } from "./TextDocumentProse.js";
+import { editorPosition, prepareProseView, sourcePosition, storedText } from "./TextDocumentProse.js";
+import { Transaction } from "@codemirror/state";
+import { plainProse } from "./TextDocumentEditorSupport.js";
 import { exactText } from "./TextDocumentLineEndings.js";
 import { compactReferenceLabel, referenceRanges } from "./MarkdownReferencePresentation.js";
 import { linkLabelRange } from "./MarkdownReferenceResolver.js";
@@ -10,15 +12,23 @@ export async function setDocumentView(editor, mode, id) {
   if (!["automatic", "source"].includes(mode) || id !== editor.context?.documentID) return false;
   const request = ++editor.viewModeRequest;
   if (mode === editor.displayMode) return true;
-  const language = mode === "source" && editor.profile.language === "plain" ? [] : await editor.languageExtension(editor.profile);
+  const language = await editor.languageExtension(editor.profile, mode);
   if (request !== editor.viewModeRequest || id !== editor.context?.documentID) return false;
+  const state = editor.view.state;
+  const prose = mode === "automatic" && plainProse(editor.profile) ? prepareProseView(state) : {};
+  const doc = prose.changes?.apply(state.doc) ?? state.doc;
   const scroll = editor.view.scrollSnapshot();
   editor.displayMode = mode;
-  editor.view.dispatch({ effects: [
-    editor.presentationCompartment.reconfigure(editor.presentationExtensions(editor.profile, language, editor.vocabulary, mode, editor.view.state.doc)),
-    scroll,
-  ] });
-  if (mode !== "source") editor.scheduleLocalDiagramRender();
+  editor.localRenderToken++;
+  const effects = [editor.presentationCompartment.reconfigure(
+    editor.presentationExtensions(editor.profile, language, editor.vocabulary, mode, doc)
+  ), prose.changes ? scroll.map(prose.changes) : scroll];
+  if (prose.effects) effects.push(...prose.effects);
+  editor.view.dispatch({ changes: prose.changes, effects, annotations: Transaction.addToHistory.of(false) });
+  if (mode === "automatic") {
+    editor.refreshPreview();
+    editor.scheduleLocalDiagramRender();
+  }
   return true;
 }
 

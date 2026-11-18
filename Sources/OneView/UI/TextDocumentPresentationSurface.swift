@@ -24,6 +24,7 @@ struct TextDocumentSurfaceUpdate {
     let source: String
     let sourceRevision: Int
     let presentationProfile: TextDocumentPresentationProfile
+    let viewMode: TextDocumentViewMode
     let documentURL: URL
     let isEditable: Bool
     let applyEdits: @MainActor ([TextDocumentEdit], Bool) -> Bool
@@ -41,11 +42,13 @@ struct TextDocumentSurfaceUpdate {
     init(
         _ document: EditableTextDocument,
         allowsEditing: Bool,
+        viewMode: TextDocumentViewMode = .automatic,
         replaceSourceOverride: (@MainActor (String) -> Bool)? = nil
     ) {
         source = document.source
         sourceRevision = document.sourceRevision
         presentationProfile = document.format.presentationProfile
+        self.viewMode = viewMode
         documentURL = document.url
         isEditable = allowsEditing
         applyEdits = { edits, composing in

@@ -51,7 +51,9 @@ function validate(payload) {
   if (documentBase.protocol !== "file:" || resourceBase.protocol !== "oneview-document:") {
     throw new TypeError("Document resource context uses an unsupported scheme");
   }
-  return { ...payload, vocabulary: validateVocabulary(payload.vocabulary) };
+  const viewMode = payload.viewMode ?? "automatic";
+  if (viewMode !== "automatic" && viewMode !== "source") throw new TypeError("Invalid text view mode");
+  return { ...payload, viewMode, vocabulary: validateVocabulary(payload.vocabulary) };
 }
 
 function validateVocabulary(raw) {

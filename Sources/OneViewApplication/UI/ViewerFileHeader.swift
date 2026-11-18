@@ -13,6 +13,9 @@ struct ViewerFileHeader: View {
             ViewerFileIdentityControl(asset: asset, presentation: presentation)
                 .frame(minWidth: 28, alignment: .leading)
             if let pdfControls { pdfControls.inlineControls }
+            if case let .text(text) = presentation {
+                TextViewModePicker(presentation: text)
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     if let label = Self.positionLabel(context: viewer.visibleFileContext) {

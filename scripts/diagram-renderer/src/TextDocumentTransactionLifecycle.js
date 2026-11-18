@@ -11,9 +11,10 @@ class TextDocumentTransactionMethods {
     this.preparationRevision = payload.revision;
     this.pendingRevision = Math.max(this.pendingRevision, payload.revision);
     const profile = validateProfile(payload.presentationProfile);
+    const mode = payload.viewMode;
     const vocabulary = payload.vocabulary;
     const requestRevision = payload.revision;
-    const languageExtension = await this.languageExtension(profile);
+    const languageExtension = await this.languageExtension(profile, mode);
     if (requestRevision !== this.preparationRevision) return this.result("stale");
 
     const nextState = this.createState(
@@ -21,12 +22,13 @@ class TextDocumentTransactionMethods {
       profile,
       languageExtension,
       false,
-      vocabulary
+      vocabulary,
+      mode
     );
-    if (readsMarkdown(profile)) {
+    if (mode === "automatic" && readsMarkdown(profile)) {
       ensureSyntaxTree(nextState, nextState.doc.length, 250);
     }
-    const blocks = mermaidBlocks(nextState, readsMarkdown(profile) ? { kind: "markdown" } : profile);
+    const blocks = mode === "source" ? [] : mermaidBlocks(nextState, readsMarkdown(profile) ? { kind: "markdown" } : profile);
     const diagramResults = await this.renderDiagrams(blocks, requestRevision, vocabulary);
     if (requestRevision !== this.preparationRevision) return this.result("stale");
 
@@ -177,7 +179,7 @@ class TextDocumentTransactionMethods {
     if (this.context?.documentID !== candidate.payload.documentID) this.view.contentDOM.blur();
     this.context = candidate.payload;
     this.profile = candidate.profile;
-    this.displayMode = "automatic";
+    this.displayMode = candidate.payload.viewMode;
     this.vocabulary = candidate.vocabulary;
     this.diagramBlocks = candidate.blocks;
     this.diagramResults = candidate.diagramResults;

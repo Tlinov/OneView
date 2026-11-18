@@ -81,6 +81,7 @@ struct TextDocumentBridgeDocument {
     let revision: Int
     let source: String
     let presentationProfile: TextDocumentPresentationProfile
+    let viewMode: TextDocumentViewMode
     let documentBaseURL: URL
     let resourceBaseURL: URL
     let isEditable: Bool
@@ -91,6 +92,7 @@ struct TextDocumentBridgeDocument {
         revision: Int,
         source: String,
         presentationProfile: TextDocumentPresentationProfile,
+        viewMode: TextDocumentViewMode = .automatic,
         documentBaseURL: URL,
         resourceBaseURL: URL,
         isEditable: Bool,
@@ -100,6 +102,7 @@ struct TextDocumentBridgeDocument {
         self.revision = revision
         self.source = source
         self.presentationProfile = presentationProfile
+        self.viewMode = viewMode
         self.documentBaseURL = documentBaseURL
         self.resourceBaseURL = resourceBaseURL
         self.isEditable = isEditable
@@ -113,6 +116,7 @@ struct TextDocumentBridgeDocument {
             "revision": revision,
             "source": source,
             "presentationProfile": presentationProfile.bridgePayload,
+            "viewMode": viewMode.rawValue,
             "documentBaseURL": documentBaseURL.absoluteString,
             "resourceBaseURL": resourceBaseURL.absoluteString,
             "isEditable": isEditable,

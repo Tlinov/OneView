@@ -3,7 +3,7 @@ import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { markdown } from "@codemirror/lang-markdown";
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { search } from "@codemirror/search";
-import { dropCursor, EditorView, highlightActiveLine, keymap } from "@codemirror/view";
+import { dropCursor, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { GFM } from "@lezer/markdown";
 import { livePreviewExtension } from "./TextDocumentLivePreview.js";
@@ -16,8 +16,8 @@ import { documentText, exactText } from "./TextDocumentLineEndings.js";
 import { plainProse, readsMarkdown, profileWrapsLines } from "./TextDocumentEditorSupport.js";
 
 class TextDocumentConfigurationMethods {
-  createState(source, profile, languageExtension, editable, vocabulary) {
-    const text = documentText(source, plainProse(profile) ? proseDocument : undefined);
+  createState(source, profile, languageExtension, editable, vocabulary, mode = "automatic") {
+    const text = documentText(source, plainProse(profile) && mode === "automatic" ? proseDocument : undefined);
     return EditorState.create({
       doc: text.doc,
       selection: EditorSelection.cursor(0),
@@ -49,7 +49,7 @@ class TextDocumentConfigurationMethods {
         this.editableCompartment.of(EditorView.editable.of(editable)),
         this.readOnlyCompartment.of(EditorState.readOnly.of(!editable)),
         this.wrapCompartment.of(profileWrapsLines(profile) ? EditorView.lineWrapping : []),
-        this.presentationCompartment.of(this.presentationExtensions(profile, languageExtension, vocabulary, "automatic", text.doc)),
+        this.presentationCompartment.of(this.presentationExtensions(profile, languageExtension, vocabulary, mode, text.doc)),
         EditorView.updateListener.of((update) => this.receiveViewUpdate(update)),
         EditorView.domEventHandlers({
           contextmenu: event => this.showReferenceMenu(event),
@@ -82,14 +82,17 @@ class TextDocumentConfigurationMethods {
   presentationExtensions(profile, language, vocabulary, mode, doc) {
     const isMarkdown = readsMarkdown(profile) && mode !== "source";
     const grammar = isMarkdown && plainProse(profile) ? proseMarkdownLanguage(doc, language) : language;
-    const extensions = [EditorView.editorAttributes.of({ "data-oneview-typography": isMarkdown ? "prose" : "code" }), grammar];
-    if (mode === "source") return plainProse(profile) ? [...extensions, literalProse] : extensions;
+    const extensions = [EditorView.editorAttributes.of({
+      "data-oneview-typography": isMarkdown ? "prose" : "code", "data-oneview-view": mode,
+    }), grammar];
+    if (mode === "source") return [...extensions, lineNumbers(), plainProse(profile) ? literalProse : []];
     if (isMarkdown) return [...extensions, activeSourceBlocks, tableEditing, livePreviewExtension(this, vocabulary)];
     if (profile.kind === "mermaid") return [...extensions, livePreviewExtension(this, vocabulary, true)];
     return extensions;
   }
 
-  async languageExtension(profile) {
+  async languageExtension(profile, mode = "automatic") {
+    if (mode === "source" && plainProse(profile)) return [];
     if (readsMarkdown(profile)) return markdown({ extensions: [GFM, wikiLinks] });
     if (profile.kind !== "source") return [];
     return this.languageRegistry.extension(profile.language);
@@ -180,6 +183,14 @@ const editorTheme = EditorView.theme({
   },
   "&[data-oneview-typography=code] .cm-scroller": { fontFamily: "'SFMono-Regular', Menlo, monospace", lineHeight: "1.5" },
   "&[data-oneview-typography=code] .cm-content": { tabSize: "4" },
+  "&[data-oneview-view=source] .cm-content": {
+    flexGrow: "1 !important", flexBasis: "0 !important", width: "auto !important", minWidth: "0",
+    margin: "0", padding: "64px 18px 88px 12px",
+  },
+  "&[data-oneview-view=source] .cm-gutters": {
+    backgroundColor: "var(--paper)", color: "var(--muted)", borderColor: "var(--line)", fontVariantNumeric: "tabular-nums",
+  },
+  "&[data-oneview-view=source] .cm-lineNumbers .cm-gutterElement": { padding: "0 9px 0 12px" },
   ".oneview-heading": {
     color: "var(--ink)",
     fontWeight: "700",

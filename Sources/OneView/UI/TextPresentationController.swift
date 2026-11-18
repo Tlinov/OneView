@@ -92,6 +92,7 @@ package final class TextPresentationController: ObservableObject {
     func prepareReplacement(
         _ nextDocument: EditableTextDocument,
         allowsEditing: Bool = true,
+        viewMode: TextDocumentViewMode = .automatic,
         replaceSourceOverride: (@MainActor (String) -> Bool)? = nil
     ) async throws {
         guard !isInvalidated else { throw CancellationError() }
@@ -105,6 +106,7 @@ package final class TextPresentationController: ObservableObject {
         let update = TextDocumentSurfaceUpdate(
             nextDocument,
             allowsEditing: allowsEditing,
+            viewMode: viewMode,
             replaceSourceOverride: replaceSourceOverride
         )
         let flightID = UUID()
@@ -193,7 +195,7 @@ package final class TextPresentationController: ObservableObject {
         requestedAllowsEditing = replacement.allowsEditing
         editTransitionIsActive = false
         rendererUpdateWasDeferred = false
-        viewMode = .automatic
+        viewMode = replacement.candidate.document.viewMode
         document = nextDocument
         activeReplaceSourceOverride = replacement.replaceSourceOverride
         preparedReplacement = nil
@@ -270,6 +272,7 @@ package final class TextPresentationController: ObservableObject {
         let update = TextDocumentSurfaceUpdate(
             document,
             allowsEditing: allowsEditing,
+            viewMode: viewMode,
             replaceSourceOverride: activeReplaceSourceOverride
         )
         let requiresRendererUpdate = surface.updateActive(
@@ -294,6 +297,7 @@ package final class TextPresentationController: ObservableObject {
                 try await prepareReplacement(
                     document,
                     allowsEditing: allowsEditing,
+                    viewMode: viewMode,
                     replaceSourceOverride: activeReplaceSourceOverride
                 )
                 try Task.checkCancellation()
@@ -306,6 +310,7 @@ package final class TextPresentationController: ObservableObject {
                     TextDocumentSurfaceUpdate(
                         document,
                         allowsEditing: allowsEditing,
+                        viewMode: viewMode,
                         replaceSourceOverride: activeReplaceSourceOverride
                     ),
                     behavior: behavior

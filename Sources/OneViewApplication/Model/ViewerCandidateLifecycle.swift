@@ -137,6 +137,7 @@ extension ViewerModel {
         options.autoplayVideos = preferences.autoplayVideos
         options.svgScriptPolicy = preferences.svgScriptPolicy
         options.textPresentation = currentTextPresentation
+        options.textViewMode = preferences.textViewMode
         options.textViewportMemory = textDocumentViewportMemory
         options.sessionFailure = { [weak self] presentation, error in
             self?.handleSessionFailure(presentation, error: error)

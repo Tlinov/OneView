@@ -1,8 +1,6 @@
 import AppKit
 import WebKit
 
-package enum TextDocumentViewMode: String { case automatic, source }
-
 package struct TextReadingPosition: Equatable {
     let position: Int
     let top: Double
@@ -15,12 +13,16 @@ package extension TextPresentationController {
     }
 
     var offersTextViews: Bool {
-        document?.format == .markdown || document?.format == .source(.plain)
+        document != nil
     }
 
-    func setViewMode(_ mode: TextDocumentViewMode) async {
-        guard offersTextViews else { return }
-        if await readingCommand("setDocumentView", argument: mode.rawValue) as? Bool == true { viewMode = mode }
+    @discardableResult
+    func setViewMode(_ mode: TextDocumentViewMode) async -> Bool {
+        guard offersTextViews,
+              await readingCommand("setDocumentView", argument: mode.rawValue) as? Bool == true
+        else { return false }
+        viewMode = mode
+        return true
     }
 
     func copyDisplayedSelection() async {

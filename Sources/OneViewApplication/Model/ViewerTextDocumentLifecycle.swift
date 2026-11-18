@@ -67,6 +67,12 @@ extension ViewerModel {
         currentTextPresentation?.document
     }
 
+    func selectTextViewMode(_ mode: TextDocumentViewMode) {
+        guard pendingAsset == nil, let text = currentTextPresentation, text.offersTextViews else { return }
+        preferences.textViewMode = mode
+        Task { await text.setViewMode(mode) }
+    }
+
     func transitionAfterSavingCurrentDocument(
         _ transition: @escaping @MainActor () -> Void
     ) {

@@ -29,6 +29,7 @@ const suggest = StateEffect.define({
 });
 
 const makeAuthored = StateEffect.define();
+const installSuggestions = StateEffect.define();
 
 function projection(ranges, length) {
   return { ranges, omit: ChangeSet.of(ranges, length) };
@@ -37,6 +38,8 @@ function projection(ranges, length) {
 const suggestions = StateField.define({
   create: state => projection([], state.doc.length),
   update(previous, tr) {
+    const installed = tr.effects.find(effect => effect.is(installSuggestions));
+    if (installed) return projection(installed.value, tr.newDoc.length);
     if (!tr.docChanged && !tr.effects.some(effect => effect.is(suggest) || effect.is(makeAuthored))) return previous;
     const history = tr.isUserEvent("undo") || tr.isUserEvent("redo");
     const ranges = previous.ranges.filter(range => history || keepsSuggestion(tr, range)).map(range => ({
@@ -88,7 +91,7 @@ const rememberSuggestions = invertedEffects.of(tr => {
 
 // Use Markdown's block parser to leave fenced code, Setext headings, tables and
 // quoted blocks alone. An uppercase numbered section may parse as a list item.
-export function proseDocument(doc) {
+function inferredMarkers(doc) {
   const insertions = [];
   let tree;
   for (let number = 1; number <= doc.lines; number++) {
@@ -101,14 +104,37 @@ export function proseDocument(doc) {
       insertions.push({ from: line.from, insert: "#".repeat(level) + " " });
     }
   }
-  if (!insertions.length) return {};
+  if (!insertions.length) return null;
   const changes = ChangeSet.of(insertions, doc.length), ranges = [];
   changes.iterChangedRanges((_a, _b, from, to) => ranges.push({ from, to, id: from }));
-  return { changes, extensions: [suggestions.init(state => projection(ranges, state.doc.length)),
+  return { changes, ranges };
+}
+
+export function proseDocument(doc) {
+  const markers = inferredMarkers(doc);
+  if (!markers) return {};
+  return { changes: markers.changes, extensions: [suggestions.init(state => projection(markers.ranges, state.doc.length)),
     rememberSuggestions, removeHiddenFragments] };
 }
 
 function omitted(state) { return state.field(suggestions, false)?.omit; }
+
+export function prepareProseView(state) {
+  if (state.field(suggestions, false)) return {};
+  const markers = inferredMarkers(state.doc);
+  if (!markers) return {};
+  // Newly installed fields are initialized against the old document. Record
+  // each inferred range in the coordinates after the insertion.
+  return { changes: markers.changes, effects: [
+    StateEffect.appendConfig.of([suggestions, rememberSuggestions, removeHiddenFragments]),
+    installSuggestions.of(markers.ranges),
+  ] };
+}
+
+export function literalDocument(state) {
+  const omit = omitted(state);
+  return omit && !omit.empty ? omit.apply(state.doc) : state.doc;
+}
 
 export function sourcePosition(state, pos) {
   return omitted(state)?.mapPos(pos) ?? pos;
@@ -135,8 +161,8 @@ export function storedText(state, from = 0, to = state.doc.length) {
 
 export function storedChanges(before, after, edits) {
   const old = omitted(before), next = omitted(after);
-  const delta = old && (!old.empty || !next.empty)
-    ? old.invert(before.doc).compose(edits).compose(next) : edits;
+  let delta = old && !old.empty ? old.invert(before.doc).compose(edits) : edits;
+  if (next && !next.empty) delta = delta.compose(next);
   const result = [];
   function offset(pos) {
     const at = editorPosition(before, pos);

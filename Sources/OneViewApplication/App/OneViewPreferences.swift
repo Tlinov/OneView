@@ -10,6 +10,7 @@ final class OneViewPreferences {
         static let folderNavigationMode = prefix + "folderNavigationMode"
         static let windowBrowsingBehavior = prefix + "windowBrowsingBehavior"
         static let zoomBehavior = prefix + "zoomBehavior"
+        static let textViewMode = prefix + "textViewMode"
         static let autoplayAnimations = prefix + "autoplayAnimations"
         static let autoplayVideos = prefix + "autoplayVideos"
         static let svgScriptPolicy = prefix + "svgScriptPolicy"
@@ -32,6 +33,10 @@ final class OneViewPreferences {
 
     var zoomBehavior: ViewerZoomBehavior {
         didSet { defaults?.set(zoomBehavior.rawValue, forKey: Key.zoomBehavior) }
+    }
+
+    var textViewMode: TextDocumentViewMode {
+        didSet { defaults?.set(textViewMode.rawValue, forKey: Key.textViewMode) }
     }
 
     var autoplayAnimations: Bool {
@@ -66,6 +71,8 @@ final class OneViewPreferences {
 
     init(defaults: UserDefaults? = nil) {
         self.defaults = defaults
+        textViewMode = defaults?.string(forKey: Key.textViewMode)
+            .flatMap(TextDocumentViewMode.init(rawValue:)) ?? .automatic
         let fallback = ViewerBehaviorSnapshot.defaults
         folderNavigationMode = defaults
             .flatMap { $0.string(forKey: Key.folderNavigationMode) }
@@ -125,6 +132,7 @@ final class OneViewPreferences {
     }
 
     func resetBehavior() {
+        textViewMode = .automatic
         let fallback = ViewerBehaviorSnapshot.defaults
         folderNavigationMode = fallback.folderNavigationMode
         windowBrowsingBehavior = fallback.windowBrowsingBehavior

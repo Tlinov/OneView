@@ -17,6 +17,12 @@ final class SVGCanvasView: NSView {
 
     let inputSurface = CanvasImageView()
     private let webView: WKWebView
+    private var openingCover: NSImageView?
+
+    var showsOpeningImage: Bool {
+        openingCover != nil
+    }
+
     var confirmWindowFrame: WindowFrameConfirmation?
     private(set) var intendedMagnification: CGFloat = 1
     private(set) var presentsInteractiveDocument = false
@@ -79,6 +85,24 @@ final class SVGCanvasView: NSView {
             webView.layoutSubtreeIfNeeded()
         }
         if inputSurface.frame != bounds { inputSurface.frame = bounds }
+    }
+
+    func showOpeningImage(_ image: CGImage) {
+        let cover = NSImageView(frame: bounds)
+        cover.image = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        cover.imageScaling = .scaleAxesIndependently
+        cover.autoresizingMask = [.width, .height]
+        cover.setAccessibilityElement(false)
+        webView.alphaValue = 0
+        addSubview(cover, positioned: .below, relativeTo: inputSurface)
+        openingCover = cover
+    }
+
+    func removeOpeningImage() {
+        guard let cover = openingCover else { return }
+        webView.alphaValue = 1
+        cover.removeFromSuperview()
+        openingCover = nil
     }
 
     var renderingView: WKWebView {

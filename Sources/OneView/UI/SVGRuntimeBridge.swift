@@ -19,20 +19,24 @@ final class SVGRuntimeBridge {
     private let hasAuthoredScript: Bool
     private let hasDeclarativeAnimation: Bool
     private let hasAuthoredInteraction: Bool
+    private let usesOpeningImage: Bool
 
     init(
         webView: WKWebView,
         frameProbe: WebKitFrameProbe,
         scriptPolicy: SVGScriptPolicy,
-        source: SVGPreparedSource
+        source: SVGPreparedSource,
+        usesOpeningImage: Bool
     ) {
         self.webView = webView
+        self.usesOpeningImage = usesOpeningImage
         self.frameProbe = frameProbe
         allowsJavaScript = scriptPolicy.allowsJavaScript
         hasAuthoredScript = source.hasAuthoredScript
         hasDeclarativeAnimation = source.hasDeclarativeAnimation
         hasAuthoredInteraction = source.hasAuthoredInteraction
         let viewportSize = source.sourceGeometry.naturalPointSize(backingScale: 1)
+        if usesOpeningImage { SVGOpeningImage.install(in: webView, size: viewportSize) }
         webView.configuration.userContentController.addUserScript(
             WKUserScript(
                 source: Self.viewportStyle(for: viewportSize),
@@ -43,6 +47,12 @@ final class SVGRuntimeBridge {
     }
 
     func state(deadline: PresentationReadinessDeadline) async throws -> SVGRuntimeState {
+        if usesOpeningImage {
+            _ = try await frameProbe.callAsyncJavaScript(
+                "return await window.__oneviewOpeningImage?.ready ?? false;",
+                in: webView, timeout: deadline.remaining()
+            )
+        }
         while true {
             let value = try await frameProbe.evaluateJavaScript(
                 stateScript,
@@ -94,7 +104,8 @@ final class SVGRuntimeBridge {
           const svgDocument = document;
           const svgWindow = window;
           const root = svgDocument.documentElement;
-          if (svgDocument.readyState !== 'complete'
+          const opening = \(usesOpeningImage ? "svgWindow.__oneviewOpeningImage" : "null");
+          if ((opening && !opening.canvas) || svgDocument.readyState !== 'complete'
               || !root
               || root.localName?.toLowerCase() !== 'svg') {
             return { ready: false, hasAnimation: false, hasInteraction: false };
@@ -119,9 +130,10 @@ final class SVGRuntimeBridge {
           const paint = performance.getEntriesByName('first-contentful-paint', 'paint')[0];
           return {
             ready: true,
-            hasLoadedContentPaint: Boolean(svgWindow.__oneviewViewportStyle && navigation?.loadEventEnd > 0
+            hasLoadedContentPaint: Boolean(opening?.painted || (svgWindow.__oneviewViewportStyle
+              && navigation?.loadEventEnd > 0
               && paint?.startTime >= navigation.loadEventEnd && svgDocument.fonts?.status === 'loaded'
-              && performance.getEntriesByType('resource').length === 0),
+              && performance.getEntriesByType('resource').length === 0)),
             hasAnimation: Boolean(declarativeAnimation || animations.length),
             hasInteraction: Boolean(
               authoredInteraction || authoredScript || interactiveStyle
@@ -132,7 +144,12 @@ final class SVGRuntimeBridge {
     }
 
     func evaluateInDocument(_ expression: String, timeout: Duration) async throws -> Any? {
-        try await frameProbe.evaluateJavaScript(
+        if usesOpeningImage {
+            _ = try await frameProbe.evaluateJavaScript(
+                "window.__oneviewOpeningImage?.restore()", in: webView, timeout: timeout
+            )
+        }
+        return try await frameProbe.evaluateJavaScript(
             expression,
             in: webView,
             timeout: timeout

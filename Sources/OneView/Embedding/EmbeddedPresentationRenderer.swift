@@ -201,6 +201,7 @@ private extension EmbeddedPresentationRenderer {
             scrollView.documentView = controller.canvasView
             scrollView.updateImagePointSize(controller.source.sourceGeometry.size)
             scrollView.fitImage()
+            controller.revealFullDetail()
             return Surface(view: scrollView, hostedController: nil)
         case let .video(controller):
             return makeVideoSurface(controller, asset: asset)

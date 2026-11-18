@@ -76,6 +76,30 @@ struct SVGPreparedSourceTests {
         )
     }
 
+    @Test func onlyStaticSelfContainedFilterDrawingsUseAnOpeningImage() throws {
+        let filter = #"<defs><filter id="noise"><feTurbulence baseFrequency=".3"/></filter></defs>"#
+        let shape = #"<path filter="url(#noise)" style="mix-blend-mode:soft-light" d="M0 0h10v10Z"/>"#
+        func eligible(_ contents: String, width: Int = 900) throws -> Bool {
+            let document = try fixture(
+                name: "drawing.svg",
+                source: #"<svg xmlns="http://www.w3.org/2000/svg" width="\#(width)" height="600">\#(contents)</svg>"#
+            )
+            defer { document.cleanUp() }
+            return try SVGPreparedSourceLoader.loadSynchronously(document.url).usesOpeningImage
+        }
+        #expect(try eligible(filter + shape))
+        #expect(try !eligible(filter + shape, width: 100))
+        #expect(try !eligible(shape))
+        for addition in [
+            #"<use href="sibling.svg#shape"/>"#, #"<rect fill="url(sibling.svg#paint)"/>"#,
+            #"<rect onload="void 0"/>"#, "<script>void 0</script>",
+            #"<animate attributeName="x" to="5" dur="2s"/>"#,
+            "<style>rect:hover { opacity: .5 }</style>", #"<g systemLanguage="en"/>"#,
+        ] {
+            #expect(try !eligible(filter + addition))
+        }
+    }
+
     @Test func rejectsAnotherXMLRootEvenWhenTheExtensionLooksLikeSVG() throws {
         let fixture = try fixture(name: "not-svg.svg", source: "<html><body>text</body></html>")
         defer { fixture.cleanUp() }

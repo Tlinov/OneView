@@ -1,0 +1,117 @@
+import Foundation
+@preconcurrency import WebKit
+
+/// WebKit can rasterize an inert SVG as a single image without first building
+/// display layers for every filtered shape at the window's Retina resolution.
+/// The original document stays in place and takes over after the first display.
+@MainActor
+enum SVGOpeningImage {
+    static func install(in webView: WKWebView, size: CGSize) {
+        let controller = webView.configuration.userContentController
+        controller.addUserScript(WKUserScript(source: start, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        controller.addUserScript(WKUserScript(
+            source: draw(size: size), injectionTime: .atDocumentEnd, forMainFrameOnly: true
+        ))
+    }
+
+    private static let start = """
+    (() => {
+      if (typeof CSSStyleSheet !== 'function' || !('adoptedStyleSheets' in document)) return;
+      const style = new CSSStyleSheet();
+      style.replaceSync(':root > :not([data-oneview-opening-image]) { display: none !important; }');
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, style];
+      const image = new Image();
+      const url = new URL(document.URL);
+      url.search = 'opening-image';
+      image.src = url.href;
+      const decoded = image.decode().then(() => image, () => null);
+      let finish;
+      const ready = new Promise(resolve => { finish = resolve; });
+      const opening = { decoded, ready, finish, painted: false, layer: null, restore() {
+        if (window.__oneviewOpeningImage !== opening) return;
+        clearTimeout(opening.timeout);
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== style);
+        opening.layer?.remove();
+        finish(false);
+        delete window.__oneviewOpeningImage;
+      }};
+      window.__oneviewOpeningImage = opening;
+    })();
+    """
+
+    private static func draw(size: CGSize) -> String {
+        """
+        (async () => {
+          const opening = window.__oneviewOpeningImage;
+          if (!opening) return;
+          opening.timeout = setTimeout(() => opening.restore(), 1200);
+          try {
+            const root = document.documentElement;
+            const width = \(size.width), height = \(size.height);
+            const image = await opening.decoded;
+            if (window.__oneviewOpeningImage !== opening) return;
+            if (!image) { opening.restore(); return; }
+            const factor = Math.min(1, \(SVGOpeningImageCache.maximumDimension) / Math.max(width, height));
+            const canvas = document.createElementNS('http://www.w3.org/1999/xhtml', 'canvas');
+            canvas.width = Math.max(1, Math.round(width * factor));
+            canvas.height = Math.max(1, Math.round(height * factor));
+            canvas.style.cssText = 'display:block;width:100%;height:100%';
+            canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+            const layer = document.createElementNS('http://www.w3.org/2000/svg', 'foreignObject');
+            const matrix = root.getCTM().inverse();
+            layer.setAttribute('data-oneview-opening-image', '');
+            layer.setAttribute('aria-hidden', 'true');
+            layer.setAttribute('pointer-events', 'none');
+            layer.setAttribute('width', width);
+            layer.setAttribute('height', height);
+            layer.setAttribute('transform', `matrix(${[matrix.a,matrix.b,matrix.c,matrix.d,matrix.e,matrix.f]})`);
+            layer.append(canvas);
+            opening.canvas = canvas;
+            opening.layer = layer;
+            root.append(layer);
+            clearTimeout(opening.timeout);
+            if (document.hidden) {
+              // A hidden staging window has no display ticks. Native code proves the canvas by snapshot.
+              opening.finish(true);
+            } else {
+              requestAnimationFrame(() => { opening.painted = true; opening.finish(true); });
+              opening.timeout = setTimeout(() => opening.finish(true), 200);
+            }
+          } catch (_) { opening.restore(); }
+        })();
+        """
+    }
+
+    static func cacheKey(for source: SVGPreparedSource) -> String {
+        let appearance = NSApplication.shared.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
+        let mode = appearance == .darkAqua ? "dark" : "light"
+        return "\(source.contentHash)-\(mode)"
+    }
+
+    static func revealVector(in webView: WKWebView, key: String, cache: SVGOpeningImageCache) {
+        // Keep this image alive for encoding independently of the DOM handoff.
+        let export = """
+        const opening = window.__oneviewOpeningImage;
+        if (!opening?.canvas || opening.refining) return null;
+        opening.refining = true;
+        const canvas = opening.canvas;
+        if (document.hidden) opening.restore();
+        else {
+          requestAnimationFrame(() => requestAnimationFrame(() => opening.restore()));
+          opening.timeout = setTimeout(() => opening.restore(), 200);
+        }
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (!blob) return null;
+        const reader = new FileReader();
+        return await new Promise(resolve => {
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(blob);
+        });
+        """
+        webView.callAsyncJavaScript(export, arguments: [:], in: nil, in: .page) { result in
+            guard case let .success(encoded as String) = result else { return }
+            Task { await cache.store(encoded, for: key) }
+        }
+    }
+}

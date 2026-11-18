@@ -112,6 +112,11 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
         NotificationCenter.default.publisher(for: NSWindow.didEndLiveResizeNotification, object: window)
             .sink { _ in manualResizeDidEnd() }
             .store(in: &observations)
+        NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification, object: window)
+            .sink { [weak viewer] _ in
+                if viewer?.currentTextPresentation != nil { displayDidChange() }
+            }
+            .store(in: &observations)
         for name in [NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification] {
             NotificationCenter.default.publisher(for: name, object: window)
                 .sink { [weak viewer] _ in viewer?.suspendPlayback() }

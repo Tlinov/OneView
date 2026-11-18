@@ -22,14 +22,23 @@ enum ViewerFitSubject: Equatable {
     case failureSession(UUID)
     case mediaURL(URL)
     case mediaSession(UUID)
-    case textDocumentURL(URL)
-    case textDocumentSession(UUID)
+    case textDocumentURL(URL, TextDocumentViewMode)
+    case textDocumentSession(UUID, TextDocumentViewMode)
 
-    var isTextDocument: Bool {
+    var textViewMode: TextDocumentViewMode? {
         switch self {
-        case .textDocumentURL, .textDocumentSession:
-            true
-        case .empty, .failureURL, .failureSession, .mediaURL, .mediaSession:
+        case let .textDocumentURL(_, mode), let .textDocumentSession(_, mode): mode
+        default: nil
+        }
+    }
+
+    func switchesTextMode(from previous: Self?) -> Bool {
+        switch (self, previous) {
+        case let (.textDocumentSession(id, mode), .textDocumentSession(oldID, oldMode)):
+            id == oldID && mode != oldMode
+        case let (.textDocumentURL(url, mode), .textDocumentURL(oldURL, oldMode)):
+            url == oldURL && mode != oldMode
+        default:
             false
         }
     }

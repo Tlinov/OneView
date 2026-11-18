@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import OneView
 import SwiftUI
 
@@ -11,6 +12,7 @@ final class ViewerWindowCoordinator {
     private weak var presentationTraceChannel: PresentationTraceNavigationChannel?
     let presentationGeometry: ViewerPresentationGeometryController
     let fitScheduler = ViewerWindowFitScheduler()
+    var textModeObservation: AnyCancellable?
 
     private(set) var window: NSWindow?
     private var preparationHostView: PresentationPreparationHostView?
@@ -109,7 +111,7 @@ final class ViewerWindowCoordinator {
             },
             stateDidChange: { [weak self, weak window] state in
                 guard let self, let window else { return }
-                scheduleFitForStateWithoutMount(window: window, state: state)
+                observeWindowGeometry(window: window, state: state)
             },
             presentationStateDidChange: { [weak self] state, pendingAsset, pendingCandidate in
                 self?.presentPendingWindowIfReady(

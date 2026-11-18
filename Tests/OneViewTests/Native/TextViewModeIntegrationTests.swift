@@ -33,6 +33,14 @@ extension OneViewApplicationLaunchIntegrationTests {
         #expect(text.viewMode == .automatic)
         try await pressModeButton(in: window, action: "text.view_source", current: "text.view.reading")
         try await waitUntil { text.viewMode == .source }
+        let screen = try #require(window.screen)
+        let available = window.contentRect(forFrameRect: screen.visibleFrame).size
+        let defaultWidth = min(944, available.width)
+        try await waitUntil { abs(window.contentView!.bounds.width - defaultWidth) <= 1 }
+        let customSize = CGSize(width: min(806, available.width), height: min(630, available.height))
+        window.setContentSize(customSize)
+        NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: window)
+        #expect(viewer.preferences.sourceWindowSize == customSize)
         let menus = OneViewMenuController(viewer: viewer, controls: ViewerControls())
         let viewMenu = try #require(menus.makeMainMenu().item(withTitle: OneViewL10n.string("menu.view"))?.submenu)
         let item = try #require(viewMenu.item(withTitle: OneViewL10n.string("text.view_source")))
@@ -56,7 +64,8 @@ extension OneViewApplicationLaunchIntegrationTests {
         try await waitUntil { next.viewMode == .automatic }
         viewMenu.performActionForItem(at: viewMenu.index(of: item))
         try await waitUntil { next.viewMode == .source }
-        try await checkColdSourceEditing(plain, source: raw, suite: suite)
+        try await waitUntil { window.contentView?.bounds.size == customSize }
+        try await checkColdSourceEditing(plain, source: raw, suite: suite, windowSize: customSize)
         #expect(try Data(contentsOf: markdown) == Data(marked.utf8))
     }
 
@@ -131,12 +140,17 @@ extension OneViewApplicationLaunchIntegrationTests {
     }
 
     @MainActor
-    private func checkColdSourceEditing(_ url: URL, source: String, suite: String) async throws {
+    private func checkColdSourceEditing(_ url: URL, source: String, suite: String, windowSize: CGSize) async throws {
         let preferences = OneViewPreferences(defaults: UserDefaults(suiteName: suite))
         let viewer = ViewerModel(preferences: preferences)
-        viewer.open(url)
+        let delegate = OneViewApplicationDelegate(viewer: viewer)
+        delegate.application(NSApplication.shared, open: [url])
+        delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
         try await waitUntil { viewer.currentTextDocument?.url == url }
         let text = try #require(viewer.currentTextPresentation)
+        let window = try #require(text.inputState.window)
+        defer { window.orderOut(nil); window.close(); withExtendedLifetime(delegate) {} }
+        try await waitUntil { window.isVisible && window.contentView?.bounds.size == windowSize }
         #expect(text.viewMode == .source)
         try await expectLiteralDocument(source, in: text.inputState)
         let edited = try await MermaidDiagramIntegrationHarness.callAsync(text.inputState, """

@@ -135,19 +135,22 @@ extension ViewerPresentationGeometryController {
         assetID: URL,
         presentationSessionID: UUID? = nil,
         browsingSessionID: UUID? = nil,
+        viewMode: TextDocumentViewMode = .automatic,
         display: ViewerDisplayContext? = nil,
         force: Bool = false
     ) {
         guard let display = display ?? ViewerDisplayContext(window: window) else { return }
         let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
         let request = ViewerFitRequest(
-            subject: presentationSessionID.map(ViewerFitSubject.textDocumentSession)
-                ?? .textDocumentURL(assetID),
+            subject: presentationSessionID.map { .textDocumentSession($0, viewMode) }
+                ?? .textDocumentURL(assetID, viewMode),
             availableContentSize: availableContentSize,
             backingScale: display.backingScale
         )
         let contentSize = policy.fittedTextDocumentContentSize(
-            availableContentSize: availableContentSize
+            availableContentSize: availableContentSize,
+            viewMode: viewMode,
+            sourceWindowSize: preferences.sourceWindowSize
         )
         applyFit(
             request,
@@ -244,7 +247,9 @@ extension ViewerPresentationGeometryController {
         }
         stopWindowMorph()
         let previousRequest = fittedRequest
+        let changesTextMode = request.subject.switchesTextMode(from: previousRequest?.subject)
         let preservesExistingFileFrame = preserveCurrentFrame
+            && !changesTextMode
             && fittedRequest?.subject.representsFile == true
         fittedRequest = request
         var minimumContentSize = CGSize(
@@ -261,30 +266,17 @@ extension ViewerPresentationGeometryController {
         self.minimumContentSize = minimumContentSize
         window.contentMinSize = minimumContentSize
 
-        if preservesExistingFileFrame {
-            let preservedSize = CGSize(
-                width: min(window.frame.width, geometry.visibleFrame.width),
-                height: min(window.frame.height, geometry.visibleFrame.height)
-            )
-            let preservedFrame = policy.constrainedFrame(
-                size: preservedSize,
-                around: CGPoint(x: window.frame.midX, y: window.frame.midY),
-                visibleFrame: geometry.visibleFrame
-            )
-            return applyWindowFrame(
-                preservedFrame,
-                to: window,
-                previousRequest: previousRequest,
-                intent: intent
-            )
+        let current = window.frame
+        let fittedFrameSize = preservesExistingFileFrame ? current.size
+            : window.frameRect(forContentRect: CGRect(origin: .zero, size: geometry.contentSize)).size
+        var anchor = CGPoint(x: current.midX, y: current.midY)
+        if changesTextMode {
+            // Keep the title and mode button under the pointer when changing views.
+            anchor = CGPoint(x: current.minX + fittedFrameSize.width / 2, y: current.maxY - fittedFrameSize.height / 2)
         }
-
-        let fittedFrameSize = window.frameRect(
-            forContentRect: CGRect(origin: .zero, size: geometry.contentSize)
-        ).size
         let fittedFrame = policy.constrainedFrame(
             size: fittedFrameSize,
-            around: CGPoint(x: window.frame.midX, y: window.frame.midY),
+            around: anchor,
             visibleFrame: geometry.visibleFrame
         )
         return applyWindowFrame(

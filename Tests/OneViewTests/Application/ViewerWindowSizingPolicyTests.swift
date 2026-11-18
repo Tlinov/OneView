@@ -8,6 +8,14 @@ struct ViewerWindowSizingPolicyTests {
     private let availableContentSize = CGSize(width: 1600, height: 1000)
     private let visibleFrame = CGRect(x: 0, y: 25, width: 1600, height: 975)
 
+    @Test func sourceFitsEachAxisIndependentlyOnSmallerDisplays() {
+        let compact = CGSize(width: 800, height: 580)
+        #expect(policy.fittedTextDocumentContentSize(availableContentSize: compact, viewMode: .source) == compact)
+        #expect(policy.fittedTextDocumentContentSize(
+            availableContentSize: compact, viewMode: .source, sourceWindowSize: CGSize(width: 740, height: 850)
+        ) == CGSize(width: 740, height: 580))
+    }
+
     @Test func usesNaturalScreenPixelSizeWhenItFits() {
         let contentSize = policy.fittedContentSize(
             imagePointSize: CGSize(width: 960, height: 540),

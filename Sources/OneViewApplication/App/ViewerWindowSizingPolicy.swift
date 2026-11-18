@@ -37,7 +37,19 @@ struct ViewerWindowSizingPolicy {
         )
     }
 
-    func fittedTextDocumentContentSize(availableContentSize: CGSize) -> CGSize {
+    func fittedTextDocumentContentSize(
+        availableContentSize: CGSize,
+        viewMode: TextDocumentViewMode = .automatic,
+        sourceWindowSize: CGSize? = nil
+    ) -> CGSize {
+        if viewMode == .source {
+            // About 96 monospaced columns at 15 pt, including space for line numbers.
+            let size = sourceWindowSize ?? CGSize(width: 944, height: Self.preferredTextPageHeight)
+            return CGSize(
+                width: min(size.width, max(1, availableContentSize.width)),
+                height: min(size.height, max(1, availableContentSize.height))
+            )
+        }
         let preferredSize = CGSize(
             width: Self.preferredTextPageHeight * Self.a4PortraitRatio,
             height: Self.preferredTextPageHeight

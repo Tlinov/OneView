@@ -3,7 +3,7 @@ import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { markdown } from "@codemirror/lang-markdown";
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { search } from "@codemirror/search";
-import { dropCursor, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
+import { dropCursor, EditorView, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { GFM } from "@lezer/markdown";
 import { livePreviewExtension } from "./TextDocumentLivePreview.js";
@@ -11,7 +11,7 @@ import { wikiLinks } from "./MarkdownWikiLinks.js";
 import { tableEditing } from "./TextDocumentTables.js";
 import { literalProse, proseDocument, storedText } from "./TextDocumentProse.js";
 import { activeSourceBlocks, sourceInteraction } from "./TextDocumentSourceBlocks.js";
-import { textSelection, documentCarets, clickAndDrag } from "./TextDocumentSelection.js";
+import { textSelection, documentCarets, sourceActiveRow, clickAndDrag } from "./TextDocumentSelection.js";
 import { documentText, exactText } from "./TextDocumentLineEndings.js";
 import { plainProse, readsMarkdown, profileWrapsLines } from "./TextDocumentEditorSupport.js";
 
@@ -31,7 +31,6 @@ class TextDocumentConfigurationMethods {
         sourceInteraction,
         clickAndDrag(this),
         dropCursor(),
-        highlightActiveLine(),
         syntaxHighlighting(documentHighlight, { fallback: true }),
         EditorView.clipboardInputFilter.of((value, state) => value.replace(/\r\n?|\n/gu, state.lineBreak)),
         EditorView.clipboardOutputFilter.of((text, state) => {
@@ -85,7 +84,8 @@ class TextDocumentConfigurationMethods {
     const extensions = [EditorView.editorAttributes.of({
       "data-oneview-typography": isMarkdown ? "prose" : "code", "data-oneview-view": mode,
     }), grammar];
-    if (mode === "source") return [...extensions, lineNumbers(), plainProse(profile) ? literalProse : []];
+    if (mode === "source") return [...extensions, lineNumbers(), highlightActiveLineGutter(), sourceActiveRow,
+      plainProse(profile) ? literalProse : []];
     if (isMarkdown) return [...extensions, activeSourceBlocks, tableEditing, livePreviewExtension(this, vocabulary)];
     if (profile.kind === "mermaid") return [...extensions, livePreviewExtension(this, vocabulary, true)];
     return extensions;
@@ -178,19 +178,21 @@ const editorTheme = EditorView.theme({
   ".cm-cursor, .cm-dropCursor": {
     borderLeftColor: "var(--accent)",
   },
-  ".cm-activeLine": {
-    backgroundColor: "transparent",
-  },
   "&[data-oneview-typography=code] .cm-scroller": { fontFamily: "'SFMono-Regular', Menlo, monospace", lineHeight: "1.5" },
   "&[data-oneview-typography=code] .cm-content": { tabSize: "4" },
+  "&[data-oneview-view=source]": { fontSize: "15px", backgroundColor: "var(--paper)" },
+  "&[data-oneview-view=source] .cm-scroller": { lineHeight: "20px" },
   "&[data-oneview-view=source] .cm-content": {
     flexGrow: "1 !important", flexBasis: "0 !important", width: "auto !important", minWidth: "0",
-    margin: "0", padding: "64px 18px 88px 12px",
+    margin: "0", padding: "56px 16px 48px 10px",
   },
   "&[data-oneview-view=source] .cm-gutters": {
-    backgroundColor: "var(--paper)", color: "var(--muted)", borderColor: "var(--line)", fontVariantNumeric: "tabular-nums",
+    backgroundColor: "var(--paper)", color: "var(--muted)", border: "0", fontVariantNumeric: "tabular-nums",
   },
-  "&[data-oneview-view=source] .cm-lineNumbers .cm-gutterElement": { padding: "0 9px 0 12px" },
+  "&[data-oneview-view=source] .cm-lineNumbers .cm-gutterElement": { padding: "0 8px 0 12px" },
+  "&[data-oneview-view=source] .cm-activeLineGutter": { backgroundColor: "transparent" },
+  "&.cm-focused[data-oneview-view=source] .cm-activeLineGutter": { color: "var(--ink)" },
+  ".oneview-source-row": { backgroundColor: "#404b57", pointerEvents: "none" },
   ".oneview-heading": {
     color: "var(--ink)",
     fontWeight: "700",

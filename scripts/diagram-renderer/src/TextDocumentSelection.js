@@ -74,6 +74,23 @@ export const documentCarets = layer({
   },
 });
 
+// One logical line can wrap for several screens. Mark just the row containing the caret.
+export const sourceActiveRow = layer({
+  above: false,
+  markers(view) {
+    const range = view.state.selection.main;
+    if (!view.hasFocus || !range.empty) return [];
+    const [caret] = RectangleMarker.forRange(view, "oneview-source-row", range);
+    if (!caret) return [];
+    const height = view.defaultLineHeight;
+    const width = (view.contentDOM.offsetLeft + view.contentDOM.scrollWidth) * view.scaleX;
+    return [new RectangleMarker(caret.className, 0, caret.top + (caret.height - height) / 2, width, height)];
+  },
+  update(update) {
+    return update.selectionSet || update.focusChanged || update.docChanged || update.viewportChanged;
+  },
+});
+
 function pressedCaret(view, event) {
   if (event.pointerType !== "mouse" || event.shiftKey || event.metaKey || event.altKey || event.ctrlKey ||
       view.state.readOnly || view.compositionStarted || !view.contentDOM.contains(event.target) ||

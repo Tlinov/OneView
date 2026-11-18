@@ -300,7 +300,10 @@ extension ViewerPresentationGeometryController {
 
     func noteManualResize(of window: NSWindow) {
         stopWindowMorph()
-        guard fittedRequest != nil, !window.styleMask.contains(.fullScreen) else { return }
+        guard let fittedRequest, !window.styleMask.contains(.fullScreen) else { return }
+        if fittedRequest.subject.textViewMode == .source {
+            preferences.sourceWindowSize = window.contentRect(forFrameRect: window.frame).size
+        }
         fittedFrameSize = window.frame.size
         zoomState = ViewerWindowZoomState(
             magnification: 1,

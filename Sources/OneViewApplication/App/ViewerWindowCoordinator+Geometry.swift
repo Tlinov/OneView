@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import OneView
 
 extension ViewerWindowCoordinator {
@@ -37,12 +38,13 @@ extension ViewerWindowCoordinator {
             presentationGeometry.fitEmpty(window: window, display: display, force: force)
         case let .presented(asset, presentation):
             switch presentation {
-            case .text:
+            case let .text(text):
                 presentationGeometry.fitTextDocument(
                     window: window,
                     assetID: asset.id,
                     presentationSessionID: asset.presentationSessionID,
                     browsingSessionID: viewer.browsingSessionID,
+                    viewMode: text.viewMode,
                     display: display,
                     force: force
                 )
@@ -70,16 +72,25 @@ extension ViewerWindowCoordinator {
         }
     }
 
-    func scheduleFitForStateWithoutMount(
+    func observeWindowGeometry(
         window: NSWindow,
         state: ViewerModel.State
     ) {
-        guard case .presented = state else {
+        textModeObservation = nil
+        switch state {
+        case let .presented(asset, .text(text)):
+            textModeObservation = text.$viewMode.removeDuplicates().dropFirst()
+                .sink { [weak self, weak text] _ in
+                    guard let text else { return }
+                    self?.scheduleFitAfterMount(asset: asset, presentation: .text(text))
+                }
+        case .presented:
+            break
+        case .empty, .failed:
             fitScheduler.schedule { [weak self, weak window] in
                 guard let self, let window else { return }
                 fit(window: window, state: viewer.state)
             }
-            return
         }
     }
 

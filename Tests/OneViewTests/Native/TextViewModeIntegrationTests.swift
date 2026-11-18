@@ -42,10 +42,15 @@ extension OneViewApplicationLaunchIntegrationTests {
         let item = try #require(viewMenu.item(withTitle: OneViewL10n.string("text.view_source")))
         #expect(menus.validateMenuItem(item) && item.state == .on)
         try await expectLiteralDocument(raw, in: text.inputState)
-        let inferred = try await MermaidDiagramIntegrationHarness.callAsync(text.inputState, """
-        return String(OneViewDocumentBridge.find('#'));
+        let found = try await MermaidDiagramIntegrationHarness.callAsync(text.inputState, """
+        const b = OneViewDocumentBridge;
+        const inferred = b.find('#');
+        b.revealSource(3);
+        const forward = b.find('ЗАМЕТКА');
+        b.revealSource(3);
+        return JSON.stringify([inferred, forward, b.find('ЗАМЕТКА', true)]);
         """)
-        #expect(inferred == "false")
+        #expect(found == "[false,true,true]")
         viewer.open(markdown)
         try await waitUntil { viewer.currentTextDocument?.url == markdown }
         let next = try #require(viewer.currentTextPresentation)

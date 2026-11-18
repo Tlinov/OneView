@@ -197,7 +197,9 @@ class TextDocumentEditingMethods {
     if (doc !== state.doc) {
       const selected = state.selection.main;
       const start = sourcePosition(state, backwards ? selected.from : selected.to);
-      const ranges = backwards ? [[0, start], [start, doc.length]] : [[start, doc.length], [0, start]];
+      const ranges = backwards
+        ? [[0, start], [Math.max(0, start - query.length), doc.length]]
+        : [[start, doc.length], [0, Math.min(doc.length, start + query.length)]];
       for (const [from, to] of ranges) {
         let match;
         for (const result of search.getCursor(doc, from, to)) {

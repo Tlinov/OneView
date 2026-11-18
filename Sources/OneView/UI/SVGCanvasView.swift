@@ -18,6 +18,8 @@ final class SVGCanvasView: NSView {
     let inputSurface = CanvasImageView()
     private let webView: WKWebView
     private var openingCover: NSImageView?
+    private var fittedDrawingScale: CGFloat?
+    private(set) var requiresAuthoredVector = false
 
     var showsOpeningImage: Bool {
         openingCover != nil
@@ -85,6 +87,18 @@ final class SVGCanvasView: NSView {
             webView.layoutSubtreeIfNeeded()
         }
         if inputSurface.frame != bounds { inputSurface.frame = bounds }
+    }
+
+    func trackFittedDrawingScale() {
+        if fittedDrawingScale == nil { fittedDrawingScale = intendedMagnification }
+    }
+
+    private func restoreDrawingForZoom(_ magnification: CGFloat) {
+        guard let fittedDrawingScale, !requiresAuthoredVector,
+              abs(magnification - fittedDrawingScale) > max(0.000_001, fittedDrawingScale * 0.000_001)
+        else { return }
+        requiresAuthoredVector = true
+        webView.evaluateJavaScript(SVGOpeningImage.restoreAuthoredDrawing, completionHandler: nil)
     }
 
     func showOpeningImage(_ image: CGImage) {
@@ -226,6 +240,7 @@ extension SVGCanvasView: ImageCanvasDocumentScaling {
         centeredAt _: CGPoint
     ) {
         guard magnification.isFinite, magnification > 0 else { return }
+        restoreDrawingForZoom(magnification)
         let tolerance = max(0.000_001, magnification * 0.000_001)
         intendedMagnification = magnification
         guard abs(webView.magnification - magnification) > tolerance else { return }

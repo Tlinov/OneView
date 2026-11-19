@@ -125,13 +125,8 @@ package final class SVGPresentationController: NSObject, ObservableObject {
             try await loadUntilFirstFrame()
         }
         preparationTask = task
-        do {
-            try await task.value
-            preparationTask = nil
-        } catch {
-            preparationTask = nil
-            throw error
-        }
+        defer { preparationTask = nil }
+        try await task.value
     }
 
     package func togglePlayback() {
@@ -252,6 +247,7 @@ private extension SVGPresentationController {
         try navigationDeadline.check()
         let stagedBounds = webView.bounds
         let stagedScale = webView.magnification
+        let stagedRevision = canvasView.viewportRevision
         guard let navigation = webView.load(URLRequest(url: resourceHandler.presentationURL)) else {
             throw PresentationPreparationError.renderingFailed
         }
@@ -276,13 +272,16 @@ private extension SVGPresentationController {
         let alreadyPainted = state.hasLoadedContentPaint && !hasAnimation && !hasInteractiveDocument
             && !source.hasAuthoredScript && !isWindowMorphing && webView.bounds == stagedBounds
             && stagedScale == 1 && webView.magnification == 1
-        try await runtimeBridge.prepareFirstCompositorFrame(
-            deadline: firstFrameDeadline, alreadyPainted: alreadyPainted
-        )
+        try await canvasView.revealCurrentOpeningFrame { revision in
+            let deadline = revision == stagedRevision
+                ? firstFrameDeadline
+                : readinessPolicy.firstFrameDeadline(using: readinessClock)
+            try await runtimeBridge.prepareFirstCompositorFrame(
+                deadline: deadline, alreadyPainted: alreadyPainted && revision == stagedRevision
+            )
+        }
         isPrepared = true
-        if canvasView.showsOpeningImage {
-            canvasView.removeOpeningImage()
-        } else if hasMounted, let openingCacheKey {
+        if hasMounted, let openingCacheKey {
             SVGOpeningImage.revealAndCache(in: webView, key: openingCacheKey, cache: openingImageCache)
         }
     }

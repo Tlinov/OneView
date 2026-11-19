@@ -9,7 +9,9 @@ final class SVGCanvasView: NSView {
     private let webView: WKWebView
     private var openingCover: NSImageView?
     private var fittedDrawingScale: CGFloat?
+    private var intendedMagnification: CGFloat = 1
     private(set) var requiresAuthoredVector = false
+    private(set) var viewportRevision: UInt64 = 0
 
     var showsOpeningImage: Bool {
         openingCover != nil
@@ -42,6 +44,21 @@ final class SVGCanvasView: NSView {
         true
     }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        if frame.size != newSize { viewportRevision &+= 1 }
+        super.setFrameSize(newSize)
+    }
+
+    override func setBoundsSize(_ newSize: NSSize) {
+        if bounds.size != newSize { viewportRevision &+= 1 }
+        super.setBoundsSize(newSize)
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        viewportRevision &+= 1
+    }
+
     override func layout() {
         super.layout()
         if webView.frame != bounds { webView.frame = bounds }
@@ -66,7 +83,11 @@ final class SVGCanvasView: NSView {
         if fittedDrawingScale == nil { fittedDrawingScale = webView.magnification }
     }
 
-    private func restoreDrawingForZoom(_ magnification: CGFloat) {
+    private func requestDrawingScale(_ magnification: CGFloat) {
+        if intendedMagnification != magnification {
+            intendedMagnification = magnification
+            viewportRevision &+= 1
+        }
         guard let fittedDrawingScale, !requiresAuthoredVector,
               abs(magnification - fittedDrawingScale) > max(0.000_001, fittedDrawingScale * 0.000_001)
         else { return }
@@ -83,6 +104,25 @@ final class SVGCanvasView: NSView {
         webView.alphaValue = 0
         addSubview(cover, positioned: .below, relativeTo: inputSurface)
         openingCover = cover
+    }
+
+    /// Keep the cover visible until WebKit has painted the viewport that is still on screen.
+    func revealCurrentOpeningFrame(confirm: (UInt64) async throws -> Void) async throws {
+        while true {
+            try Task.checkCancellation()
+            let revision = viewportRevision
+            do {
+                try await confirm(revision)
+            } catch {
+                if revision == viewportRevision { throw error }
+                continue
+            }
+            try Task.checkCancellation()
+            if revision == viewportRevision {
+                removeOpeningImage()
+                return
+            }
+        }
     }
 
     func removeOpeningImage() {
@@ -190,7 +230,7 @@ extension SVGCanvasView: ImageCanvasWindowTargetResponding {
 extension SVGCanvasView: ImageCanvasDocumentScaling {
     func imageCanvasSetMagnification(_ magnification: CGFloat, centeredAt point: CGPoint) {
         guard magnification.isFinite, magnification > 0 else { return }
-        restoreDrawingForZoom(magnification)
+        requestDrawingScale(magnification)
         if let viewportTransaction {
             viewportTransaction.setImmediately(magnification, centeredAt: point)
         } else {
@@ -217,7 +257,7 @@ extension SVGCanvasView: ImageCanvasDeferredDocumentScaling {
         applyGeometry: @escaping @MainActor (CGFloat) -> CGPoint?,
         completion: @escaping @MainActor (SVGViewportTransaction.Outcome) -> Void
     ) {
-        restoreDrawingForZoom(magnification)
+        requestDrawingScale(magnification)
         guard let viewportTransaction else {
             if let point = applyGeometry(magnification) {
                 webView.setMagnification(magnification, centeredAt: point)

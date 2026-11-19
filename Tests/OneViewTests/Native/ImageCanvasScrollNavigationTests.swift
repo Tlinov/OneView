@@ -176,8 +176,10 @@ struct ImageCanvasScrollNavigationTests {
     @Test func commandWheelZoomsBothWaysAndLeavesOrdinaryWheelNavigationAvailable() throws {
         let size = CGSize(width: 400, height: 400)
         let view = makeScrollView(imageSize: size, viewportSize: size)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.contentView = view
+        let root = FlippedScrollHost(frame: CGRect(x: 0, y: 0, width: size.width, height: size.height * 2))
+        let window = NSWindow(contentRect: root.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = root
+        root.addSubview(view)
         window.orderBack(nil)
         defer { window.orderOut(nil) }
         let child = ScrollConsumingView(frame: CGRect(origin: .zero, size: size))
@@ -186,11 +188,12 @@ struct ImageCanvasScrollNavigationTests {
         var pages: [NavigationDirection] = []
         view.navigatePagesVertically = { pages.append($0) }
         let start = view.presentationMagnification
+        let pointer = view.convert(CGPoint(x: 50, y: 70), to: nil)
         for units in [CGScrollEventUnit.line, .pixel] {
             let delta: Int32 = units == .line ? 1 : 24
-            try sendCommandScroll(delta, units: units, to: window)
+            try sendCommandScroll(delta, units: units, at: pointer, in: window)
             #expect(view.presentationMagnification > start)
-            try sendCommandScroll(-delta, units: units, to: window)
+            try sendCommandScroll(-delta, units: units, at: pointer, in: window)
             #expect(abs(view.presentationMagnification - start) < 0.001)
         }
         #expect(child.receivedScrolls == 0)
@@ -230,10 +233,11 @@ struct ImageCanvasScrollNavigationTests {
     }
 
     @MainActor
-    private func sendCommandScroll(_ delta: Int32, units: CGScrollEventUnit, to window: NSWindow) throws {
+    private func sendCommandScroll(
+        _ delta: Int32, units: CGScrollEventUnit, at point: CGPoint, in window: NSWindow
+    ) throws {
         // A bare Quartz wheel has no AppKit window. Preserve the window number
         // so the event travels through the same monitors and hit test as a device.
-        let point = CGPoint(x: window.contentLayoutRect.midX, y: window.contentLayoutRect.midY)
         let mouse = try #require(NSEvent.mouseEvent(
             with: .mouseMoved, location: point, modifierFlags: .command,
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -293,6 +297,12 @@ struct ImageCanvasScrollNavigationTests {
             )
         }
         return NSEvent(cgEvent: event)
+    }
+}
+
+private final class FlippedScrollHost: NSView {
+    override var isFlipped: Bool {
+        true
     }
 }
 

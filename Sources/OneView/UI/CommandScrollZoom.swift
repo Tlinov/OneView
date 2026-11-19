@@ -22,8 +22,8 @@ final class CommandScrollZoom {
         guard view.window != nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self, weak view] event in
             guard let self, let view, ownsGesture || event.modifierFlags.contains(.command),
-                  let window = event.window, window === view.window, let content = window.contentView,
-                  let hit = content.hitTest(content.convert(event.locationInWindow, from: nil)),
+                  let window = event.window, window === view.window,
+                  let hit = window.contentViewHit(at: event.locationInWindow),
                   hit === view || hit.isDescendant(of: view)
             else { return event }
             return view.consumeCommandScroll(event) ? nil : event
@@ -64,5 +64,14 @@ final class CommandScrollZoom {
         let distance = min(max(delta, -limit), limit)
         zoom(pow(precise ? 1.006 : 1.15, distance))
         return true
+    }
+}
+
+extension NSWindow {
+    func contentViewHit(at windowPoint: CGPoint) -> NSView? {
+        guard let contentView else { return nil }
+        // NSView.hitTest takes a point in its superview, including for flipped content.
+        let point = contentView.superview?.convert(windowPoint, from: nil) ?? windowPoint
+        return contentView.hitTest(point)
     }
 }

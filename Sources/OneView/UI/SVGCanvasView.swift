@@ -222,9 +222,7 @@ final class SVGCanvasView: NSView {
         in window: NSWindow,
         locationInWindow: CGPoint
     ) -> Bool {
-        guard let contentView = window.contentView else { return false }
-        let point = contentView.convert(locationInWindow, from: nil)
-        guard let target = contentView.hitTest(point) else { return false }
+        guard let target = window.contentViewHit(at: locationInWindow) else { return false }
         return target === webView || target.isDescendant(of: webView)
     }
 

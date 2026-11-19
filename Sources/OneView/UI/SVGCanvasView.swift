@@ -20,6 +20,7 @@ final class SVGCanvasView: NSView {
     private var openingCover: NSImageView?
     private var fittedDrawingScale: CGFloat?
     private(set) var requiresAuthoredVector = false
+    private(set) var viewportRevision: UInt64 = 0
 
     var showsOpeningImage: Bool {
         openingCover != nil
@@ -56,13 +57,20 @@ final class SVGCanvasView: NSView {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        if frame.size != newSize { viewportRevision &+= 1 }
         super.setFrameSize(newSize)
         synchronizeNativeSurfaceGeometry()
     }
 
     override func setBoundsSize(_ newSize: NSSize) {
+        if bounds.size != newSize { viewportRevision &+= 1 }
         super.setBoundsSize(newSize)
         synchronizeNativeSurfaceGeometry()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        viewportRevision &+= 1
     }
 
     override func layout() {
@@ -93,7 +101,11 @@ final class SVGCanvasView: NSView {
         if fittedDrawingScale == nil { fittedDrawingScale = intendedMagnification }
     }
 
-    private func restoreDrawingForZoom(_ magnification: CGFloat) {
+    private func requestDrawingScale(_ magnification: CGFloat) {
+        if intendedMagnification != magnification {
+            intendedMagnification = magnification
+            viewportRevision &+= 1
+        }
         guard let fittedDrawingScale, !requiresAuthoredVector,
               abs(magnification - fittedDrawingScale) > max(0.000_001, fittedDrawingScale * 0.000_001)
         else { return }
@@ -110,6 +122,25 @@ final class SVGCanvasView: NSView {
         webView.alphaValue = 0
         addSubview(cover, positioned: .below, relativeTo: inputSurface)
         openingCover = cover
+    }
+
+    /// Keep the cover visible until WebKit has painted the viewport that is still on screen.
+    func revealCurrentOpeningFrame(confirm: (UInt64) async throws -> Void) async throws {
+        while true {
+            try Task.checkCancellation()
+            let revision = viewportRevision
+            do {
+                try await confirm(revision)
+            } catch {
+                if revision == viewportRevision { throw error }
+                continue
+            }
+            try Task.checkCancellation()
+            if revision == viewportRevision {
+                removeOpeningImage()
+                return
+            }
+        }
     }
 
     func removeOpeningImage() {
@@ -238,9 +269,8 @@ extension SVGCanvasView: ImageCanvasDocumentScaling {
         centeredAt _: CGPoint
     ) {
         guard magnification.isFinite, magnification > 0 else { return }
-        restoreDrawingForZoom(magnification)
+        requestDrawingScale(magnification)
         let tolerance = max(0.000_001, magnification * 0.000_001)
-        intendedMagnification = magnification
         guard abs(webView.magnification - magnification) > tolerance else { return }
         // The outer scroll view is the sole camera owner. WebKit receives the
         // same scale around its origin so its CSS viewport stays stable while

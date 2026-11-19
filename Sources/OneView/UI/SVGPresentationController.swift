@@ -80,9 +80,18 @@ package final class SVGPresentationController: NSObject, ObservableObject {
 
         canvasView.confirmWindowFrame = { [weak self] request in
             guard let self, !isInvalidated else { throw CancellationError() }
-            let deadline = readinessPolicy.documentReadyDeadline(using: readinessClock)
-            if canvasView.showsOpeningImage { try await prepareLiveDocument() }
-            try await proveWindowFrame(request, deadline: deadline)
+            try Task.checkCancellation()
+            if canvasView.showsOpeningImage {
+                let revision = canvasView.viewportRevision
+                try await prepareLiveDocument()
+                try Task.checkCancellation()
+                // Opening confirmed the entire canvas, including the requested window region.
+                guard revision == canvasView.viewportRevision,
+                      dimensionsMatch(canvasView.nativeSurfaceGeometry.visibleFrame.size, request.rendererSize)
+                else { throw CancellationError() }
+                return
+            }
+            try await proveWindowFrame(request, deadline: readinessPolicy.documentReadyDeadline(using: readinessClock))
         }
 
         canvasView.frame.size = source.sourceGeometry.size
@@ -116,13 +125,8 @@ package final class SVGPresentationController: NSObject, ObservableObject {
             try await loadUntilReady()
         }
         preparationTask = task
-        do {
-            try await task.value
-            preparationTask = nil
-        } catch {
-            preparationTask = nil
-            throw error
-        }
+        defer { preparationTask = nil }
+        try await task.value
     }
 
     package func togglePlayback() {
@@ -266,6 +270,7 @@ private extension SVGPresentationController {
         try navigationDeadline.check()
         let stagedSize = webView.bounds.size
         let stagedScale = webView.magnification
+        let stagedRevision = canvasView.viewportRevision
         guard let navigation = webView.load(URLRequest(url: resourceHandler.sourceURL)) else {
             throw PresentationPreparationError.renderingFailed
         }
@@ -292,20 +297,18 @@ private extension SVGPresentationController {
             isPlaying: isPlaying,
             deadline: documentReadyDeadline
         )
-        let firstFrameDeadline = readinessPolicy.documentReadyDeadline(using: readinessClock)
-        try await proveWindowFrame(
-            ImageCanvasWindowFrameRequest(
-                rendererSize: canvasView.bounds.size,
-                documentRect: canvasView.bounds
-            ),
-            deadline: firstFrameDeadline,
-            alreadyPainted: state.hasLoadedContentPaint && preservedViewport
-                && !state.hasAnimation && !state.hasInteraction && !source.hasAuthoredScript
-        )
+        let alreadyPainted = state.hasLoadedContentPaint && preservedViewport
+            && !state.hasAnimation && !state.hasInteraction && !source.hasAuthoredScript
+        try await canvasView.revealCurrentOpeningFrame { revision in
+            let bounds = canvasView.bounds
+            try await proveWindowFrame(
+                ImageCanvasWindowFrameRequest(rendererSize: bounds.size, documentRect: bounds),
+                deadline: readinessPolicy.documentReadyDeadline(using: readinessClock),
+                alreadyPainted: alreadyPainted && revision == stagedRevision
+            )
+        }
         isPrepared = true
-        if canvasView.showsOpeningImage {
-            canvasView.removeOpeningImage()
-        } else if hasMounted, let openingCacheKey {
+        if hasMounted, let openingCacheKey {
             SVGOpeningImage.revealAndCache(in: webView, key: openingCacheKey, cache: openingImageCache)
         }
     }

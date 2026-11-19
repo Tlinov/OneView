@@ -9,20 +9,7 @@ extension SVGPresentationIntegrationTests {
     @Test func filteredImageResolvesFineStripesAtTheZoomedVectorScale() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).svg")
         defer { try? FileManager.default.removeItem(at: file) }
-        let drawing = """
-        <svg xmlns="http://www.w3.org/2000/svg" width="640" height="480">
-          <defs><filter id="texture"><feTurbulence baseFrequency=".1"/></filter>
-            <pattern id="lines" width="2" height="2" patternUnits="userSpaceOnUse">
-              <rect width="1" height="2"/>
-            </pattern>
-          </defs>
-          <rect width="640" height="480" fill="white"/>
-          <rect width="640" height="480" fill="url(#lines)"/>
-          <rect x="300" width="20" height="20" filter="url(#texture)"/>
-        </svg>
-        """
-        try Data(drawing.utf8).write(to: file)
-        let source = try SVGPreparedSourceLoader.loadSynchronously(file)
+        let source = try stripedSVG(at: file)
         let cacheDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: cacheDirectory) }
         let presentation = SVGPresentationController(
@@ -58,6 +45,76 @@ extension SVGPresentationIntegrationTests {
         let difference = zip(imagePixels, documentPixels).map { abs($0 - $1) }
         #expect(imagePixels.count == documentPixels.count)
         #expect(difference.reduce(0, +) / CGFloat(difference.count) < 0.035)
+    }
+
+    @MainActor
+    @Test func cachedOpeningKeepsItsCoverUntilTheLatestZoomFrameIsPainted() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).svg")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let source = try stripedSVG(at: file)
+        let preview = NSImage(size: CGSize(width: 16, height: 12), flipped: false) { rect in
+            NSColor.orange.setFill()
+            rect.fill()
+            return true
+        }
+        let cached = try #require(preview.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        var requestedSizes: [CGSize] = []
+        let probe = WebKitFrameProbe(snapshotStarter: { webView, configuration, complete in
+            requestedSizes.append(configuration.rect.size)
+            webView.takeSnapshot(with: configuration) { image, error in
+                guard let image, let canvas = webView.superview as? SVGCanvasView else {
+                    complete(.failure(error ?? PresentationPreparationError.renderingFailed))
+                    return
+                }
+                #expect(canvas.showsOpeningImage && webView.alphaValue == 0)
+                if requestedSizes.count == 1 {
+                    for scale: CGFloat in [1.5, 2] {
+                        canvas.frame.size = CGSize(width: 640 * scale, height: 480 * scale)
+                        canvas.layoutSubtreeIfNeeded()
+                        canvas.imageCanvasSetMagnification(scale, centeredAt: .zero)
+                    }
+                }
+                complete(.success(image))
+            }
+        })
+        let presentation = SVGPresentationController(
+            source: source, autoplay: false, frameProbe: probe, openingImage: cached
+        )
+        let window = mountedWindow(for: presentation)
+        defer {
+            presentation.invalidate()
+            window.orderOut(nil)
+        }
+        let canvas = presentation.canvasView
+        canvas.frame.size = CGSize(width: 320, height: 240)
+        canvas.layoutSubtreeIfNeeded()
+        canvas.imageCanvasSetMagnification(0.5, centeredAt: .zero)
+        try await presentation.prepare()
+        presentation.revealFullDetail()
+        _ = try await presentation.runtimeState()
+
+        #expect(requestedSizes == [CGSize(width: 320, height: 240), CGSize(width: 1280, height: 960)])
+        #expect(!canvas.showsOpeningImage && canvas.renderingView.alphaValue == 1)
+        let stripe = try await stripeSample(in: canvas.renderingView)
+        let transitions = zip(stripe, stripe.dropFirst()).count { ($0.0 > 0.5) != ($0.1 > 0.5) }
+        #expect((63 ... 65).contains(transitions))
+    }
+
+    private func stripedSVG(at file: URL) throws -> SVGPreparedSource {
+        let drawing = """
+        <svg xmlns="http://www.w3.org/2000/svg" width="640" height="480">
+          <defs><filter id="texture"><feTurbulence baseFrequency=".1"/></filter>
+            <pattern id="lines" width="2" height="2" patternUnits="userSpaceOnUse">
+              <rect width="1" height="2"/>
+            </pattern>
+          </defs>
+          <rect width="640" height="480" fill="white"/>
+          <rect width="640" height="480" fill="url(#lines)"/>
+          <rect x="300" width="20" height="20" filter="url(#texture)"/>
+        </svg>
+        """
+        try Data(drawing.utf8).write(to: file)
+        return try SVGPreparedSourceLoader.loadSynchronously(file)
     }
 
     @MainActor

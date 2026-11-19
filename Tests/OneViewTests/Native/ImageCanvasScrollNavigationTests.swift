@@ -20,7 +20,7 @@ struct ImageCanvasScrollNavigationTests {
         scrollView.reflectScrolledClipView(scrollView.contentView)
         let maximumOrigin = scrollView.contentView.bounds.origin
 
-        let viewportRoute = try scrollView.routeScrollGesture(#require(preciseScrollEvent(
+        let viewportRoute = try scrollView.routeScrollGesture(#require(scrollEvent(
             horizontalDelta: 0,
             verticalDelta: 60
         )))
@@ -30,7 +30,7 @@ struct ImageCanvasScrollNavigationTests {
 
         scrollView.contentView.scroll(to: CGPoint(x: maximumOrigin.x, y: 0))
         scrollView.reflectScrolledClipView(scrollView.contentView)
-        let navigationRoute = try scrollView.routeScrollGesture(#require(preciseScrollEvent(
+        let navigationRoute = try scrollView.routeScrollGesture(#require(scrollEvent(
             horizontalDelta: 0,
             verticalDelta: 60
         )))
@@ -55,7 +55,7 @@ struct ImageCanvasScrollNavigationTests {
         scrollView.reflectScrolledClipView(scrollView.contentView)
         let maximumOrigin = scrollView.contentView.bounds.origin
 
-        let viewportRoute = try scrollView.routeScrollGesture(#require(preciseScrollEvent(
+        let viewportRoute = try scrollView.routeScrollGesture(#require(scrollEvent(
             horizontalDelta: 60,
             verticalDelta: 0
         )))
@@ -65,7 +65,7 @@ struct ImageCanvasScrollNavigationTests {
 
         scrollView.contentView.scroll(to: CGPoint(x: 0, y: maximumOrigin.y))
         scrollView.reflectScrolledClipView(scrollView.contentView)
-        let navigationRoute = try scrollView.routeScrollGesture(#require(preciseScrollEvent(
+        let navigationRoute = try scrollView.routeScrollGesture(#require(scrollEvent(
             horizontalDelta: 60,
             verticalDelta: 0
         )))
@@ -86,7 +86,7 @@ struct ImageCanvasScrollNavigationTests {
         var directions: [NavigationDirection] = []
         scrollView.navigateHorizontally = { directions.append($0) }
 
-        let route = try scrollView.routeScrollGesture(#require(preciseScrollEvent(
+        let route = try scrollView.routeScrollGesture(#require(scrollEvent(
             horizontalDelta: 60,
             verticalDelta: 4
         )))
@@ -104,7 +104,7 @@ struct ImageCanvasScrollNavigationTests {
         replacement.changeMagnification(by: 2)
         let origin = replacement.contentView.bounds.origin
 
-        let route = try replacement.routeScrollGesture(#require(preciseScrollEvent(
+        let route = try replacement.routeScrollGesture(#require(scrollEvent(
             horizontalDelta: 80,
             verticalDelta: 0,
             momentum: .begin
@@ -123,12 +123,12 @@ struct ImageCanvasScrollNavigationTests {
         var directions: [NavigationDirection] = []
         scrollView.navigateHorizontally = { directions.append($0) }
 
-        try scrollView.scrollWheel(with: #require(preciseScrollEvent(
+        try scrollView.scrollWheel(with: #require(scrollEvent(
             horizontalDelta: 1,
             verticalDelta: 2,
             phase: .began
         )))
-        try scrollView.scrollWheel(with: #require(preciseScrollEvent(
+        try scrollView.scrollWheel(with: #require(scrollEvent(
             horizontalDelta: 80,
             verticalDelta: 0,
             phase: .changed
@@ -149,19 +149,19 @@ struct ImageCanvasScrollNavigationTests {
         var directions: [NavigationDirection] = []
         scrollView.navigateHorizontally = { directions.append($0) }
 
-        let pan = try scrollView.routeScrollGesture(#require(preciseScrollEvent(
+        let pan = try scrollView.routeScrollGesture(#require(scrollEvent(
             horizontalDelta: 20,
             verticalDelta: 0,
             phase: .began
         )))
         scrollView.contentView.scroll(to: CGPoint(x: 0, y: 0))
         scrollView.reflectScrolledClipView(scrollView.contentView)
-        let edge = try scrollView.routeScrollGesture(#require(preciseScrollEvent(
+        let edge = try scrollView.routeScrollGesture(#require(scrollEvent(
             horizontalDelta: 47,
             verticalDelta: 0,
             phase: .changed
         )))
-        let threshold = try scrollView.routeScrollGesture(#require(preciseScrollEvent(
+        let threshold = try scrollView.routeScrollGesture(#require(scrollEvent(
             horizontalDelta: 1,
             verticalDelta: 0,
             phase: .changed
@@ -170,6 +170,59 @@ struct ImageCanvasScrollNavigationTests {
         #expect(pan == .viewport)
         #expect(edge == .suppress)
         #expect(threshold == .navigate(.horizontal(.next)))
+    }
+
+    @MainActor
+    @Test func commandWheelZoomsBothWaysAndLeavesOrdinaryWheelNavigationAvailable() throws {
+        let size = CGSize(width: 400, height: 400)
+        let view = makeScrollView(imageSize: size, viewportSize: size)
+        var pages: [NavigationDirection] = []
+        view.navigatePagesVertically = { pages.append($0) }
+        let start = view.presentationMagnification
+        for units in [CGScrollEventUnit.line, .pixel] {
+            let delta: Int32 = units == .line ? 1 : 24
+            try view.scrollWheel(with: #require(scrollEvent(
+                horizontalDelta: 0, verticalDelta: delta, units: units, flags: .maskCommand
+            )))
+            #expect(view.presentationMagnification > start)
+            try view.scrollWheel(with: #require(scrollEvent(
+                horizontalDelta: 0, verticalDelta: -delta, units: units, flags: .maskCommand
+            )))
+            #expect(abs(view.presentationMagnification - start) < 0.001)
+        }
+        #expect(pages.isEmpty)
+        try view.scrollWheel(with: #require(scrollEvent(
+            horizontalDelta: 0, verticalDelta: 1, units: .line
+        )))
+        #expect(pages == [.next])
+    }
+
+    @MainActor
+    @Test func releasingCommandMidGestureDoesNotPanOrNavigateWithTheTail() throws {
+        let size = CGSize(width: 400, height: 400)
+        let view = makeScrollView(imageSize: size, viewportSize: size)
+        var files: [NavigationDirection] = []
+        view.navigateHorizontally = { files.append($0) }
+        try view.scrollWheel(with: #require(scrollEvent(
+            horizontalDelta: 0, verticalDelta: 20, phase: .began, flags: .maskCommand
+        )))
+        let zoom = view.presentationMagnification
+        let origin = view.contentView.bounds.origin
+        try view.scrollWheel(with: #require(scrollEvent(
+            horizontalDelta: 120, verticalDelta: 0, phase: .changed
+        )))
+        try view.scrollWheel(with: #require(scrollEvent(
+            horizontalDelta: 0, verticalDelta: 0, phase: .ended
+        )))
+        try view.scrollWheel(with: #require(scrollEvent(
+            horizontalDelta: 80, verticalDelta: 40, momentum: .begin
+        )))
+        try view.scrollWheel(with: #require(scrollEvent(
+            horizontalDelta: 0, verticalDelta: 0, momentum: .end
+        )))
+        #expect(files.isEmpty)
+        #expect(view.presentationMagnification == zoom)
+        #expect(view.contentView.bounds.origin == origin)
     }
 
     @MainActor
@@ -185,20 +238,23 @@ struct ImageCanvasScrollNavigationTests {
         return scrollView
     }
 
-    private func preciseScrollEvent(
+    private func scrollEvent(
         horizontalDelta: Int32,
         verticalDelta: Int32,
         phase: CGScrollPhase? = nil,
-        momentum: CGMomentumScrollPhase? = nil
+        momentum: CGMomentumScrollPhase? = nil,
+        units: CGScrollEventUnit = .pixel,
+        flags: CGEventFlags = []
     ) -> NSEvent? {
         guard let event = CGEvent(
             scrollWheelEvent2Source: nil,
-            units: .pixel,
+            units: units,
             wheelCount: 2,
             wheel1: verticalDelta,
             wheel2: horizontalDelta,
             wheel3: 0
         ) else { return nil }
+        event.flags = flags
         if let phase {
             event.setIntegerValueField(
                 .scrollWheelEventScrollPhase,

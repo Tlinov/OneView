@@ -194,16 +194,20 @@ final class TextDocumentViewportController {
         }
     }
 
+    func anchor(for event: NSEvent, in webView: TextDocumentWebView) -> CGPoint {
+        let localPoint = event.window == nil
+            ? CGPoint(x: webView.bounds.midX, y: webView.bounds.midY)
+            : webView.convert(event.locationInWindow, from: nil)
+        return normalized(localPoint, in: webView.bounds)
+    }
+
     func magnify(
         with event: NSEvent,
         in webView: TextDocumentWebView,
         windowScaler: TextDocumentWindowScaler
     ) {
         guard isActive, !isInvalidated else { return }
-        let localPoint = event.window == nil
-            ? CGPoint(x: webView.bounds.midX, y: webView.bounds.midY)
-            : webView.convert(event.locationInWindow, from: nil)
-        let anchor = normalized(localPoint, in: webView.bounds)
+        let anchor = anchor(for: event, in: webView)
         guard let step = input.step(
             phase: event.phase,
             magnification: event.magnification,

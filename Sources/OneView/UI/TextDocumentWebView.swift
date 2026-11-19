@@ -20,6 +20,7 @@ package final class TextDocumentWebView: WKWebView, ObservableObject {
     private var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
     private var canNavigateHorizontally: (NavigationDirection) -> Bool = { _ in true }
     private var horizontalNavigationEnabled = true
+    private let commandScrollZoom = CommandScrollZoom()
     private var mediaNavigationGesture = MediaNavigationGesture()
     private var representationGeneration: UInt64 = 0
     private var arbitrationSequence: UInt64 = 0
@@ -108,6 +109,11 @@ package final class TextDocumentWebView: WKWebView, ObservableObject {
         textFinder?.open()
     }
 
+    override package func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        commandScrollZoom.observe(self)
+    }
+
     override package func magnify(with event: NSEvent) {
         viewportController.magnify(with: event, in: self, windowScaler: windowScaler)
     }
@@ -145,6 +151,7 @@ package final class TextDocumentWebView: WKWebView, ObservableObject {
     }
 
     override package func scrollWheel(with event: NSEvent) {
+        if consumeCommandScroll(event) { return }
         guard horizontalNavigationEnabled else {
             forwardPendingArbitrationToWebContent()
             suppressesNavigatedGestureTail = false
@@ -398,5 +405,17 @@ extension TextDocumentWebView {
         } catch {
             return nil
         }
+    }
+}
+
+extension TextDocumentWebView: CommandScrollZoomTarget {
+    func consumeCommandScroll(_ event: NSEvent) -> Bool {
+        if commandScrollZoom.consume(event, zoom: { zoomDocument(by: $0) }) {
+            pendingArbitration = nil
+            suppressesNavigatedGestureTail = false
+            mediaNavigationGesture.reset()
+            return true
+        }
+        return false
     }
 }

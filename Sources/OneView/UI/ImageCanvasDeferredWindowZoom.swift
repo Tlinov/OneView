@@ -51,7 +51,7 @@ extension ImageCanvasScrollView {
     /// window step. During a gesture only the already clipped canvas changes;
     /// the native window is committed once, after the last frame receipt.
     @discardableResult
-    func stageDeferredWindowZoom(by factor: CGFloat, centeredAt point: CGPoint) -> Bool {
+    func stageDeferredWindowZoom(by factor: CGFloat, centeredAt point: CGPoint, windowAnchor: CGPoint?) -> Bool {
         guard factor.isFinite, factor > 0,
               let documentView,
               deferredWindowZoomParticipant != nil
@@ -88,11 +88,8 @@ extension ImageCanvasScrollView {
             x: visible.width > 0 ? (point.x - visible.minX) / visible.width : 0.5,
             y: visible.height > 0 ? (point.y - visible.minY) / visible.height : 0.5
         )
-        state.screenAnchor = screenPoint(forDocumentPoint: point)
-        state.plan = windowScaler.plan(
-            state.accumulatedFactor,
-            magnificationGestureIsActive ? state.screenAnchor : nil
-        )
+        state.screenAnchor = windowAnchor ?? screenPoint(forDocumentPoint: point)
+        state.plan = windowScaler.plan(state.accumulatedFactor, windowAnchor)
 
         state.targetMagnification = deferredWindowTargetMagnification(for: state)
 

@@ -171,8 +171,8 @@ final class SVGCanvasView: NSView {
         interactionMonitor = NSEvent.addLocalMonitorForEvents(
             matching: [.scrollWheel, .magnify, .keyDown]
         ) { [weak self] event in
-            guard let eventWindow = event.window else { return event }
-            return self?.routeInteractiveDocumentEvent(event, in: eventWindow) ?? event
+            guard let self, let eventWindow = event.window else { return event }
+            return routeInteractiveDocumentEvent(event, in: eventWindow)
         }
     }
 

@@ -7,7 +7,7 @@ import WebKit
 
 struct TextDocumentWindowZoomIntegrationTests {
     @MainActor
-    @Test func plainTextReflowsAtTrueScaleAndRemainsEditable() async throws {
+    @Test func commandWheelReflowsPlainTextAtTrueScaleAndKeepsItEditable() async throws {
         let fixture = makeFixture(
             format: .source(.plain),
             source: String(repeating: "Editable true-size text reflows with its window. ", count: 24)
@@ -21,7 +21,11 @@ struct TextDocumentWindowZoomIntegrationTests {
         let fittedFrame = fixture.window.frame
         let before = try await editorGeometry(in: webView)
 
-        webView.zoomDocument(by: 1.25)
+        let wheel = try #require(CGEvent(
+            scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 1, wheel2: 0, wheel3: 0
+        ))
+        wheel.flags = .maskCommand
+        try webView.scrollWheel(with: #require(NSEvent(cgEvent: wheel)))
         try await waitUntil("reflowed true-size text window") {
             fixture.window.frame.width > fittedFrame.width
                 && webView.isDocumentViewportSettled

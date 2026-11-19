@@ -8,6 +8,7 @@ final class OneViewPDFView: PDFView {
     var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
     var canNavigateHorizontally: (NavigationDirection) -> Bool = { _ in false }
     var horizontalNavigationEnabled = true
+    private let commandScrollZoom = CommandScrollZoom()
     private var scrollRouter = MediaScrollGestureRouter()
     private var eventMonitor: Any?
     private weak var observedScrollView: NSScrollView?
@@ -105,6 +106,10 @@ final class OneViewPDFView: PDFView {
         }
         let point = convert(event.locationInWindow, from: nil)
         guard bounds.contains(point) else { return event }
+        if event.type == .scrollWheel, commandScrollZoom.consume(event, zoom: { owner?.zoom(by: $0, at: point) }) {
+            scrollRouter.reset()
+            return nil
+        }
         if event.type == .magnify {
             owner?.zoom(by: 1 + event.magnification, at: point)
             return nil

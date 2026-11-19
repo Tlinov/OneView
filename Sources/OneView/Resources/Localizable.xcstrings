@@ -1112,13 +1112,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pinch to zoom. ⌘0 fits the content and ⌘1 shows actual size. At an edge, a horizontal swipe continues to the next file."
+            "value": "Pinch or hold ⌘ and scroll to zoom. ⌘0 fits the content and ⌘1 shows actual size. At an edge, a horizontal swipe continues to the next file."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сведите или разведите пальцы для масштаба. ⌘0 вмещает содержимое, а ⌘1 показывает исходный размер. У границы горизонтальный свайп открывает следующий файл."
+            "value": "Меняйте масштаб щипком или прокруткой с зажатой ⌘. ⌘0 вмещает содержимое, а ⌘1 показывает исходный размер. У границы горизонтальный свайп открывает следующий файл."
           }
         }
       }

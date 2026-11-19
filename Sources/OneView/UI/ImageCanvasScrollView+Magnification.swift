@@ -31,7 +31,7 @@ extension ImageCanvasScrollView {
         let screenAnchor = point.flatMap(screenPoint(forDocumentPoint:))
 
         if deferredWindowZoomState != nil {
-            _ = stageDeferredWindowZoom(by: factor, centeredAt: center)
+            _ = stageDeferredWindowZoom(by: factor, centeredAt: center, windowAnchor: screenAnchor)
             return
         }
 
@@ -61,7 +61,7 @@ extension ImageCanvasScrollView {
             screenAnchor
         ) {
             if deferredWindowZoomParticipant != nil {
-                _ = stageDeferredWindowZoom(by: factor, centeredAt: center)
+                _ = stageDeferredWindowZoom(by: factor, centeredAt: center, windowAnchor: screenAnchor)
                 return
             }
             prepareWindowResize(viewport: plan.contentSize, centeredAt: center)

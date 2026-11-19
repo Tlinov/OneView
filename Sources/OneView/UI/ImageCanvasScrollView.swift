@@ -35,7 +35,7 @@ enum CanvasContentScalingMode {
     case documentResize
 }
 
-package final class ImageCanvasScrollView: NSScrollView {
+package final class ImageCanvasScrollView: NSScrollView, CommandScrollZoomTarget {
     enum MagnificationMode {
         case fitted
         case custom
@@ -80,6 +80,7 @@ package final class ImageCanvasScrollView: NSScrollView {
     var deferredWindowCommitTask: Task<Void, Never>?
     private lazy var magnificationDisplayLinkTarget =
         MagnificationDisplayLinkTarget(owner: self)
+    private let commandScrollZoom = CommandScrollZoom()
     var scrollGestureRouter = MediaScrollGestureRouter()
     var pendingMagnificationNotification = false
 
@@ -123,6 +124,11 @@ package final class ImageCanvasScrollView: NSScrollView {
         super.viewDidChangeBackingProperties()
         backingScaleChanged(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1)
         magnificationChanged(presentationMagnification)
+    }
+
+    override package func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        commandScrollZoom.observe(self)
     }
 
     override package func magnify(with event: NSEvent) {
@@ -205,7 +211,17 @@ package final class ImageCanvasScrollView: NSScrollView {
         pendingMagnificationGestureCenter = nil
     }
 
+    func consumeCommandScroll(_ event: NSEvent) -> Bool {
+        let consumed = commandScrollZoom.consume(event) { factor in
+            let point = documentView?.convert(event.locationInWindow, from: nil)
+            zoom(by: factor, centeredAt: point)
+        }
+        if consumed { scrollGestureRouter.reset() }
+        return consumed
+    }
+
     override package func scrollWheel(with event: NSEvent) {
+        if consumeCommandScroll(event) { return }
         switch routeScrollGesture(event) {
         case .viewport:
             super.scrollWheel(with: event)

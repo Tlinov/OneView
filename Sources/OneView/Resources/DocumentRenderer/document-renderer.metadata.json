@@ -194,8 +194,8 @@
       },
       {
         "artifact": "text-document-runtime.min.js",
-        "bytes": 159276,
-        "sha256": "681fd2b63c5f0da70cf354d0f75326ec898bbab39ce9a7e0e4992c989de7eafc",
+        "bytes": 160466,
+        "sha256": "b66c040fa05cfc2be0c8b12e47ec50cd4fc5c5996bad9fcd292c941962fc68c7",
         "entryPoint": "scripts/diagram-renderer/src/TextDocumentRuntime.js",
         "imports": [
           "text-document-chunk-PWBZUZEU.js",
@@ -387,13 +387,13 @@
   "sourceArtifacts": [
     {
       "artifact": "scripts/diagram-renderer/build.mjs",
-      "bytes": 11071,
-      "sha256": "bd8a6cdc28a045ba8a8a8cd42754cc080420c32a203d3ba5d59968352379c4b5"
+      "bytes": 11105,
+      "sha256": "d4f774824ad1435f54d873802743434ed2446330c58dc3c1a437fed9303e6f7d"
     },
     {
       "artifact": "scripts/diagram-renderer/verify.mjs",
-      "bytes": 19541,
-      "sha256": "5de4f67015b8df32a6b3ffa2f31770c0c2b02f77617854399135a8fd3f7ed773"
+      "bytes": 19600,
+      "sha256": "db640a5b58d9d3a4b5f70d132bea6a6ea198dd5f26d3e740fb946f51b73df4c5"
     },
     {
       "artifact": "scripts/diagram-renderer/package.json",
@@ -462,8 +462,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentEditorConfiguration.js",
-      "bytes": 10891,
-      "sha256": "83e1d87de967c122720dfbb13fa659edde16277bd2911a23c3b027babe0d881b"
+      "bytes": 10982,
+      "sha256": "eb55af103f04c973a90582ad22fc2097649afffc6dd54e7bf3413f2da77056b6"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentEditorSupport.js",
@@ -514,6 +514,11 @@
       "artifact": "scripts/diagram-renderer/src/TextDocumentReading.js",
       "bytes": 8681,
       "sha256": "8eaaf1a027a67a5c611cb0ea56eec2f0df7e353d83de0949ed09b075168c774f"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/src/TextDocumentScrolling.js",
+      "bytes": 2713,
+      "sha256": "05af0161ab90b5020a74e2ca5a61eaac33fbf463e5f69ea414be7d93ddc94eef"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentSelection.js",

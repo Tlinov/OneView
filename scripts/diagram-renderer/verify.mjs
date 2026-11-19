@@ -43,6 +43,7 @@ const expectedSources = [
   'scripts/diagram-renderer/src/TextDocumentLineEndings.js',
   'scripts/diagram-renderer/src/TextDocumentProse.js',
   'scripts/diagram-renderer/src/TextDocumentReading.js',
+  'scripts/diagram-renderer/src/TextDocumentScrolling.js',
   'scripts/diagram-renderer/src/TextDocumentSelection.js',
   'scripts/diagram-renderer/src/TextDocumentTables.js',
   'scripts/diagram-renderer/src/TextDocumentRuntime.js',

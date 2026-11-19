@@ -41,6 +41,7 @@ const sourceFiles = [
   'src/TextDocumentLineEndings.js',
   'src/TextDocumentProse.js',
   'src/TextDocumentReading.js',
+  'src/TextDocumentScrolling.js',
   'src/TextDocumentSelection.js',
   'src/TextDocumentTables.js',
   'src/TextDocumentRuntime.js',

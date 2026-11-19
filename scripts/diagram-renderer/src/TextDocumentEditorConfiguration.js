@@ -11,6 +11,7 @@ import { tableEditing } from "./TextDocumentTables.js";
 import { literalProse, proseDocument, storedText } from "./TextDocumentProse.js";
 import { activeSourceBlocks, sourceInteraction } from "./TextDocumentSourceBlocks.js";
 import { textSelection, documentCarets, sourceActiveRow, clickAndDrag } from "./TextDocumentSelection.js";
+import { documentScrolling } from "./TextDocumentScrolling.js";
 import { documentText, exactText } from "./TextDocumentLineEndings.js";
 import { plainProse, readsMarkdown, profileWrapsLines } from "./TextDocumentEditorSupport.js";
 
@@ -25,6 +26,7 @@ class TextDocumentConfigurationMethods {
         EditorState.allowMultipleSelections.of(true),
         EditorState.phrases.of(vocabulary.codeMirrorPhrases),
         history(),
+        documentScrolling,
         textSelection,
         documentCarets,
         sourceInteraction,

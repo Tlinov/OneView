@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 @testable import OneView
+@testable import OneViewApplication
 import Testing
 @preconcurrency import WebKit
 
@@ -104,7 +105,10 @@ final class SVGZoomHarness {
             plan: { [weak self] factor in
                 guard let self else { return nil }
                 let current = scrollView.contentSize
-                return CGSize(width: current.width * factor, height: current.height * factor)
+                let size = CGSize(width: current.width * factor, height: current.height * factor)
+                return ViewerWindowSizingPolicy().pixelAlignedFrame(
+                    CGRect(origin: .zero, size: size), backingScale: window.backingScaleFactor
+                ).size
             },
             commit: { [weak self] target in
                 guard let self else { return target }

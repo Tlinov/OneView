@@ -33,18 +33,26 @@ extension SVGPresentationIntegrationTests {
         canvas.layoutSubtreeIfNeeded()
         canvas.imageCanvasSetMagnification(2, centeredAt: .zero)
         let webView = canvas.renderingView
-        let drawingRestored = try await webView.evaluateJavaScript("!window.__oneviewOpeningImage")
-        #expect(drawingRestored as? Bool == true)
-        #expect(abs(webView.magnification - 2) < 0.001)
-        let imagePixels = try await stripeSample(in: webView)
-        _ = try await presentation.evaluateInSVGDocument("document.querySelector('pattern').id")
-        let documentPixels = try await stripeSample(in: webView)
-        let light = try #require(documentPixels.max())
-        let dark = try #require(documentPixels.min())
-        #expect(light - dark > 0.8)
-        let difference = zip(imagePixels, documentPixels).map { abs($0 - $1) }
-        #expect(imagePixels.count == documentPixels.count)
-        #expect(difference.reduce(0, +) / CGFloat(difference.count) < 0.035)
+        let cover = try #require(canvas.subviews.compactMap { $0 as? NSImageView }.first)
+        #expect(cover.frame == canvas.bounds && webView.alphaValue == 0)
+        #expect(abs(canvas.intendedMagnification - 2) < 0.001)
+        try await expectDisplayedStripes(in: canvas, window: window)
+        let pattern = try await presentation.evaluateInSVGDocument("document.querySelector('pattern').id")
+        #expect(pattern as? String == "lines")
+        _ = try await presentation.evaluateInSVGDocument("""
+        const root = document.documentElement;
+        const wash = document.createElementNS(root.namespaceURI, 'rect');
+        wash.setAttribute('width', '100%'); wash.setAttribute('height', '100%');
+        wash.setAttribute('fill', '#3399ff'); wash.setAttribute('opacity', '.5');
+        root.replaceChildren(wash);
+        """)
+        try await waitUntil("the displayed region preserves edited color and transparency") {
+            guard let view = canvas.subviews.compactMap({ $0 as? NSImageView }).first,
+                  let image = view.image?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                  let pixel = NSBitmapImageRep(cgImage: image).colorAt(x: 10, y: 10)?.usingColorSpace(.sRGB)
+            else { return false }
+            return abs(pixel.alphaComponent - 0.5) < 0.02 && abs(pixel.blueComponent - 1) < 0.02
+        }
     }
 
     @MainActor
@@ -93,11 +101,28 @@ extension SVGPresentationIntegrationTests {
         presentation.revealFullDetail()
         _ = try await presentation.runtimeState()
 
-        #expect(requestedSizes == [CGSize(width: 320, height: 240), CGSize(width: 1280, height: 960)])
-        #expect(!canvas.showsOpeningImage && canvas.renderingView.alphaValue == 1)
-        let stripe = try await stripeSample(in: canvas.renderingView)
-        let transitions = zip(stripe, stripe.dropFirst()).count { ($0.0 > 0.5) != ($0.1 > 0.5) }
-        #expect((63 ... 65).contains(transitions))
+        #expect(requestedSizes == [CGSize(width: 320, height: 240)])
+        #expect(!canvas.showsOpeningImage && canvas.staticDrawing.presentsZoom)
+        try await expectDisplayedStripes(in: canvas, window: window)
+    }
+
+    @MainActor
+    private func expectDisplayedStripes(in canvas: SVGCanvasView, window: NSWindow) async throws {
+        try await waitUntil("the displayed image resolves the authored stripes at the latest scale") {
+            guard let view = canvas.subviews.compactMap({ $0 as? NSImageView }).first,
+                  view.frame == canvas.visibleRect.intersection(canvas.bounds),
+                  let image = view.image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            else { return false }
+            let density = CGFloat(image.width) / view.frame.width
+            guard abs(density - window.backingScaleFactor) < 0.02,
+                  let patch = image.cropping(to: CGRect(
+                      x: 16 * density, y: 24 * density, width: 128 * density, height: density
+                  ))
+            else { return false }
+            guard let stripe = try? Self.pixelValues(in: patch) else { return false }
+            let transitions = zip(stripe, stripe.dropFirst()).count { ($0.0 > 0.5) != ($0.1 > 0.5) }
+            return (63 ... 65).contains(transitions) && (stripe.max() ?? 0) - (stripe.min() ?? 1) > 0.9
+        }
     }
 
     private func stripedSVG(at file: URL) throws -> SVGPreparedSource {
@@ -118,13 +143,8 @@ extension SVGPresentationIntegrationTests {
     }
 
     @MainActor
-    private func stripeSample(in webView: WKWebView) async throws -> [CGFloat] {
-        let configuration = WKSnapshotConfiguration()
-        configuration.rect = CGRect(x: 24, y: 24, width: 128, height: 8)
-        configuration.afterScreenUpdates = true
-        let image = try await webView.takeSnapshot(configuration: configuration)
-        let cgImage = try #require(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
-        let pixels = NSBitmapImageRep(cgImage: cgImage)
+    private static func pixelValues(in image: CGImage) throws -> [CGFloat] {
+        let pixels = NSBitmapImageRep(cgImage: image)
         return try (0 ..< pixels.pixelsWide).map { column in
             let color = try #require(pixels.colorAt(x: column, y: pixels.pixelsHigh / 2)?.usingColorSpace(.sRGB))
             return color.redComponent

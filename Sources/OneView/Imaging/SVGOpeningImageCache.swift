@@ -35,19 +35,23 @@ actor SVGOpeningImageCache {
         return image
     }
 
-    func store(_ encodedPNG: String, for key: String) {
+    @discardableResult
+    func store(_ encodedPNG: String, for key: String) -> CGImage? {
         let prefix = "data:image/png;base64,"
         guard encodedPNG.hasPrefix(prefix), encodedPNG.utf8.count <= Self.maximumFileBytes * 4 / 3 + prefix.count,
               let data = Data(base64Encoded: String(encodedPNG.dropFirst(prefix.count))),
-              data.count <= min(Self.maximumFileBytes, capacity)
-        else { return }
-        let manager = FileManager.default
-        let destination = directory.appendingPathComponent(key).appendingPathExtension("png")
-        do {
-            try manager.createDirectory(at: directory, withIntermediateDirectories: true)
-            try data.write(to: destination, options: .atomic)
-            try trim()
-        } catch { return }
+              data.count <= Self.maximumFileBytes,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else { return nil }
+        if data.count <= capacity { try? persist(data, for: key) }
+        return image
+    }
+
+    private func persist(_ data: Data, for key: String) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try data.write(to: directory.appendingPathComponent(key).appendingPathExtension("png"), options: .atomic)
+        try trim()
     }
 
     private struct Entry {

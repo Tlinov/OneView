@@ -86,7 +86,9 @@ final class SVGViewportTransaction {
         layoutMagnification = magnification
         hasUncommittedMutation = false
         lastRefinementUsedBuffer = false
-        webView?.setMagnification(magnification, centeredAt: point)
+        if canvasView?.staticDrawing.presentsZoom != true {
+            webView?.setMagnification(magnification, centeredAt: point)
+        }
         resolvePending(.committed(magnification: magnification))
     }
 

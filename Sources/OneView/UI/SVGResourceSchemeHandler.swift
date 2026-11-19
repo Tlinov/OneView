@@ -8,6 +8,7 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     nonisolated static let scheme = "oneview-svg"
 
     let presentationURL: URL
+    @MainActor var drawingPixels: SVGDrawingPixels?
 
     private let sourceData: Data
     private let documentPath: String
@@ -44,6 +45,7 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     func webView(_: WKWebView, start task: WKURLSchemeTask) {
+        if drawingPixels?.receive(task) == true { return }
         let taskID = ObjectIdentifier(task as AnyObject)
         let load = URLSchemeLoad(
             request: task.request,

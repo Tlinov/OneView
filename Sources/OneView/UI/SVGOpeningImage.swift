@@ -8,11 +8,11 @@ import Foundation
 enum SVGOpeningImage {
     static let restoreAuthoredDrawing = "window.__oneviewOpeningImage?.restore()"
 
-    static func install(in webView: WKWebView, size: CGSize, startsWithPreview: Bool) {
+    static func install(in webView: WKWebView, size: CGSize) {
         let controller = webView.configuration.userContentController
         controller.addUserScript(WKUserScript(source: start, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         controller.addUserScript(WKUserScript(
-            source: draw(size: size, startsWithPreview: startsWithPreview),
+            source: draw(size: size),
             injectionTime: .atDocumentEnd, forMainFrameOnly: true
         ))
     }
@@ -28,6 +28,7 @@ enum SVGOpeningImage {
       url.search = 'opening-image';
       image.src = url.href;
       const decoded = image.decode().then(() => image, () => null);
+      window.__oneviewDrawingImage = decoded;
       let finish;
       const ready = new Promise(resolve => { finish = resolve; });
       const opening = { decoded, ready, finish, painted: false, layer: null, restore() {
@@ -42,7 +43,7 @@ enum SVGOpeningImage {
     })();
     """
 
-    private static func draw(size: CGSize, startsWithPreview: Bool) -> String {
+    private static func draw(size: CGSize) -> String {
         """
         (async () => {
           const opening = window.__oneviewOpeningImage;
@@ -63,18 +64,14 @@ enum SVGOpeningImage {
             layer.setAttribute('width', width);
             layer.setAttribute('height', height);
             layer.setAttribute('transform', `matrix(${[matrix.a,matrix.b,matrix.c,matrix.d,matrix.e,matrix.f]})`);
-            if (\(startsWithPreview ? "true" : "false")) {
-              const factor = Math.min(1, \(SVGOpeningImageCache.maximumDimension) / Math.max(width, height));
-              const canvas = document.createElementNS('http://www.w3.org/1999/xhtml', 'canvas');
-              canvas.width = Math.max(1, Math.round(width * factor));
-              canvas.height = Math.max(1, Math.round(height * factor));
-              canvas.style.cssText = 'display:block;width:100%;height:100%';
-              canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
-              opening.preview = canvas;
-              layer.append(canvas);
-            } else {
-              layer.append(image);
-            }
+            const factor = Math.min(1, \(SVGOpeningImageCache.maximumDimension) / Math.max(width, height));
+            const canvas = document.createElementNS('http://www.w3.org/1999/xhtml', 'canvas');
+            canvas.width = Math.max(1, Math.round(width * factor));
+            canvas.height = Math.max(1, Math.round(height * factor));
+            canvas.style.cssText = 'display:block;width:100%;height:100%';
+            canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+            opening.preview = canvas;
+            layer.append(canvas);
             opening.image = image;
             opening.layer = layer;
             root.append(layer);
@@ -97,7 +94,10 @@ enum SVGOpeningImage {
         return "\(source.contentHash)-\(mode)"
     }
 
-    static func revealAndCache(in webView: WKWebView, key: String, cache: SVGOpeningImageCache) {
+    static func revealAndCache(
+        in webView: WKWebView, key: String, cache: SVGOpeningImageCache,
+        onPreview: @escaping @MainActor (CGImage) -> Void
+    ) {
         let export = """
         const opening = window.__oneviewOpeningImage;
         if (!opening?.preview || opening.exported) return null;
@@ -123,7 +123,9 @@ enum SVGOpeningImage {
         """
         webView.callAsyncJavaScript(export, arguments: [:], in: nil, in: .page) { result in
             guard case let .success(encoded as String) = result else { return }
-            Task { await cache.store(encoded, for: key) }
+            Task {
+                if let image = await cache.store(encoded, for: key) { onPreview(image) }
+            }
         }
     }
 }

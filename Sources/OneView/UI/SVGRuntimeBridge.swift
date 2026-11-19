@@ -2,6 +2,11 @@ import Foundation
 @preconcurrency import WebKit
 
 struct SVGRuntimeState: Equatable {
+    /// Cached opening images are admitted only for static, self-contained drawings.
+    static let selfContainedDrawing = Self(
+        ready: true, hasAnimation: false, hasInteraction: false, hasLoadedContentPaint: false
+    )
+
     let ready: Bool
     let hasAnimation: Bool
     let hasInteraction: Bool
@@ -20,6 +25,7 @@ final class SVGRuntimeBridge {
     private let hasDeclarativeAnimation: Bool
     private let hasAuthoredInteraction: Bool
     private let usesOpeningImage: Bool
+    private let hasCachedDrawing: Bool
 
     init(
         webView: WKWebView,
@@ -29,7 +35,8 @@ final class SVGRuntimeBridge {
         hasCachedOpeningImage: Bool
     ) {
         self.webView = webView
-        usesOpeningImage = source.usesOpeningImage
+        usesOpeningImage = source.usesOpeningImage && !hasCachedOpeningImage
+        hasCachedDrawing = source.usesOpeningImage && hasCachedOpeningImage
         self.frameProbe = frameProbe
         allowsJavaScript = scriptPolicy.allowsJavaScript
         hasAuthoredScript = source.hasAuthoredScript
@@ -37,8 +44,7 @@ final class SVGRuntimeBridge {
         hasAuthoredInteraction = source.hasAuthoredInteraction
         if usesOpeningImage {
             SVGOpeningImage.install(
-                in: webView, size: source.sourceGeometry.naturalPointSize(backingScale: 1),
-                startsWithPreview: !hasCachedOpeningImage
+                in: webView, size: source.sourceGeometry.naturalPointSize(backingScale: 1)
             )
         }
         webView.configuration.userContentController.addUserScript(
@@ -47,7 +53,8 @@ final class SVGRuntimeBridge {
     }
 
     func prepareFirstCompositorFrame(
-        deadline: PresentationReadinessDeadline, alreadyPainted: Bool
+        deadline: PresentationReadinessDeadline, alreadyPainted: Bool,
+        didPaint: ((NSImage) -> Void)? = nil
     ) async throws {
         let signposter = PresentationInstrumentation.signposter
         let interval = signposter.beginInterval(
@@ -60,7 +67,7 @@ final class SVGRuntimeBridge {
         guard bounds.width > 0, bounds.height > 0 else {
             throw PresentationPreparationError.renderingFailed
         }
-        if alreadyPainted {
+        if alreadyPainted, didPaint == nil {
             let viewport = try await frameProbe.animationFrameViewportReceipt(
                 in: webView, timeout: deadline.remaining()
             )
@@ -70,8 +77,17 @@ final class SVGRuntimeBridge {
                 return
             }
         }
-        try await frameProbe.confirmCompositorFrame(in: webView, rect: webView.bounds, timeout: deadline.remaining())
+        try await frameProbe.confirmCompositorFrame(
+            in: webView, rect: webView.bounds, timeout: deadline.remaining(), didPaint: didPaint
+        )
         try deadline.check()
+    }
+
+    func initialState(
+        deadline: PresentationReadinessDeadline, restoringAuthoredDrawing: Bool
+    ) async throws -> SVGRuntimeState {
+        if hasCachedDrawing { return .selfContainedDrawing }
+        return try await state(deadline: deadline, restoringAuthoredDrawing: restoringAuthoredDrawing)
     }
 
     func state(
@@ -180,18 +196,18 @@ final class SVGRuntimeBridge {
         )
     }
 
-    func evaluateInDocument(_ expression: String, timeout: Duration) async throws -> Any? {
+    func evaluateInDocument(
+        _ expression: String, timeout: Duration, drawingChanged: (() -> Void)? = nil
+    ) async throws -> Any? {
         try await restoreAuthoredDrawing(timeout: timeout)
-        let expressionData = try JSONSerialization.data(withJSONObject: [expression])
-        guard let expressionArray = String(bytes: expressionData, encoding: .utf8) else {
-            throw PresentationPreparationError.renderingFailed
-        }
-        let expressionJSON = String(expressionArray.dropFirst().dropLast())
-        return try await frameProbe.evaluateJavaScript(
-            "window.eval(\(expressionJSON))",
-            in: webView,
-            timeout: timeout
-        )
+        let script = usesOpeningImage || hasCachedDrawing
+            ? SVGDrawingPixels.observeChanges(before: expression)
+            : expression
+        let result = try await frameProbe.evaluateJavaScript(script, in: webView, timeout: timeout)
+        if let drawingChanged, try await frameProbe.evaluateJavaScript(
+            "Boolean(window.__oneviewDrawingChanged)", in: webView, timeout: timeout
+        ) as? Bool == true { drawingChanged() }
+        return result
     }
 
     func synchronizePlayback(

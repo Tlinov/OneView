@@ -17,7 +17,10 @@ struct WebKitTextDocumentFrameReceipt: Equatable {
 extension WebKitFrameProbe {
     /// The image only confirms that WebKit painted the requested region.
     /// Keep its aspect ratio and at least one point on the short edge when downscaling.
-    func confirmCompositorFrame(in webView: WKWebView, rect: CGRect, timeout: Duration) async throws {
+    func confirmCompositorFrame(
+        in webView: WKWebView, rect: CGRect, timeout: Duration,
+        didPaint: ((NSImage) -> Void)? = nil
+    ) async throws {
         guard !rect.isEmpty, !rect.isInfinite else { throw PresentationPreparationError.renderingFailed }
         let longestEdge = max(rect.width, rect.height)
         let shortestEdge = min(rect.width, rect.height)
@@ -28,7 +31,8 @@ extension WebKitFrameProbe {
         configuration.rect = rect
         configuration.snapshotWidth = NSNumber(value: Double(rect.width * scale))
         configuration.afterScreenUpdates = true
-        _ = try await snapshot(of: webView, configuration: configuration, timeout: timeout)
+        let image = try await snapshot(of: webView, configuration: configuration, timeout: timeout)
+        didPaint?(image)
     }
 
     func animationFrameTextDocumentReceipt(

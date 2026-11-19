@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import UniformTypeIdentifiers
 @preconcurrency import WebKit
 
 @MainActor
@@ -76,6 +75,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         )
         canvasView = SVGCanvasView(webView: webView)
         super.init()
+        if source.usesOpeningImage { canvasView.staticDrawing.resourceHandler = resourceHandler }
         if let openingImage { canvasView.showOpeningImage(openingImage) }
 
         canvasView.confirmWindowFrame = { [weak self] request in
@@ -102,7 +102,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         webView.underPageBackgroundColor = .clear
         canvasView.inputSurface.assetURL = fileURL
         canvasView.inputSurface.copyToPasteboard = { [weak self] pasteboard in
-            self?.copyDocument(to: pasteboard) == true
+            self?.copyContent(to: pasteboard) == true
         }
     }
 
@@ -153,24 +153,12 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         canvasView.inputSurface.assetURL = fileURL
     }
 
-    @discardableResult
-    package func copyContent(to pasteboard: NSPasteboard = .general) -> Bool {
-        copyDocument(to: pasteboard)
-    }
-
-    package func ownsFocusedResponder(in window: NSWindow) -> Bool {
-        guard canvasView.window === window,
-              let responder = window.firstResponder as? NSView
-        else { return false }
-        return responder === canvasView || responder.isDescendant(of: canvasView)
-    }
-
     func invalidate() {
         guard !isInvalidated else { return }
         isInvalidated = true
         refinementTask?.cancel()
         refinementTask = nil
-        canvasView.removeOpeningImage()
+        canvasView.staticDrawing.invalidate(in: canvasView)
         preparationTask?.cancel()
         preparationTask = nil
         recoveryTask?.cancel()
@@ -200,8 +188,8 @@ package final class SVGPresentationController: NSObject, ObservableObject {
                 }
                 refinementTask = nil
             }
-        } else if isPrepared, let openingCacheKey {
-            SVGOpeningImage.revealAndCache(in: webView, key: openingCacheKey, cache: openingImageCache)
+        } else if isPrepared {
+            cacheOpeningImage()
         }
     }
 
@@ -240,8 +228,10 @@ package final class SVGPresentationController: NSObject, ObservableObject {
     package func evaluateInSVGDocument(_ expression: String) async throws -> Any? {
         if canvasView.showsOpeningImage { try await prepareLiveDocument() }
         return try await runtimeBridge.evaluateInDocument(
-            expression,
-            timeout: readinessPolicy.documentReadyTimeout
+            expression, timeout: readinessPolicy.documentReadyTimeout,
+            drawingChanged: canvasView.staticDrawing.presentsZoom ? { [canvasView] in
+                canvasView.staticDrawing.refresh(in: canvasView)
+            } : nil
         )
     }
 }
@@ -284,8 +274,9 @@ private extension SVGPresentationController {
             && stagedScale == 1 && canvasView.intendedMagnification == 1 && webView.magnification == 1
         if !preservedViewport { canvasView.reapplyIntendedMagnification() }
         let documentReadyDeadline = readinessPolicy.documentReadyDeadline(using: readinessClock)
-        let state = try await runtimeBridge.state(
-            deadline: documentReadyDeadline, restoringAuthoredDrawing: canvasView.requiresAuthoredVector
+        let state = try await runtimeBridge.initialState(
+            deadline: documentReadyDeadline,
+            restoringAuthoredDrawing: canvasView.requiresAuthoredVector && !canvasView.staticDrawing.presentsZoom
         )
         guard state.ready else { throw PresentationPreparationError.renderingFailed }
         hasAnimation = state.hasAnimation
@@ -300,23 +291,36 @@ private extension SVGPresentationController {
         let alreadyPainted = state.hasLoadedContentPaint && preservedViewport
             && !state.hasAnimation && !state.hasInteraction && !source.hasAuthoredScript
         try await canvasView.revealCurrentOpeningFrame { revision in
+            // The complete native drawing already covers the window. Its refinement paints
+            // the latest visible rectangle directly from this document after navigation.
+            if canvasView.staticDrawing.presentsZoom { return }
             let bounds = canvasView.bounds
             try await proveWindowFrame(
                 ImageCanvasWindowFrameRequest(rendererSize: bounds.size, documentRect: bounds),
                 deadline: readinessPolicy.documentReadyDeadline(using: readinessClock),
-                alreadyPainted: alreadyPainted && revision == stagedRevision
+                alreadyPainted: alreadyPainted && revision == stagedRevision,
+                needsZoomPreview: openingCacheKey != nil && !canvasView.staticDrawing.hasPreview
             )
         }
         isPrepared = true
-        if hasMounted, let openingCacheKey {
-            SVGOpeningImage.revealAndCache(in: webView, key: openingCacheKey, cache: openingImageCache)
+        if hasMounted { cacheOpeningImage() }
+    }
+
+    func cacheOpeningImage() {
+        guard let openingCacheKey else { return }
+        SVGOpeningImage.revealAndCache(
+            in: webView, key: openingCacheKey, cache: openingImageCache
+        ) { [weak self] image in
+            guard let self, !isInvalidated else { return }
+            canvasView.staticDrawing.remember(image)
         }
     }
 
     func proveWindowFrame(
         _ request: ImageCanvasWindowFrameRequest,
         deadline: PresentationReadinessDeadline,
-        alreadyPainted: Bool = false
+        alreadyPainted: Bool = false,
+        needsZoomPreview: Bool = false
     ) async throws {
         guard !isInvalidated,
               request.rendererSize.width > 0, request.rendererSize.height > 0,
@@ -327,10 +331,15 @@ private extension SVGPresentationController {
             in: webView,
             timeout: deadline.remaining()
         )
-        if !alreadyPainted {
+        var zoomPreview: NSImage?
+        if !alreadyPainted || needsZoomPreview {
             var rect = webView.convert(request.documentRect, from: canvasView).intersection(webView.bounds)
             if rect.isEmpty { rect = webView.bounds }
-            try await frameProbe.confirmCompositorFrame(in: webView, rect: rect, timeout: deadline.remaining())
+            try await frameProbe.confirmCompositorFrame(
+                in: webView, rect: rect, timeout: deadline.remaining()
+            ) { image in
+                if needsZoomPreview { zoomPreview = image }
+            }
         }
         let metrics = try await receipt
         try deadline.check()
@@ -352,6 +361,7 @@ private extension SVGPresentationController {
             source.sourceGeometry.naturalPointSize(backingScale: 1),
             magnification: magnification
         ) else { throw PresentationPreparationError.renderingFailed }
+        if let zoomPreview { canvasView.staticDrawing.remember(zoomPreview) }
     }
 
     func dimensionsMatch(
@@ -402,17 +412,6 @@ private extension SVGPresentationController {
     private func applyPlaybackState() {
         guard isPrepared, !isInvalidated else { return }
         runtimeBridge.applyPlayback(isPlaying: isPlaying)
-    }
-
-    private func copyDocument(to pasteboard: NSPasteboard) -> Bool {
-        pasteboard.clearContents()
-        let wroteURL = pasteboard.writeObjects([fileURL as NSURL])
-        let svgType = NSPasteboard.PasteboardType(UTType.svg.identifier)
-        let wroteSVG = pasteboard.setData(source.sourceData, forType: svgType)
-        if let sourceText = String(data: source.sourceData, encoding: .utf8) {
-            pasteboard.setString(sourceText, forType: .string)
-        }
-        return wroteURL || wroteSVG
     }
 }
 

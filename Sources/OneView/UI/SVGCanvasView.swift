@@ -6,10 +6,8 @@ struct SVGNativeSurfaceGeometry: Equatable {
     let visibleFrame: CGRect
 }
 
-/// One WebKit vector surface. `ImageCanvasScrollView` owns one magnification and
-/// applies it synchronously to both this canvas and WebKit's page scale. The
-/// paired output keeps the SVG's logical viewport stable without a compositor
-/// layer transform or a second camera timeline.
+/// The outer scroll view owns the camera. Interactive documents follow it in WebKit.
+/// Static drawings can paint the visible region from the source at display resolution.
 final class SVGCanvasView: NSView {
     typealias WindowFrameConfirmation = @MainActor (
         ImageCanvasWindowFrameRequest
@@ -17,13 +15,13 @@ final class SVGCanvasView: NSView {
 
     let inputSurface = CanvasImageView()
     private let webView: WKWebView
-    private var openingCover: NSImageView?
+    let staticDrawing = SVGStaticDrawingSurface()
     private var fittedDrawingScale: CGFloat?
     private(set) var requiresAuthoredVector = false
     private(set) var viewportRevision: UInt64 = 0
 
     var showsOpeningImage: Bool {
-        openingCover != nil
+        staticDrawing.isOpening
     }
 
     var confirmWindowFrame: WindowFrameConfirmation?
@@ -71,6 +69,7 @@ final class SVGCanvasView: NSView {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         viewportRevision &+= 1
+        staticDrawing.update(in: self)
     }
 
     override func layout() {
@@ -90,10 +89,11 @@ final class SVGCanvasView: NSView {
             origin: bounds.origin,
             size: CGSize(width: ceil(bounds.width), height: ceil(bounds.height))
         )
-        if webView.frame != drawable {
+        if !staticDrawing.presentsZoom, webView.frame != drawable {
             webView.frame = drawable
             webView.layoutSubtreeIfNeeded()
         }
+        staticDrawing.update(in: self)
         if inputSurface.frame != bounds { inputSurface.frame = bounds }
     }
 
@@ -102,29 +102,25 @@ final class SVGCanvasView: NSView {
     }
 
     private func requestDrawingScale(_ magnification: CGFloat) {
-        if intendedMagnification != magnification {
-            intendedMagnification = magnification
-            viewportRevision &+= 1
+        guard intendedMagnification != magnification else { return }
+        intendedMagnification = magnification
+        viewportRevision &+= 1
+        guard let fittedDrawingScale else { return }
+        if !requiresAuthoredVector {
+            guard abs(magnification - fittedDrawingScale) > max(0.000_001, fittedDrawingScale * 0.000_001)
+            else { return }
+            requiresAuthoredVector = true
+            if !staticDrawing.hasPreview {
+                webView.evaluateJavaScript(SVGOpeningImage.restoreAuthoredDrawing, completionHandler: nil)
+            }
         }
-        guard let fittedDrawingScale, !requiresAuthoredVector,
-              abs(magnification - fittedDrawingScale) > max(0.000_001, fittedDrawingScale * 0.000_001)
-        else { return }
-        requiresAuthoredVector = true
-        webView.evaluateJavaScript(SVGOpeningImage.restoreAuthoredDrawing, completionHandler: nil)
+        staticDrawing.beginZoom(in: self)
     }
 
     func showOpeningImage(_ image: CGImage) {
-        let cover = NSImageView(frame: bounds)
-        cover.image = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
-        cover.imageScaling = .scaleAxesIndependently
-        cover.autoresizingMask = [.width, .height]
-        cover.setAccessibilityElement(false)
-        webView.alphaValue = 0
-        addSubview(cover, positioned: .below, relativeTo: inputSurface)
-        openingCover = cover
+        staticDrawing.showOpening(image, in: self)
     }
 
-    /// Keep the cover visible until WebKit has painted the viewport that is still on screen.
     func revealCurrentOpeningFrame(confirm: (UInt64) async throws -> Void) async throws {
         while true {
             try Task.checkCancellation()
@@ -137,17 +133,10 @@ final class SVGCanvasView: NSView {
             }
             try Task.checkCancellation()
             if revision == viewportRevision {
-                removeOpeningImage()
+                staticDrawing.documentDidLoad(in: self)
                 return
             }
         }
-    }
-
-    func removeOpeningImage() {
-        guard let cover = openingCover else { return }
-        webView.alphaValue = 1
-        cover.removeFromSuperview()
-        openingCover = nil
     }
 
     var renderingView: WKWebView {
@@ -270,6 +259,7 @@ extension SVGCanvasView: ImageCanvasDocumentScaling {
     ) {
         guard magnification.isFinite, magnification > 0 else { return }
         requestDrawingScale(magnification)
+        guard !staticDrawing.presentsZoom else { return }
         let tolerance = max(0.000_001, magnification * 0.000_001)
         guard abs(webView.magnification - magnification) > tolerance else { return }
         // The outer scroll view is the sole camera owner. WebKit receives the
@@ -279,6 +269,7 @@ extension SVGCanvasView: ImageCanvasDocumentScaling {
     }
 
     func reapplyIntendedMagnification() {
+        guard !staticDrawing.presentsZoom else { return }
         let magnification = intendedMagnification
         webView.setMagnification(magnification, centeredAt: .zero)
     }
@@ -288,6 +279,8 @@ extension SVGCanvasView: ImageCanvasDeferredWindowZoomParticipant {
     func imageCanvasConfirmWindowFrame(
         _ request: ImageCanvasWindowFrameRequest
     ) async throws {
+        // The native drawing already covers the entire proposed window at this scale.
+        if staticDrawing.presentsZoom { return }
         guard let confirmWindowFrame else {
             throw PresentationPreparationError.renderingFailed
         }

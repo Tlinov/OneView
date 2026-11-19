@@ -106,6 +106,11 @@ package final class ImageCanvasScrollView: NSScrollView, CommandScrollZoomTarget
         true
     }
 
+    override package func reflectScrolledClipView(_ clipView: NSClipView) {
+        super.reflectScrolledClipView(clipView)
+        if let canvas = documentView as? SVGCanvasView { canvas.staticDrawing.update(in: canvas) }
+    }
+
     override package func layout() {
         super.layout()
         if let state = deferredWindowZoomState {
@@ -170,6 +175,7 @@ package final class ImageCanvasScrollView: NSScrollView, CommandScrollZoomTarget
             endMagnificationDisplayPacing()
             magnificationGestureIsActive = false
             confirmAndCommitDeferredWindowZoom()
+            if let canvas = documentView as? SVGCanvasView { canvas.staticDrawing.update(in: canvas) }
         }
     }
 

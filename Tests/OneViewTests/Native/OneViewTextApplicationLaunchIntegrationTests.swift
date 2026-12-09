@@ -98,7 +98,7 @@ extension OneViewApplicationLaunchIntegrationTests {
         ) { $0.commitCount >= 1 }
         _ = try await waitForAppliedViewport(in: webView)
 
-        delegate.application(application, open: [secondURL])
+        viewer.open(secondURL)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
             description: "warm plain-text switch"

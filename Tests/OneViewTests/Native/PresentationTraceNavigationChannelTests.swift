@@ -132,7 +132,9 @@ struct PresentationTraceNavigationChannelTests {
             channel.stop()
             window.close()
         }
-        try await traceWaitUntil { viewer.traceReadyAssetURL == files.first && viewer.pendingCandidate == nil }
+        try await traceWaitUntil {
+            viewer.traceReadyAssetURL == files.first && viewer.pendingCandidate == nil && window.isVisible
+        }
         window.orderOut(nil)
         let paint = TraceNativePaintView(frame: CGRect(x: 0, y: 0, width: 12, height: 12))
         window.contentView?.addSubview(paint)

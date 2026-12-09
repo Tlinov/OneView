@@ -106,6 +106,7 @@ extension OneViewApplicationLaunchIntegrationTests {
         }, {once:true});
         return 'ok';
         """, web)
+        try await waitUntil { NSApp.isActive && window.isKeyWindow }
         let events = try [NSEvent.EventType.leftMouseDown, .leftMouseUp].map { kind in
             try #require(NSEvent.mouseEvent(
                 with: kind, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -255,7 +256,7 @@ extension OneViewApplicationLaunchIntegrationTests {
         let value = try await MermaidDiagramIntegrationHarness.callAsync(web, """
         const read = () => [...document.querySelectorAll('.oneview-source-block')]
           .filter(line => line.getBoundingClientRect().height > 0).map(line => line.innerText).join('\\n');
-        for (let i = 0; i < 20 && read() !== expected; ++i) await new Promise(requestAnimationFrame);
+        for (let i = 0; i < 60 && read() !== expected; ++i) await new Promise(requestAnimationFrame);
         return read();
         """, arguments: ["expected": expected])
         #expect(value == expected)

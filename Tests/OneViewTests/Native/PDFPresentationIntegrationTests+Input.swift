@@ -84,6 +84,37 @@ extension PDFPresentationIntegrationTests {
     }
 
     @MainActor
+    @Test func detailZoomArrowKeysScrollViewportBeforeNavigatingAtHorizontalEdges() async throws {
+        let url = try makeDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let presentation = try await loadPDFPresentation(url, pageIndex: 0)
+        defer { presentation.invalidate() }
+        PDFPresentationTestWindow.shared.host.mount(.pdf(presentation))
+        try await presentation.prepare()
+        presentation.activate()
+        let view = presentation.canvasView.pdfView
+        let window = try #require(view.window)
+        let scroll = try #require(view.nativeScrollView)
+        #expect(window.makeFirstResponder(view))
+
+        presentation.setScale(3)
+        var directions: [NavigationDirection] = []
+        view.canNavigateHorizontally = { _ in true }
+        view.navigateHorizontally = { directions.append($0) }
+
+        let initialOrigin = scroll.contentView.bounds.origin
+        let rightArrow = try pdfKeyEvent(keyCode: 124, window: window)
+        let downArrow = try pdfKeyEvent(keyCode: 125, window: window)
+        #expect(view.handleEvent(rightArrow) == nil)
+        #expect(directions.isEmpty)
+        #expect(scroll.contentView.bounds.origin.x > initialOrigin.x)
+
+        let afterRightY = scroll.contentView.bounds.origin.y
+        #expect(view.handleEvent(downArrow) == nil)
+        #expect(scroll.contentView.bounds.origin.y != afterRightY)
+    }
+
+    @MainActor
     @Test func verticalPDFInputIsImmediateButNavigationAndOrphanedTailsAreConsumed() throws {
         let view = OneViewPDFView(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
         var directions: [NavigationDirection] = []
@@ -133,6 +164,7 @@ extension PDFPresentationIntegrationTests {
         if let momentum {
             event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
         }
+        event.flags = []
         return try #require(NSEvent(cgEvent: event))
     }
 }

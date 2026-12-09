@@ -118,6 +118,7 @@ extension NativePresentationBenchmarkTests {
                     scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
                     wheel1: index.isMultiple(of: 2) ? 12 : -12, wheel2: 0, wheel3: 0
                 ))
+                nativeEvent.flags = []
                 let event = try #require(NSEvent(cgEvent: nativeEvent))
                 #expect(view.routeScroll(event))
                 scroll.scrollWheel(with: event)

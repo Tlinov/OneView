@@ -92,6 +92,15 @@ package struct ZoomableSVGCanvas: NSViewRepresentable {
         let presentationChanged = coordinator.lastPresentationSessionID
             != presentationID.presentationSessionID
         coordinator.lastPresentationSessionID = presentationID.presentationSessionID
+        if presentationChanged {
+            scrollView.resetRotation()
+        }
+        scrollView.rotationChanged = { [weak scrollView] quarterTurns in
+            guard let scrollView else { return }
+            let rotatedGeometry = sourceGeometry.rotated(quarterTurns: quarterTurns)
+            let viewport = fitWindow(presentationID.rotated(quarterTurns: quarterTurns), rotatedGeometry)
+            scrollView.fitImage(viewport: viewport)
+        }
         let fittedViewport = presentationChanged
             ? fitWindow(presentationID, sourceGeometry)
             : nil
@@ -109,17 +118,7 @@ package struct ZoomableSVGCanvas: NSViewRepresentable {
         if let command, coordinator.lastCommandID != command.id {
             coordinator.lastCommandID = command.id
             DispatchQueue.main.async { [weak scrollView] in
-                guard let scrollView else { return }
-                switch command.command {
-                case .fit:
-                    scrollView.fitImage()
-                case .actualSize:
-                    scrollView.showActualSize()
-                case .zoomIn, .zoomOut:
-                    if let factor = command.command.zoomFactor {
-                        scrollView.zoom(by: factor)
-                    }
-                }
+                scrollView?.perform(command.command)
             }
         }
     }
@@ -127,6 +126,7 @@ package struct ZoomableSVGCanvas: NSViewRepresentable {
     private func configure(_ scrollView: ImageCanvasScrollView) {
         scrollView.contentScalingMode = .documentResize
         scrollView.windowScaler = windowScaler
+        scrollView.singleClick = singleClick
         scrollView.navigateHorizontally = navigateHorizontally
         scrollView.canNavigateHorizontally = canNavigateHorizontally
         scrollView.navigatePagesVertically = nil

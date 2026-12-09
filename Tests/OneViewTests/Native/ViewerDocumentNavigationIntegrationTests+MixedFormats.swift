@@ -78,6 +78,9 @@ private extension ViewerDocumentNavigationIntegrationTests {
         let view = pdf.canvasView.pdfView
         #expect(harness.window.makeFirstResponder(view))
         let root = try #require(harness.window.contentView)
+        try await waitForPDFPreparation {
+            harness.delegate.activeWindowCoordinator.presentationGeometry.windowMorphOperation == nil
+        }
         let scale = view.scaleFactor
         try sendNavigationKey(3, characters: "f", modifiers: .command, in: harness.window)
         try #require(pdf.showsSearch, "The native Command-F route must open PDF search")
@@ -141,6 +144,7 @@ private extension ViewerDocumentNavigationIntegrationTests {
         let local = CGPoint(x: pointerX, y: webView.isFlipped ? pointerY : webView.bounds.height - pointerY)
         #expect(webView.bounds.contains(local))
         let window = try #require(webView.window)
+        try await waitForPDFPreparation { NSApp.isActive && window.isKeyWindow }
         let location = webView.convert(local, to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try #require(NSEvent.mouseEvent(

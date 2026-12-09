@@ -12,6 +12,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
     let viewportTransition: TextDocumentViewportTransition
     let editingGate = TextDocumentEditingGate()
     let diagramActions = DiagramSVGActionController()
+    let scrollIndicator = DocumentScrollIndicatorModel()
     let referenceNavigator: DocumentReferenceNavigator
     var loadedDocumentURL: URL?
     var loadedBaseURL: URL?
@@ -247,6 +248,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
     }
 
     func releaseDocumentResources() {
+        scrollIndicator.invalidate()
         viewportTransition.invalidate()
         retainedCandidateIDs.removeAll()
         activeDocumentID = ""
@@ -404,12 +406,13 @@ extension TextDocumentBridgeCoordinator {
         compositionEnded = update.compositionEnded
         retainedCandidateIDs = [activeDocumentID]
         configure(webView, update: update, behavior: behavior)
+        editingGate.showCommittedDocument(activeDocumentID)
         editingGate.updateCurrent(
             documentID: activeDocumentID,
             acceptsEdits: update.isEditable,
             in: webView
         )
-        editingGate.showCommittedDocument(activeDocumentID)
+        scrollIndicator.reset()
         viewportTransition.acceptCommit(documentID: activeDocumentID)
         retainDocumentResources()
     }

@@ -5,7 +5,10 @@ extension OneViewMenuController {
     func validateDocumentCommand(_ action: Selector?) -> Bool? {
         switch action {
         case #selector(printPDF): pdfPresentation?.allowsPrinting == true
-        case #selector(fitWidth): pdfPresentation != nil
+        case #selector(fitWidth),
+             #selector(fitTextColumn),
+             #selector(goToPDFPageOrSection): pdfPresentation != nil
+        case #selector(rotateLeft), #selector(rotateRight): canRotatePresentation
         case #selector(findNext),
              #selector(findPrevious): pdfPresentation != nil || viewer.currentTextPresentation != nil
         case #selector(pdfBack): !viewer.readingHistory.back.isEmpty || pdfPresentation?.canGoBack == true
@@ -13,6 +16,16 @@ extension OneViewMenuController {
         case #selector(revealInFinder): viewer.visibleFileContext != nil
         case #selector(renameFile), #selector(moveFileToTrash): viewer.visibleFileContext?.allowsMutation == true
         default: nil
+        }
+    }
+
+    var canRotatePresentation: Bool {
+        guard !activeInputOwnsKeys else { return false }
+        return switch viewer.committedPresentation {
+        case .raster?, .pdf?, .svg?, .video?, .systemPreview?:
+            true
+        case .text?, nil:
+            false
         }
     }
 
@@ -34,6 +47,14 @@ extension OneViewMenuController {
 
     @objc func fitWidth() {
         pdfPresentation?.fitWidth()
+    }
+
+    @objc func fitTextColumn() {
+        pdfPresentation?.fitTextColumn()
+    }
+
+    @objc func goToPDFPageOrSection() {
+        pdfPresentation?.toggleNavigator()
     }
 
     @objc func printPDF() {
@@ -185,7 +206,7 @@ extension OneViewMenuController {
 
     @objc func openRecentDocument(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? URL else { return }
-        viewer.open(url)
+        viewer.openFromUserInterface([url])
     }
 
     @objc func previous() {
@@ -222,6 +243,14 @@ extension OneViewMenuController {
 
     @objc func zoomOut() {
         controls.perform(.zoomOut)
+    }
+
+    @objc func rotateLeft() {
+        controls.perform(.rotateLeft)
+    }
+
+    @objc func rotateRight() {
+        controls.perform(.rotateRight)
     }
 
     @objc func toggleChrome() {

@@ -58,3 +58,48 @@ export const mermaid = {
     return null;
   },
 };
+
+export const bibtex = {
+  startState: () => ({ braceDepth: 0, inHeader: false }),
+  token(stream, state) {
+    if (stream.eatSpace()) return null;
+    if (stream.match("%")) { stream.skipToEnd(); return "comment"; }
+    if (state.braceDepth === 0 && stream.match(/^@[a-zA-Z]+/)) {
+      state.inHeader = true;
+      return "keyword";
+    }
+    const ch = stream.peek();
+    if (ch === "{") {
+      stream.next();
+      state.braceDepth += 1;
+      if (state.inHeader && state.braceDepth === 1) return "separator";
+      return "separator";
+    }
+    if (ch === "}") {
+      stream.next();
+      state.braceDepth = Math.max(0, state.braceDepth - 1);
+      if (state.braceDepth === 0) state.inHeader = false;
+      return "separator";
+    }
+    if (state.inHeader && state.braceDepth === 1) {
+      if (stream.eat(",")) { state.inHeader = false; return "separator"; }
+      if (stream.match(/^[^,\s{}]+/)) return "labelName";
+    }
+    if (ch === '"') {
+      stream.next();
+      while (!stream.eol()) {
+        if (stream.next() === '"' && stream.string[stream.pos - 2] !== "\\") break;
+      }
+      return "string";
+    }
+    if (ch === "=" || ch === "," || ch === "#") { stream.next(); return "operator"; }
+    if (state.braceDepth === 1 && stream.match(/^[a-zA-Z_][\w-]*(?=\s*=)/)) return "propertyName";
+    if (state.braceDepth > 1) {
+      stream.eatWhile(/[^{}"%]+/);
+      return "string";
+    }
+    if (stream.match(/^\d+\b/)) return "number";
+    if (!stream.eatWhile(/[\w-]/)) stream.next();
+    return null;
+  },
+};

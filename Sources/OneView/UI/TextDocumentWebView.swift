@@ -22,6 +22,9 @@ package final class TextDocumentWebView: WKWebView, ObservableObject {
     private var horizontalNavigationEnabled = true
     private let commandScrollZoom = CommandScrollZoom()
     private var mediaNavigationGesture = MediaNavigationGesture()
+    var gutterStepper = GutterLineScrollStepper()
+    var lineNumbersBounds: CGRect?
+    var isSmoothWheelScrolling = false
     private var representationGeneration: UInt64 = 0
     private var arbitrationSequence: UInt64 = 0
     private var pendingArbitration: PendingArbitration?
@@ -56,6 +59,9 @@ package final class TextDocumentWebView: WKWebView, ObservableObject {
         viewportController.invalidate()
         windowScaler = .inert
         documentViewportFailureHandler = nil
+        lineNumbersBounds = nil
+        gutterStepper.reset()
+        cancelSmoothWheelScroll()
     }
 
     func onDocumentViewportFailure(_ handler: @escaping @MainActor (Error) -> Void) {
@@ -151,7 +157,30 @@ package final class TextDocumentWebView: WKWebView, ObservableObject {
     }
 
     override package func scrollWheel(with event: NSEvent) {
-        if consumeCommandScroll(event) { return }
+        if consumeCommandScroll(event) {
+            cancelSmoothWheelScroll()
+            return
+        }
+        if let factor = MouseWheelZoomPolicy.factor(
+            for: event,
+            allowsUnmodifiedDiscreteWheel: false
+        ) {
+            cancelSmoothWheelScroll()
+            mediaNavigationGesture.reset()
+            gutterStepper.reset()
+            zoomDocument(by: factor)
+            return
+        }
+        if consumeGutterLineScroll(event) {
+            cancelSmoothWheelScroll()
+            mediaNavigationGesture.reset()
+            return
+        }
+        if consumeSmoothDiscreteWheel(event) {
+            mediaNavigationGesture.reset()
+            return
+        }
+        cancelSmoothWheelScroll()
         guard horizontalNavigationEnabled else {
             forwardPendingArbitrationToWebContent()
             suppressesNavigatedGestureTail = false
@@ -288,7 +317,7 @@ package final class TextDocumentWebView: WKWebView, ObservableObject {
         }
     }
 
-    private func cssClientPoint(for event: NSEvent) -> CGPoint {
+    func cssClientPoint(for event: NSEvent) -> CGPoint {
         let point: CGPoint
         if event.window == nil, let window {
             let windowPoint = window.convertPoint(fromScreen: event.locationInWindow)
@@ -300,7 +329,9 @@ package final class TextDocumentWebView: WKWebView, ObservableObject {
         let top = isFlipped ? point.y : bounds.height - point.y
         return CGPoint(x: point.x / scale, y: top / scale)
     }
+}
 
+extension TextDocumentWebView {
     private static func horizontalScrollQuery(
         clientX: CGFloat,
         clientY: CGFloat,
@@ -338,9 +369,7 @@ package final class TextDocumentWebView: WKWebView, ObservableObject {
         })()
         """
     }
-}
 
-extension TextDocumentWebView {
     func prepareViewport(
         _ update: TextDocumentViewportUpdate,
         frameProbe: WebKitFrameProbe = WebKitFrameProbe(),

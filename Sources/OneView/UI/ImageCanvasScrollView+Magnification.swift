@@ -13,15 +13,71 @@ extension ImageCanvasScrollView {
         updateDocumentFrameForWindowTransition()
     }
 
-    func showActualSize() {
-        setCustomMagnification(1, centeredAt: imageCenter)
+    func showActualSize(centeredAt point: CGPoint? = nil) {
+        setCustomMagnification(1, centeredAt: resolvedAnchorPoint(point))
     }
 
-    func toggleActualSize() {
-        if abs(presentationMagnification - 1) < 0.01 {
+    func toggleActualSize(centeredAt point: CGPoint? = nil) {
+        let anchor = resolvedAnchorPoint(point)
+        if abs(fittedMagnification - 1) < 0.01 {
+            if abs(presentationMagnification - fittedMagnification) <= max(magnificationTolerance, 0.01) {
+                setCustomMagnification(2, centeredAt: anchor)
+            } else {
+                fitImage()
+            }
+        } else if abs(presentationMagnification - 1) < 0.01 {
             fitImage()
         } else {
-            showActualSize()
+            showActualSize(centeredAt: anchor)
+        }
+    }
+
+    func rotateLeft() {
+        setQuarterTurns((quarterTurns + 3) % 4)
+    }
+
+    func rotateRight() {
+        setQuarterTurns((quarterTurns + 1) % 4)
+    }
+
+    func perform(_ command: ViewerControls.Command) {
+        switch command {
+        case .fit: fitImage()
+        case .actualSize: showActualSize()
+        case .zoomIn, .zoomOut:
+            if let factor = command.zoomFactor {
+                zoom(by: factor)
+            }
+        case .rotateLeft: rotateLeft()
+        case .rotateRight: rotateRight()
+        }
+    }
+
+    func resetRotation() {
+        rotationGesture.reset()
+        guard quarterTurns != 0 else { return }
+        quarterTurns = 0
+        (documentView as? ImageCanvasRotatable)?.imageCanvasSetQuarterTurns(0)
+        if baseImagePointSize != .zero {
+            applyInternalImagePointSize(baseImagePointSize)
+        }
+    }
+
+    func setQuarterTurns(_ turns: Int) {
+        let normalized = ((turns % 4) + 4) % 4
+        guard normalized != quarterTurns else { return }
+        cancelDeferredWindowZoom()
+        quarterTurns = normalized
+        (documentView as? ImageCanvasRotatable)?.imageCanvasSetQuarterTurns(normalized)
+        let baseSize = baseImagePointSize == .zero ? imagePointSize : baseImagePointSize
+        if baseSize != .zero {
+            let rotated = ImageSourceGeometry.rotatedSize(baseSize, quarterTurns: normalized)
+            applyInternalImagePointSize(rotated)
+        }
+        if let rotationChanged {
+            rotationChanged(normalized)
+        } else {
+            fitImage()
         }
     }
 
@@ -116,14 +172,30 @@ extension ImageCanvasScrollView {
 
     func updateImagePointSize(_ size: CGSize) {
         let safeSize = CGSize(width: max(size.width, 1), height: max(size.height, 1))
-        guard imagePointSize != safeSize else { return }
-        imagePointSize = safeSize
+        baseImagePointSize = safeSize
+        let orientedSize = ImageSourceGeometry.rotatedSize(safeSize, quarterTurns: quarterTurns)
+        guard imagePointSize != orientedSize else { return }
+        applyInternalImagePointSize(orientedSize)
         if magnificationMode == .fitted {
             applyFittedMagnification(viewport: windowTargetViewport)
         } else {
             setCanvasMagnification(presentationMagnification, centeredAt: imageCenter)
         }
         updateDocumentFrameForWindowTransition()
+    }
+
+    func applyInternalImagePointSize(_ size: CGSize) {
+        isApplyingInternalPointSize = true
+        imagePointSize = size
+        isApplyingInternalPointSize = false
+    }
+
+    func resolvedAnchorPoint(_ point: CGPoint?) -> CGPoint {
+        guard let point,
+              point.x.isFinite,
+              point.y.isFinite
+        else { return imageCenter }
+        return point
     }
 
     @discardableResult

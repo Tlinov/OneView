@@ -178,16 +178,18 @@ struct ViewerBehaviorIntegrationTests {
         let preferences = OneViewPreferences()
         let viewer = ViewerModel(preferences: preferences)
 
-        viewer.handlePrimaryMediaClick()
         #expect(!viewer.showsChrome)
+
+        viewer.handlePrimaryMediaClick()
+        #expect(viewer.showsChrome)
 
         preferences.singleClickTogglesChrome = false
         viewer.handlePrimaryMediaClick()
-        #expect(!viewer.showsChrome)
+        #expect(viewer.showsChrome)
 
         preferences.singleClickTogglesChrome = true
         viewer.handlePrimaryMediaClick()
-        #expect(viewer.showsChrome)
+        #expect(!viewer.showsChrome)
     }
 
     @MainActor

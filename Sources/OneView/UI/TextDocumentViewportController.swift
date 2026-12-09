@@ -260,6 +260,8 @@ final class TextDocumentViewportController {
                 in: webView,
                 windowScaler: windowScaler
             )
+        case .rotateLeft, .rotateRight:
+            break
         }
     }
 

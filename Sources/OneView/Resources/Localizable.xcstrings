@@ -1112,13 +1112,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pinch or hold ⌘ and scroll to zoom. ⌘0 fits the content and ⌘1 shows actual size. At an edge, a horizontal swipe continues to the next file."
+            "value": "Pinch, roll the mouse wheel, hold ⌘ and scroll, or double-click to zoom around the pointer. Rotate with two fingers on the trackpad or ⌘L / ⌘R. ⌘0 fits content and ⌘1 shows actual size."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Меняйте масштаб щипком или прокруткой с зажатой ⌘. ⌘0 вмещает содержимое, а ⌘1 показывает исходный размер. У границы горизонтальный свайп открывает следующий файл."
+            "value": "Масштабируйте щипком на трекпаде, колесом мыши, прокруткой с ⌘ или двойным кликом под курсором. Поворачивайте двумя пальцами на трекпаде или ⌘L / ⌘R. ⌘0 вмещает содержимое, а ⌘1 включает 100%."
           }
         }
       }
@@ -1752,6 +1752,40 @@
         }
       }
     },
+    "menu.view.rotate_left": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rotate Left"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Повернуть влево"
+          }
+        }
+      }
+    },
+    "menu.view.rotate_right": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rotate Right"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Повернуть вправо"
+          }
+        }
+      }
+    },
     "menu.view.toggle_chrome": {
       "extractionState": "manual",
       "localizations": {
@@ -1922,6 +1956,23 @@
         }
       }
     },
+    "pdf.fit_text": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fit Text"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "По ширине текста"
+          }
+        }
+      }
+    },
     "pdf.fit_width": {
       "extractionState": "manual",
       "localizations": {
@@ -1956,53 +2007,36 @@
         }
       }
     },
-    "pdf.go": {
+    "pdf.go_to_page_or_section": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Go"
+            "value": "Go to Page or Section…"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Перейти"
+            "value": "Перейти к странице или разделу…"
           }
         }
       }
     },
-    "pdf.navigation": {
+    "pdf.navigator_placeholder": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Outline and thumbnails"
+            "value": "Page or section…"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Оглавление и миниатюры"
-          }
-        }
-      }
-    },
-    "pdf.navigation_label": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Navigation"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Навигация"
+            "value": "Страница или раздел…"
           }
         }
       }
@@ -2075,23 +2109,6 @@
         }
       }
     },
-    "pdf.no_outline": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This PDF has no outline"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "В этом PDF нет оглавления"
-          }
-        }
-      }
-    },
     "pdf.open": {
       "extractionState": "manual",
       "localizations": {
@@ -2109,74 +2126,6 @@
         }
       }
     },
-    "pdf.outline": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Contents"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Содержание"
-          }
-        }
-      }
-    },
-    "pdf.page_error": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enter a whole number from 1 to %d."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Введите целое число от 1 до %d."
-          }
-        }
-      }
-    },
-    "pdf.page_input": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Page Number"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Номер страницы"
-          }
-        }
-      }
-    },
-    "pdf.page_label": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Page %d"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Страница %d"
-          }
-        }
-      }
-    },
     "pdf.page_position": {
       "extractionState": "manual",
       "localizations": {
@@ -2190,40 +2139,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Стр. %d/%d"
-          }
-        }
-      }
-    },
-    "pdf.page_range": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Page from 1 to %d"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Страница от 1 до %d"
-          }
-        }
-      }
-    },
-    "pdf.pages": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pages"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Страницы"
           }
         }
       }
@@ -2326,6 +2241,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Предыдущая страница"
+          }
+        }
+      }
+    },
+    "pdf.preview_go": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to Page %lld"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Перейти к стр. %lld"
           }
         }
       }
@@ -4281,6 +4213,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "Открытие…"
+          }
+        }
+      }
+    },
+    "viewer.page_count.few": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld pages"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld страницы"
+          }
+        }
+      }
+    },
+    "viewer.page_count.many": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld pages"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld страниц"
+          }
+        }
+      }
+    },
+    "viewer.page_count.one": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld page"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld страница"
+          }
+        }
+      }
+    },
+    "viewer.page_count.one_compound": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld pages"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld страница"
           }
         }
       }

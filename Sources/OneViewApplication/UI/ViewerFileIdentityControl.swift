@@ -2,17 +2,17 @@ import OneView
 import SwiftUI
 
 struct ViewerFileIdentityControl: View {
-    @State private var showsDetails = false
+    @Binding var showsDetails: Bool
     let asset: ImageAsset
     let presentation: PreparedPresentation?
 
     var body: some View {
         Text(asset.name)
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(.primary)
             .lineLimit(1)
             .truncationMode(.middle)
-            .frame(minHeight: 28)
+            .frame(height: 28)
             .contentShape(Rectangle())
             .accessibilityIdentifier("viewer.fileName")
             .help(asset.name)
@@ -22,9 +22,6 @@ struct ViewerFileIdentityControl: View {
                     actions: .shared,
                     showDetails: { showsDetails = true }
                 )
-            }
-            .popover(isPresented: $showsDetails, arrowEdge: .bottom) {
-                if let presentation { MediaDetailsPanel(asset: asset, presentation: presentation) }
             }
     }
 }

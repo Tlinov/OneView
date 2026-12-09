@@ -7,14 +7,39 @@ import Testing
 
 struct ViewerModelTests {
     @MainActor
-    @Test func singleToggleHidesAndRestoresChrome() {
-        let viewer = ViewerModel()
+    @Test func singleTogglePinsUnpinsAndDismissesNavigationHint() async throws {
+        let viewer = ViewerModel(
+            pipeline: RasterPipeline(decoder: ViewerTestDecoder()),
+            presentationResolver: presentationResolverFixture(.raster)
+        )
+
+        #expect(!viewer.showsChrome)
+        #expect(viewer.showsWindowButtons)
+
+        viewer.open(URL(fileURLWithPath: "/tmp/seamless-chrome.png"))
+        try await waitUntil { viewer.isReady }
+
+        #expect(!viewer.showsChrome)
+        #expect(!viewer.showsTopHeader)
+        #expect(!viewer.showsWindowButtons)
+
+        viewer.flashNavigationHeaderHint()
+        #expect(viewer.showsTopHeader)
+        #expect(!viewer.showsWindowButtons)
 
         viewer.toggleChrome()
         #expect(!viewer.showsChrome)
+        #expect(!viewer.showsTopHeader)
 
         viewer.toggleChrome()
         #expect(viewer.showsChrome)
+        #expect(viewer.showsTopHeader)
+        #expect(viewer.showsWindowButtons)
+
+        viewer.toggleChrome()
+        #expect(!viewer.showsChrome)
+        #expect(!viewer.showsTopHeader)
+        #expect(!viewer.showsWindowButtons)
     }
 
     @MainActor

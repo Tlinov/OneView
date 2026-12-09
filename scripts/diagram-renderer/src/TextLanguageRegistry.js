@@ -1,6 +1,7 @@
 import { LanguageDescription, LanguageSupport, StreamLanguage } from "@codemirror/language";
 
 const loaders = Object.freeze({
+  bibtex: async () => StreamLanguage.define((await import("./TextStructuredLanguages.js")).bibtex),
   c: async () => (await import("@codemirror/lang-cpp")).cpp(),
   cpp: async () => (await import("@codemirror/lang-cpp")).cpp(),
   css: async () => (await import("@codemirror/lang-css")).css(),
@@ -16,6 +17,9 @@ const loaders = Object.freeze({
   jsx: async () => (await import("@codemirror/lang-javascript")).javascript({ jsx: true }),
   kotlin: async () => StreamLanguage.define(
     (await import("@codemirror/legacy-modes/mode/clike")).kotlin
+  ),
+  latex: async () => StreamLanguage.define(
+    (await import("@codemirror/legacy-modes/mode/stex")).stex
   ),
   log: async () => StreamLanguage.define((await import("./TextStructuredLanguages.js")).log),
   lua: async () => StreamLanguage.define((await import("@codemirror/legacy-modes/mode/lua")).lua),
@@ -37,8 +41,9 @@ const loaders = Object.freeze({
 });
 
 const aliases = {
-  cpp: ["c++", "cxx", "cc", "hpp"], c: ["h"], html: ["htm"], javascript: ["js", "mjs", "cjs"],
-  kotlin: ["kt", "kts"], mermaid: ["mmd"], properties: ["ini", "cfg"], python: ["py", "python3"],
+  bibtex: ["bib"], cpp: ["c++", "cxx", "cc", "hpp"], c: ["h"], html: ["htm"],
+  javascript: ["js", "mjs", "cjs"], kotlin: ["kt", "kts"], latex: ["tex", "ltx", "sty", "cls"],
+  mermaid: ["mmd"], properties: ["ini", "cfg"], python: ["py", "python3"],
   ruby: ["rb"], rust: ["rs"], shell: ["sh", "bash", "zsh"], typescript: ["ts"], yaml: ["yml"],
 };
 

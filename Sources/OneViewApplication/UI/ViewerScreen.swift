@@ -36,20 +36,21 @@ struct ViewerScreen: View {
             }
             .overlay(alignment: .top) {
                 VStack(spacing: 8) {
-                    if viewer.showsChrome {
+                    if viewer.showsTopHeader {
                         switch viewer.visibleFileState {
                         case let .presented(asset, presentation):
                             if case .pdf = presentation { EmptyView() } else {
                                 ViewerFileHeader(asset: asset, presentation: presentation)
-                                    .id(asset.presentationSessionID)
+                                    .transition(.opacity)
                             }
                         case let .failed(asset, _):
                             ViewerFileHeader(asset: asset, presentation: nil)
-                                .id(asset.presentationSessionID)
+                                .transition(.opacity)
                         case .empty: EmptyView()
                         }
                     }
                 }
+                .animation(.easeOut(duration: 0.18), value: viewer.showsTopHeader)
             }
             .overlay(alignment: .bottom) {
                 if viewer.showsOpeningStatus {
@@ -79,7 +80,7 @@ struct ViewerScreen: View {
             .dropDestination(for: URL.self) { urls, _ in
                 let fileURLs = urls.filter(\.isFileURL)
                 guard !fileURLs.isEmpty else { return false }
-                viewer.open(fileURLs)
+                viewer.openFromUserInterface(fileURLs)
                 return true
             } isTargeted: {
                 isDropTargeted = $0
@@ -109,7 +110,7 @@ struct ViewerScreen: View {
                     ViewerLoadingState(assetName: pending.name)
                 }
             } else {
-                ViewerEmptyState { viewer.presentOpenPanel() }
+                ViewerEmptyState { viewer.presentOpenPanel(inCurrentWindow: true) }
             }
         case let .presented(asset, presentation):
             presentedContent(asset: asset, presentation: presentation)
@@ -121,7 +122,7 @@ struct ViewerScreen: View {
                 canNavigate: canNavigateHorizontally
             ) {
                 ViewerFailureState(assetName: asset.name, message: message) {
-                    viewer.presentOpenPanel()
+                    viewer.presentOpenPanel(inCurrentWindow: true)
                 }
             }
         }
@@ -166,6 +167,7 @@ struct ViewerScreen: View {
                 navigateHorizontally: navigateHorizontally,
                 presentationDidMount: didMount
             )
+            .background { TextSaveFailureChromeHold(presentation: presentation) }
         case let .systemPreview(systemPreview):
             systemPreviewContent(
                 asset: asset,
@@ -232,20 +234,26 @@ struct ViewerScreen: View {
         presentation: PDFPresentationController,
         presentationDidMount: @escaping () -> Void
     ) -> some View {
-        PDFReaderView(presentation: presentation, canvas: PDFDocumentViewport(
+        PDFReaderView(
             presentation: presentation,
-            presentationID: MediaPresentationID(asset: asset),
-            command: controls.command,
-            windowScaler: presentationGeometry?.windowScaler ?? .inert,
-            fitWindow: fitWindow,
-            navigateHorizontally: navigateHorizontally,
-            canNavigateHorizontally: canNavigateHorizontally,
-            horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
-            accessibilityName: asset.name,
-            presentationDidMount: presentationDidMount
-        ), showsControls: viewer.showsChrome) { readerControls in
-            ViewerFileHeader(asset: asset, presentation: .pdf(presentation), pdfControls: readerControls)
-        }
+            canvas: PDFDocumentViewport(
+                presentation: presentation,
+                presentationID: MediaPresentationID(asset: asset),
+                command: controls.command,
+                windowScaler: presentationGeometry?.windowScaler ?? .inert,
+                fitWindow: fitWindow,
+                navigateHorizontally: navigateHorizontally,
+                canNavigateHorizontally: canNavigateHorizontally,
+                horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
+                accessibilityName: asset.name,
+                presentationDidMount: presentationDidMount
+            ),
+            showsControls: viewer.showsTopHeader,
+            chrome: { readerControls in
+                ViewerFileHeader(asset: asset, presentation: .pdf(presentation), pdfControls: readerControls)
+            }
+        )
+        .background { PDFNavigatorChromeHold(presentation: presentation) }
         .id(asset.presentationSessionID)
     }
 
@@ -263,41 +271,44 @@ struct ViewerScreen: View {
             navigateHorizontally: navigateHorizontally,
             canNavigateHorizontally: canNavigateHorizontally,
             horizontalNavigationEnabled: preferences.horizontalSwipeNavigation,
+            singleClick: viewer.handlePrimaryMediaClick,
             accessibilityName: asset.name,
             presentationDidMount: presentationDidMount
         )
         .id(asset.presentationSessionID)
     }
+}
 
-    private func navigateHorizontally(_ direction: NavigationDirection) {
+private extension ViewerScreen {
+    func navigateHorizontally(_ direction: NavigationDirection) {
         switch direction {
         case .previous: viewer.showPrevious()
         case .next: viewer.showNext()
         }
     }
 
-    private func canNavigateHorizontally(_ direction: NavigationDirection) -> Bool {
+    func canNavigateHorizontally(_ direction: NavigationDirection) -> Bool {
         switch direction {
         case .previous: viewer.canShowPrevious
         case .next: viewer.canShowNext
         }
     }
 
-    private func canNavigatePageVertically(_ direction: NavigationDirection) -> Bool {
+    func canNavigatePageVertically(_ direction: NavigationDirection) -> Bool {
         switch direction {
         case .previous: viewer.canShowPreviousFrame
         case .next: viewer.canShowNextFrame
         }
     }
 
-    private func navigateDocumentVertically(_ direction: NavigationDirection) {
+    func navigateDocumentVertically(_ direction: NavigationDirection) {
         switch direction {
         case .previous: viewer.showPreviousFrame()
         case .next: viewer.showNextFrame()
         }
     }
 
-    private func verticalPageNavigation(
+    func verticalPageNavigation(
         for pagination: PresentationPaginationCapability?
     ) -> ((NavigationDirection) -> Void)? {
         guard pagination != nil else { return nil }
@@ -306,7 +317,7 @@ struct ViewerScreen: View {
         }
     }
 
-    private var dropHighlight: some View {
+    var dropHighlight: some View {
         RoundedRectangle(cornerRadius: 22, style: .continuous)
             .stroke(Color.white.opacity(0.58), style: StrokeStyle(lineWidth: 1.5, dash: [8, 7]))
             .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 22))
@@ -314,9 +325,7 @@ struct ViewerScreen: View {
             .allowsHitTesting(false)
             .transition(.opacity)
     }
-}
 
-private extension ViewerScreen {
     var transientStatusBottomInset: CGFloat {
         if case .text = viewer.committedPresentation { return 80 }
         return viewer.committedPresentation?.capabilities.playback == nil ? 16 : 80

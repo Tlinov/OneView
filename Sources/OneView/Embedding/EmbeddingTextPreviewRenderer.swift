@@ -51,6 +51,8 @@ enum EmbeddingTextPreviewRenderer {
         defer {
             presentation.invalidate()
             window.orderOut(nil)
+            window.contentView = nil
+            window.close()
         }
 
         try await presentation.prepareReplacement(document, allowsEditing: false)

@@ -386,4 +386,34 @@ extension OneViewMenuControllerTests {
         controller.perform(settings.action, with: nil)
         #expect(presentationCount == 2)
     }
+
+    @Test func viewMenuExposesRotateLeftAndRightWithPreviewShortcuts() throws {
+        let controls = ViewerControls()
+        let controller = OneViewMenuController(
+            viewer: ViewerModel(),
+            controls: controls
+        )
+        let viewMenu = try #require(
+            controller.makeMainMenu()
+                .item(withTitle: OneViewL10n.string("menu.view"))?.submenu
+        )
+        let rotateLeft = try #require(
+            viewMenu.item(withTitle: OneViewL10n.string("menu.view.rotate_left"))
+        )
+        let rotateRight = try #require(
+            viewMenu.item(withTitle: OneViewL10n.string("menu.view.rotate_right"))
+        )
+
+        #expect(rotateLeft.keyEquivalent == "l")
+        #expect(rotateLeft.keyEquivalentModifierMask == .command)
+        #expect(rotateRight.keyEquivalent == "r")
+        #expect(rotateRight.keyEquivalentModifierMask == .command)
+        #expect(!controller.validateMenuItem(rotateLeft))
+        #expect(!controller.validateMenuItem(rotateRight))
+
+        controller.perform(rotateLeft.action, with: rotateLeft)
+        #expect(controls.command?.command == .rotateLeft)
+        controller.perform(rotateRight.action, with: rotateRight)
+        #expect(controls.command?.command == .rotateRight)
+    }
 }

@@ -10,14 +10,17 @@ RELEASE_EVIDENCE_GATES := benchmark diagram-benchmark text-benchmark \
 	native-presentation-benchmark presentation-parity presentation-fidelity \
 	presentation-trace-evidence
 RELEASE_EVIDENCE_MAKE ?= $(MAKE)
+# Formatting and lint verdicts belong to the pinned tool versions, never to
+# whatever newer swiftformat/swiftlint happens to be first on a host PATH.
+SOURCE_TOOLS_PATH = PATH="$$(./scripts/install-source-check-tools.sh):$$PATH"
 
 format:
-	swiftformat --swift-version 6.0 Sources Tests scripts/*.swift scripts/idle-cpu-sampler/*.swift scripts/presentation-trace-analyzer/*.swift Package.swift
+	$(SOURCE_TOOLS_PATH) swiftformat --swift-version 6.0 Sources Tests scripts/*.swift scripts/idle-cpu-sampler/*.swift scripts/presentation-trace-analyzer/*.swift Package.swift
 
 lint:
-	swiftformat --lint --swift-version 6.0 Sources Tests scripts/*.swift scripts/idle-cpu-sampler/*.swift scripts/presentation-trace-analyzer/*.swift Package.swift
-	swiftlint lint --strict --quiet --cache-path .build/swiftlint-cache Sources Tests
-	actionlint
+	$(SOURCE_TOOLS_PATH) swiftformat --lint --swift-version 6.0 Sources Tests scripts/*.swift scripts/idle-cpu-sampler/*.swift scripts/presentation-trace-analyzer/*.swift Package.swift
+	$(SOURCE_TOOLS_PATH) swiftlint lint --strict --quiet --cache-path .build/swiftlint-cache Sources Tests
+	$(SOURCE_TOOLS_PATH) actionlint
 
 architecture-verify:
 	/usr/bin/python3 scripts/verify-architecture-boundaries.py --self-test

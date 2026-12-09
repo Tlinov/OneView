@@ -17,8 +17,16 @@ import {
   ReferenceWidget,
   TaskWidget,
 } from "./TextDocumentPreviewWidgets.js";
+import {
+  decorateLatexHeadingLine,
+  makeBlockMathDecoration,
+  makeInlineMathDecoration,
+  overlapsActiveSource,
+  scanDisplayMathBlocks,
+  scanInlineMathInLine,
+} from "./TextDocumentMath.js";
 
-export function livePreviewExtension(editor, vocabulary, standalone = false) {
+export function livePreviewExtension(editor, vocabulary, standalone = false, isLatex = false) {
   const blockDecorations = StateField.define({
     // The candidate owns its diagrams only after the editor installs its state.
     create: () => Decoration.none,
@@ -33,7 +41,7 @@ export function livePreviewExtension(editor, vocabulary, standalone = false) {
         || (standalone && (transaction.startState.readOnly !== transaction.state.readOnly ||
           transaction.startState.field(sourceInteraction).focused !== transaction.state.field(sourceInteraction).focused))
       ) {
-        return buildBlockDecorations(transaction.state, editor, vocabulary, standalone);
+        return buildBlockDecorations(transaction.state, editor, vocabulary, standalone, isLatex);
       }
       return value;
     },
@@ -42,7 +50,7 @@ export function livePreviewExtension(editor, vocabulary, standalone = false) {
   if (standalone) return blockDecorations;
   const inlineDecorations = ViewPlugin.fromClass(class {
     constructor(view) {
-      this.decorations = buildDecorations(view, editor, vocabulary);
+      this.decorations = buildDecorations(view, editor, vocabulary, isLatex);
     }
 
     update(update) {
@@ -56,7 +64,7 @@ export function livePreviewExtension(editor, vocabulary, standalone = false) {
           (effect) => effect.is(editor.refreshPreviewEffect)
         ))
       ) {
-        this.decorations = buildDecorations(update.view, editor, vocabulary);
+        this.decorations = buildDecorations(update.view, editor, vocabulary, isLatex);
       }
     }
   }, { decorations: (plugin) => plugin.decorations });
@@ -84,18 +92,44 @@ export function mermaidBlocks(state, profile) {
   return blocks;
 }
 
-function buildDecorations(view, editor, vocabulary) {
+function buildDecorations(view, editor, vocabulary, isLatex = false) {
   const state = view.state;
   const sourceBlocks = state.field(activeSourceBlocks, false) || [];
   const decorations = [];
-  const covered = [];
+  const displayMath = scanDisplayMathBlocks(state, isLatex);
+  const covered = [...displayMath];
   const visible = mergedVisibleRanges(view);
   const tree = syntaxTree(state);
   const diagramByRange = new Map(editor.diagramBlocks.map((block) => [`${block.from}:${block.to}`, block]));
 
   for (const viewport of visible) {
-    highlightEditingBlocks(tree, sourceBlocks, viewport, decorations);
-    tree.iterate({
+    const codeCovered = [...displayMath];
+    if (!isLatex) {
+      tree.iterate({
+        from: viewport.from,
+        to: viewport.to,
+        enter(node) {
+          if (["FencedCode", "InlineCode", "CodeBlock", "LinkReference", "WikiLink", "Image", "Link", "Autolink"].includes(node.name)) {
+            codeCovered.push({ from: node.from, to: node.to });
+            return false;
+          }
+        },
+      });
+    }
+    const inlineMathItems = [];
+    for (let number = state.doc.lineAt(viewport.from).number; number <= state.doc.lineAt(viewport.to).number; number += 1) {
+      const line = state.doc.line(number);
+      if (showsSource(sourceBlocks, line.from, line.to)) continue;
+      for (const item of scanInlineMathInLine(line.text, line.from, codeCovered, isLatex)) {
+        inlineMathItems.push(item);
+        covered.push({ from: item.from, to: item.to });
+      }
+    }
+    const mathProtected = [...displayMath, ...inlineMathItems];
+
+    if (!isLatex) {
+      highlightEditingBlocks(tree, sourceBlocks, viewport, decorations);
+      tree.iterate({
       from: viewport.from,
       to: viewport.to,
       enter(node) {
@@ -103,6 +137,9 @@ function buildDecorations(view, editor, vocabulary) {
         if (!node.type.isTop && showsSource(sourceBlocks, node.from, node.to)) {
           if (node.name === "FencedCode" || node.name === "CodeBlock") decorateCodeLines(state, node, viewport, decorations);
           if (level) decorations.push(headingLine(level).range(state.doc.lineAt(node.from).from));
+          return false;
+        }
+        if (!node.type.isTop && !node.type.is("Block") && mathProtected.some((range) => overlaps(range, node))) {
           return false;
         }
         const line = state.doc.lineAt(node.from);
@@ -180,12 +217,20 @@ function buildDecorations(view, editor, vocabulary) {
         }
       },
     });
+    }
+
+    for (const mathItem of inlineMathItems) {
+      decorations.push(makeInlineMathDecoration(mathItem, editor));
+    }
 
     for (let number = state.doc.lineAt(viewport.from).number; number <= state.doc.lineAt(viewport.to).number; number += 1) {
       const line = state.doc.line(number);
       if (showsSource(sourceBlocks, line.from, line.to)) {
         decorations.push(Decoration.line({ class: "oneview-source-block" }).range(line.from));
         continue;
+      }
+      if (isLatex) {
+        decorateLatexHeadingLine(line, sourceBlocks, decorations, covered);
       }
       for (const reference of referenceRanges(line.text)) {
         const from = line.from + reference.from;
@@ -204,7 +249,7 @@ function buildDecorations(view, editor, vocabulary) {
   return Decoration.set(decorations, true);
 }
 
-function buildBlockDecorations(state, editor, vocabulary, standalone) {
+function buildBlockDecorations(state, editor, vocabulary, standalone, isLatex = false) {
   if (standalone) {
     const diagram = editor.diagramBlocks[0];
     if (!diagram || (!state.readOnly && state.field(sourceInteraction).focused) || diagram.from === diagram.to) {
@@ -218,22 +263,27 @@ function buildBlockDecorations(state, editor, vocabulary, standalone) {
       }).range(diagram.from, diagram.to),
     ], true);
   }
-  if (!editor.diagramBlocks.length) return Decoration.none;
   const sourceBlocks = state.field(activeSourceBlocks, false) || [];
   const decorations = [];
-  const tree = syntaxTree(state);
-  for (const block of editor.diagramBlocks) {
-    if (showsSource(sourceBlocks, block.from, block.to)) continue;
-    let node = tree.resolve(block.from, 1);
-    while (node && node.name !== "FencedCode") node = node.parent;
-    if (node?.from !== block.from || node.to !== block.to) continue;
-    const key = `${block.from}:${block.to}`;
-    decorations.push(Decoration.replace({
-      block: true,
-      widget: new MermaidWidget(block, editor.diagramResults.get(key), editor, vocabulary),
-    }).range(block.from, block.to));
+  if (editor.diagramBlocks.length) {
+    const tree = syntaxTree(state);
+    for (const block of editor.diagramBlocks) {
+      if (showsSource(sourceBlocks, block.from, block.to)) continue;
+      let node = tree.resolve(block.from, 1);
+      while (node && node.name !== "FencedCode") node = node.parent;
+      if (node?.from !== block.from || node.to !== block.to) continue;
+      const key = `${block.from}:${block.to}`;
+      decorations.push(Decoration.replace({
+        block: true,
+        widget: new MermaidWidget(block, editor.diagramResults.get(key), editor, vocabulary),
+      }).range(block.from, block.to));
+    }
   }
-  return Decoration.set(decorations, true);
+  for (const mathBlock of scanDisplayMathBlocks(state, isLatex)) {
+    if (overlapsActiveSource(sourceBlocks, mathBlock.from, mathBlock.to)) continue;
+    decorations.push(makeBlockMathDecoration(mathBlock, editor));
+  }
+  return decorations.length ? Decoration.set(decorations, true) : Decoration.none;
 }
 
 function decorateLink(node, state, editor, decorations, covered) {

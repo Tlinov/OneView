@@ -49,7 +49,3 @@ enum PDFPassivePageRenderer {
         return CGSize(width: cropBoxSize.height, height: cropBoxSize.width)
     }
 }
-
-// One dedicated executor domain for passive PDFKit work. A document is
-// created, queried, rendered, and cleared only on this serial queue. The
-// wrapper may travel between async coordinators, but the PDFKit object itself

@@ -4,6 +4,14 @@ import AppKit
 /// A viewport, not a second scroll view. PDFKit alone lays out and scrolls pages.
 @MainActor
 final class PDFCanvasView: NSView {
+    private static let multiPageBreakMargins = NSEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+    private static let documentBackdropColor = NSColor(name: nil) { appearance in
+        if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+            return NSColor(srgbRed: 0.145, green: 0.145, blue: 0.155, alpha: 1)
+        }
+        return NSColor(srgbRed: 0.86, green: 0.86, blue: 0.88, alpha: 1)
+    }
+
     let pdfView = OneViewPDFView(frame: .zero)
     var assetURL: URL?
     private var loadingRevision: UInt64 = 0
@@ -17,12 +25,12 @@ final class PDFCanvasView: NSView {
         pdfView.displayDirection = .vertical
         pdfView.displayBox = .cropBox
         pdfView.displaysPageBreaks = true
-        pdfView.pageBreakMargins = NSEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
-        pdfView.pageShadowsEnabled = false
+        pdfView.pageBreakMargins = Self.multiPageBreakMargins
+        pdfView.pageShadowsEnabled = true
         pdfView.autoScales = false
         pdfView.minScaleFactor = 0.01
         pdfView.maxScaleFactor = 64
-        pdfView.backgroundColor = .clear
+        pdfView.backgroundColor = Self.documentBackdropColor
         pdfView.onDisplayCycle = { [weak self] revision in
             self?.completeDisplayCycle(revision: revision)
         }
@@ -45,7 +53,9 @@ final class PDFCanvasView: NSView {
         guard newSize.width > 0, newSize.height > 0 else { return }
         pdfView.frame = bounds
         pdfView.layoutSubtreeIfNeeded()
+        owner?.refitAfterViewportChange()
         if owner?.restoreFullScreenReadingAnchor() != true, let anchor { owner?.restoreAnchor(anchor) }
+        owner?.syncScrollIndicator(userScrolled: false)
     }
 
     override func layout() {
@@ -82,6 +92,9 @@ final class PDFCanvasView: NSView {
             throw PresentationPreparationError.renderingFailed
         }
         loadingRevision &+= 1
+        let hasMultiplePages = document.pageCount > 1
+        pdfView.displaysPageBreaks = hasMultiplePages
+        pdfView.pageBreakMargins = hasMultiplePages ? Self.multiPageBreakMargins : NSEdgeInsets()
         pdfView.loadingRevision = loadingRevision
         pdfView.document = document
         pdfView.layoutDocumentView()
@@ -95,14 +108,32 @@ final class PDFCanvasView: NSView {
         return PDFLoadingReceipt(revision: loadingRevision, document: document, page: page)
     }
 
+    func replaceDocument(_ document: PDFDocument, page: PDFPage) {
+        loadingRevision &+= 1
+        let hasMultiplePages = document.pageCount > 1
+        pdfView.stopSmoothScroll()
+        pdfView.scrollRouter.reset()
+        pdfView.displaysPageBreaks = hasMultiplePages
+        pdfView.pageBreakMargins = hasMultiplePages ? Self.multiPageBreakMargins : NSEdgeInsets()
+        pdfView.loadingRevision = loadingRevision
+        pdfView.document = document
+        pdfView.layoutDocumentView()
+        pdfView.layoutSubtreeIfNeeded()
+        pdfView.go(to: PDFDestination(page: page, at: CGPoint(x: 0, y: page.bounds(for: .cropBox).maxY)))
+        pdfView.needsDisplay = true
+    }
+
     func matches(_ receipt: PDFLoadingReceipt) -> Bool {
         loadingRevision == receipt.revision && pdfView.document === receipt.document
-            && pdfView.visiblePages.contains(where: { $0 === receipt.page })
+            && (pdfView.currentPage === receipt.page
+                || pdfView.visiblePages.contains(where: { $0 === receipt.page }))
     }
 
     func waitForFirstDisplay(_ receipt: PDFLoadingReceipt, timeout: Duration) async throws {
         try Task.checkCancellation()
-        guard matches(receipt) else { throw CancellationError() }
+        guard loadingRevision == receipt.revision, pdfView.document === receipt.document else {
+            throw CancellationError()
+        }
         try await displayReadiness.wait(for: receipt.revision, timeout: timeout)
         guard matches(receipt) else { throw CancellationError() }
     }

@@ -63,6 +63,10 @@ export function plainProse(profile) {
   return profile.kind === "source" && profile.language === "plain";
 }
 
+export function readsLatex(profile) {
+  return profile.kind === "source" && profile.language === "latex";
+}
+
 export function readsMarkdown(profile) {
   return profile.kind === "markdown" || plainProse(profile);
 }

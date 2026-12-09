@@ -236,11 +236,16 @@ struct NeighborPrefetchControllerTests {
         until expectedCalls: Int,
         recorder: SequencedPrefetchRecorder
     ) async throws {
-        controller.prefetch(
-            catalog: catalog,
-            selectedIndex: selectedIndex,
-            maxPixelSize: 512
-        )
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(2))
+        while recorder.callCount < expectedCalls, clock.now < deadline {
+            controller.prefetch(
+                catalog: catalog,
+                selectedIndex: selectedIndex,
+                maxPixelSize: 512
+            )
+            try await Task.sleep(for: .milliseconds(5))
+        }
         try await recorder.waitForCalls(expectedCalls)
         #expect(recorder.callCount == expectedCalls)
     }

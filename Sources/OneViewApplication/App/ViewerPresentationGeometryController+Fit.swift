@@ -46,6 +46,45 @@ extension ViewerPresentationGeometryController {
         return window.contentRect(forFrameRect: fittedFrame).size
     }
 
+    func preparationTextContentSize(
+        window: NSWindow,
+        viewMode: TextDocumentViewMode,
+        browsingSessionID: UUID,
+        display requestedDisplay: ViewerDisplayContext? = nil
+    ) -> CGSize? {
+        if window.styleMask.contains(.fullScreen) {
+            return window.contentRect(forFrameRect: window.frame).size
+        }
+        guard let display = requestedDisplay ?? ViewerDisplayContext(window: window) else {
+            return nil
+        }
+        let preservesCurrentFrame = activeBrowsingSessionID == browsingSessionID
+            && preferences.windowBrowsingBehavior == .keepSize
+            && fittedRequest?.subject.representsFile == true
+        if preservesCurrentFrame {
+            return window.contentRect(forFrameRect: window.frame).size
+        }
+
+        let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
+        let contentSize = policy.fittedTextDocumentContentSize(
+            availableContentSize: availableContentSize,
+            viewMode: viewMode,
+            sourceWindowSize: preferences.sourceWindowSize
+        )
+        let fittedFrameSize = window.frameRect(
+            forContentRect: CGRect(origin: .zero, size: contentSize)
+        ).size
+        let fittedFrame = policy.pixelAlignedFrame(
+            policy.constrainedFrame(
+                size: fittedFrameSize,
+                around: CGPoint(x: window.frame.midX, y: window.frame.midY),
+                visibleFrame: display.visibleFrame
+            ),
+            backingScale: display.backingScale
+        )
+        return window.contentRect(forFrameRect: fittedFrame).size
+    }
+
     func fitEmpty(
         window: NSWindow,
         display: ViewerDisplayContext? = nil,
@@ -110,7 +149,8 @@ extension ViewerPresentationGeometryController {
             subject: mediaRequest.presentationSessionID.map(ViewerFitSubject.mediaSession)
                 ?? .mediaURL(mediaRequest.assetID),
             availableContentSize: window.contentRect(forFrameRect: display.visibleFrame).size,
-            backingScale: display.backingScale
+            backingScale: display.backingScale,
+            quarterTurns: mediaRequest.quarterTurns
         )
         let contentSize = policy.fittedContentSize(
             imagePointSize: imagePointSize,
@@ -252,17 +292,11 @@ extension ViewerPresentationGeometryController {
             && !changesTextMode
             && fittedRequest?.subject.representsFile == true
         fittedRequest = request
-        var minimumContentSize = CGSize(
-            width: min(geometry.minimumContentSize.width, geometry.contentSize.width),
-            height: min(geometry.minimumContentSize.height, geometry.contentSize.height)
+        let minimumContentSize = resolvedMinimumContentSize(
+            for: geometry,
+            in: window,
+            preservesExistingFileFrame: preservesExistingFileFrame
         )
-        if preservesExistingFileFrame {
-            let currentContentSize = window.contentRect(forFrameRect: window.frame).size
-            minimumContentSize = CGSize(
-                width: min(minimumContentSize.width, currentContentSize.width),
-                height: min(minimumContentSize.height, currentContentSize.height)
-            )
-        }
         self.minimumContentSize = minimumContentSize
         window.contentMinSize = minimumContentSize
 
@@ -285,5 +319,24 @@ extension ViewerPresentationGeometryController {
             previousRequest: previousRequest,
             intent: intent
         )
+    }
+
+    private func resolvedMinimumContentSize(
+        for geometry: ViewerFitGeometry,
+        in window: NSWindow,
+        preservesExistingFileFrame: Bool
+    ) -> CGSize {
+        var minimum = CGSize(
+            width: min(geometry.minimumContentSize.width, geometry.contentSize.width),
+            height: min(geometry.minimumContentSize.height, geometry.contentSize.height)
+        )
+        if preservesExistingFileFrame {
+            let currentContentSize = window.contentRect(forFrameRect: window.frame).size
+            minimum = CGSize(
+                width: min(minimum.width, currentContentSize.width),
+                height: min(minimum.height, currentContentSize.height)
+            )
+        }
+        return minimum
     }
 }

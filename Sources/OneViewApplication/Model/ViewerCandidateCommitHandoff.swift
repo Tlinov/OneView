@@ -28,12 +28,8 @@ extension ViewerModel {
             id: signposter.makeSignpostID()
         ) : nil
         defer {
-            if let commitInterval {
-                signposter.endInterval("CommitPresentation", commitInterval)
-            }
-            if let updateInterval {
-                signposter.endInterval("UpdatePresentation", updateInterval)
-            }
+            if let commitInterval { signposter.endInterval("CommitPresentation", commitInterval) }
+            if let updateInterval { signposter.endInterval("UpdatePresentation", updateInterval) }
         }
 
         let previousState = state
@@ -61,15 +57,11 @@ extension ViewerModel {
         publishState(nextState)
         if let pendingCandidate {
             publishPendingCandidate(nil)
-            if pendingCandidate.state != .committed {
-                presentationRetirement.retire(pendingCandidate)
-            }
+            if pendingCandidate.state != .committed { presentationRetirement.retire(pendingCandidate) }
         }
-        invalidatePreviousPresentation(
-            previousState,
-            retainedByNext: retainsCurrentPresentation
-        )
+        invalidatePreviousPresentation(previousState, retainedByNext: retainsCurrentPresentation)
         finishPendingLoad(of: asset)
+        if !retainsCurrentPresentation, nextIsPresented { consumePendingNavigationHeaderHintIfNeeded() }
         if let refinementDemand { requestRender(maxPixelSize: refinementDemand) }
     }
 
@@ -103,6 +95,7 @@ extension ViewerModel {
             }
         }
         openingOrigin = nil
+        consumePendingNavigationHeaderHintIfNeeded()
         return true
     }
 

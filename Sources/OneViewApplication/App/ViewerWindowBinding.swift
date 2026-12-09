@@ -14,9 +14,11 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
 
     private let viewer: ViewerModel
     private let fileNavigationInput: ViewerFileNavigationInput
+    private let edgeChromeTracker: ViewerEdgeChromeTracker
     private weak var windowMaterial: ViewerWindowMaterialController?
     private var observations = Set<AnyCancellable>()
     private var closingWindowTask: Task<Void, Never>?
+    private var windowButtonsAnimationRevision: UInt64 = 0
 
     init(
         viewer: ViewerModel,
@@ -26,28 +28,25 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
         mountPending: @escaping (PresentationCandidate?) -> Void,
         stateDidChange: @escaping (ViewerModel.State) -> Void,
         presentationStateDidChange: @escaping PresentationStateDidChange,
+        passwordPromptDidAppear: @escaping () -> Void = {},
         displayDidChange: @escaping () -> Void,
-        manualResizeDidEnd: @escaping () -> Void
+        manualResizeDidEnd: @escaping () -> Void,
+        windowDidBecomeActive: @escaping () -> Void = {},
+        windowDidClose: @escaping () -> Void = {}
     ) {
         self.viewer = viewer
         fileNavigationInput = ViewerFileNavigationInput(window: window, viewer: viewer)
+        edgeChromeTracker = ViewerEdgeChromeTracker(window: window, viewer: viewer)
         self.windowMaterial = windowMaterial
         super.init()
         window.delegate = self
 
-        viewer.$pendingCandidate
-            .sink(receiveValue: mountPending)
-            .store(in: &observations)
-
-        viewer.$state
-            .sink(receiveValue: stateDidChange)
-            .store(in: &observations)
-
-        viewer.$state.combineLatest(viewer.$pendingAsset, viewer.$pendingCandidate)
-            .sink { state, pendingAsset, pendingCandidate in
-                presentationStateDidChange(state, pendingAsset, pendingCandidate)
-            }
-            .store(in: &observations)
+        bindPresentationState(
+            mountPending: mountPending,
+            stateDidChange: stateDidChange,
+            presentationStateDidChange: presentationStateDidChange,
+            passwordPromptDidAppear: passwordPromptDidAppear
+        )
 
         viewer.$state.combineLatest(viewer.$presentationHandoff, viewer.$pendingAsset)
             .sink { [weak viewer, weak window] state, handoff, pendingAsset in
@@ -65,11 +64,43 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
         bindWindowNotifications(
             window,
             displayDidChange: displayDidChange,
-            manualResizeDidEnd: manualResizeDidEnd
+            manualResizeDidEnd: manualResizeDidEnd,
+            windowDidBecomeActive: windowDidBecomeActive,
+            windowDidClose: windowDidClose
         )
         bindChrome(to: window)
         bindFullScreen(to: window, material: windowMaterial)
         bindAccessibility(to: hostingView)
+    }
+
+    private func bindPresentationState(
+        mountPending: @escaping (PresentationCandidate?) -> Void,
+        stateDidChange: @escaping (ViewerModel.State) -> Void,
+        presentationStateDidChange: @escaping PresentationStateDidChange,
+        passwordPromptDidAppear: @escaping () -> Void
+    ) {
+        viewer.$pendingCandidate
+            .sink(receiveValue: mountPending)
+            .store(in: &observations)
+
+        viewer.$state
+            .sink(receiveValue: stateDidChange)
+            .store(in: &observations)
+
+        viewer.$state.combineLatest(
+            viewer.$pendingAsset,
+            viewer.$pendingCandidate,
+            viewer.$replacementFailure
+        )
+        .sink { state, pendingAsset, pendingCandidate, _ in
+            presentationStateDidChange(state, pendingAsset, pendingCandidate)
+        }
+        .store(in: &observations)
+
+        viewer.pdfPasswordPrompt.$fileName
+            .compactMap(\.self)
+            .sink { _ in passwordPromptDidAppear() }
+            .store(in: &observations)
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -102,7 +133,9 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
     private func bindWindowNotifications(
         _ window: NSWindow,
         displayDidChange: @escaping () -> Void,
-        manualResizeDidEnd: @escaping () -> Void
+        manualResizeDidEnd: @escaping () -> Void,
+        windowDidBecomeActive: @escaping () -> Void,
+        windowDidClose: @escaping () -> Void
     ) {
         for name in [NSWindow.didChangeScreenNotification, NSWindow.didChangeBackingPropertiesNotification] {
             NotificationCenter.default.publisher(for: name, object: window)
@@ -117,19 +150,36 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
                 if viewer?.currentTextPresentation != nil { displayDidChange() }
             }
             .store(in: &observations)
-        for name in [NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification] {
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
             NotificationCenter.default.publisher(for: name, object: window)
-                .sink { [weak viewer] _ in viewer?.suspendPlayback() }
+                .sink { _ in windowDidBecomeActive() }
                 .store(in: &observations)
         }
+        NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification, object: window)
+            .sink { [weak viewer] _ in viewer?.suspendPlayback() }
+            .store(in: &observations)
+        NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
+            .sink { [weak viewer] _ in
+                viewer?.suspendPlayback()
+                windowDidClose()
+            }
+            .store(in: &observations)
     }
 
     private func bindChrome(to window: NSWindow) {
-        viewer.$showsChrome
+        applyWindowButtonsVisibility(viewer.showsWindowButtons, to: window, animated: false)
+        viewer.$state
+            .combineLatest(viewer.$presentationHandoff, viewer.$chromeState)
+            .map { state, handoff, chromeState in
+                chromeState.showsWindowButtons(for: handoff?.previousState ?? state)
+            }
             .removeDuplicates()
-            .sink { [weak window] isVisible in
-                guard let window else { return }
-                Self.applyChromeVisibility(isVisible, to: window)
+            .dropFirst()
+            .sink { [weak self, weak window] isVisible in
+                guard let self, let window else { return }
+                let shouldAnimate = window.isVisible
+                    && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                applyWindowButtonsVisibility(isVisible, to: window, animated: shouldAnimate)
             }
             .store(in: &observations)
     }
@@ -163,7 +213,7 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
 
     private func restoreChrome(on window: NSWindow?) {
         guard let window else { return }
-        Self.applyChromeVisibility(viewer.showsChrome, to: window)
+        applyWindowButtonsVisibility(viewer.showsWindowButtons, to: window, animated: false)
     }
 
     private func bindAccessibility(to hostingView: NSView) {
@@ -188,17 +238,52 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
         .store(in: &observations)
     }
 
-    private static func applyChromeVisibility(_ isVisible: Bool, to window: NSWindow) {
-        for buttonType in [
+    private func applyWindowButtonsVisibility(
+        _ isVisible: Bool,
+        to window: NSWindow,
+        animated: Bool
+    ) {
+        windowButtonsAnimationRevision &+= 1
+        let revision = windowButtonsAnimationRevision
+        let buttons = [
             NSWindow.ButtonType.closeButton,
             .miniaturizeButton,
             .zoomButton,
-        ] {
-            window.standardWindowButton(buttonType)?.isHidden = !isVisible
+        ].compactMap(window.standardWindowButton)
+        guard animated else {
+            for button in buttons {
+                button.alphaValue = isVisible ? 1 : 0
+                button.isHidden = !isVisible
+            }
+            return
+        }
+        if isVisible {
+            for button in buttons {
+                button.isHidden = false
+            }
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.18
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            for button in buttons {
+                button.animator().alphaValue = isVisible ? 1 : 0
+            }
+        } completionHandler: { [weak self, weak window] in
+            MainActor.assumeIsolated {
+                guard let self, let window,
+                      self.windowButtonsAnimationRevision == revision,
+                      !isVisible
+                else { return }
+                for buttonType in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                    window.standardWindowButton(buttonType)?.isHidden = true
+                }
+            }
         }
     }
+}
 
-    private static func applyAccessibility(
+private extension ViewerWindowBinding {
+    static func applyAccessibility(
         visibleContext: ViewerModel.VisibleFileContext?,
         state: ViewerModel.State,
         pendingAsset: ImageAsset?,
@@ -251,12 +336,14 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
         view.setAccessibilityValue(value)
     }
 
-    private static func windowTitle(
+    static func windowTitle(
         visibleContext: ViewerModel.VisibleFileContext?,
         state: ViewerModel.State,
         pendingAsset: ImageAsset?
     ) -> String {
-        if let visibleContext { return visibleContext.asset.name }
+        if let visibleContext {
+            return visibleContext.asset.name
+        }
         return switch state {
         case .empty:
             pendingAsset?.name ?? "OneView"

@@ -57,7 +57,8 @@ final class ViewerPresentationGeometryController {
                 sourceGeometry: sourceGeometry,
                 display: fittedDisplayContext,
                 force: false,
-                intent: animatesWindowTransition ? .visibleImageChange : .immediate
+                intent: animatesWindowTransition ? .visibleImageChange : .immediate,
+                quarterTurns: presentationID.quarterTurns
             )
         )
     }

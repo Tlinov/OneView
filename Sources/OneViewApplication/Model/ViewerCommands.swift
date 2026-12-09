@@ -11,7 +11,9 @@ extension ViewerModel {
         guard case let .presented(asset, presentation) = state else { return 1 }
         // A pending file must not disable commands on the still-visible PDF.
         // Unlike raster frames, its page changes never load the selected asset.
-        if case let .pdf(pdf) = presentation { return pdf.pageCount }
+        if case let .pdf(pdf) = presentation {
+            return pdf.pageCount
+        }
         guard selectedAsset?.id == asset.id else { return 1 }
         if let pagination = presentation.capabilities.pagination {
             return pagination.count
@@ -23,7 +25,9 @@ extension ViewerModel {
     }
 
     var frameIndex: Int {
-        if case let .presented(_, .pdf(pdf)) = state { return pdf.pageIndex }
+        if case let .presented(_, .pdf(pdf)) = state {
+            return pdf.pageIndex
+        }
         guard case let .presented(_, .raster(presentation)) = state else { return 0 }
         if case .animation = presentation.container.temporalModel {
             return presentation.playbackSession.frameIndex
@@ -35,7 +39,7 @@ extension ViewerModel {
         navigableFrameCount
     }
 
-    func presentOpenPanel() {
+    func presentOpenPanel(inCurrentWindow: Bool = false) {
         let panel = NSOpenPanel()
         panel.title = OneViewL10n.string("viewer.open.title")
         panel.prompt = OneViewL10n.string("viewer.open.prompt")
@@ -43,7 +47,11 @@ extension ViewerModel {
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = true
         if panel.runModal() == .OK {
-            open(panel.urls)
+            if inCurrentWindow {
+                open(panel.urls)
+            } else {
+                openFromUserInterface(panel.urls)
+            }
         }
     }
 
@@ -82,7 +90,9 @@ extension ViewerModel {
     }
 
     var navigationFrameIndex: Int {
-        if case let .pdf(pdf) = committedPresentation { return pdf.pageIndex }
+        if case let .pdf(pdf) = committedPresentation {
+            return pdf.pageIndex
+        }
         return rasterTargetFrameIndex
     }
 
@@ -108,10 +118,6 @@ extension ViewerModel {
         return presentation
     }
 
-    func toggleChrome() {
-        showsChrome.toggle()
-    }
-
     func handlePrimaryMediaClick() {
         guard preferences.singleClickTogglesChrome else { return }
         toggleChrome()
@@ -125,6 +131,7 @@ extension ViewerModel {
                   let targetIndex = catalog.firstIndex(where: { $0.id == targetID })
             else { return }
             rememberCurrentPage()
+            pendingNavigationHeaderHint = true
             activateSelection(at: targetIndex)
         }
     }

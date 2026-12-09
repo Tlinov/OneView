@@ -166,6 +166,117 @@ extension PDFPresentationIntegrationTests {
     }
 
     @MainActor
+    @Test func fitIntentRefitsAcrossSidebarResizeWhileActualSizePreservesFixedScale() async throws {
+        let url = try makeDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let presentation = try await loadPDFPresentation(url, pageIndex: 0)
+        defer { presentation.invalidate() }
+        PDFPresentationTestWindow.shared.host.mount(.pdf(presentation))
+        try await presentation.prepare()
+        let view = presentation.canvasView.pdfView
+        let pageWidth = presentation.sourceGeometry.size.width
+
+        presentation.fitWidth()
+        let fullWidthScale = view.scaleFactor
+        #expect(abs(fullWidthScale - view.bounds.width / pageWidth) < 0.001)
+
+        presentation.canvasView.setFrameSize(CGSize(width: 420, height: 400))
+        #expect(abs(view.scaleFactor - 420 / pageWidth) < 0.001)
+
+        presentation.showActualSize()
+        #expect(abs(view.scaleFactor - 1.0) < 0.001)
+        presentation.canvasView.setFrameSize(CGSize(width: 600, height: 400))
+        #expect(abs(view.scaleFactor - 1.0) < 0.001)
+    }
+
+    @MainActor
+    @Test func multiPagePDFVisiblySeparatesPagesWhileSinglePageStaysEdgeToEdge() async throws {
+        let multiURL = try makeDocument()
+        defer { try? FileManager.default.removeItem(at: multiURL) }
+        let multi = try await loadPDFPresentation(multiURL, pageIndex: 0)
+        defer { multi.invalidate() }
+        PDFPresentationTestWindow.shared.host.mount(.pdf(multi))
+        try await multi.prepare()
+
+        let view = multi.canvasView.pdfView
+        #expect(view.displaysPageBreaks)
+        #expect(view.pageShadowsEnabled)
+        #expect(view.pageBreakMargins.top > 0 && view.pageBreakMargins.bottom > 0)
+        let firstPage = try #require(multi.document.page(at: 0))
+        let secondPage = try #require(multi.document.page(at: 1))
+        let firstRect = view.convert(firstPage.bounds(for: .cropBox), from: firstPage)
+        let secondRect = view.convert(secondPage.bounds(for: .cropBox), from: secondPage)
+        #expect(firstRect.minY - secondRect.maxY >= 8)
+
+        let lightBackdrop = try resolvedBackdropColor(of: view, appearance: .aqua)
+        #expect(lightBackdrop.alphaComponent > 0.99)
+        #expect(lightBackdrop.redComponent < 0.92 && lightBackdrop.greenComponent < 0.92)
+        let darkBackdrop = try resolvedBackdropColor(of: view, appearance: .darkAqua)
+        #expect(darkBackdrop.alphaComponent > 0.99)
+        #expect(darkBackdrop.redComponent < 0.3 && darkBackdrop.redComponent > 0.08)
+
+        let singleURL = try makeSinglePageDocument()
+        defer { try? FileManager.default.removeItem(at: singleURL) }
+        let single = try await loadPDFPresentation(singleURL, pageIndex: 0)
+        defer { single.invalidate() }
+        PDFPresentationTestWindow.shared.host.mount(.pdf(single))
+        try await single.prepare()
+        let singleView = single.canvasView.pdfView
+        #expect(!singleView.displaysPageBreaks)
+        #expect(singleView.pageBreakMargins.top == 0 && singleView.pageBreakMargins.bottom == 0)
+    }
+
+    @MainActor
+    @Test func discreteMouseWheelGlidesPDFSmoothlyAndStopsAtRest() async throws {
+        let url = try makeDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let presentation = try await loadPDFPresentation(url, pageIndex: 0)
+        defer { presentation.invalidate() }
+        PDFPresentationTestWindow.shared.host.mount(.pdf(presentation))
+        try await presentation.prepare()
+        presentation.activate()
+        presentation.setScale(2)
+
+        let view = presentation.canvasView.pdfView
+        let scroll = try #require(view.nativeScrollView)
+        let startOrigin = scroll.contentView.bounds.origin
+        let discreteWheel = try nativeDiscreteVerticalPDFWheel(lines: -3)
+        #expect(view.consumeSmoothWheel(discreteWheel, atWindowPoint: CGPoint(x: 300, y: 200)))
+        #expect(scroll.contentView.bounds.origin != startOrigin)
+
+        let afterFirstSlice = scroll.contentView.bounds.origin
+        try await waitForPDFPreparation {
+            scroll.contentView.bounds.origin != afterFirstSlice
+        }
+        view.stopSmoothScroll()
+    }
+
+    @MainActor
+    private func resolvedBackdropColor(of view: PDFView, appearance name: NSAppearance.Name) throws -> NSColor {
+        let appearance = try #require(NSAppearance(named: name))
+        let color = view.backgroundColor
+        var resolved: NSColor?
+        appearance.performAsCurrentDrawingAppearance {
+            resolved = color.usingColorSpace(.sRGB)
+        }
+        return try #require(resolved)
+    }
+
+    private func makeSinglePageDocument() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oneview-single-page-\(UUID().uuidString).pdf")
+        let consumer = try #require(CGDataConsumer(url: url as CFURL))
+        var mediaBox = CGRect(x: 0, y: 0, width: 400, height: 240)
+        let context = try #require(CGContext(consumer: consumer, mediaBox: &mediaBox, nil))
+        context.beginPDFPage(nil)
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(mediaBox)
+        context.endPDFPage()
+        context.closePDF()
+        return url
+    }
+
+    @MainActor
     func renderedMark(_ view: PDFView, page: PDFPage) async throws -> PDFRenderedSurfaceProbe.Mark {
         var result: PDFRenderedSurfaceProbe.Mark?
         try await waitForPDFPreparation {
@@ -201,5 +312,14 @@ private func nativeVerticalPDFScroll(delta: Int32, phase: CGScrollPhase) throws 
         scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0
     ))
     event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+    event.flags = []
+    return try #require(NSEvent(cgEvent: event))
+}
+
+private func nativeDiscreteVerticalPDFWheel(lines: Int32) throws -> NSEvent {
+    let event = try #require(CGEvent(
+        scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0
+    ))
+    event.flags = []
     return try #require(NSEvent(cgEvent: event))
 }

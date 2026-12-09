@@ -7,37 +7,67 @@ import Testing
 @Suite(.serialized)
 struct ViewerWindowChromeIntegrationTests {
     @MainActor
-    @Test func windowButtonsFollowTheSharedViewerChromeState() throws {
-        let viewer = ViewerModel()
-        let delegate = OneViewApplicationDelegate(viewer: viewer)
-        let application = NSApplication.shared
-        let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
+    @Test func windowButtonsFollowTheSharedViewerChromeState() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("window-chrome-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let generated = try PDFPresentationIntegrationTests().makeDocument()
+        let url = directory.appendingPathComponent("reading.pdf")
+        try FileManager.default.moveItem(at: generated, to: url)
 
-        delegate.applicationDidFinishLaunching(
-            Notification(name: NSApplication.didFinishLaunchingNotification)
-        )
-        let window = try #require(application.windows.first {
-            !existingWindows.contains(ObjectIdentifier($0))
-        })
-        defer {
-            window.orderOut(nil)
-            window.close()
-        }
-        let buttons = viewerWindowButtons(in: window)
-
-        #expect(viewer.showsChrome)
+        let harness = try await ViewerDocumentNavigationHarness.open(urls: [url], directory: directory)
+        defer { harness.close() }
+        let viewer = harness.viewer
+        let buttons = viewerWindowButtons(in: harness.window)
         #expect(buttons.count == 3)
-        #expect(buttons.allSatisfy { !$0.isHidden })
 
-        viewer.handlePrimaryMediaClick()
-
+        // Presented files open in seamless content-first mode: both header and traffic lights stay hidden.
         #expect(!viewer.showsChrome)
+        #expect(!viewer.showsTopHeader)
+        #expect(!viewer.showsWindowButtons)
+        try await waitForPDFPreparation { buttons.allSatisfy(\.isHidden) }
+
+        // A sibling navigation hint flashes only the header pill without waking traffic lights.
+        viewer.flashNavigationHeaderHint()
+        #expect(viewer.showsTopHeader)
+        #expect(!viewer.showsWindowButtons)
         #expect(!buttons.contains { !$0.isHidden })
+        viewer.dismissNavigationHeaderHint()
+
+        // Hovering the top edge reveals both the header and traffic lights.
+        viewer.setHoveredChromeZones([.top])
+        #expect(viewer.showsTopHeader)
+        #expect(viewer.showsWindowButtons)
+        try await waitForPDFPreparation { buttons.allSatisfy { !$0.isHidden && $0.alphaValue > 0.99 } }
+
+        viewer.setHoveredChromeZones([])
+        #expect(!viewer.showsWindowButtons)
+        try await waitForPDFPreparation { buttons.allSatisfy(\.isHidden) }
+
+        // Clicking pins chrome visible until clicked again.
+        viewer.handlePrimaryMediaClick()
+        #expect(viewer.showsChrome)
+        #expect(viewer.showsWindowButtons)
+        try await waitForPDFPreparation { buttons.allSatisfy { !$0.isHidden && $0.alphaValue > 0.99 } }
 
         viewer.handlePrimaryMediaClick()
+        #expect(!viewer.showsChrome)
+        #expect(!viewer.showsWindowButtons)
+        try await waitForPDFPreparation { buttons.allSatisfy(\.isHidden) }
 
-        #expect(viewer.showsChrome)
-        #expect(buttons.allSatisfy { !$0.isHidden })
+        // A multipage PDF shows the resting left-edge indicator until leading hover opens the drawer.
+        #expect(viewer.hasLeadingPageRailChrome)
+        #expect(viewer.showsLeadingPageIndicator)
+        #expect(!viewer.showsLeadingChrome)
+
+        viewer.setHoveredChromeZones([.leading])
+        #expect(viewer.showsLeadingChrome)
+        #expect(!viewer.showsLeadingPageIndicator)
+        #expect(!viewer.showsTopHeader)
+        #expect(!viewer.showsWindowButtons)
+
+        viewer.setHoveredChromeZones([])
+        #expect(viewer.showsLeadingPageIndicator)
+        #expect(!viewer.showsLeadingChrome)
     }
 
     @MainActor
@@ -79,10 +109,7 @@ struct ViewerWindowChromeIntegrationTests {
         defer { pdf.invalidate() }
         PDFPresentationTestWindow.shared.host.mount(.pdf(pdf))
         try await pdf.prepare()
-        let controls = PDFReaderControls(
-            presentation: pdf, showsNavigation: .constant(false), navigationTab: .constant(0),
-            usesPopover: false, showsPageEntry: .constant(false)
-        )
+        let controls = PDFReaderControls(presentation: pdf)
         let capsule = NSHostingView(rootView: controls.inlineControls
             .foregroundStyle(.white).frame(width: 180, height: 44).background(.black))
         let window = NSWindow(contentRect: CGRect(x: 80, y: 80, width: 180, height: 44),
@@ -108,6 +135,169 @@ struct ViewerWindowChromeIntegrationTests {
             guard let after = try? paintedCapsule(capsule, in: window) else { return false }
             return after == before
         }
+    }
+
+    @MainActor
+    @Test func documentPageRailHidesSystemScrollBars() async throws {
+        UserDefaults.standard.set("Always", forKey: "AppleShowScrollBars")
+        defer { UserDefaults.standard.removeObject(forKey: "AppleShowScrollBars") }
+
+        let url = try PDFPresentationIntegrationTests().makeDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let pdf = try await loadPDFPresentation(url, pageIndex: 0)
+        defer { pdf.invalidate() }
+        PDFPresentationTestWindow.shared.host.mount(.pdf(pdf))
+        try await pdf.prepare()
+
+        let layout = try #require(DocumentPageRailLayout(
+            containerSize: CGSize(width: 900, height: 280),
+            pageCount: pdf.pageCount
+        ))
+        let rail = DocumentPageRail(
+            source: .pdf(pdf),
+            selection: 0,
+            layout: layout,
+            onSelectPage: { _ in }
+        )
+        let host = NSHostingView(rootView: rail.padding(16))
+        let window = NSWindow(
+            contentRect: CGRect(x: 80, y: 80, width: 240, height: 320),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        NativeTestApplication.present(window)
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        try await Task.sleep(for: .milliseconds(150))
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+
+        let scrollViews = collectScrollViews(in: host)
+        #expect(!scrollViews.isEmpty)
+        for scrollView in scrollViews {
+            let verticalVisible = scrollView.hasVerticalScroller
+                && scrollView.verticalScroller?.isHidden == false
+            #expect(!verticalVisible)
+        }
+    }
+
+    @MainActor
+    @Test func pdfScrollIndicatorTracksAndScrubsLongDocuments() async throws {
+        let url = try PDFPresentationIntegrationTests().makeDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let pdf = try await loadPDFPresentation(url, pageIndex: 0)
+        defer { pdf.invalidate() }
+        PDFPresentationTestWindow.shared.host.mount(.pdf(pdf))
+        try await pdf.prepare()
+        pdf.activate()
+        pdf.setScale(2)
+
+        try await waitForPDFPreparation { pdf.scrollIndicator.metrics.isScrollable }
+        let maxOffset = pdf.scrollIndicator.metrics.maximumScrollOffset
+        #expect(maxOffset > 0)
+
+        pdf.scrollToVerticalOffset(maxOffset)
+        try await waitForPDFPreparation { pdf.pageIndex == pdf.pageCount - 1 }
+        #expect(pdf.scrollIndicator.isScrollingActive)
+        #expect(pdf.scrollIndicator.metrics.contentOffsetY > maxOffset * 0.8)
+
+        pdf.scrollToVerticalOffset(0)
+        try await waitForPDFPreparation { pdf.pageIndex == 0 }
+        #expect(pdf.scrollIndicator.metrics.contentOffsetY <= 1)
+    }
+
+    @MainActor
+    @Test func coldOpeningMultiPagePDFWithRememberedPageSucceedsOnFirstAttempt() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cold-remembered-pdf-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("long-doc.pdf")
+        try makeTwelvePagePDF(at: url)
+        defer { PDFReadingPositionStore.shared.forget(url) }
+
+        let fingerprint = FileContentFingerprint.make(for: url)
+        PDFReadingPositionStore.shared.remember(
+            PDFReadingPosition(pageIndex: 4, normalizedX: 0.5, normalizedY: 0.5, scale: 1),
+            for: url,
+            fingerprint: fingerprint
+        )
+
+        let harness = try await ViewerDocumentNavigationHarness.open(urls: [url], directory: directory)
+        defer { harness.close() }
+        let pdf = try #require(harness.pdf)
+        #expect(pdf.pageCount == 12)
+        #expect(pdf.pageIndex == 4)
+    }
+
+    @MainActor
+    @Test func pdfTextCursorDoesNotLeakThroughFloatingPageRailOverlay() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pdf-rail-cursor-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let generated = try PDFPresentationIntegrationTests().makeDocument()
+        let url = directory.appendingPathComponent("selectable.pdf")
+        try FileManager.default.moveItem(at: generated, to: url)
+
+        let harness = try await ViewerDocumentNavigationHarness.open(urls: [url], directory: directory)
+        defer { harness.close() }
+        let pdf = try #require(harness.pdf)
+        let view = pdf.canvasView.pdfView
+        harness.window.setContentSize(CGSize(width: 820, height: 600))
+        harness.window.contentView?.layoutSubtreeIfNeeded()
+        harness.window.displayIfNeeded()
+
+        harness.viewer.setHoveredChromeZones([.leading])
+        try await waitForPDFPreparation {
+            harness.window.contentView?.layoutSubtreeIfNeeded()
+            harness.window.displayIfNeeded()
+            return harness.viewer.showsLeadingChrome
+        }
+
+        // Over the floating page rail, PDFKit's text cursor must stay arrow.
+        let railPoint = CGPoint(x: 96, y: 300)
+        NSCursor.iBeam.set()
+        view.setCursorFor([.pageArea, .textArea], atWindowPoint: railPoint)
+        #expect(NSCursor.current == NSCursor.arrow)
+
+        // Over uncovered PDF text to the right of the rail, PDFKit still sets I-beam.
+        let documentPoint = CGPoint(x: 520, y: 300)
+        view.setCursorFor([.pageArea, .textArea], atWindowPoint: documentPoint)
+        #expect(NSCursor.current == NSCursor.iBeam)
+        NSCursor.arrow.set()
+    }
+
+    private func makeTwelvePagePDF(at url: URL) throws {
+        let consumer = try #require(CGDataConsumer(url: url as CFURL))
+        var box = CGRect(x: 0, y: 0, width: 595, height: 842)
+        let context = try #require(CGContext(consumer: consumer, mediaBox: &box, nil))
+        for _ in 0 ..< 12 {
+            context.beginPDFPage(nil)
+            context.setFillColor(CGColor(gray: 1, alpha: 1))
+            context.fill(box)
+            context.endPDFPage()
+        }
+        context.closePDF()
+    }
+
+    @MainActor
+    private func collectScrollViews(in view: NSView) -> [NSScrollView] {
+        var result: [NSScrollView] = []
+        if let scrollView = view as? NSScrollView {
+            result.append(scrollView)
+        }
+        for subview in view.subviews {
+            result.append(contentsOf: collectScrollViews(in: subview))
+        }
+        return result
     }
 
     @MainActor

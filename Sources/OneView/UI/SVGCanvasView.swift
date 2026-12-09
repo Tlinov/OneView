@@ -28,6 +28,9 @@ final class SVGCanvasView: NSView {
     private(set) var intendedMagnification: CGFloat = 1
     private(set) var presentsInteractiveDocument = false
     private var interactionMonitor: Any?
+    private var interactiveMouseDownLocation: CGPoint?
+    private var interactiveMouseDidDrag = false
+    private var interactiveSingleClickTask: Task<Void, Never>?
 
     init(webView: WKWebView) {
         self.webView = webView
@@ -189,7 +192,16 @@ final class SVGCanvasView: NSView {
     private func installInteractionMonitor() {
         guard interactionMonitor == nil else { return }
         interactionMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.scrollWheel, .magnify, .keyDown]
+            matching: [
+                .scrollWheel,
+                .magnify,
+                .smartMagnify,
+                .rotate,
+                .keyDown,
+                .leftMouseDown,
+                .leftMouseDragged,
+                .leftMouseUp,
+            ]
         ) { [weak self] event in
             guard let self, let eventWindow = event.window else { return event }
             return routeInteractiveDocumentEvent(event, in: eventWindow)
@@ -197,6 +209,10 @@ final class SVGCanvasView: NSView {
     }
 
     private func removeInteractionMonitor() {
+        interactiveSingleClickTask?.cancel()
+        interactiveSingleClickTask = nil
+        interactiveMouseDownLocation = nil
+        interactiveMouseDidDrag = false
         guard let interactionMonitor else { return }
         NSEvent.removeMonitor(interactionMonitor)
         self.interactionMonitor = nil
@@ -211,34 +227,100 @@ final class SVGCanvasView: NSView {
               let window,
               eventWindow === window
         else { return event }
+        let eventLocation = locationInWindow ?? event.locationInWindow
         switch event.type {
-        case .scrollWheel, .magnify:
+        case .scrollWheel, .magnify, .smartMagnify, .rotate:
             guard eventTargetsWebDocument(
                 in: window,
-                locationInWindow: locationInWindow ?? event.locationInWindow
+                locationInWindow: eventLocation
             ),
                 let outerScrollView = enclosingImageCanvasScrollView
             else { return event }
-            if event.type == .scrollWheel {
-                outerScrollView.scrollWheel(with: event)
-            } else {
-                outerScrollView.magnify(with: event)
-            }
+            forwardPointerEvent(event, to: outerScrollView)
             return nil
+        case .leftMouseDown, .leftMouseDragged, .leftMouseUp:
+            handleInteractiveMouseEvent(event, in: window, locationInWindow: eventLocation)
+            return event
         case .keyDown:
-            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard modifiers == .command,
-                  event.charactersIgnoringModifiers?.lowercased() == "c",
-                  firstResponderBelongsToWebDocument(in: window)
-            else { return event }
-            inputSurface.copyContent(to: .general)
-            return nil
+            return routeInteractiveKeyDown(event, in: window)
         default:
             return event
         }
     }
+}
 
-    private func eventTargetsWebDocument(
+private extension SVGCanvasView {
+    func routeInteractiveKeyDown(_ event: NSEvent, in window: NSWindow) -> NSEvent? {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard modifiers == .command,
+              event.charactersIgnoringModifiers?.lowercased() == "c",
+              firstResponderBelongsToWebDocument(in: window)
+        else { return event }
+        inputSurface.copyContent(to: .general)
+        return nil
+    }
+
+    func handleInteractiveMouseEvent(
+        _ event: NSEvent,
+        in window: NSWindow,
+        locationInWindow: CGPoint
+    ) {
+        switch event.type {
+        case .leftMouseDown:
+            let targetsWeb = eventTargetsWebDocument(in: window, locationInWindow: locationInWindow)
+            interactiveMouseDownLocation = targetsWeb ? locationInWindow : nil
+            interactiveMouseDidDrag = false
+        case .leftMouseDragged:
+            guard let start = interactiveMouseDownLocation else { return }
+            if hypot(locationInWindow.x - start.x, locationInWindow.y - start.y) >= 3 {
+                interactiveMouseDidDrag = true
+            }
+        case .leftMouseUp:
+            handleInteractiveMouseUp(event, in: window, locationInWindow: locationInWindow)
+        default:
+            break
+        }
+    }
+
+    func handleInteractiveMouseUp(
+        _ event: NSEvent,
+        in window: NSWindow,
+        locationInWindow: CGPoint
+    ) {
+        let hadPress = interactiveMouseDownLocation != nil
+        let didDrag = interactiveMouseDidDrag
+        interactiveMouseDownLocation = nil
+        interactiveMouseDidDrag = false
+        guard hadPress,
+              !didDrag,
+              eventTargetsWebDocument(in: window, locationInWindow: locationInWindow)
+        else { return }
+        if event.clickCount >= 2 {
+            interactiveSingleClickTask?.cancel()
+            interactiveSingleClickTask = nil
+            let point = convert(locationInWindow, from: nil)
+            inputSurface.performClickAction(count: 2, location: point)
+        } else if event.clickCount == 1 {
+            interactiveSingleClickTask?.cancel()
+            interactiveSingleClickTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(220))
+                guard let self, !Task.isCancelled else { return }
+                inputSurface.performClickAction(count: 1)
+            }
+        }
+    }
+
+    func forwardPointerEvent(_ event: NSEvent, to outerScrollView: ImageCanvasScrollView) {
+        switch event.type {
+        case .scrollWheel: outerScrollView.scrollWheel(with: event)
+        case .magnify: outerScrollView.magnify(with: event)
+        case .smartMagnify: outerScrollView.smartMagnify(with: event)
+        case .rotate: outerScrollView.rotate(with: event)
+        default: break
+        }
+    }
+
+    func eventTargetsWebDocument(
         in window: NSWindow,
         locationInWindow: CGPoint
     ) -> Bool {
@@ -246,7 +328,7 @@ final class SVGCanvasView: NSView {
         return target === webView || target.isDescendant(of: webView)
     }
 
-    private func firstResponderBelongsToWebDocument(in window: NSWindow) -> Bool {
+    func firstResponderBelongsToWebDocument(in window: NSWindow) -> Bool {
         guard let responder = window.firstResponder as? NSView else { return false }
         return responder === webView || responder.isDescendant(of: webView)
     }

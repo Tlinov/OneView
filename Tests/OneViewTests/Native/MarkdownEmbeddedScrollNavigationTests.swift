@@ -194,6 +194,7 @@ private extension MarkdownEmbeddedScrollNavigationTests {
         ) else {
             throw LocatedScrollEventError.creationFailed
         }
+        event.flags = []
         let mainDisplayBounds = CGDisplayBounds(CGMainDisplayID())
         event.location = CGPoint(
             x: screenPoint.x,

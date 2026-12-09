@@ -46,7 +46,10 @@ struct ImageCanvasScrollViewTests {
         let scrollView = makeScrollView()
         let origin = scrollView.contentView.bounds.origin
 
-        try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
+        try scrollView.scrollWheel(with: #require(preciseScrollEvent(
+            horizontalDelta: 0,
+            verticalDelta: 20
+        )))
 
         #expect(scrollView.contentView.bounds.origin == origin)
     }
@@ -329,7 +332,9 @@ struct ImageCanvasScrollViewTests {
         #expect(documentView.frame.size == imageSize)
         #expect(!scrollView.allowsScrollPanning)
     }
+}
 
+extension ImageCanvasScrollViewTests {
     @MainActor
     func makeScrollView(
         imageSize: CGSize = CGSize(width: 600, height: 400),
@@ -353,6 +358,7 @@ struct ImageCanvasScrollViewTests {
             wheel2: delta,
             wheel3: 0
         ) else { return nil }
+        event.flags = []
         return NSEvent(cgEvent: event)
     }
 
@@ -366,6 +372,7 @@ struct ImageCanvasScrollViewTests {
             wheel2: 0,
             wheel3: 0
         ) else { return nil }
+        event.flags = []
         return NSEvent(cgEvent: event)
     }
 }

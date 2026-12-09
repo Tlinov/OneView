@@ -281,8 +281,11 @@ private final class SystemPreviewWarmFrameView: NSImageView {
 
 final class OneViewQuickLookView: QLPreviewView {
     override func scrollWheel(with event: NSEvent) {
+        let zoomIntent = MouseWheelZoomPolicy.hasZoomModifier(event.modifierFlags)
         let horizontalIntent = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
-        guard horizontalIntent, let outerScrollView = enclosingImageCanvasScrollView else {
+        guard zoomIntent || horizontalIntent,
+              let outerScrollView = enclosingImageCanvasScrollView
+        else {
             super.scrollWheel(with: event)
             return
         }

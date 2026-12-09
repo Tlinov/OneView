@@ -210,6 +210,54 @@ extension ImageCanvasScrollViewTests {
     }
 
     @MainActor
+    @Test func mouseWheelZoomsStillImageInAndOut() throws {
+        let scrollView = makeScrollView()
+        let fittedMagnification = scrollView.magnification
+
+        try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: 1)))
+        #expect(scrollView.magnification > fittedMagnification)
+
+        try scrollView.scrollWheel(with: #require(verticalScrollEvent(delta: -1)))
+        #expect(abs(scrollView.magnification - fittedMagnification) < 0.001)
+    }
+
+    @MainActor
+    @Test func actualSizeToggleOnOneToOneFittedCanvasZoomsInAndReturnsToFit() {
+        let scrollView = makeScrollView(
+            imageSize: CGSize(width: 600, height: 400),
+            viewportSize: CGSize(width: 600, height: 400)
+        )
+        #expect(abs(scrollView.magnification - 1) < 0.001)
+
+        scrollView.toggleActualSize(centeredAt: CGPoint(x: 120, y: 80))
+        #expect(abs(scrollView.magnification - 2) < 0.001)
+
+        scrollView.toggleActualSize(centeredAt: CGPoint(x: 120, y: 80))
+        #expect(abs(scrollView.magnification - 1) < 0.001)
+    }
+
+    @MainActor
+    @Test func trackpadRotationUpdatesQuarterTurnsAndRefitsOrientedGeometry() {
+        let scrollView = makeScrollView(
+            imageSize: CGSize(width: 600, height: 400),
+            viewportSize: CGSize(width: 600, height: 400)
+        )
+
+        scrollView.handleRotationGesture(phase: .began, rotation: -15)
+        #expect(scrollView.quarterTurns == 0)
+
+        scrollView.handleRotationGesture(phase: .changed, rotation: -20)
+        #expect(scrollView.quarterTurns == 1)
+        #expect(scrollView.imagePointSize == CGSize(width: 400, height: 600))
+        scrollView.handleRotationGesture(phase: .ended, rotation: 0)
+
+        scrollView.handleRotationGesture(phase: .began, rotation: 32)
+        #expect(scrollView.quarterTurns == 0)
+        #expect(scrollView.imagePointSize == CGSize(width: 600, height: 400))
+        scrollView.handleRotationGesture(phase: .ended, rotation: 0)
+    }
+
+    @MainActor
     func preciseScrollEvent(
         horizontalDelta: Int32,
         verticalDelta: Int32
@@ -222,6 +270,7 @@ extension ImageCanvasScrollViewTests {
             wheel2: horizontalDelta,
             wheel3: 0
         ) else { return nil }
+        event.flags = []
         return NSEvent(cgEvent: event)
     }
 }

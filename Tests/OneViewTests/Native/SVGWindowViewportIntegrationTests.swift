@@ -30,7 +30,7 @@ struct SVGWindowViewportIntegrationTests {
         let first = try await waitForSVG(viewer, url: fixture.firstURL, in: window)
         try await assertDirectSurface(first, in: window)
 
-        delegate.application(application, open: [fixture.secondURL])
+        viewer.open(fixture.secondURL)
         let second = try await waitForSVG(viewer, url: fixture.secondURL, in: window)
         try await assertDirectSurface(second, in: window)
         #expect(second.canvasView !== first.canvasView)

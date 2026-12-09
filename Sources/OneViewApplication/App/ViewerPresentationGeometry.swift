@@ -14,6 +14,7 @@ struct ViewerMediaFitRequest {
     let display: ViewerDisplayContext?
     let force: Bool
     let intent: ViewerFitIntent
+    var quarterTurns: Int = 0
 }
 
 enum ViewerFitSubject: Equatable {
@@ -53,6 +54,7 @@ struct ViewerFitRequest: Equatable {
     let subject: ViewerFitSubject
     let availableContentSize: CGSize
     let backingScale: CGFloat
+    var quarterTurns: Int = 0
 }
 
 struct ViewerWindowZoomState {

@@ -6,9 +6,6 @@ package struct PDFReaderView<Chrome: View>: View {
     private let canvas: PDFDocumentViewport
     private let showsControls: Bool
     private let chrome: (PDFReaderControls) -> Chrome
-    @State private var showsNavigation = false
-    @State private var navigationTab = 0
-    @State private var showsPageEntry = false
     @State private var query = ""
     @FocusState private var searchFocused: Bool
 
@@ -25,32 +22,40 @@ package struct PDFReaderView<Chrome: View>: View {
     }
 
     package var body: some View {
-        GeometryReader { geometry in
-            let usesPopover = geometry.size.width < 541
-            HStack(spacing: 0) {
-                if showsControls, showsNavigation, !usesPopover {
-                    PDFReaderNavigation(presentation: presentation, navigationTab: $navigationTab)
-                        .padding(.top, 58)
-                        .frame(width: 180)
-                    Divider()
+        canvas.frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                GeometryReader { proxy in
+                    PDFLinkPreviewOverlay(
+                        controller: presentation.linkPreview,
+                        containerSize: proxy.size,
+                        onNavigate: { presentation.navigateToPreviewItem($0) }
+                    )
                 }
-                canvas.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .topTrailing) {
-                        if presentation.showsSearch {
-                            searchBar.padding(.horizontal, 12).padding(.top, showsControls ? 62 : 12)
-                        }
-                    }
+            }
+            .overlay(alignment: .trailing) {
+                ObservedDocumentScrollbar(
+                    indicator: presentation.scrollIndicator,
+                    tone: .lightDocument,
+                    topInset: 14,
+                    bottomInset: 14,
+                    onScrollToOffset: { presentation.scrollToVerticalOffset($0) }
+                )
+            }
+            .overlay(alignment: .topTrailing) {
+                if presentation.showsSearch {
+                    searchBar.padding(.horizontal, 12).padding(.top, showsControls ? 44 : 12)
+                }
             }
             .overlay(alignment: .top) {
-                if showsControls {
-                    chrome(PDFReaderControls(
-                        presentation: presentation, showsNavigation: $showsNavigation,
-                        navigationTab: $navigationTab, usesPopover: usesPopover, showsPageEntry: $showsPageEntry
-                    ))
+                Group {
+                    if showsControls || presentation.showsNavigator {
+                        chrome(PDFReaderControls(presentation: presentation))
+                            .transition(.opacity)
+                    }
                 }
+                .animation(.easeOut(duration: 0.18), value: showsControls || presentation.showsNavigator)
             }
             .accessibilityElement(children: .contain)
-        }
     }
 
     private var searchBar: some View {
@@ -73,8 +78,12 @@ package struct PDFReaderView<Chrome: View>: View {
                 .accessibilityLabel(OneViewL10n.string("pdf.close_search"))
         }
         .buttonStyle(.plain).font(.system(size: 12))
-        .padding(12).glassEffect(.regular.interactive(), in: Capsule())
-        .environment(\.colorScheme, .light)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .modifier(PDFGlassCapsuleStyle())
+        .onAppear {
+            // Closing search cleared its matches; a reopened field resumes them.
+            if !query.isEmpty, presentation.searchResults.isEmpty { presentation.search(query) }
+        }
         .task(id: presentation.searchFocusRequest) {
             searchFocused = false
             await Task.yield()
@@ -109,19 +118,40 @@ package struct PDFReaderOverlay: View {
             Spacer(minLength: 0)
             controls
                 .padding(.horizontal, 12).padding(.vertical, 8)
-                .glassEffect(.regular.interactive(), in: Capsule())
+                .modifier(PDFGlassCapsuleStyle())
         }
-        .padding(12).environment(\.colorScheme, .dark)
+        .padding(12)
+    }
+}
+
+private struct PDFGlassCapsuleStyle: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                if reduceTransparency {
+                    Capsule().fill(Color(nsColor: .windowBackgroundColor))
+                } else {
+                    Color.clear.glassEffect(
+                        .regular.tint(Color(nsColor: .windowBackgroundColor).opacity(0.78)),
+                        in: Capsule()
+                    )
+                }
+            }
+            .overlay {
+                Capsule()
+                    .stroke(Color.primary.opacity(0.11), lineWidth: 0.75)
+                    .allowsHitTesting(false)
+            }
+            .shadow(color: .black.opacity(0.06), radius: 3, x: 0, y: 1)
+            .shadow(color: .black.opacity(0.12), radius: 12, x: 0, y: 4)
     }
 }
 
 /// Inline controls and menu commands can share the application's one file capsule.
 package struct PDFReaderControls: View {
     @ObservedObject var presentation: PDFPresentationController
-    @Binding var showsNavigation: Bool
-    @Binding var navigationTab: Int
-    let usesPopover: Bool
-    @Binding var showsPageEntry: Bool
 
     package var body: some View {
         HStack(spacing: 8) {
@@ -133,10 +163,7 @@ package struct PDFReaderControls: View {
     }
 
     package var inlineControls: some View {
-        PDFReaderInlineControls(
-            presentation: presentation, showsNavigation: $showsNavigation,
-            navigationTab: $navigationTab, usesPopover: usesPopover, showsPageEntry: $showsPageEntry
-        )
+        PDFReaderInlineControls(presentation: presentation)
     }
 
     package var actions: some View {
@@ -148,35 +175,32 @@ package struct PDFReaderControls: View {
 /// native owner on the rendered view, rather than on an unmounted control value.
 private struct PDFReaderInlineControls: View {
     @ObservedObject var presentation: PDFPresentationController
-    @Binding var showsNavigation: Bool
-    @Binding var navigationTab: Int
-    let usesPopover: Bool
-    @Binding var showsPageEntry: Bool
+    @State private var isHovered = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button { showsNavigation.toggle() } label: {
-                Image(systemName: "sidebar.left").frame(width: 28, height: 28)
-            }
-            .keyboardShortcut("s", modifiers: [.command, .control])
-            .help(OneViewL10n.string("pdf.navigation"))
-            .accessibilityLabel(OneViewL10n.string("pdf.navigation"))
-            .accessibilityIdentifier("viewer.pdf.navigation")
-            .popover(isPresented: Binding(get: { usesPopover && showsNavigation }, set: { showsNavigation = $0 })) {
-                PDFReaderNavigation(presentation: presentation, navigationTab: $navigationTab)
-                    .frame(width: 220, height: 360)
-            }
-            Button {
-                showsPageEntry = true
-            } label: {
-                Text(OneViewL10n.string("pdf.page_position", presentation.pageIndex + 1, presentation.pageCount))
-                    .monospacedDigit().lineLimit(1).fixedSize().frame(height: 28)
-            }
-            .accessibilityIdentifier("viewer.pdf.pageNumber")
-            .popover(isPresented: $showsPageEntry) {
-                PDFReaderPageEntry(presentation: presentation, isPresented: $showsPageEntry)
-            }
-        }.buttonStyle(.plain).font(.system(size: 12))
+        Button {
+            presentation.toggleNavigator()
+        } label: {
+            Text(OneViewL10n.string("pdf.page_position", presentation.pageIndex + 1, presentation.pageCount))
+                .font(.system(size: 12))
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 6)
+                .frame(height: 22)
+                .background(
+                    isHovered || presentation.showsNavigator ? Color.primary.opacity(0.08) : Color.clear,
+                    in: Capsule()
+                )
+        }
+        .buttonStyle(.plain)
+        .frame(height: 28)
+        .onHover { isHovered = $0 }
+        .help(OneViewL10n.string("pdf.go_to_page_or_section") + " (⌘J)")
+        .accessibilityIdentifier("viewer.pdf.pageNumber")
+        .popover(isPresented: $presentation.showsNavigator, arrowEdge: .bottom) {
+            PDFNavigatorPopover(presentation: presentation)
+        }
     }
 }
 
@@ -187,9 +211,11 @@ private struct PDFReaderActions: View {
         Group {
             Text(presentation.scale, format: .percent.precision(.fractionLength(0)))
             Button(OneViewL10n.string("pdf.search_hint")) { presentation.openSearch() }
+            Button(OneViewL10n.string("pdf.go_to_page_or_section") + " (⌘J)") { presentation.openNavigator() }
             Button(OneViewL10n.string("pdf.fit_page") + " (⌘0)") { presentation.fitPage() }
-            Button("100% (⌘1)") { presentation.setScale(1) }
+            Button("100% (⌘1)") { presentation.showActualSize() }
             Button(OneViewL10n.string("pdf.fit_width") + " (⌘2)") { presentation.fitWidth() }
+            Button(OneViewL10n.string("pdf.fit_text") + " (⌘3)") { presentation.fitTextColumn() }
             Divider()
             Button(OneViewL10n.string("pdf.back") + " (⌘[)") { presentation.goBack() }
                 .disabled(!presentation.canGoBack)
@@ -198,130 +224,5 @@ private struct PDFReaderActions: View {
             Button(OneViewL10n.string("pdf.print") + " (⌘P)") { presentation.printDocument() }
                 .disabled(!presentation.allowsPrinting)
         }
-    }
-}
-
-private struct PDFReaderPageEntry: View {
-    let presentation: PDFPresentationController
-    @Binding var isPresented: Bool
-    @State private var pageInput: String
-    @State private var pageError = false
-    @FocusState private var pageFocused: Bool
-
-    init(presentation: PDFPresentationController, isPresented: Binding<Bool>) {
-        self.presentation = presentation
-        _isPresented = isPresented
-        _pageInput = State(initialValue: String(presentation.pageIndex + 1))
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(OneViewL10n.string("pdf.page_range", presentation.pageCount))
-            TextField(OneViewL10n.string("pdf.page_input"), text: $pageInput)
-                .textFieldStyle(.roundedBorder).focused($pageFocused)
-                .onSubmit(submitPage)
-            if pageError {
-                Text(OneViewL10n.string("pdf.page_error", presentation.pageCount))
-                    .foregroundStyle(.red).font(.caption)
-            }
-            Button(OneViewL10n.string("pdf.go"), action: submitPage)
-                .keyboardShortcut(.defaultAction)
-        }
-        .padding(16).frame(width: 230)
-        .task {
-            await Task.yield()
-            pageFocused = true
-        }
-        .onExitCommand { isPresented = false }
-    }
-
-    private func submitPage() {
-        guard presentation.enterPageNumber(pageInput) else { pageError = true; return }
-        isPresented = false
-        pageFocused = false
-        presentation.canvasView.window?.makeFirstResponder(presentation.canvasView.pdfView)
-    }
-}
-
-private struct PDFReaderNavigation: View {
-    @ObservedObject var presentation: PDFPresentationController
-    @Binding var navigationTab: Int
-    var body: some View {
-        VStack(spacing: 0) {
-            Picker(OneViewL10n.string("pdf.navigation_label"), selection: $navigationTab) {
-                Text(OneViewL10n.string("pdf.pages")).tag(0)
-                Text(OneViewL10n.string("pdf.outline")).tag(1)
-            }.pickerStyle(.segmented).labelsHidden().fixedSize(horizontal: false, vertical: true).padding(8)
-                .accessibilityIdentifier("viewer.pdf.navigation.mode")
-            if navigationTab == 0 {
-                PDFReaderThumbnails(presentation: presentation)
-            } else if presentation.outline.isEmpty {
-                Text(OneViewL10n.string("pdf.no_outline")).foregroundStyle(.secondary).padding()
-                Spacer()
-            } else {
-                List {
-                    OutlineGroup(presentation.outline, children: \.children) { item in
-                        Button {
-                            if let destination = item.destination { presentation.go(to: destination) }
-                        } label: {
-                            Text(item.title)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(item.title)
-                        .accessibilityIdentifier("viewer.pdf.outline\(item.id)")
-                        .disabled(item.destination == nil)
-                    }
-                }.listStyle(.sidebar).scrollIndicators(.hidden)
-            }
-        }.frame(maxHeight: .infinity, alignment: .top).background(.bar)
-    }
-}
-
-private struct PDFReaderThumbnails: View {
-    @ObservedObject var presentation: PDFPresentationController
-
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 12) {
-                    ForEach(0 ..< presentation.pageCount, id: \.self) { index in
-                        PDFReaderThumbnail(presentation: presentation, index: index)
-                            .id(index)
-                    }
-                }.padding(12)
-            }
-            .scrollIndicators(.hidden)
-            .onAppear { proxy.scrollTo(presentation.pageIndex, anchor: .center) }
-            .onChange(of: presentation.pageIndex) { _, index in proxy.scrollTo(index, anchor: .center) }
-        }
-    }
-}
-
-private struct PDFReaderThumbnail: View {
-    @ObservedObject var presentation: PDFPresentationController
-    let index: Int
-    @State private var thumbnail: NSImage?
-
-    var body: some View {
-        Button { presentation.selectPage(at: index) } label: {
-            VStack(spacing: 5) {
-                if let thumbnail {
-                    Image(nsImage: thumbnail).resizable().scaledToFit().frame(maxHeight: 150)
-                } else {
-                    Rectangle().fill(.quaternary).frame(height: 120)
-                }
-                Text("\(index + 1)").font(.caption).monospacedDigit()
-            }
-            .padding(6)
-            .background(
-                presentation.pageIndex == index ? Color.accentColor.opacity(0.18) : .clear,
-                in: RoundedRectangle(cornerRadius: 6)
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(OneViewL10n.string("pdf.page_label", index + 1))
-        .task { thumbnail = presentation.thumbnail(at: index) }
     }
 }

@@ -325,6 +325,7 @@ struct PDFPresentationIntegrationTests {
             .scrollWheelEventScrollPhase,
             value: Int64(phase.rawValue)
         )
+        event.flags = []
         return NSEvent(cgEvent: event)
     }
 }

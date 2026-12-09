@@ -34,7 +34,11 @@ enum NativeTestApplication {
         let application = NSApplication.shared
         let previousPolicy = application.activationPolicy()
         var previousForeground = NSWorkspace.shared.frontmostApplication
+        var focusObservers: [NSObjectProtocol] = []
         defer {
+            for observer in focusObservers {
+                NotificationCenter.default.removeObserver(observer)
+            }
             let ownsForeground = NSWorkspace.shared.frontmostApplication?.processIdentifier
                 == ProcessInfo.processInfo.processIdentifier
             let restoresForeground = ownsForeground
@@ -71,6 +75,17 @@ enum NativeTestApplication {
             }
             try await Task.sleep(for: .milliseconds(5))
         }
+        let reclaimFocus: @Sendable (Notification) -> Void = { [weak window] _ in
+            MainActor.assumeIsolated {
+                guard let window, window.isVisible else { return }
+                application.activate(ignoringOtherApps: true)
+                window.makeKeyAndOrderFront(nil)
+            }
+        }
+        focusObservers = [
+            (NSApplication.didResignActiveNotification, application as AnyObject),
+            (NSWindow.didResignKeyNotification, window as AnyObject),
+        ].map { NotificationCenter.default.addObserver(forName: $0.0, object: $0.1, queue: .main, using: reclaimFocus) }
         return try await operation()
     }
 

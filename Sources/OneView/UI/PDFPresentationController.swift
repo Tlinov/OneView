@@ -10,52 +10,79 @@ package final class PDFPresentationController: NSObject, ObservableObject {
         Duration
     ) async throws -> Void
 
-    @Published package private(set) var pageIndex: Int
-    @Published package private(set) var sourceGeometry: ImageSourceGeometry
-    @Published package private(set) var scale: CGFloat = 1
-    @Published package private(set) var canGoBack = false
-    @Published package private(set) var canGoForward = false
-    @Published package private(set) var canCopy = false
+    @Published package internal(set) var pageIndex: Int
+    @Published package internal(set) var sourceGeometry: ImageSourceGeometry
+    @Published package internal(set) var scale: CGFloat = 1
+    @Published package internal(set) var canGoBack = false
+    @Published package internal(set) var canGoForward = false
+    @Published package internal(set) var canCopy = false
     @Published package var showsSearch = false
+    @Published package var showsNavigator = false
     @Published var searchResults: [PDFSelection] = []
     @Published var searchResultIndex: Int?
     @Published var isSearching = false
     @Published var searchFocusRequest = 0
     @Published var outline: [PDFOutlineItem] = []
     var searchQuery = ""
+    var preservesCameraDuringSearch = false
+    let linkPreview = PDFLinkPreviewController()
     package var windowScaler: ViewerWindowScaler = .inert
     /// The content scale reached by window zoom, independent of page geometry.
     /// Native page changes and sidebar layout must not turn it into detail zoom.
     var windowCoupledScale: CGFloat = 1
+    /// The fit chosen by the reader. It survives viewport changes while the
+    /// content remains at the window-coupled scale; detail zoom suspends it.
+    var fitIntent: PDFFitIntent?
+    var isApplyingWindowZoom = false
+    var highlightUpdateScheduled = false
     var fullScreenReadingAnchor: FullScreenReadingAnchor?
     var fullScreenResizeRevision: UInt64 = 0
+    package let scrollIndicator = DocumentScrollIndicatorModel()
+    let thumbnailCache: NSCache<NSNumber, NSImage> = {
+        let cache = NSCache<NSNumber, NSImage>()
+        cache.countLimit = 80
+        return cache
+    }()
+
+    var thumbnailTasks: [Int: Task<NSImage?, Never>] = [:]
+    var thumbnailWarmTask: Task<Void, Never>?
 
     package var allowsPrinting: Bool {
         ownedDocument?.allowsPrinting == true
     }
 
     package private(set) var url: URL
-    package let pageCount: Int
+    @Published package internal(set) var pageCount: Int
     let canvasView: PDFCanvasView
 
-    private var ownedDocument: PDFDocument?
+    var ownedDocument: PDFDocument?
     private var initialPage: PDFPage?
     var sourceFingerprint: String
+    var unlockedPassword: String?
+    var cachedContentColumn: (fingerprint: String, column: PDFContentColumn)?
+    var fileChangeMonitor: PDFFileChangeMonitor?
+    var liveReloadTask: Task<Void, Never>?
+    var liveReloadRevision: UInt64 = 0
+    var lastRejectedReloadFingerprint: String?
+    var liveReloadSettleDelay: Duration = .milliseconds(120)
     private let sourceRenameIdentity: String?
     let readingPositions: PDFReadingPositionStore
+    var readingSaveDeadline: ContinuousClock.Instant?
     var readingSaveTask: Task<Void, Never>?
-    var isActive = false
+    package internal(set) var isActive = false
     private let firstFrameReadiness: FirstFrameReadiness
     private var nativeUpdateScheduled = false
     private var isPrepared = false
-    private var isInvalidated = false
+    var isInvalidated = false
 
     private init(
         url: URL,
         document: PDFDocument,
         sourceFingerprint: String,
+        unlockedPassword: String?,
         pageIndex: Int,
         readingPositions: PDFReadingPositionStore,
+        liveReloadSettleDelay: Duration,
         firstFrameReadiness: @escaping FirstFrameReadiness
     ) throws {
         guard document.pageCount > 0 else {
@@ -75,6 +102,8 @@ package final class PDFPresentationController: NSObject, ObservableObject {
         ownedDocument = document
         pageCount = document.pageCount
         self.sourceFingerprint = sourceFingerprint
+        self.unlockedPassword = unlockedPassword
+        self.liveReloadSettleDelay = liveReloadSettleDelay
         sourceRenameIdentity = FileContentFingerprint.renameStableIdentity(for: url)
         self.pageIndex = pageIndex
         initialPage = page
@@ -103,6 +132,7 @@ package final class PDFPresentationController: NSObject, ObservableObject {
         pageIndex: Int,
         password: String? = nil,
         readingPositions: PDFReadingPositionStore = .shared,
+        liveReloadSettleDelay: Duration = .milliseconds(120),
         firstFrameReadiness: @escaping FirstFrameReadiness = PDFFirstFrameProbe.wait
     ) async throws -> PDFPresentationController {
         let slot = PDFVisibleDocumentLoadSlot()
@@ -120,8 +150,10 @@ package final class PDFPresentationController: NSObject, ObservableObject {
                 url: source.url,
                 document: slot.take(),
                 sourceFingerprint: source.sourceFingerprint,
+                unlockedPassword: password,
                 pageIndex: pageIndex,
                 readingPositions: readingPositions,
+                liveReloadSettleDelay: liveReloadSettleDelay,
                 firstFrameReadiness: firstFrameReadiness
             )
         } catch {
@@ -167,6 +199,7 @@ package final class PDFPresentationController: NSObject, ObservableObject {
         isPrepared = true
         observeReadingPosition()
         prepareNavigation()
+        syncScrollIndicator(userScrolled: false)
     }
 
     @discardableResult
@@ -199,10 +232,13 @@ package final class PDFPresentationController: NSObject, ObservableObject {
         let geometry = ImageSourceGeometry.points(Self.displayedSize(of: page))
         if sourceGeometry != geometry { sourceGeometry = geometry }
         if scale != view.scaleFactor { scale = view.scaleFactor }
-        if canGoBack != view.canGoBack { canGoBack = view.canGoBack }
-        if canGoForward != view.canGoForward { canGoForward = view.canGoForward }
+        let backAvailable = linkPreview.hasBackHistory || view.canGoBack
+        if canGoBack != backAvailable { canGoBack = backAvailable }
+        let forwardAvailable = linkPreview.hasForwardHistory || view.canGoForward
+        if canGoForward != forwardAvailable { canGoForward = forwardAvailable }
         let copyAllowed = document.allowsCopying && !(view.currentSelection?.string?.isEmpty ?? true)
         if canCopy != copyAllowed { canCopy = copyAllowed }
+        syncScrollIndicator(userScrolled: false)
     }
 
     package func move(to url: URL) {
@@ -212,16 +248,36 @@ package final class PDFPresentationController: NSObject, ObservableObject {
         }
         self.url = url.standardizedFileURL
         canvasView.assetURL = self.url
+        fileChangeMonitor?.retarget(to: self.url)
     }
 
     func invalidate() {
         guard !isInvalidated else { return }
+        liveReloadRevision &+= 1
+        liveReloadTask?.cancel()
+        liveReloadTask = nil
+        fileChangeMonitor?.invalidate()
+        fileChangeMonitor = nil
+        unlockedPassword = nil
+        cachedContentColumn = nil
+        showsNavigator = false
+        linkPreview.invalidate()
         saveReadingPosition()
+        readingSaveDeadline = nil
         readingSaveTask?.cancel()
+        readingSaveTask = nil
         isActive = false
         ownedDocument?.cancelFindString()
         searchResults = []
         outline = []
+        thumbnailWarmTask?.cancel()
+        thumbnailWarmTask = nil
+        for task in thumbnailTasks.values {
+            task.cancel()
+        }
+        thumbnailTasks.removeAll()
+        thumbnailCache.removeAllObjects()
+        scrollIndicator.invalidate()
         isInvalidated = true
         stopObserving()
         canvasView.invalidate()

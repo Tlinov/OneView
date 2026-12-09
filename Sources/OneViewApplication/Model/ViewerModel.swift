@@ -13,7 +13,10 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var catalog: [ImageAsset] = []
     @Published private(set) var selectedIndex: Int?
     @Published var pageTargetIndex = 0
-    @Published var showsChrome = true
+    @Published var chromeState = ViewerChromeState()
+    var pendingNavigationHeaderHint = false
+    var navigationHeaderHintTask: Task<Void, Never>?
+    var chromeHoverDidSuppress: (@MainActor () -> Void)?
     @Published private(set) var showsOpeningStatus = false
     private var openingStatusTask: Task<Void, Never>?
     struct OpeningOrigin {
@@ -47,8 +50,9 @@ final class ViewerModel: ObservableObject {
     let presentationResolver: PresentationResolver
     let sourceRepository: PresentationSourceRepository
     let candidateFactory: PresentationCandidateFactory
-    private let catalogDiscovery: any FolderCatalogDiscovering
+    let catalogDiscovery: any FolderCatalogDiscovering
     let documentOpened: DocumentOpened
+    var openFilesHandler: (@MainActor ([URL]) -> Void)?
     let neighborPrefetch: NeighborPrefetchController
     let documentPagePrefetch: DocumentPagePrefetchController
     enum CatalogScope {
@@ -237,6 +241,8 @@ final class ViewerModel: ObservableObject {
 
     private func beginBrowsingSession() {
         browsingSessionID = UUID()
+        pendingNavigationHeaderHint = false
+        dismissNavigationHeaderHint()
     }
 
     func togglePlayback() {

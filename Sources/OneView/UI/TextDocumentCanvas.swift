@@ -4,6 +4,7 @@ package struct TextDocumentCanvas: View {
     @ObservedObject var presentation: TextPresentationController
     let allowsEditing: Bool
     let showsControls: Bool
+    let chromeClearance: CGFloat
     let command: ViewerControls.Event?
     let windowScaler: TextDocumentWindowScaler
     let horizontalNavigationEnabled: Bool
@@ -11,10 +12,13 @@ package struct TextDocumentCanvas: View {
     let navigateHorizontally: (NavigationDirection) -> Void
     let presentationDidMount: () -> Void
 
+    /// `chromeClearance` is the height of host chrome above the document;
+    /// in-canvas controls sit below it only while that chrome is visible.
     package init(
         presentation: TextPresentationController,
         allowsEditing: Bool = true,
         showsControls: Bool = true,
+        chromeClearance: CGFloat = 0,
         command: ViewerControls.Event? = nil,
         windowScaler: TextDocumentWindowScaler = .inert,
         horizontalNavigationEnabled: Bool = true,
@@ -25,6 +29,7 @@ package struct TextDocumentCanvas: View {
         self.presentation = presentation
         self.allowsEditing = allowsEditing
         self.showsControls = showsControls
+        self.chromeClearance = chromeClearance
         self.command = command
         self.windowScaler = windowScaler
         self.horizontalNavigationEnabled = horizontalNavigationEnabled
@@ -41,6 +46,7 @@ package struct TextDocumentCanvas: View {
                     document: document,
                     allowsEditing: allowsEditing,
                     showsControls: showsControls,
+                    chromeClearance: chromeClearance,
                     command: command,
                     windowScaler: windowScaler,
                     horizontalNavigationEnabled: horizontalNavigationEnabled,
@@ -61,6 +67,7 @@ private struct ActiveTextDocumentCanvas: View {
     @ObservedObject private var finder: TextDocumentFinder
     let allowsEditing: Bool
     let showsControls: Bool
+    let chromeClearance: CGFloat
     let command: ViewerControls.Event?
     let windowScaler: TextDocumentWindowScaler
     let horizontalNavigationEnabled: Bool
@@ -73,6 +80,7 @@ private struct ActiveTextDocumentCanvas: View {
         document: EditableTextDocument,
         allowsEditing: Bool,
         showsControls: Bool,
+        chromeClearance: CGFloat,
         command: ViewerControls.Event?,
         windowScaler: TextDocumentWindowScaler,
         horizontalNavigationEnabled: Bool,
@@ -85,6 +93,7 @@ private struct ActiveTextDocumentCanvas: View {
         _finder = ObservedObject(wrappedValue: presentation.finder)
         self.allowsEditing = allowsEditing
         self.showsControls = showsControls
+        self.chromeClearance = chromeClearance
         self.command = command
         self.windowScaler = windowScaler
         self.horizontalNavigationEnabled = horizontalNavigationEnabled
@@ -97,6 +106,7 @@ private struct ActiveTextDocumentCanvas: View {
         ZStack(alignment: .topTrailing) {
             TextPresentationView(
                 presentation: presentation,
+                sourceRevision: document.sourceRevision,
                 allowsEditing: allowsEditing,
                 behavior: TextDocumentSurfaceBehavior(
                     command: command,
@@ -107,8 +117,17 @@ private struct ActiveTextDocumentCanvas: View {
                 ),
                 presentationDidMount: presentationDidMount
             )
+            .overlay(alignment: .trailing) {
+                ObservedDocumentScrollbar(
+                    indicator: presentation.scrollIndicator,
+                    tone: .darkDocument,
+                    topInset: 14,
+                    bottomInset: 14,
+                    onScrollToOffset: { presentation.scrollToVerticalOffset($0) }
+                )
+            }
             topBar
-                .padding(.top, showsControls ? 13 : 62)
+                .padding(.top, 13 + chromeClearance)
                 .padding(.horizontal, 16)
         }
     }
@@ -197,5 +216,25 @@ private struct TextDocumentUtilityButtonStyle: ButtonStyle {
         configuration.label
             .foregroundStyle(.white)
             .opacity(isEnabled ? (configuration.isPressed ? 0.55 : 0.9) : 0.35)
+    }
+}
+
+private extension TextPresentationController {
+    var scrollIndicator: DocumentScrollIndicatorModel {
+        surface.coordinator.scrollIndicator
+    }
+
+    func scrollToVerticalOffset(_ offsetY: CGFloat) {
+        guard !surface.isInvalidated else { return }
+        let webView = surface.webView
+        let clamped = max(offsetY, 0)
+        Task { @MainActor in
+            _ = try? await webView.callAsyncJavaScript(
+                "const s = document.querySelector('.cm-scroller'); if (s) s.scrollTop = offset;",
+                arguments: ["offset": Double(clamped)],
+                in: nil,
+                contentWorld: .page
+            )
+        }
     }
 }

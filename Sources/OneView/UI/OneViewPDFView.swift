@@ -9,7 +9,12 @@ final class OneViewPDFView: PDFView {
     var canNavigateHorizontally: (NavigationDirection) -> Bool = { _ in false }
     var horizontalNavigationEnabled = true
     private let commandScrollZoom = CommandScrollZoom()
-    private var scrollRouter = MediaScrollGestureRouter()
+    var scrollRouter = MediaScrollGestureRouter()
+    private var rotationGesture = RotationGestureAccumulator()
+    lazy var smoothWheelScroll = SmoothWheelScrollAnimator(hostView: self) { [weak self] deltaY in
+        self?.owner?.applySmoothScrollStep(screenDeltaY: deltaY) == true
+    }
+
     private var eventMonitor: Any?
     private weak var observedScrollView: NSScrollView?
     private var scrollerObservations: [NSKeyValueObservation] = []
@@ -88,7 +93,13 @@ final class OneViewPDFView: PDFView {
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [
             .scrollWheel,
             .magnify,
+            .smartMagnify,
+            .rotate,
             .keyDown,
+            .flagsChanged,
+            .mouseMoved,
+            .leftMouseDown,
+            .pressure,
         ]) { [weak self] event in
             guard let self else { return event }
             return handleEvent(event)
@@ -97,22 +108,73 @@ final class OneViewPDFView: PDFView {
 
     func handleEvent(_ event: NSEvent) -> NSEvent? {
         guard isInteractive, event.window === window, !isHiddenOrHasHiddenAncestor else { return event }
-        if event.type == .keyDown {
-            guard let responder = window?.firstResponder as? NSView,
-                  responder === self || responder.isDescendant(of: self),
-                  (responder as? NSTextView)?.isEditable != true
-            else { return event }
-            return handleKey(event) ? nil : event
+        switch event.type {
+        case .keyDown:
+            return handleMonitoredKeyDown(event)
+        case .flagsChanged:
+            handleMonitoredFlagsChanged(event)
+            return event
+        case .mouseMoved:
+            handleMonitoredMouseMoved(event, at: convert(event.locationInWindow, from: nil))
+            return event
+        default:
+            return handlePointedEvent(event)
         }
+    }
+
+    private func handlePointedEvent(_ event: NSEvent) -> NSEvent? {
         let point = convert(event.locationInWindow, from: nil)
         guard bounds.contains(point) else { return event }
-        if event.type == .scrollWheel, commandScrollZoom.consume(event, zoom: { owner?.zoom(by: $0, at: point) }) {
+        switch event.type {
+        case .leftMouseDown:
+            handleMonitoredLeftMouseDown(at: point)
+            return event
+        case .pressure:
+            return handleMonitoredPressure(event, at: point) ? nil : event
+        case .magnify:
+            owner?.zoom(by: 1 + event.magnification, at: point)
+            return nil
+        case .smartMagnify:
+            owner?.toggleActualSize(at: point)
+            return nil
+        case .rotate:
+            handleRotation(phase: event.phase, rotation: CGFloat(event.rotation))
+            return nil
+        case .scrollWheel:
+            return handleMonitoredScrollWheel(event, at: point)
+        default:
+            return event
+        }
+    }
+
+    private func handleMonitoredKeyDown(_ event: NSEvent) -> NSEvent? {
+        guard let responder = window?.firstResponder as? NSView,
+              responder === self || responder.isDescendant(of: self),
+              (responder as? NSTextView)?.isEditable != true
+        else { return event }
+        return handleKey(event) ? nil : event
+    }
+
+    private func handleMonitoredScrollWheel(_ event: NSEvent, at point: CGPoint) -> NSEvent? {
+        if commandScrollZoom.consume(event, zoom: { owner?.zoom(by: $0, at: point) }) {
+            stopSmoothScroll()
             scrollRouter.reset()
             return nil
         }
-        if event.type == .magnify {
-            owner?.zoom(by: 1 + event.magnification, at: point)
+        if let factor = MouseWheelZoomPolicy.factor(
+            for: event,
+            allowsUnmodifiedDiscreteWheel: false
+        ) {
+            stopSmoothScroll()
+            scrollRouter.reset()
+            owner?.zoom(by: factor, at: point)
             return nil
+        }
+        if consumeSmoothWheel(event, atWindowPoint: event.locationInWindow) {
+            return nil
+        }
+        if event.hasPreciseScrollingDeltas || !event.phase.isEmpty || !event.momentumPhase.isEmpty {
+            stopSmoothScroll()
         }
         return routeScroll(event) ? event : nil
     }
@@ -120,7 +182,9 @@ final class OneViewPDFView: PDFView {
     func stopMonitoring() {
         if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
         eventMonitor = nil
+        stopSmoothScroll()
         scrollRouter.reset()
+        rotationGesture.reset()
     }
 
     override func viewWillDraw() {
@@ -174,6 +238,26 @@ final class OneViewPDFView: PDFView {
         owner?.zoom(by: 1 + event.magnification, at: convert(event.locationInWindow, from: nil))
     }
 
+    override func smartMagnify(with event: NSEvent) {
+        owner?.toggleActualSize(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func rotate(with event: NSEvent) {
+        handleRotation(phase: event.phase, rotation: CGFloat(event.rotation))
+    }
+
+    func handleRotation(phase: NSEvent.Phase, rotation: CGFloat) {
+        guard let direction = rotationGesture.consume(phase: phase, rotation: rotation) else {
+            return
+        }
+        switch direction {
+        case .counterClockwise:
+            owner?.rotateLeft()
+        case .clockwise:
+            owner?.rotateRight()
+        }
+    }
+
     override func zoomIn(_: Any?) {
         owner?.zoom(by: 1.25)
     }
@@ -202,96 +286,26 @@ final class OneViewPDFView: PDFView {
         owner?.openSearch()
     }
 
-    @objc private func fitPageCommand(_: Any?) {
-        owner?.fitPage()
-    }
-
-    @objc private func fitWidthCommand(_: Any?) {
-        owner?.fitWidth()
-    }
-
-    @objc private func actualSizeCommand(_: Any?) {
-        owner?.setScale(1)
-    }
-
-    @objc private func printDocument(_: Any?) {
-        owner?.printDocument()
-    }
-
     override func menu(for _: NSEvent) -> NSMenu? {
-        let menu = NSMenu()
-        struct Command {
-            let title: String
-            let action: Selector
-            let enabled: Bool
-            init(_ title: String, _ action: Selector, _ enabled: Bool) {
-                self.title = title
-                self.action = action
-                self.enabled = enabled
-            }
-        }
-        let commands: [Command] = [
-            Command(OneViewL10n.string("menu.edit.copy"), #selector(copy(_:)), owner?.canCopy == true),
-            Command(OneViewL10n.string("menu.edit.find"), #selector(performTextFinderAction(_:)), true),
-            Command(OneViewL10n.string("pdf.fit_page"), #selector(fitPageCommand(_:)), true),
-            Command(OneViewL10n.string("pdf.fit_width"), #selector(fitWidthCommand(_:)), true),
-            Command("100%", #selector(actualSizeCommand(_:)), true),
-            Command(OneViewL10n.string("menu.view.zoom_in"), #selector(zoomIn(_:)), true),
-            Command(OneViewL10n.string("menu.view.zoom_out"), #selector(zoomOut(_:)), true),
-            Command(OneViewL10n.string("pdf.previous_page"), #selector(goToPreviousPage(_:)), canGoToPreviousPage),
-            Command(OneViewL10n.string("pdf.next_page"), #selector(goToNextPage(_:)), canGoToNextPage),
-            Command(OneViewL10n.string("pdf.back"), #selector(goBack(_:)), canGoBack),
-            Command(OneViewL10n.string("pdf.forward"), #selector(goForward(_:)), canGoForward),
-            Command(OneViewL10n.string("pdf.print"), #selector(printDocument(_:)), document?.allowsPrinting == true),
-        ]
-        menu.autoenablesItems = false
-        for command in commands {
-            let item = NSMenuItem(title: command.title, action: command.action, keyEquivalent: "")
-            item.target = self
-            item.isEnabled = command.enabled
-            menu.addItem(item)
-        }
-        return menu
+        buildContextMenu()
+    }
+
+    override func setCursorFor(_ area: PDFAreaOfInterest) {
+        let windowPoint = window?.convertPoint(fromScreen: NSEvent.mouseLocation) ?? .zero
+        setCursorFor(area, atWindowPoint: windowPoint)
     }
 
     override func copy(_ sender: Any?) {
         guard document?.allowsCopying == true else { return }
         super.copy(sender)
-    }
-
-    private func handleKey(_ event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection([.command, .control, .option]) == .command {
-            return handleCommandKey(event)
+        guard let selection = currentSelection,
+              let cleaned = PDFScientificTextExtractor.extractText(from: selection, in: document),
+              !cleaned.isEmpty
+        else { return }
+        let pasteboard = NSPasteboard.general
+        if selection.selectionsByLine().count > 1, cleaned != selection.string {
+            pasteboard.clearContents()
         }
-        guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return false }
-        switch event.keyCode {
-        case 123: navigateIfAvailable(.previous)
-        case 124: navigateIfAvailable(.next)
-        case 126: goToPreviousPage(nil)
-        case 125: goToNextPage(nil)
-        case 116: owner?.scrollViewport(forward: false)
-        case 121: owner?.scrollViewport(forward: true)
-        default: return false
-        }
-        return true
-    }
-
-    private func navigateIfAvailable(_ direction: NavigationDirection) {
-        if canNavigateHorizontally(direction) { navigateHorizontally(direction) }
-    }
-
-    private func handleCommandKey(_ event: NSEvent) -> Bool {
-        switch event.charactersIgnoringModifiers {
-        case "0": owner?.fitPage()
-        case "1": owner?.setScale(1)
-        case "2": owner?.fitWidth()
-        case "f": owner?.openSearch()
-        case "g": owner?.nextSearchResult(forward: !event.modifierFlags.contains(.shift))
-        case "[": owner?.goBack()
-        case "]": owner?.goForward()
-        case "p": owner?.printDocument()
-        default: return false
-        }
-        return true
+        pasteboard.setString(cleaned, forType: .string)
     }
 }

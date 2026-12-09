@@ -34,6 +34,7 @@ struct AnimatedRasterViewerChrome: View {
     let presentation: RasterPresentation
     let select: (Int) -> Void
     let togglePlayback: () -> Void
+    var onScrubbingChanged: (Bool) -> Void = { _ in }
 
     var body: some View {
         MediaPlaybackChrome(asset: asset, presentation: .raster(presentation)) {
@@ -41,7 +42,8 @@ struct AnimatedRasterViewerChrome: View {
                 animation: presentation.playback,
                 count: presentation.container.frameCount,
                 select: select,
-                togglePlayback: togglePlayback
+                togglePlayback: togglePlayback,
+                onScrubbingChanged: onScrubbingChanged
             )
         }
     }
@@ -50,10 +52,14 @@ struct AnimatedRasterViewerChrome: View {
 struct ContinuousVideoViewerChrome: View {
     let asset: ImageAsset
     @ObservedObject var presentation: VideoPlaybackController
+    var onScrubbingChanged: (Bool) -> Void = { _ in }
 
     var body: some View {
         MediaPlaybackChrome(asset: asset, presentation: .video(presentation)) {
-            ContinuousVideoNavigator(presentation: presentation)
+            ContinuousVideoNavigator(
+                presentation: presentation,
+                onScrubbingChanged: onScrubbingChanged
+            )
         }
     }
 }
@@ -85,6 +91,7 @@ struct AnimatedFrameNavigator: View {
     let count: Int
     let select: (Int) -> Void
     let togglePlayback: () -> Void
+    var onScrubbingChanged: (Bool) -> Void = { _ in }
 
     @State private var scrubPosition: Double?
 
@@ -115,6 +122,7 @@ struct AnimatedFrameNavigator: View {
                     in: 0 ... Double(max(count - 1, 1)),
                     step: 1,
                     onEditingChanged: { editing in
+                        onScrubbingChanged(editing)
                         if editing {
                             if isPlaying { togglePlayback() }
                         } else if let scrubPosition {
@@ -140,6 +148,7 @@ struct AnimatedFrameNavigator: View {
                     .frame(minWidth: 48)
             }
         }
+        .onDisappear { onScrubbingChanged(false) }
     }
 
     private var displayedFrame: Int {
@@ -149,6 +158,7 @@ struct AnimatedFrameNavigator: View {
 
 struct ContinuousVideoNavigator: View {
     @ObservedObject var presentation: VideoPlaybackController
+    var onScrubbingChanged: (Bool) -> Void = { _ in }
 
     @State private var scrubPosition: Double?
     @State private var isScrubbing = false
@@ -161,6 +171,7 @@ struct ContinuousVideoNavigator: View {
                 compactControls
             }
         }
+        .onDisappear { onScrubbingChanged(false) }
     }
 
     private var fullControls: some View {
@@ -268,6 +279,7 @@ struct ContinuousVideoNavigator: View {
     private func beginScrubbing() {
         guard !isScrubbing else { return }
         isScrubbing = true
+        onScrubbingChanged(true)
         resumesPlaybackAfterScrub = presentation.isPlaying
         scrubPosition = presentation.currentTime
         if presentation.isPlaying {
@@ -287,6 +299,7 @@ struct ContinuousVideoNavigator: View {
         let target = scrubPosition ?? presentation.currentTime
         let shouldResume = resumesPlaybackAfterScrub
         isScrubbing = false
+        onScrubbingChanged(false)
         resumesPlaybackAfterScrub = false
         scrubPosition = nil
         presentation.seek(to: target)

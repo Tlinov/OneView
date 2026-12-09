@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 package struct PDFDocumentViewport: NSViewRepresentable {
-    let presentation: PDFPresentationController
+    @ObservedObject var presentation: PDFPresentationController
     let presentationID: MediaPresentationID
     let command: ViewerControls.Event?
     let windowScaler: ViewerWindowScaler
@@ -54,8 +54,11 @@ package struct PDFDocumentViewport: NSViewRepresentable {
             view.canNavigateHorizontally = canNavigateHorizontally
             view.horizontalNavigationEnabled = horizontalNavigationEnabled
             view.setAccessibilityLabel(accessibilityName)
-            if context.coordinator.sessionID != presentationID.presentationSessionID {
+            let needsFit = context.coordinator.sessionID != presentationID.presentationSessionID
+                || context.coordinator.lastSourceGeometry != presentation.sourceGeometry
+            if needsFit {
                 context.coordinator.sessionID = presentationID.presentationSessionID
+                context.coordinator.lastSourceGeometry = presentation.sourceGeometry
                 _ = fitWindow(presentationID, presentation.sourceGeometry)
             }
             if let command, context.coordinator.lastCommandID != command.id {
@@ -64,9 +67,11 @@ package struct PDFDocumentViewport: NSViewRepresentable {
                     guard let presentation, presentation.isActive else { return }
                     switch command.command {
                     case .fit: presentation.fitPage()
-                    case .actualSize: presentation.setScale(1)
+                    case .actualSize: presentation.showActualSize()
                     case .zoomIn, .zoomOut:
                         if let factor = command.command.zoomFactor { presentation.zoom(by: factor) }
+                    case .rotateLeft: presentation.rotateLeft()
+                    case .rotateRight: presentation.rotateRight()
                     }
                 }
             }
@@ -76,6 +81,7 @@ package struct PDFDocumentViewport: NSViewRepresentable {
     package final class Coordinator {
         var lastCommandID: UUID?
         var sessionID: UUID?
+        var lastSourceGeometry: ImageSourceGeometry?
         let mountReceipt = PresentationMountReceipt()
         init(lastCommandID: UUID?) {
             self.lastCommandID = lastCommandID

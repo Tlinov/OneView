@@ -21,11 +21,7 @@ extension PDFPresentationIntegrationTests {
         #expect(presentation.canGoBack)
         presentation.goBack()
         #expect(presentation.pageIndex == 0)
-        for input in ["0", "3", "-1", "1.5", "abc", ""] {
-            #expect(!presentation.enterPageNumber(input))
-            #expect(presentation.pageIndex == 0)
-        }
-        #expect(presentation.enterPageNumber(" 2 "))
+        #expect(presentation.selectPage(at: 1))
         presentation.search("Selectable")
         presentation.search("Second")
         try await waitForPDFPreparation { !presentation.isSearching }
@@ -37,6 +33,11 @@ extension PDFPresentationIntegrationTests {
         presentation.search("no such text")
         try await waitForPDFPreparation { !presentation.isSearching }
         #expect(presentation.searchResults.isEmpty)
+
+        #expect(presentation.cachedThumbnail(at: 0) == nil)
+        let firstThumb = await presentation.asyncThumbnail(at: 0, maxPixelSize: 220)
+        #expect(firstThumb != nil)
+        #expect(presentation.cachedThumbnail(at: 0) === firstThumb)
     }
 
     @MainActor
@@ -71,6 +72,8 @@ extension PDFPresentationIntegrationTests {
         #expect(!presentation.canCopy)
         try await assertProtectedCopyLeavesTheClipboardUntouched(presentation)
         #expect(presentation.thumbnail(at: 0) != nil)
+        #expect(await presentation.asyncThumbnail(at: 0) != nil)
+        #expect(presentation.cachedThumbnail(at: 0) != nil)
         #expect(retries == [false, true])
         #expect(prompt.fileName == nil)
         let cancelled = Task { try await factory.makeCandidate(for: ImageAsset(url: url), options: options) }

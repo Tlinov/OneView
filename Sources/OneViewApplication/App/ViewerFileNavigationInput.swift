@@ -12,7 +12,9 @@ enum ViewerInputFocus {
     static func ownsKeys(_ responder: NSResponder?) -> Bool {
         if let editor = editor(containing: responder) { return editor.isEditingDocument }
         if let text = responder as? NSTextView { return text.isEditable }
+        // Lists and outlines (PDF table of contents) navigate their own rows.
         return responder is NSTextField || responder is NSSlider || responder is NSStepper
+            || responder is NSTableView
     }
 }
 
@@ -43,18 +45,24 @@ final class ViewerFileNavigationInput {
               !ViewerInputFocus.ownsKeys(window?.firstResponder),
               event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
         else { return false }
+        // A PDF reads continuously: its own arrow path scrolls first and
+        // reaches sibling files only from a real horizontal edge.
+        if case let .pdf(pdf) = viewer.committedPresentation {
+            let viewer = viewer
+            return pdf.handleArrowKey(event.keyCode, isRepeat: event.isARepeat) { direction in
+                switch direction {
+                case .previous: viewer.showPrevious()
+                case .next: viewer.showNext()
+                }
+            }
+        }
         switch event.keyCode {
         case 123: viewer.showPrevious()
         case 124: viewer.showNext()
-        case 126 where ownsPageArrows: viewer.showPreviousFrame()
-        case 125 where ownsPageArrows: viewer.showNextFrame()
+        case 126 where viewer.navigableFrameCount > 1: viewer.showPreviousFrame()
+        case 125 where viewer.navigableFrameCount > 1: viewer.showNextFrame()
         default: return false
         }
         return true
-    }
-
-    private var ownsPageArrows: Bool {
-        if case .pdf = viewer.committedPresentation { return true }
-        return viewer.navigableFrameCount > 1
     }
 }

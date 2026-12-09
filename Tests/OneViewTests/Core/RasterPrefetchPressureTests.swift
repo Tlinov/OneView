@@ -29,6 +29,34 @@ struct RasterPrefetchPressureTests {
         #expect(await probe.count == 2)
         #expect(await pipeline.cachedDecoded(asset, frameIndex: 0, satisfying: 200) != nil)
     }
+
+    @Test func visibleDecodeCoalescedIntoPrefetchAdmitsToCacheAfterPressureInvalidatesPrefetchToken() async throws {
+        let budget = PresentationMemoryBudget(
+            maximumRetainedBytes: 1024,
+            maximumTransientBytes: 1024 * 1024
+        )
+        let probe = PressureBoundDecodeProbe()
+        let pipeline = RasterPipeline(
+            decoder: PressureBoundDecoder(probe: probe),
+            resourceBudget: budget
+        )
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/pressure-coalesced.png"))
+        let prefetch = Task { await pipeline.prefetch(asset, maxPixelSize: 200) }
+        await probe.waitUntilFirstDecodeStarted()
+        let visible = Task {
+            try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 200, priority: .userInitiated)
+        }
+        try await Task.sleep(for: .milliseconds(15))
+
+        await budget.handleMemoryPressure()
+        await probe.releaseFirstDecode()
+
+        #expect(await prefetch.value == .cancelled)
+        let decoded = try await visible.value
+        #expect(decoded.image.width == 2)
+        #expect(await probe.count == 1)
+        #expect(await pipeline.cachedDecoded(asset, frameIndex: 0, satisfying: 200) != nil)
+    }
 }
 
 private actor PressureBoundDecodeProbe {

@@ -62,6 +62,28 @@ extension ImageCanvasScrollView {
         }
     }
 
+    @discardableResult
+    func panViewport(byWindowDelta delta: CGPoint) -> Bool {
+        guard allowsScrollPanning else { return false }
+        let origin = contentView.bounds.origin
+        let proposedOrigin = ScrollViewportGeometry.proposedOrigin(
+            horizontalDelta: delta.x,
+            verticalDelta: -delta.y,
+            from: origin,
+            magnification: magnification,
+            documentIsFlipped: documentView?.isFlipped == true
+        )
+        var proposedBounds = contentView.bounds
+        proposedBounds.origin = proposedOrigin
+        let constrained = contentView.constrainBoundsRect(proposedBounds).origin
+        guard abs(constrained.x - origin.x) > movementTolerance
+            || abs(constrained.y - origin.y) > movementTolerance
+        else { return false }
+        contentView.scroll(to: constrained)
+        reflectScrolledClipView(contentView)
+        return true
+    }
+
     private var scrollTolerance: CGFloat {
         1 / max(
             magnification * (window?.backingScaleFactor ?? 1),

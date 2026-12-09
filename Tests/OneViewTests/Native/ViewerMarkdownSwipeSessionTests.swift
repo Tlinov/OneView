@@ -180,6 +180,7 @@ private extension ViewerMarkdownSwipeSessionTests {
                 value: Int64(momentum.rawValue)
             )
         }
+        event.flags = []
         let display = CGDisplayBounds(CGMainDisplayID())
         event.location = CGPoint(x: screenPoint.x, y: display.maxY - screenPoint.y)
         return try #require(NSEvent(cgEvent: event))

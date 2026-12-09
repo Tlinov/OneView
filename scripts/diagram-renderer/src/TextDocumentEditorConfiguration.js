@@ -12,8 +12,9 @@ import { literalProse, proseDocument, storedText } from "./TextDocumentProse.js"
 import { activeSourceBlocks, sourceInteraction } from "./TextDocumentSourceBlocks.js";
 import { textSelection, documentCarets, sourceActiveRow, clickAndDrag } from "./TextDocumentSelection.js";
 import { documentScrolling } from "./TextDocumentScrolling.js";
+import { gutterLineNavigation } from "./TextDocumentGutterNavigation.js";
 import { documentText, exactText } from "./TextDocumentLineEndings.js";
-import { plainProse, readsMarkdown, profileWrapsLines } from "./TextDocumentEditorSupport.js";
+import { plainProse, readsLatex, readsMarkdown, profileWrapsLines } from "./TextDocumentEditorSupport.js";
 
 class TextDocumentConfigurationMethods {
   createState(source, profile, languageExtension, editable, vocabulary, mode = "automatic") {
@@ -81,13 +82,15 @@ class TextDocumentConfigurationMethods {
 
   presentationExtensions(profile, language, vocabulary, mode, doc) {
     const isMarkdown = readsMarkdown(profile) && mode !== "source";
+    const isLatexReading = readsLatex(profile) && mode !== "source";
     const grammar = plainProse(profile) ? proseMarkdownLanguage(doc, language) : language;
     const extensions = [EditorView.editorAttributes.of({
-      "data-oneview-typography": isMarkdown ? "prose" : "code", "data-oneview-view": mode,
+      "data-oneview-typography": (isMarkdown || isLatexReading) ? "prose" : "code", "data-oneview-view": mode,
     }), grammar];
     if (mode === "source") return [...extensions, sourceMarkup, lineNumbers(), highlightActiveLineGutter(), sourceActiveRow,
-      plainProse(profile) ? literalProse : []];
+      gutterLineNavigation, plainProse(profile) ? literalProse : []];
     if (isMarkdown) return [...extensions, activeSourceBlocks, tableEditing, livePreviewExtension(this, vocabulary)];
+    if (isLatexReading) return [...extensions, activeSourceBlocks, livePreviewExtension(this, vocabulary, false, true)];
     if (profile.kind === "mermaid") return [...extensions, livePreviewExtension(this, vocabulary, true)];
     return [...extensions, sourceMarkup];
   }
@@ -187,7 +190,24 @@ const editorTheme = EditorView.theme({
   "&[data-oneview-view=source] .cm-gutters": {
     backgroundColor: "var(--paper)", color: "var(--muted)", border: "0", fontVariantNumeric: "tabular-nums",
   },
-  "&[data-oneview-view=source] .cm-lineNumbers .cm-gutterElement": { padding: "0 8px 0 12px" },
+  "&[data-oneview-view=source] .cm-lineNumbers": { cursor: "default", userSelect: "none" },
+  "&[data-oneview-view=source] .cm-lineNumbers .cm-gutterElement": {
+    padding: "0 8px 0 12px",
+    transformOrigin: "right 10px",
+    transition: "transform 130ms cubic-bezier(0.22, 1, 0.36, 1), color 130ms ease, opacity 130ms ease",
+  },
+  "&[data-oneview-view=source][data-oneview-gutter-hover] .cm-lineNumbers .cm-gutterElement": { opacity: "0.72" },
+  "&[data-oneview-view=source] .cm-lineNumbers .cm-gutterElement.oneview-gutter-focus-near": {
+    transform: "scale(1.08)", color: "#c5cfd9", opacity: "0.9",
+  },
+  "&[data-oneview-view=source] .cm-lineNumbers .cm-gutterElement.oneview-gutter-focus-current": {
+    transform: "scale(1.24)", color: "#f5f7fa", opacity: "1",
+  },
+  "&[data-oneview-view=source] .oneview-gutter-hover-line": {
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    borderRadius: "4px",
+    boxShadow: "-5px 0 0 0 rgba(255, 255, 255, 0.05), 6px 0 0 0 rgba(255, 255, 255, 0.05)",
+  },
   "&[data-oneview-view=source] .cm-activeLineGutter": { backgroundColor: "transparent" },
   "&.cm-focused[data-oneview-view=source] .cm-activeLineGutter": { color: "var(--ink)" },
   ".oneview-source-row": { backgroundColor: "#404b57", pointerEvents: "none" },

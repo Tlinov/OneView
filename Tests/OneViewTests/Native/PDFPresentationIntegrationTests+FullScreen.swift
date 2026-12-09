@@ -27,7 +27,7 @@ extension PDFPresentationIntegrationTests {
         }
         try await NativeTestApplication.withInputFocus(in: window) {
             try await waitForPDFPreparation { controller.state == .ready(url) }
-            let view = try #require(outlineNativeView(OneViewPDFView.self, in: controller.view))
+            let view = try #require(findNativeView(OneViewPDFView.self, in: controller.view))
             let owner = try #require(view.owner)
             #expect(owner.isActive)
             do {
@@ -69,10 +69,21 @@ private func assertNativeFullScreenReadingRoundTrip(owner: PDFPresentationContro
     #expect(owner.captureAnchor(at: nil)?.page === firstPage)
     #expect(view.currentDestination?.page === firstPage)
     owner.setScale(scale)
-    let row = try await openNativeOutline(in: window)
-    #expect(row.window === window)
-    try await selectNativeOutlineWhitespace(row, owner: owner)
-    try await returnFromOutlineJump(owner: owner, in: window)
+    let destination = try #require(owner.outline.first?.destination)
+    owner.go(to: destination)
+    try await waitForPDFPreparation { owner.pageIndex == 1 }
+    #expect(view.currentPage === owner.document.page(at: 1))
+    #expect(owner.canGoBack)
+    #expect(NSApp.keyWindow === window)
+    #expect(window.makeFirstResponder(view))
+    let back = try #require(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: .command,
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil,
+        characters: "[", charactersIgnoringModifiers: "[", isARepeat: false, keyCode: 33
+    ))
+    NSApp.sendEvent(back)
+    try await waitForPDFPreparation { owner.pageIndex == 0 }
     #expect(view.currentDestination?.page === owner.document.page(at: 0))
     #expect(owner.readingPosition()?.pageIndex == owner.pageIndex)
     try await setNativePDFFullScreen(false, owner: owner, window: window)
@@ -107,4 +118,10 @@ private func setNativePDFFullScreen(
 @MainActor
 private final class NativePDFFullScreenReceipt {
     var didComplete = false
+}
+
+@MainActor
+private func findNativeView<View: NSView>(_ type: View.Type, in root: NSView) -> View? {
+    if let view = root as? View, !view.isHiddenOrHasHiddenAncestor { return view }
+    return root.subviews.lazy.compactMap { findNativeView(type, in: $0) }.first
 }

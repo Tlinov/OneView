@@ -75,10 +75,11 @@ struct OneViewApplicationLaunchIntegrationTests {
     }
 
     @MainActor
-    @Test func firstFileReopensAHiddenWindowWithLoading() async throws {
+    @Test func firstFileReopensAHiddenWindowOnlyAfterItsContentIsReady() async throws {
         let url = URL(fileURLWithPath: "/tmp/oneview-hidden-first-open.png")
+        let gate = LaunchDecodeGate()
         let viewer = ViewerModel(
-            pipeline: RasterPipeline(decoder: LaunchRasterDecoder()),
+            pipeline: RasterPipeline(decoder: ControlledLaunchRasterDecoder(gate: gate)),
             presentationResolver: presentationResolverFixture(.raster)
         )
         let delegate = OneViewApplicationDelegate(viewer: viewer)
@@ -99,16 +100,19 @@ struct OneViewApplicationLaunchIntegrationTests {
         #expect(!window.isVisible)
 
         delegate.application(application, open: [url])
+        await gate.waitUntilStarted()
 
         #expect(viewer.isEmptyForLaunchTest)
         #expect(viewer.pendingAssetURLForLaunchTest == url)
-        #expect(window.isVisible)
+        #expect(!window.isVisible)
+
+        await gate.release()
         try await expectHostedImage(viewer: viewer, window: window)
         #expect(window.isVisible)
     }
 
     @MainActor
-    @Test func hiddenWindowShowsPreviousContentWhileOpeningTheNewFile() async throws {
+    @Test func hiddenWindowWaitsForTheExactNewAssetInsteadOfPresentingTheOldCommit() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-hidden-replacement-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -148,10 +152,7 @@ struct OneViewApplicationLaunchIntegrationTests {
 
         #expect(viewer.readyAssetURLForLaunchTest == firstURL)
         #expect(viewer.coldPendingAsset == nil)
-        #expect(window.isVisible)
-        #expect(window.title == firstURL.lastPathComponent)
-        #expect(!viewer.showsOpeningStatus)
-        try await waitUntil { viewer.showsOpeningStatus }
+        #expect(!window.isVisible)
         #expect(window.title == firstURL.lastPathComponent)
 
         await gate.release()
@@ -169,7 +170,7 @@ struct OneViewApplicationLaunchIntegrationTests {
     }
 
     @MainActor
-    @Test func hiddenWindowShowsOldContentWhileReloadingTheChangedFile() async throws {
+    @Test func hiddenWindowWaitsForAReloadOfTheSameChangedFile() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-hidden-reload-\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -204,7 +205,7 @@ struct OneViewApplicationLaunchIntegrationTests {
         delegate.application(application, open: [url])
         await gate.waitUntilStarted()
 
-        #expect(window.isVisible)
+        #expect(!window.isVisible)
 
         await gate.release()
         try await waitUntil {
@@ -304,12 +305,11 @@ struct OneViewApplicationLaunchIntegrationTests {
 
 extension OneViewApplicationLaunchIntegrationTests {
     @MainActor
-    @Test func coldOpenShowsLoadingBeforeTheFileIsReady() async throws {
+    @Test func coldOpenCommitsTheFileBeforeTheFirstVisibleFrame() async throws {
         let url = URL(fileURLWithPath: "/tmp/oneview-cold-open.png")
         let gate = LaunchDecodeGate()
         let viewer = ViewerModel(
             pipeline: RasterPipeline(decoder: ControlledLaunchRasterDecoder(gate: gate)),
-
             presentationResolver: presentationResolverFixture(.raster)
         )
         let delegate = OneViewApplicationDelegate(viewer: viewer)
@@ -335,18 +335,65 @@ extension OneViewApplicationLaunchIntegrationTests {
         #expect(viewer.coldPendingAsset?.url == url)
         #expect(window.title == url.lastPathComponent)
         await gate.waitUntilStarted()
-        #expect(window.isVisible)
-        let loadingEvidence = try #require(OneViewRuntimeVerification.accessibilityElement(
-            identifier: "viewer.coldLoading",
-            in: window
-        ))
-        #expect(loadingEvidence.treeValues.contains(OneViewL10n.string(
-            "viewer.loading",
-            url.lastPathComponent
-        )))
+        #expect(!window.isVisible)
 
         await gate.release()
         try await expectHostedImage(viewer: viewer, window: window)
         #expect(window.isVisible)
+        #expect(
+            window.contentRect(forFrameRect: window.frame).size
+                != ViewerPresentationGeometryController.emptyContentSize
+        )
+    }
+
+    @MainActor
+    @Test func openingAnotherFileWhileWindowIsVisibleOpensANewWindow() async throws {
+        let firstURL = URL(fileURLWithPath: "/tmp/oneview-multi-first.png")
+        let secondURL = URL(fileURLWithPath: "/tmp/oneview-multi-second.png")
+        let viewer = ViewerModel(
+            pipeline: RasterPipeline(decoder: LaunchRasterDecoder()),
+            presentationResolver: presentationResolverFixture(.raster)
+        )
+        let delegate = OneViewApplicationDelegate(viewer: viewer)
+        let application = NSApplication.shared
+        let existingWindows = Set(application.windows.map(ObjectIdentifier.init))
+
+        delegate.application(application, open: [firstURL])
+        delegate.applicationDidFinishLaunching(
+            Notification(name: NSApplication.didFinishLaunchingNotification)
+        )
+        let firstWindow = try #require(application.windows.first {
+            !existingWindows.contains(ObjectIdentifier($0))
+        })
+        var secondWindow: NSWindow?
+        defer {
+            secondWindow?.orderOut(nil)
+            secondWindow?.close()
+            firstWindow.orderOut(nil)
+            firstWindow.close()
+        }
+        try await expectHostedImage(viewer: viewer, window: firstWindow, assetURL: firstURL)
+
+        let windowsAfterFirst = Set(application.windows.map(ObjectIdentifier.init))
+        delegate.application(application, open: [secondURL])
+        let openedSecondWindow = try #require(application.windows.first {
+            !windowsAfterFirst.contains(ObjectIdentifier($0))
+        })
+        secondWindow = openedSecondWindow
+        #expect(openedSecondWindow !== firstWindow)
+        #expect(delegate.allWindowCoordinators.count == 2)
+        let secondCoordinator = try #require(delegate.allWindowCoordinators.last)
+        try await expectHostedImage(
+            viewer: secondCoordinator.viewer,
+            window: openedSecondWindow,
+            assetURL: secondURL
+        )
+        #expect(firstWindow.isVisible)
+        #expect(viewer.readyAssetURLForLaunchTest == firstURL)
+
+        openedSecondWindow.orderOut(nil)
+        openedSecondWindow.close()
+        secondWindow = nil
+        #expect(delegate.allWindowCoordinators.count == 1)
     }
 }

@@ -28,6 +28,7 @@ package final class VideoCanvasView: NSView {
 
     private var activeWindowTransitionRevision: UInt64?
     private var lastWindowTransitionRevision: UInt64 = 0
+    private(set) var quarterTurns: Int = 0
 
     var hasDrawableFrame: Bool {
         bounds.width > 0 && bounds.height > 0 && playbackView.isReadyForDisplay
@@ -61,8 +62,29 @@ package final class VideoCanvasView: NSView {
     }
 
     private func synchronizeNativeViewport() {
-        playbackView.frame = bounds
         inputSurface.frame = bounds
+        let turns = ((quarterTurns % 4) + 4) % 4
+        playbackView.wantsLayer = true
+        if turns == 0 {
+            playbackView.layer?.setAffineTransform(.identity)
+            playbackView.frame = bounds
+        } else {
+            let unrotatedSize = turns % 2 == 1
+                ? CGSize(width: bounds.height, height: bounds.width)
+                : bounds.size
+            playbackView.layer?.setAffineTransform(.identity)
+            playbackView.frame = CGRect(
+                x: (bounds.width - unrotatedSize.width) / 2,
+                y: (bounds.height - unrotatedSize.height) / 2,
+                width: unrotatedSize.width,
+                height: unrotatedSize.height
+            )
+            playbackView.layer?.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+            playbackView.layer?.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            playbackView.layer?.setAffineTransform(
+                CGAffineTransform(rotationAngle: CGFloat(turns) * (.pi / 2))
+            )
+        }
     }
 
     /// AVPlayerView's public readiness signal belongs to the exact AVKit view
@@ -124,9 +146,17 @@ package final class VideoCanvasView: NSView {
     }
 }
 
-extension VideoCanvasView: ImageCanvasDocumentScaling {
+extension VideoCanvasView: ImageCanvasDocumentScaling, ImageCanvasRotatable {
     func imageCanvasSetMagnification(_ magnification: CGFloat, centeredAt _: CGPoint) {
         guard magnification.isFinite, magnification > 0 else { return }
+        synchronizeNativeViewport()
+        playbackView.layoutSubtreeIfNeeded()
+    }
+
+    func imageCanvasSetQuarterTurns(_ quarterTurns: Int) {
+        let normalized = ((quarterTurns % 4) + 4) % 4
+        guard self.quarterTurns != normalized else { return }
+        self.quarterTurns = normalized
         synchronizeNativeViewport()
         playbackView.layoutSubtreeIfNeeded()
     }

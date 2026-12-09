@@ -236,6 +236,97 @@ struct TextDocumentFileActions: View {
     }
 }
 
+/// The document's persistence state beside its name. A saved document shows
+/// nothing; unsaved edits, an active save and a failed save stay visible and
+/// actionable instead of hiding inside a menu.
+struct TextDocumentSaveStatus: View {
+    @ObservedObject var presentation: TextPresentationController
+
+    var body: some View {
+        if let document = presentation.document {
+            TextDocumentSaveStatusButton(document: document)
+        }
+    }
+}
+
+/// Keeps the top HUD visible while a save failure requires user attention,
+/// even when the viewer is otherwise in seamless auto-hide mode.
+struct TextSaveFailureChromeHold: View {
+    @ObservedObject var presentation: TextPresentationController
+
+    var body: some View {
+        if let document = presentation.document {
+            TextSaveFailureChromeHoldObserver(document: document)
+        }
+    }
+}
+
+private struct TextSaveFailureChromeHoldObserver: View {
+    @EnvironmentObject private var viewer: ViewerModel
+    @ObservedObject var document: EditableTextDocument
+
+    private var hasSaveFailure: Bool {
+        if case .failed = document.saveState { return true }
+        return false
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onAppear {
+                viewer.setTopChromeHold(.textSaveFailure, active: hasSaveFailure)
+            }
+            .onChange(of: hasSaveFailure) { _, isFailed in
+                viewer.setTopChromeHold(.textSaveFailure, active: isFailed)
+            }
+            .onDisappear {
+                viewer.setTopChromeHold(.textSaveFailure, active: false)
+            }
+    }
+}
+
+private struct TextDocumentSaveStatusButton: View {
+    @EnvironmentObject private var viewer: ViewerModel
+    @ObservedObject var document: EditableTextDocument
+
+    var body: some View {
+        switch document.saveState {
+        case .saved:
+            EmptyView()
+        case .saving:
+            ProgressView()
+                .controlSize(.mini)
+                .frame(width: 20, height: 20)
+                .accessibilityLabel(OneViewL10n.string("text.save_document"))
+        case .modified:
+            saveButton(
+                symbol: "circle.fill",
+                size: 8,
+                tint: .white.opacity(0.72),
+                help: OneViewL10n.string("text.save")
+            )
+        case let .failed(message):
+            saveButton(symbol: "exclamationmark.triangle.fill", size: 12, tint: .yellow, help: message)
+        }
+    }
+
+    private func saveButton(symbol: String, size: CGFloat, tint: Color, help: String) -> some View {
+        Button(action: viewer.saveTextDocument) {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 20, height: 20)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(OneViewL10n.string("text.save_document"))
+        .accessibilityValue(help)
+        .accessibilityIdentifier("viewer.text.saveStatus")
+        .allowsWindowActivationEvents()
+    }
+}
+
 struct TextDocumentWordCount: View {
     @ObservedObject var document: EditableTextDocument
 

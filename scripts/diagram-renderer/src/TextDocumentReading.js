@@ -3,7 +3,8 @@ import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { editorPosition, prepareProseView, sourcePosition, storedText } from "./TextDocumentProse.js";
 import { Transaction } from "@codemirror/state";
-import { plainProse } from "./TextDocumentEditorSupport.js";
+import { plainProse, readsLatex, readsMarkdown } from "./TextDocumentEditorSupport.js";
+import { ensureMathEngine } from "./TextDocumentMath.js";
 import { exactText } from "./TextDocumentLineEndings.js";
 import { compactReferenceLabel, referenceRanges } from "./MarkdownReferencePresentation.js";
 import { linkLabelRange } from "./MarkdownReferenceResolver.js";
@@ -13,6 +14,9 @@ export async function setDocumentView(editor, mode, id) {
   const request = ++editor.viewModeRequest;
   if (mode === editor.displayMode) return true;
   const language = await editor.languageExtension(editor.profile, mode);
+  if (mode === "automatic" && (readsMarkdown(editor.profile) || readsLatex(editor.profile))) {
+    await ensureMathEngine(editor.view.state.doc.toString());
+  }
   if (request !== editor.viewModeRequest || id !== editor.context?.documentID) return false;
   const state = editor.view.state;
   const prose = mode === "automatic" && plainProse(editor.profile) ? prepareProseView(state) : {};

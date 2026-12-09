@@ -6,11 +6,12 @@ extension TextDocumentBridgeCoordinator {
               let revision = body["revision"] as? Int, revision > lastRendererRevision,
               let webView else { return }
         revisionHighWatermark = max(revisionHighWatermark, revision + 1)
+        expectsSourceEcho = true
         if applyChanges(in: body) {
             lastRendererRevision = revision
-            expectsSourceEcho = true
             return
         }
+        expectsSourceEcho = false
         let id = activeDocumentID
         Task { [weak self, weak webView] in
             guard let self, let webView, id == activeDocumentID else { return }
@@ -59,8 +60,12 @@ extension TextDocumentBridgeCoordinator {
             if revision < lastRendererRevision { return true }
             if !keepModel, modelSource.map({ !$0.utf8.elementsEqual(source.utf8) }) ?? true {
                 let composing = payload["composing"] as? Bool == true
-                guard editingGate.acceptsSourceChanges, replaceSource(source, composing) else { return false }
+                guard editingGate.acceptsSourceChanges else { return false }
                 expectsSourceEcho = true
+                guard replaceSource(source, composing) else {
+                    expectsSourceEcho = false
+                    return false
+                }
             }
             lastRendererRevision = revision
             revisionHighWatermark = max(revisionHighWatermark, revision)

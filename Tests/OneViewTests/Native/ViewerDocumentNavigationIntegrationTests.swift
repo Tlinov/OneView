@@ -125,6 +125,7 @@ struct ViewerDocumentNavigationIntegrationTests {
             scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
             wheel1: delta, wheel2: 0, wheel3: 0
         ) else { return nil }
+        event.flags = []
         return NSEvent(cgEvent: event)
     }
 

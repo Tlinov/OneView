@@ -308,6 +308,7 @@ private extension MarkdownGestureTestSupport {
                 value: Int64(momentum.rawValue)
             )
         }
+        event.flags = []
         let mainDisplayBounds = CGDisplayBounds(CGMainDisplayID())
         event.location = CGPoint(x: screenPoint.x, y: mainDisplayBounds.maxY - screenPoint.y)
         return try #require(NSEvent(cgEvent: event))

@@ -273,6 +273,7 @@ struct MediaScrollGestureRouterTests {
                 value: Int64(momentum.rawValue)
             )
         }
+        event.flags = []
         return try #require(NSEvent(cgEvent: event))
     }
 }

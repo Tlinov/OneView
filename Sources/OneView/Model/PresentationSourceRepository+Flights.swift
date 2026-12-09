@@ -50,11 +50,11 @@ extension PresentationSourceRepository {
                     source: source,
                     workToken: flight.workToken
                 )
-            } else if let measuredByteCost = artifact.measuredByteCost {
+            } else if let workToken = flight.workToken, let measuredByteCost = artifact.measuredByteCost {
                 await retainMeasuredSource(
                     loaded,
                     byteCost: measuredByteCost,
-                    workToken: flight.workToken
+                    workToken: workToken
                 )
             }
             resolved = .success(loaded)

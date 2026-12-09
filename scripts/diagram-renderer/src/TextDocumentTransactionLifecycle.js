@@ -1,6 +1,7 @@
 import { ensureSyntaxTree } from "@codemirror/language";
 import { mermaidBlocks } from "./TextDocumentLivePreview.js";
-import { bridgeError, firstDiagramFailureCode, readsMarkdown, validateProfile } from "./TextDocumentEditorSupport.js";
+import { ensureMathEngine } from "./TextDocumentMath.js";
+import { bridgeError, firstDiagramFailureCode, readsLatex, readsMarkdown, validateProfile } from "./TextDocumentEditorSupport.js";
 
 class TextDocumentTransactionMethods {
   async prepareDocument(payload) {
@@ -16,6 +17,10 @@ class TextDocumentTransactionMethods {
     const requestRevision = payload.revision;
     const languageExtension = await this.languageExtension(profile, mode);
     if (requestRevision !== this.preparationRevision) return this.result("stale");
+    if (mode !== "source" && (readsMarkdown(profile) || readsLatex(profile))) {
+      await ensureMathEngine(payload.source);
+      if (requestRevision !== this.preparationRevision) return this.result("stale");
+    }
 
     const nextState = this.createState(
       payload.source,

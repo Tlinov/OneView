@@ -2,6 +2,7 @@ import Foundation
 
 package enum TextDocumentSyntax: String, CaseIterable, Equatable {
     case plain
+    case bibtex
     case cLanguage = "c"
     case cpp
     case css
@@ -14,6 +15,7 @@ package enum TextDocumentSyntax: String, CaseIterable, Equatable {
     case json
     case jsx
     case kotlin
+    case latex
     case log
     case lua
     case php
@@ -34,6 +36,7 @@ package enum TextDocumentSyntax: String, CaseIterable, Equatable {
     package var displayName: String {
         switch self {
         case .plain: OneViewL10n.string("format.text.plain")
+        case .bibtex: "BibTeX"
         case .cLanguage: "C"
         case .cpp: "C++"
         case .css: "CSS"
@@ -46,6 +49,7 @@ package enum TextDocumentSyntax: String, CaseIterable, Equatable {
         case .json: "JSON"
         case .jsx: "JSX"
         case .kotlin: "Kotlin"
+        case .latex: "LaTeX"
         case .log: OneViewL10n.string("format.text.log")
         case .lua: "Lua"
         case .php: "PHP"
@@ -67,7 +71,7 @@ package enum TextDocumentSyntax: String, CaseIterable, Equatable {
 
     var wrapsLines: Bool {
         switch self {
-        case .plain, .log:
+        case .plain, .log, .latex, .bibtex:
             true
         default:
             false

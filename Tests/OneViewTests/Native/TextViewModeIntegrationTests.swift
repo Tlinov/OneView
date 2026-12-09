@@ -31,7 +31,7 @@ extension OneViewApplicationLaunchIntegrationTests {
         let window = try #require(text.inputState.window)
         defer { window.orderOut(nil); window.close(); withExtendedLifetime(delegate) {} }
         #expect(text.viewMode == .automatic)
-        try await pressModeButton(in: window, action: "text.view_source", current: "text.view.reading")
+        try await pressModeButton(window, viewer, action: "text.view_source", current: "text.view.reading")
         try await waitUntil { text.viewMode == .source }
         let screen = try #require(window.screen)
         let available = window.contentRect(forFrameRect: screen.visibleFrame).size
@@ -60,7 +60,7 @@ extension OneViewApplicationLaunchIntegrationTests {
         let next = try #require(viewer.currentTextPresentation)
         #expect(next.viewMode == .source)
         try await expectLiteralDocument(marked, in: next.inputState)
-        try await pressModeButton(in: window, action: "text.view.show_reading", current: "text.view.source")
+        try await pressModeButton(window, viewer, action: "text.view.show_reading", current: "text.view.source")
         try await waitUntil { next.viewMode == .automatic }
         viewMenu.performActionForItem(at: viewMenu.index(of: item))
         try await waitUntil { next.viewMode == .source }
@@ -115,7 +115,14 @@ extension OneViewApplicationLaunchIntegrationTests {
     }
 
     @MainActor
-    private func pressModeButton(in window: NSWindow, action: String, current: String) async throws {
+    private func pressModeButton(
+        _ window: NSWindow,
+        _ viewer: ViewerModel,
+        action: String,
+        current: String
+    ) async throws {
+        viewer.setHoveredChromeZones([.top])
+        defer { viewer.setHoveredChromeZones([]) }
         func modeButtons(in view: NSView) -> [NSButton] {
             if let button = view as? NSButton, button.accessibilityIdentifier() == "viewer.text.viewMode" {
                 return [button]

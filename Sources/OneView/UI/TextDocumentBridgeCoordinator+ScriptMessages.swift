@@ -15,6 +15,10 @@ extension TextDocumentBridgeCoordinator {
                     body["code"] as? String ?? "runtime_failed"
                 )
             ))
+        case "scrollMetrics":
+            receiveScrollMetrics(body)
+        case "gutterGeometry":
+            receiveGutterGeometry(body, in: message.webView)
         default:
             receiveDocumentEvent(kind, body: body, in: message.webView)
         }
@@ -53,5 +57,35 @@ extension TextDocumentBridgeCoordinator {
         default:
             break
         }
+    }
+
+    private func receiveScrollMetrics(_ body: [String: Any]) {
+        guard let offsetY = (body["offsetY"] as? NSNumber)?.doubleValue,
+              let contentHeight = (body["contentHeight"] as? NSNumber)?.doubleValue,
+              let visibleHeight = (body["visibleHeight"] as? NSNumber)?.doubleValue
+        else { return }
+        scrollIndicator.update(
+            MinimalScrollMetrics(
+                contentOffsetY: offsetY,
+                contentHeight: contentHeight,
+                visibleHeight: visibleHeight
+            ),
+            userScrolled: body["userScrolled"] as? Bool == true
+        )
+    }
+
+    private func receiveGutterGeometry(_ body: [String: Any], in webView: WKWebView?) {
+        guard let textWebView = webView as? TextDocumentWebView else { return }
+        guard let rect = body["rect"] as? [String: Any],
+              let left = (rect["left"] as? NSNumber)?.doubleValue,
+              let top = (rect["top"] as? NSNumber)?.doubleValue,
+              let width = (rect["width"] as? NSNumber)?.doubleValue,
+              let height = (rect["height"] as? NSNumber)?.doubleValue,
+              width > 0, height > 0
+        else {
+            textWebView.updateGutterBounds(nil)
+            return
+        }
+        textWebView.updateGutterBounds(CGRect(x: left, y: top, width: width, height: height))
     }
 }

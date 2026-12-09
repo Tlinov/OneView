@@ -8,19 +8,21 @@ import SwiftUI
 @MainActor
 final class ViewerWindowCoordinator {
     let viewer: ViewerModel
-    private let controls: ViewerControls
+    let controls: ViewerControls
     private weak var presentationTraceChannel: PresentationTraceNavigationChannel?
     let presentationGeometry: ViewerPresentationGeometryController
     let fitScheduler = ViewerWindowFitScheduler()
     var textModeObservation: AnyCancellable?
 
     private(set) var window: NSWindow?
-    private var preparationHostView: PresentationPreparationHostView?
+    var preparationHostView: PresentationPreparationHostView?
     private var viewerHostingView: NSHostingView<ViewerWindowRoot>?
     private var binding: ViewerWindowBinding?
     private(set) var windowMaterial: ViewerWindowMaterialController?
-    private var pendingPresentationAssetID: URL?
-    private var presentationTask: Task<Void, Never>?
+    var pendingPresentationAssetID: URL?
+    var presentationTask: Task<Void, Never>?
+    var windowDidBecomeActive: (@MainActor (ViewerWindowCoordinator) -> Void)?
+    var windowDidClose: (@MainActor (ViewerWindowCoordinator) -> Void)?
 
     var hasWindow: Bool {
         window != nil
@@ -48,6 +50,9 @@ final class ViewerWindowCoordinator {
         presentationTask?.cancel()
         presentationTask = nil
         let window = viewerWindow()
+        if !window.isVisible {
+            refreshHiddenViewerHost()
+        }
         let frame = window.frame
         present(window)
         window.setFrame(frame, display: true)
@@ -75,7 +80,6 @@ final class ViewerWindowCoordinator {
             presentationTask?.cancel()
             presentationTask = nil
             pendingPresentationAssetID = normalizedAssetID
-            present(window)
             presentPendingWindowIfReady(
                 state: viewer.state,
                 pendingAsset: viewer.pendingAsset,
@@ -89,7 +93,7 @@ final class ViewerWindowCoordinator {
     private func makeWindow() -> NSWindow {
         let size = ViewerPresentationGeometryController.emptyContentSize
         let hostingView = makeViewerHostingView(frame: CGRect(origin: .zero, size: size))
-        let window = NSWindow(
+        let window = ViewerWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -120,6 +124,9 @@ final class ViewerWindowCoordinator {
                     pendingCandidate: pendingCandidate
                 )
             },
+            passwordPromptDidAppear: { [weak self] in
+                self?.presentPendingPasswordPrompt()
+            },
             displayDidChange: { [weak self, weak window] in
                 guard let self, let window else { return }
                 updateDisplay(for: window)
@@ -127,6 +134,13 @@ final class ViewerWindowCoordinator {
             manualResizeDidEnd: { [weak self, weak window] in
                 guard let self, let window else { return }
                 presentationGeometry.noteManualResize(of: window)
+            },
+            windowDidBecomeActive: { [weak self] in
+                guard let self else { return }
+                windowDidBecomeActive?(self)
+            },
+            windowDidClose: { [weak self] in
+                self?.handleWindowClosed()
             }
         )
         updateDisplay(for: window)
@@ -189,52 +203,24 @@ final class ViewerWindowCoordinator {
         return material
     }
 
-    private func mountPending(_ candidate: PresentationCandidate?) {
-        let presentation = candidate?.mountsPendingSurface == true
-            ? candidate?.presentation
-            : nil
-        guard let presentation else {
-            preparationHostView?.unmount(preserving: viewer.committedPresentation)
-            return
-        }
-        if case let .pdf(pdf) = presentation, let window {
-            let viewport = presentationGeometry.preparationContentSize(
-                window: window,
-                sourceGeometry: pdf.sourceGeometry,
-                browsingSessionID: viewer.browsingSessionID
-            )
-            preparationHostView?.mount(presentation, viewport: viewport)
-            return
-        }
-        if case let .svg(svg) = presentation, let window {
-            let viewport = presentationGeometry.preparationContentSize(
-                window: window,
-                sourceGeometry: svg.source.sourceGeometry,
-                browsingSessionID: viewer.browsingSessionID
-            )
-            if let viewport {
-                let canvasSize = svg.stageInitialViewport(
-                    viewport,
-                    backingScale: window.backingScaleFactor
-                )
-                preparationHostView?.mount(
-                    presentation,
-                    viewport: canvasSize
-                )
-                return
-            }
-        }
-        preparationHostView?.mount(presentation)
-    }
-
     private func presentPendingWindowIfReady(
         state: ViewerModel.State,
         pendingAsset: ImageAsset?,
         pendingCandidate: PresentationCandidate?
     ) {
-        guard let window,
-              let pendingPresentationAssetID,
-              committedAssetID(in: state) == pendingPresentationAssetID,
+        guard let window, let pendingPresentationAssetID else { return }
+        let replacementFailed = viewer.replacementFailure?.asset.id == pendingPresentationAssetID
+            && pendingAsset == nil
+            && pendingCandidate == nil
+        if replacementFailed {
+            self.pendingPresentationAssetID = nil
+            presentationTask?.cancel()
+            presentationTask = nil
+            if !window.isVisible { refreshHiddenViewerHost() }
+            present(window)
+            return
+        }
+        guard committedAssetID(in: state) == pendingPresentationAssetID,
               pendingAsset?.id != pendingPresentationAssetID
         else { return }
         if pendingCandidate?.state == .committed {
@@ -246,10 +232,22 @@ final class ViewerWindowCoordinator {
             return
         }
         guard pendingCandidate == nil else { return }
+        if !window.isVisible, case .failed = state {
+            refreshHiddenViewerHost()
+        }
         scheduleCommittedPresentation(
             of: pendingPresentationAssetID,
             in: window
         )
+    }
+
+    private func presentPendingPasswordPrompt() {
+        guard let window, !window.isVisible, pendingPresentationAssetID != nil else { return }
+        pendingPresentationAssetID = nil
+        presentationTask?.cancel()
+        presentationTask = nil
+        refreshHiddenViewerHost()
+        present(window)
     }
 
     private func scheduleCommittedPresentation(
@@ -295,15 +293,7 @@ final class ViewerWindowCoordinator {
             NSApp.activate()
         }
         window.makeKeyAndOrderFront(nil)
-    }
-
-    private func committedAssetID(in state: ViewerModel.State) -> URL? {
-        switch state {
-        case let .presented(asset, _), let .failed(asset, _):
-            asset.id
-        case .empty:
-            nil
-        }
+        windowDidBecomeActive?(self)
     }
 }
 
@@ -322,5 +312,52 @@ private struct ViewerWindowRoot: View {
         )
         .environmentObject(viewer)
         .environmentObject(controls)
+    }
+}
+
+/// Keeps standard window keyboard commands (`⌘W`, `⌘M`, zoom) working while
+/// traffic lights are hidden in seamless content-first mode.
+final class ViewerWindow: NSWindow {
+    override func performClose(_ sender: Any?) {
+        guard styleMask.contains(.closable) else {
+            super.performClose(sender)
+            return
+        }
+        if isButtonHidden(.closeButton) {
+            if delegate?.windowShouldClose?(self) ?? true {
+                close()
+            }
+            return
+        }
+        super.performClose(sender)
+    }
+
+    override func performMiniaturize(_ sender: Any?) {
+        guard styleMask.contains(.miniaturizable) else {
+            super.performMiniaturize(sender)
+            return
+        }
+        if isButtonHidden(.miniaturizeButton) {
+            miniaturize(sender)
+            return
+        }
+        super.performMiniaturize(sender)
+    }
+
+    override func performZoom(_ sender: Any?) {
+        guard styleMask.contains(.resizable) else {
+            super.performZoom(sender)
+            return
+        }
+        if isButtonHidden(.zoomButton) {
+            zoom(sender)
+            return
+        }
+        super.performZoom(sender)
+    }
+
+    private func isButtonHidden(_ type: NSWindow.ButtonType) -> Bool {
+        guard let button = standardWindowButton(type) else { return true }
+        return button.isHidden || button.alphaValue == 0
     }
 }

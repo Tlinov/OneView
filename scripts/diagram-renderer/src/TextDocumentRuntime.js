@@ -1,4 +1,6 @@
 import { editorPosition } from "./TextDocumentProse.js";
+import { stepGutterLines } from "./TextDocumentGutterNavigation.js";
+import { smoothScrollDocument, cancelSmoothDocumentScroll } from "./TextDocumentScrolling.js";
 import { displayedSelection, setDocumentView, jumpToHeading, readingPosition, restoreReadingPosition } from "./TextDocumentReading.js";
 import { TextDocumentEditor } from "./TextDocumentEditor.js";
 
@@ -183,6 +185,9 @@ const bridge = Object.freeze({
   find: (query, backwards = false) => editor.find(query, backwards),
   applyFormatting: (command, documentID) => editor.applyFormatting(command, documentID),
   revealSource: (position) => editor.revealSource(editorPosition(editor.view.state, position)),
+  stepGutterLines: (steps, clientX, clientY) => stepGutterLines(editor.view, steps, clientX, clientY),
+  smoothScrollBy: (deltaY, clientX, clientY) => smoothScrollDocument(editor.view, deltaY, clientX, clientY),
+  cancelSmoothScroll: () => cancelSmoothDocumentScroll(editor.view),
   svgForBlock,
   analyzeDiagram: (source) => renderer.analyze(source),
 });

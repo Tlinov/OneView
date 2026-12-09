@@ -102,6 +102,80 @@ extension TextDocumentEditorIntegrationTests {
         try await check("csv", csv, ["quote": "#a6dba0", "42": "#efbc86"])
         try await check("tsv", "name\tvalue\nplain\t15", ["plain": "body", "15": "#efbc86"])
         try await check("mmd", "flowchart LR\n A --> B\n %% note", ["flowchart": "#ff9ed0", "-->": "#a7d8de"])
+        try await check(
+            "tex",
+            "\\section{Intro}\n% note\n$L = R$",
+            ["\\section": "#8dd2ff", "% note": "#b0bdca"]
+        )
+        try await check(
+            "bib",
+            "@article{tlinov2026,\n  title = {Distinguishability}\n}",
+            ["@article": "#ff9ed0", "tlinov2026": "#c8bff7"]
+        )
+    }
+
+    @Test func markdownAndLatexReadingModesRenderNativeMathMLAndDiscloseSourceOnClick() async throws {
+        let mdSource = """
+        ## Различимость
+        Координаты $x_1, y_2$ и пара $\\frac{+1}{-1}$.
+
+        $$
+        \\begin{array}{|c|c|}
+        \\hline
+        +1 & -1 \\\\
+        \\hline
+        \\end{array}
+        $$
+        """
+        let mdDoc = EditableTextDocument(
+            url: temporaryURL(extension: "md"),
+            format: .markdown,
+            source: mdSource
+        )
+        let (mdWindow, mdWeb) = try await MermaidDiagramIntegrationHarness.hostedWindow(
+            for: mdDoc,
+            viewMode: .automatic
+        )
+        defer { mdWindow.orderOut(nil) }
+
+        let mdMathSummary = try await MermaidDiagramIntegrationHarness.callAsync(mdWeb, """
+        const inlineCount = document.querySelectorAll('.oneview-math-inline math').length;
+        const blockCount = document.querySelectorAll('.oneview-math-block math').length;
+        const hasFraction = document.querySelectorAll('mfrac').length >= 1;
+        const hasTable = document.querySelectorAll('mtable').length >= 1;
+        return JSON.stringify({ inlineCount, blockCount, hasFraction, hasTable });
+        """)
+        #expect(mdMathSummary == #"{"inlineCount":2,"blockCount":1,"hasFraction":true,"hasTable":true}"#)
+        #expect(mdDoc.source == mdSource && !mdDoc.isModified)
+
+        let texSource = """
+        \\section{Различимость}
+        Свободный ход $L = R$ и окно $W_R$.
+        \\begin{equation}
+        \\dfrac{+1}{-1}
+        \\end{equation}
+        """
+        let texDoc = EditableTextDocument(
+            url: temporaryURL(extension: "tex"),
+            format: .source(.latex),
+            source: texSource
+        )
+        let (texWindow, texWeb) = try await MermaidDiagramIntegrationHarness.hostedWindow(
+            for: texDoc,
+            viewMode: .automatic
+        )
+        defer { texWindow.orderOut(nil) }
+
+        let texReadingSummary = try await MermaidDiagramIntegrationHarness.callAsync(texWeb, """
+        const heading = document.querySelector('.oneview-heading-2')?.textContent?.trim() ?? '';
+        const mathNodes = document.querySelectorAll('math').length;
+        const b = OneViewDocumentBridge;
+        await b.setDocumentView('source', b.activeDocumentID());
+        const sourceGutters = document.querySelectorAll('.cm-lineNumbers').length;
+        return JSON.stringify({ heading, mathNodes, sourceGutters });
+        """)
+        #expect(texReadingSummary == #"{"heading":"Различимость","mathNodes":3,"sourceGutters":1}"#)
+        #expect(texDoc.source == texSource && !texDoc.isModified)
     }
 
     private func expectTokenColors(_ probes: [String: String], in web: WKWebView) async throws {

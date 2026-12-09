@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 @testable import OneView
 @testable import OneViewApplication
@@ -30,6 +31,10 @@ struct ViewerChromeTests {
         #expect(ViewerFileHeader.positionLabel(context: second) == OneViewL10n.string("viewer.file_position", 2, 2))
         #expect(ViewerFileHeader.positionLabel(context: unresolved) == nil)
         #expect(ViewerFileHeader.positionLabel(context: nil) == nil)
+        #expect(ViewerFileHeader.compactPositionLabel(context: first) == "1/2")
+        #expect(ViewerFileHeader.compactPositionLabel(context: second) == "2/2")
+        #expect(ViewerFileHeader.compactPositionLabel(context: unresolved) == nil)
+        #expect(ViewerFileHeader.compactPositionLabel(context: nil) == nil)
     }
 
     @Test func textChromeCountsVisibleWords() {
@@ -46,6 +51,7 @@ struct ViewerChromeTests {
             catalogCount: 1
         )
         #expect(ViewerFileHeader.positionLabel(context: context) == nil)
+        #expect(ViewerFileHeader.compactPositionLabel(context: context) == nil)
     }
 
     @Test func playbackCapabilitiesChooseTheirOwningChrome() {
@@ -62,5 +68,152 @@ struct ViewerChromeTests {
         #expect(PlaybackTimeFormatter.string(seconds: 82.9) == "1:22")
         #expect(PlaybackTimeFormatter.string(seconds: 3661) == "1:01:01")
         #expect(PlaybackTimeFormatter.string(seconds: .nan) == "0:00")
+    }
+
+    @MainActor
+    @Test func edgeTrackerResolvesZonesWithHysteresisAndCornerProtection() {
+        let bounds = CGRect(x: 0, y: 0, width: 800, height: 600)
+
+        #expect(ViewerEdgeChromeTracker.zones(
+            for: CGPoint(x: 400, y: 300),
+            in: bounds,
+            current: [],
+            hasBottom: true,
+            hasLeading: true
+        ).isEmpty)
+
+        // Top edge enter and hold hysteresis
+        #expect(ViewerEdgeChromeTracker.zones(
+            for: CGPoint(x: 400, y: 556),
+            in: bounds,
+            current: [],
+            hasBottom: true,
+            hasLeading: true
+        ) == [.top])
+        #expect(ViewerEdgeChromeTracker.zones(
+            for: CGPoint(x: 400, y: 540),
+            in: bounds,
+            current: [.top],
+            hasBottom: true,
+            hasLeading: true
+        ) == [.top])
+        #expect(ViewerEdgeChromeTracker.zones(
+            for: CGPoint(x: 400, y: 530),
+            in: bounds,
+            current: [.top],
+            hasBottom: true,
+            hasLeading: true
+        ).isEmpty)
+
+        // Top-left corner reveals top chrome without triggering leading page rail
+        #expect(ViewerEdgeChromeTracker.zones(
+            for: CGPoint(x: 20, y: 575),
+            in: bounds,
+            current: [],
+            hasBottom: true,
+            hasLeading: true
+        ) == [.top])
+
+        // Bottom and leading edges respond only when supported by the presentation
+        #expect(ViewerEdgeChromeTracker.zones(
+            for: CGPoint(x: 400, y: 30),
+            in: bounds,
+            current: [],
+            hasBottom: false,
+            hasLeading: false
+        ).isEmpty)
+        #expect(ViewerEdgeChromeTracker.zones(
+            for: CGPoint(x: 400, y: 30),
+            in: bounds,
+            current: [],
+            hasBottom: true,
+            hasLeading: false
+        ) == [.bottom])
+        #expect(ViewerEdgeChromeTracker.zones(
+            for: CGPoint(x: 24, y: 300),
+            in: bounds,
+            current: [],
+            hasBottom: false,
+            hasLeading: true
+        ) == [.leading])
+    }
+
+    @MainActor
+    @Test func edgeTrackerHoldsLeadingZoneAcrossPageDrawerWidth() {
+        let bounds = CGRect(x: 0, y: 0, width: 800, height: 600)
+        #expect(ViewerEdgeChromeTracker.zones(
+            for: CGPoint(x: 40, y: 300),
+            in: bounds,
+            current: [],
+            hasBottom: false,
+            hasLeading: true
+        ).isEmpty)
+        #expect(ViewerEdgeChromeTracker.zones(
+            for: CGPoint(x: 185, y: 300),
+            in: bounds,
+            current: [],
+            hasBottom: false,
+            hasLeading: true
+        ).isEmpty)
+        #expect(ViewerEdgeChromeTracker.zones(
+            for: CGPoint(x: 185, y: 300),
+            in: bounds,
+            current: [.leading],
+            hasBottom: false,
+            hasLeading: true
+        ) == [.leading])
+        #expect(ViewerEdgeChromeTracker.zones(
+            for: CGPoint(x: 230, y: 300),
+            in: bounds,
+            current: [.leading],
+            hasBottom: false,
+            hasLeading: true
+        ).isEmpty)
+    }
+
+    @MainActor
+    @Test func leadingPageChromeShowsRestingIndicatorThenDrawerOnHover() {
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/multipage.tiff"))
+        let image = makeSolidTestImage()
+        let container = RasterContainer(
+            sourceGeometry: .pixels(CGSize(width: 100, height: 100)),
+            formatName: "TIFF",
+            frameCount: 4,
+            temporalModel: .pages(count: 4)
+        )
+        let frame = RasterFrame(image: image, index: 0, duration: nil)
+        let decode = RasterDecode(container: container, frame: frame)
+        let presentation = PreparedPresentation.raster(
+            RasterPresentation(decode: decode, playbackSession: RasterPlaybackSession(autoplay: false))
+        )
+        let state = ViewerModel.State.presented(asset, presentation)
+
+        var chrome = ViewerChromeState()
+        #expect(chrome.hasLeadingPageRail(for: state))
+        #expect(chrome.showsLeadingPageIndicator(for: state))
+        #expect(!chrome.showsLeadingChrome(for: state))
+
+        chrome.hoveredZones = [.leading]
+        #expect(!chrome.showsLeadingPageIndicator(for: state))
+        #expect(chrome.showsLeadingChrome(for: state))
+
+        chrome.hoveredZones = []
+        #expect(chrome.showsLeadingPageIndicator(for: state))
+        #expect(!chrome.showsLeadingChrome(for: state))
+    }
+
+    private func makeSolidTestImage() -> CGImage {
+        let context = CGContext(
+            data: nil,
+            width: 8,
+            height: 8,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        return context.makeImage()!
     }
 }

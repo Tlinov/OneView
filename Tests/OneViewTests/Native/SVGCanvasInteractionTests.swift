@@ -205,7 +205,7 @@ private func makeSVGScrollEvent(
     deltaX: CGFloat,
     phase: NSEvent.Phase
 ) throws -> NSEvent {
-    let source = CGEventSource(stateID: .combinedSessionState)
+    let source = CGEventSource(stateID: .privateState)
     let cgEvent = try #require(CGEvent(
         scrollWheelEvent2Source: source,
         units: .pixel,
@@ -214,6 +214,7 @@ private func makeSVGScrollEvent(
         wheel2: Int32(deltaX),
         wheel3: 0
     ))
+    cgEvent.flags = []
     cgEvent.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: Double(deltaX))
     cgEvent.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
     let scrollPhase: Int64 = switch phase {

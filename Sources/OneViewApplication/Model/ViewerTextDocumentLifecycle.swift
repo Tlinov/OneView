@@ -51,6 +51,11 @@ extension ViewerModel {
         }
     }
 
+    func cancelTerminationPreparation() {
+        currentTextPresentation?.endEditTransition(allowsEditing: true)
+        textDocumentTransitions.finishTerminationPreparation()
+    }
+
     func finishClosingTextDocument() {
         defer { textDocumentTransitions.finishTerminationPreparation() }
         guard currentTextPresentation != nil else { return }

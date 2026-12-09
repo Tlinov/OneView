@@ -287,19 +287,19 @@ private extension ViewerEdgeChromeTracker {
 }
 
 @MainActor
-private final class EdgeTrackingTarget: NSObject {
+private final class EdgeTrackingTarget: NSResponder {
     var onMouseEvent: (@MainActor (NSEvent) -> Void)?
     var onMouseExit: (@MainActor () -> Void)?
 
-    @objc func mouseEntered(with event: NSEvent) {
+    override func mouseEntered(with event: NSEvent) {
         onMouseEvent?(event)
     }
 
-    @objc func mouseMoved(with event: NSEvent) {
+    override func mouseMoved(with event: NSEvent) {
         onMouseEvent?(event)
     }
 
-    @objc func mouseExited(with _: NSEvent) {
+    override func mouseExited(with _: NSEvent) {
         onMouseExit?()
     }
 }

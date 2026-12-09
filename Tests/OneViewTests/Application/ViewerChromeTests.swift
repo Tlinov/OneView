@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 @testable import OneView
@@ -200,6 +201,74 @@ struct ViewerChromeTests {
         chrome.hoveredZones = []
         #expect(chrome.showsLeadingPageIndicator(for: state))
         #expect(!chrome.showsLeadingChrome(for: state))
+    }
+
+    @MainActor
+    @Test func edgeTrackerInstallsTrackingAreaOwnerHandlingAppKitMouseSelectors() throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let contentView = try #require(window.contentView)
+        let viewer = ViewerModel()
+        let tracker = ViewerEdgeChromeTracker(window: window, viewer: viewer)
+
+        let trackingArea = try #require(contentView.trackingAreas.last)
+        let owner = try #require(trackingArea.owner as? NSResponder)
+        for selector in [
+            #selector(NSResponder.mouseEntered(with:)),
+            #selector(NSResponder.mouseMoved(with:)),
+            #selector(NSResponder.mouseExited(with:)),
+        ] {
+            #expect(owner.responds(to: selector))
+        }
+
+        viewer.setHoveredChromeZones([.top])
+        try owner.mouseEntered(with: makeEnterExitEvent(.mouseEntered, windowNumber: window.windowNumber))
+        #expect(viewer.chromeState.hoveredZones.isEmpty)
+
+        viewer.setHoveredChromeZones([.top])
+        try owner.mouseMoved(with: makeMouseMovedEvent(windowNumber: window.windowNumber))
+        #expect(viewer.chromeState.hoveredZones.isEmpty)
+
+        viewer.setHoveredChromeZones([.top])
+        try owner.mouseExited(with: makeEnterExitEvent(.mouseExited, windowNumber: window.windowNumber))
+        #expect(viewer.chromeState.hoveredZones.isEmpty)
+
+        tracker.invalidate()
+        #expect(!contentView.trackingAreas.contains(trackingArea))
+    }
+
+    private func makeMouseMovedEvent(windowNumber: Int) throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(
+            with: .mouseMoved,
+            location: NSPoint(x: 100, y: 100),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: windowNumber,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 0,
+            pressure: 0
+        ))
+    }
+
+    private func makeEnterExitEvent(_ type: NSEvent.EventType, windowNumber: Int) throws -> NSEvent {
+        try #require(NSEvent.enterExitEvent(
+            with: type,
+            location: NSPoint(x: 100, y: 100),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: windowNumber,
+            context: nil,
+            eventNumber: 0,
+            trackingNumber: 0,
+            userData: nil
+        ))
     }
 
     private func makeSolidTestImage() -> CGImage {

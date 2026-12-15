@@ -20,8 +20,12 @@ struct ImageIOSourceMetadata {
         guard (0 ..< frameCount).contains(frameIndex) else {
             throw PresentationPreparationError.unsupported
         }
-        let container = CGImageSourceCopyProperties(source, nil) as? [CFString: Any]
         let frame = CGImageSourceCopyPropertiesAtIndex(source, frameIndex, nil) as? [CFString: Any]
+        // Some RAW readers parse the entire header again for container properties.
+        let needsContainer = frame?[kCGImagePropertyPixelWidth] == nil
+            || frame?[kCGImagePropertyPixelHeight] == nil
+            || frame?[kCGImagePropertyDepth] == nil
+        let container = needsContainer ? CGImageSourceCopyProperties(source, nil) as? [CFString: Any] : nil
         let width = Self.number(frame?[kCGImagePropertyPixelWidth] ?? container?[kCGImagePropertyPixelWidth])
         let height = Self.number(frame?[kCGImagePropertyPixelHeight] ?? container?[kCGImagePropertyPixelHeight])
         let orientation = Int(Self.number(frame?[kCGImagePropertyOrientation]))

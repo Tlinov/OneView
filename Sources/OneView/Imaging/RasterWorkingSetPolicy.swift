@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct RasterDecodePlan: Equatable {
     let effectiveMaxPixelSize: Int
+    let isAtResolutionLimit: Bool
     let expectedRasterBytes: Int
     let reservedWorkingBytes: Int
 }
@@ -47,14 +48,8 @@ struct RasterWorkingSetPolicy {
             maximumPixels: maximumPixels
         )
         let sourceEdge = Int(ceil(max(sourcePixelSize.width, sourcePixelSize.height)))
-        let effectiveEdge = max(
-            min(
-                max(requestedMaxPixelSize, 1),
-                sourceEdge > 0 ? sourceEdge : Int.max,
-                memoryEdge
-            ),
-            1
-        )
+        let resolutionLimit = sourceEdge > 0 ? min(sourceEdge, memoryEdge) : memoryEdge
+        let effectiveEdge = min(max(requestedMaxPixelSize, 1), resolutionLimit)
         let rasterBytes = expectedRasterBytes(
             sourcePixelSize: sourcePixelSize,
             maximumEdge: effectiveEdge,
@@ -63,6 +58,7 @@ struct RasterWorkingSetPolicy {
         let pixelCount = max(rasterBytes / profile.decodedBytesPerPixel, 1)
         return RasterDecodePlan(
             effectiveMaxPixelSize: effectiveEdge,
+            isAtResolutionLimit: effectiveEdge == resolutionLimit,
             expectedRasterBytes: rasterBytes,
             reservedWorkingBytes: min(
                 multipliedWithoutOverflow(pixelCount, profile.workingBytesPerPixel),

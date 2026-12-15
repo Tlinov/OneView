@@ -86,14 +86,18 @@ package struct RasterDecode {
     package let container: RasterContainer
     package let frame: RasterFrame
     package let effectiveMaxPixelSize: Int
+    /// The decoder guarantees that a larger request would use the same pixel plan.
+    let isAtResolutionLimit: Bool
 
     package init(
         container: RasterContainer,
         frame: RasterFrame,
-        effectiveMaxPixelSize: Int? = nil
+        effectiveMaxPixelSize: Int? = nil,
+        isAtResolutionLimit: Bool = false
     ) {
         self.container = container
         self.frame = frame
+        self.isAtResolutionLimit = isAtResolutionLimit
         self.effectiveMaxPixelSize = effectiveMaxPixelSize
             ?? max(frame.image.width, frame.image.height)
     }
@@ -108,7 +112,7 @@ package struct RasterDecode {
         temporalModel: RasterTemporalModel,
         effectiveMaxPixelSize: Int? = nil
     ) {
-        container = RasterContainer(
+        let container = RasterContainer(
             sourceGeometry: sourceGeometry,
             formatName: formatName,
             frameCount: frameCount,
@@ -119,8 +123,11 @@ package struct RasterDecode {
                 usesExtendedRange: image.contentHeadroom > 1
             )
         )
-        frame = RasterFrame(image: image, index: frameIndex, duration: frameDuration)
-        self.effectiveMaxPixelSize = effectiveMaxPixelSize ?? max(image.width, image.height)
+        self.init(
+            container: container,
+            frame: RasterFrame(image: image, index: frameIndex, duration: frameDuration),
+            effectiveMaxPixelSize: effectiveMaxPixelSize
+        )
     }
 
     package var image: CGImage {

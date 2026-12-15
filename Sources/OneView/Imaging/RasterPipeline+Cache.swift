@@ -7,8 +7,10 @@ extension RasterPipeline {
             return exact.value
         }
         let frame = requestedKey.sourceFrame
-        guard let tier = cachedTiers[frame]?.lazy.filter({ $0 > requestedKey.maxPixelSize }).min(),
-              let decoded = cache[DecodeKey(sourceFrame: frame, maxPixelSize: tier)]
+        guard let tiers = cachedTiers[frame],
+              let tier = tiers.lazy.filter({ $0 > requestedKey.maxPixelSize }).min() ?? tiers.max(),
+              let decoded = cache[DecodeKey(sourceFrame: frame, maxPixelSize: tier)],
+              tier > requestedKey.maxPixelSize || decoded.value.isAtResolutionLimit
         else { return nil }
         await resourceBudget.touch(decoded.artifactID)
         return decoded.value

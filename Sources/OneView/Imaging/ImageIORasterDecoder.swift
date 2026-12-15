@@ -48,7 +48,7 @@ struct ImageIORasterDecoder: RasterDecoder {
             try Task.checkCancellation()
             try Self.requireFingerprint(request.expectedFingerprint, at: request.url)
             let decoded = try autoreleasepool {
-                try Self.decodeSynchronously(request, metadata: metadata, maxPixelSize: plan.effectiveMaxPixelSize)
+                try Self.decodeSynchronously(request, metadata: metadata, plan: plan)
             }
             try Self.requireFingerprint(request.expectedFingerprint, at: request.url)
             try Task.checkCancellation()
@@ -59,14 +59,14 @@ struct ImageIORasterDecoder: RasterDecoder {
     private static func decodeSynchronously(
         _ request: RasterDecodeRequest,
         metadata: ImageIOSourceMetadata,
-        maxPixelSize: Int
+        plan: RasterDecodePlan
     ) throws -> RasterDecode {
         let source = try ImageIOSourceMetadata.open(request.url)
         try requireFingerprint(request.expectedFingerprint, at: request.url)
         var options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceThumbnailMaxPixelSize: plan.effectiveMaxPixelSize,
             kCGImageSourceShouldCacheImmediately: true,
         ]
         if metadata.decodesToHDR {
@@ -98,7 +98,7 @@ struct ImageIORasterDecoder: RasterDecoder {
                 )
             ),
             frame: RasterFrame(image: image, index: request.frameIndex, duration: metadata.duration),
-            effectiveMaxPixelSize: max(image.width, image.height)
+            isAtResolutionLimit: plan.isAtResolutionLimit
         )
     }
 

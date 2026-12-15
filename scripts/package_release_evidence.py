@@ -14,13 +14,17 @@ from release_evidence_package import collect, run_family_verifier, verify
 
 
 def source_commit(repository: Path) -> str:
-    explicit = os.environ.get("ONEVIEW_RELEASE_EVIDENCE_COMMIT")
-    if explicit:
-        return explicit
-    return subprocess.check_output(
+    commit = os.environ.get("ONEVIEW_EXPECT_SOURCE_COMMIT") or subprocess.check_output(
         ["git", "-C", str(repository), "rev-parse", "--verify", "HEAD"],
         text=True,
     ).strip()
+    checkout = subprocess.run(
+        [str(repository / "scripts/verify-promotion-checkout.sh"), "exact", commit],
+        check=False,
+    )
+    if checkout.returncode:
+        raise SystemExit(checkout.returncode)
+    return commit
 
 
 def main() -> None:

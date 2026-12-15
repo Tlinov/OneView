@@ -101,7 +101,7 @@ case "${1:-}" in
         validate_release_publication_contract
         if [[ "$mode" == reserve ]]; then
             "$ROOT/scripts/verify-promotion-checkout.sh" main "$promotion_sha"
-            ONEVIEW_RELEASE_EVIDENCE_COMMIT="$promotion_sha" "$ROOT/scripts/package_release_evidence.py" verify
+            ONEVIEW_EXPECT_SOURCE_COMMIT="$promotion_sha" "$ROOT/scripts/package_release_evidence.py" verify
             reserve_tag "$ROOT" origin "$(release_tag)" "$promotion_sha"
         else
             "$ROOT/scripts/verify-promotion-checkout.sh" exact "$promotion_sha"

@@ -6,6 +6,10 @@ source "$ROOT/scripts/release-common.sh"
 APP="${1:-$ROOT/Build/OneView.app}"
 OUTPUT="$ROOT/Build/Releases"
 validate_release_publication_contract
+export ONEVIEW_EXPECT_SOURCE_COMMIT="${ONEVIEW_EXPECT_SOURCE_COMMIT:-$(
+    git -C "$ROOT" rev-parse --verify HEAD
+)}"
+"$ROOT/scripts/verify-promotion-checkout.sh" exact "$ONEVIEW_EXPECT_SOURCE_COMMIT"
 "$ROOT/scripts/verify-app.sh" --policy=distribution "$APP"
 SOURCE_NOTES="$(release_notes_path)"
 
@@ -45,6 +49,7 @@ ISSUES="$(/usr/bin/plutil -extract issues json -o - "$LOG" 2>/dev/null || print 
 }
 
 /usr/bin/xcrun stapler staple "$APP"
+"$ROOT/scripts/verify-promotion-checkout.sh" exact "$ONEVIEW_EXPECT_SOURCE_COMMIT"
 "$ROOT/scripts/verify-app.sh" --policy=notarized "$APP"
 
 ARCHIVE="$OUTPUT/OneView-arm64.zip"
@@ -86,7 +91,7 @@ if [[ "$(release_role)" == stable ]]; then
     /usr/bin/plutil -insert requiredPredecessor.archiveSHA256 -string \
         "$(required_predecessor_value archiveSHA256 string)" "$RECEIPT_PLIST"
 fi
-/usr/bin/plutil -insert sourceCommit -string "$(git -C "$ROOT" rev-parse --verify HEAD)" "$RECEIPT_PLIST"
+/usr/bin/plutil -insert sourceCommit -string "$ONEVIEW_EXPECT_SOURCE_COMMIT" "$RECEIPT_PLIST"
 /usr/bin/plutil -insert archiveName -string "${ARCHIVE:t}" "$RECEIPT_PLIST"
 /usr/bin/plutil -insert archiveBytes -integer "$(/usr/bin/stat -f %z "$ARCHIVE")" "$RECEIPT_PLIST"
 /usr/bin/plutil -insert archiveSHA256 -string "$SHA256" "$RECEIPT_PLIST"

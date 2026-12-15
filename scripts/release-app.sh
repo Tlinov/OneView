@@ -27,14 +27,11 @@ case "$MODE" in
         ;;
     --notarize)
         validate_release_publication_contract
-        [[ -z "$(git -C "$ROOT" status --porcelain)" ]] || {
-            print -u2 "release source tree must be clean"
-            exit 2
-        }
-        PROMOTION_SHA="${ONEVIEW_EXPECT_SOURCE_COMMIT:-$(
+        export ONEVIEW_EXPECT_SOURCE_COMMIT="${ONEVIEW_EXPECT_SOURCE_COMMIT:-$(
             git -C "$ROOT" rev-parse --verify HEAD
         )}"
-        "$ROOT/scripts/reserve-release-tag.sh" verify "$PROMOTION_SHA"
+        "$ROOT/scripts/reserve-release-tag.sh" verify "$ONEVIEW_EXPECT_SOURCE_COMMIT"
+        "$ROOT/scripts/package_release_evidence.py" verify
         "$ROOT/scripts/package-app.sh" release distribution
         "$ROOT/scripts/notarize-app.sh" "$ROOT/Build/OneView.app"
         ;;

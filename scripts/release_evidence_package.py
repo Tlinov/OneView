@@ -15,12 +15,13 @@ KINDS = {
     "diagram": Path("Build/Benchmarks/diagram-renderer-latest.json"),
     "text": Path("Build/Benchmarks/text-document-latest.json"),
     "native": Path("Build/Benchmarks/native-presentations-latest.json"),
+    "pdfReading": Path("Build/Benchmarks/pdf-reading-latest.json"),
     "parity": Path("Build/Benchmarks/presentation-parity-latest.json"),
     "fidelity": Path("Build/Benchmarks/presentation-fidelity-latest.json"),
     "presentationTrace": Path("Build/Benchmarks/presentation-trace/receipt.json"),
 }
 MANIFEST_NAME = "ReleasePerformanceEvidence.json"
-MANIFEST_SCHEMA_VERSION = 2
+MANIFEST_SCHEMA_VERSION = 3
 FAMILY_VERDICT_VERSION = 1
 BUDGET_SOURCE = Path("Sources/OneView/Resources/ReleasePerformanceBudgets.json")
 FIDELITY_CORPUS_SOURCE = Path("Benchmarks/PresentationFidelityCorpus.json")

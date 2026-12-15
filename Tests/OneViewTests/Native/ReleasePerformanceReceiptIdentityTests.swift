@@ -72,6 +72,8 @@ struct ReleasePerformanceReceiptIdentityTests {
             from: receipts
         )
         try native.validate()
+        let pdfReading: PDFReadingBenchmarkReceipt = try decodeReleaseReceipt("pdfReading", from: receipts)
+        try pdfReading.validate()
         let parity: PresentationParityReceipt = try decodeReleaseReceipt("parity", from: receipts)
         try parity.validate()
         let fidelity: PresentationFidelityReceipt = try decodeReleaseReceipt(
@@ -101,6 +103,7 @@ struct ReleasePerformanceReceiptIdentityTests {
             diagram.identity.commit,
             text.identity.commit,
             native.identity.commit,
+            pdfReading.identity.commit,
             parity.identity.commit,
             fidelity.identity.commit,
         ]

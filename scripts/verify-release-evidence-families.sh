@@ -14,7 +14,7 @@ FIDELITY="$EVIDENCE/Inputs/PresentationFidelity"
     exit 2
 }
 
-for family in raster diagram text native parity fidelity presentationTrace; do
+for family in raster diagram text native pdfReading parity fidelity presentationTrace; do
     [[ -f "$EVIDENCE/Receipts/$family.json" ]] || {
         print -u2 "missing $family family receipt"
         exit 2

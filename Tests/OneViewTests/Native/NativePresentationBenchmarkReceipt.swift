@@ -14,15 +14,11 @@ struct NativePresentationBenchmarkMetric: Codable, Equatable {
     let maximumMilliseconds: Double
 
     init(_ samples: [Double]) {
-        samplesMilliseconds = samples.map(Self.rounded)
+        samplesMilliseconds = samples
         let sorted = samplesMilliseconds.sorted()
         let index = max(Int(ceil(Double(sorted.count) * 0.95)) - 1, 0)
         p95Milliseconds = sorted.isEmpty ? 0 : sorted[index]
         maximumMilliseconds = sorted.last ?? 0
-    }
-
-    private static func rounded(_ value: Double) -> Double {
-        (value * 100).rounded() / 100
     }
 
     func validate() throws {

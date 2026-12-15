@@ -18,6 +18,7 @@ extension NativePresentationBenchmarkTests {
             try? FileManager.default.removeItem(at: file)
         } }
         var cold: [Double] = []
+        var pageCounts: [Int] = []
         let host = PDFPresentationTestWindow.shared.host
         for index in 0 ..< budgets.pdf.coldSamples {
             let file = corpus[index % corpus.count]
@@ -30,6 +31,7 @@ extension NativePresentationBenchmarkTests {
             let page = try #require(presentation.document.page(at: 0))
             _ = try await fixture.renderedMark(presentation.canvasView.pdfView, page: page)
             cold.append(elapsed(since: start))
+            if index < corpus.count { pageCounts.append(presentation.pageCount) }
             presentation.invalidate()
         }
         let source = try await PDFPreparedSource.load(url)
@@ -38,38 +40,32 @@ extension NativePresentationBenchmarkTests {
         defer { presentation.invalidate() }
         try await presentation.prepare()
         let samples = try await samplePDFInput(presentation, fixture: fixture)
-        let response = samples.response
-        let anchorErrors = samples.anchorErrors
-        let period = samples.period
-        let coldMetric = NativePresentationBenchmarkMetric(cold)
-        let inputMetric = NativePresentationBenchmarkMetric(response)
-        let p99 = response.sorted()[Int(ceil(Double(response.count) * 0.99)) - 1]
-        let maximumAnchorError = anchorErrors.max() ?? .infinity
         let receipt = try PDFReadingBenchmarkReceipt(
             identity: .current(corpusHash: BenchmarkCorpusIdentity.hash(files: corpus)),
             operatingSystem: ProcessInfo.processInfo.operatingSystemVersionString,
-            displayPeriodMilliseconds: period, corpusPageCounts: [2, 20, 50],
-            cold: coldMetric, renderedResponse: inputMetric, responseP99Milliseconds: p99,
-            maximumAnchorErrorPhysicalPixels: maximumAnchorError
+            framesPerSecond: samples.framesPerSecond,
+            corpusPageCounts: pageCounts,
+            corpusBytes: corpus.map { try $0.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 },
+            cold: NativePresentationBenchmarkMetric(cold),
+            renderedResponse: NativePresentationBenchmarkMetric(samples.response),
+            anchorErrorsPhysicalPixels: samples.anchorErrors
         )
         let outputPath = try #require(environment["ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_PARTIAL_DIRECTORY"])
         let directory = URL(fileURLWithPath: outputPath)
         let output = directory.deletingLastPathComponent().appendingPathComponent("pdf-reading-latest.json")
+        print("PDF cold p95 \(receipt.cold.p95Milliseconds) ms")
+        print("PDF input p95 \(receipt.renderedResponse.p95Milliseconds) ms, p99 \(receipt.responseP99Milliseconds) ms")
+        try receipt.validate()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(receipt).write(to: output, options: .atomic)
         print("PDF reading receipt: \(output.path)")
-        print("Cold p95: \(coldMetric.p95Milliseconds) ms; input p95/p99: \(inputMetric.p95Milliseconds)/\(p99) ms")
-        #expect(coldMetric.p95Milliseconds <= budgets.pdf.coldP95Milliseconds)
-        #expect(inputMetric.p95Milliseconds <= period * budgets.interaction.responseP95DisplayPeriods)
-        #expect(p99 <= period * budgets.interaction.responseP99DisplayPeriods)
-        #expect(maximumAnchorError <= budgets.interaction.maximumAnchorErrorPhysicalPixels)
     }
 
     @MainActor
     private func readingCorpus(from source: URL) throws -> [URL] {
         var files = [source]
-        for pageCount in [20, 50] {
+        for pageCount in PDFReadingBenchmarkReceipt.corpusPages.dropFirst() {
             let document = try #require(PDFDocument(url: source))
             let template = try #require(document.page(at: 1))
             while document.pageCount < pageCount {
@@ -87,7 +83,7 @@ extension NativePresentationBenchmarkTests {
     private struct PDFInputSamples {
         let response: [Double]
         let anchorErrors: [Double]
-        let period: Double
+        let framesPerSecond: Int
     }
 
     @MainActor
@@ -136,8 +132,8 @@ extension NativePresentationBenchmarkTests {
                 ))
             }
         }
-        let period = 1000 / Double(view.window?.screen?.maximumFramesPerSecond ?? 60)
-        return PDFInputSamples(response: response, anchorErrors: anchorErrors, period: period)
+        let rate = try #require(view.window?.screen?.maximumFramesPerSecond)
+        return PDFInputSamples(response: response, anchorErrors: anchorErrors, framesPerSecond: rate)
     }
 
     private struct PDFDisplayedResponse {
@@ -176,15 +172,4 @@ extension NativePresentationBenchmarkTests {
     private func elapsed(since start: UInt64) -> Double {
         Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
     }
-}
-
-private struct PDFReadingBenchmarkReceipt: Codable {
-    let identity: ReleasePerformanceReceiptIdentity
-    let operatingSystem: String
-    let displayPeriodMilliseconds: Double
-    let corpusPageCounts: [Int]
-    let cold: NativePresentationBenchmarkMetric
-    let renderedResponse: NativePresentationBenchmarkMetric
-    let responseP99Milliseconds: Double
-    let maximumAnchorErrorPhysicalPixels: Double
 }

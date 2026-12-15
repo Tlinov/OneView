@@ -29,12 +29,28 @@ struct DocumentPagePrefetchControllerTests {
         controller.prefetchNeighbors(of: asset, visibleFrame: decodedFrame(index: 2, count: 6))
         try await waitUntil { await requests.startedFrames == [1, 3] }
 
-        controller.prefetchNeighbors(of: asset, visibleFrame: decodedFrame(index: 4, count: 6))
+        controller.prefetchNeighbors(of: asset, visibleFrame: decodedFrame(index: 5, count: 6))
         try await waitUntil { await requests.cancelledFrames == [1, 3] }
         await requests.releaseAll()
-        try await waitUntil { await requests.startedFrames.isSuperset(of: [1, 3, 5]) }
+        try await waitUntil { await requests.startedFrames == [1, 3, 4] }
+    }
 
-        #expect(await requests.startedFrames.contains(5))
+    @MainActor
+    @Test func overlappingPageRangesKeepTheirSharedNeighbor() async throws {
+        let requests = DocumentPagePrefetchRequests(blockedFrames: [1, 3])
+        let pipeline = RasterPipeline(decoder: DocumentPagePrefetchDecoder(requests: requests))
+        let controller = DocumentPagePrefetchController(pipeline: pipeline)
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/prefetch-shared.pdf"))
+        controller.prefetchNeighbors(of: asset, visibleFrame: decodedFrame(index: 2, count: 6))
+        try await waitUntil { await requests.startedFrames == [1, 3] }
+
+        controller.prefetchNeighbors(of: asset, visibleFrame: decodedFrame(index: 4, count: 6))
+        try await waitUntil { await requests.cancelledFrames == [1] }
+        await requests.releaseAll()
+        try await waitUntil { await pipeline.cachedPreview(asset, frameIndex: 3) != nil }
+        try await waitUntil { await requests.startedFrames == [1, 3, 5] }
+        #expect(await requests.cancelledFrames == [1])
+        #expect(await requests.values.count(where: { $0.frameIndex == 3 }) == 1)
     }
 
     @MainActor

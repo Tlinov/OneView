@@ -130,7 +130,7 @@ extension TextDocumentEditorIntegrationTests {
         guard let window = webView.window else {
             throw TextDocumentEditorTestError.missingWindow
         }
-        window.makeKeyAndOrderFront(nil)
+        NativeTestApplication.order(window, asKey: true)
         window.makeFirstResponder(webView)
     }
 
@@ -187,7 +187,7 @@ extension TextDocumentEditorIntegrationTests {
             defer: false
         )
         window.contentViewController = controller
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         return window
     }
 

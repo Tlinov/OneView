@@ -6,7 +6,7 @@ import Foundation
 import OneViewTestSupport
 import Testing
 
-@Suite(.serialized)
+@Suite(.serialized, .requiresDesktop)
 struct OneViewApplicationLaunchIntegrationTests {
     @MainActor
     @Test func firstOpenAfterAnEmptyLaunchTracksThePendingTarget() async throws {

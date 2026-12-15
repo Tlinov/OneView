@@ -129,7 +129,7 @@ private extension MarkdownGestureTestSupport {
         window.contentViewController = NSHostingController(
             rootView: MarkdownGestureHarness(input: input)
         )
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         window.setContentSize(NSSize(width: 620, height: 460))
         return window
     }

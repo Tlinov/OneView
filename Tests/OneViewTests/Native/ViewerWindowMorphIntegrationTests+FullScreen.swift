@@ -22,7 +22,7 @@ extension ViewerWindowMorphIntegrationTests {
             sourceGeometry: .points(CGSize(width: 700, height: 480)),
             browsingSessionID: browsingSessionID
         )
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         window.reportsFullScreen = true
         let frame = window.frame
         let preparationViewport = controller.preparationContentSize(

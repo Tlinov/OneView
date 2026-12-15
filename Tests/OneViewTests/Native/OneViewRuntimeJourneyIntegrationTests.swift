@@ -4,7 +4,7 @@ import Foundation
 @testable import OneViewApplication
 import Testing
 
-@Suite(.serialized)
+@Suite(.serialized, .requiresDesktop)
 @MainActor
 struct OneViewRuntimeJourneyIntegrationTests {
     @Test func productionViewerAndAuxiliaryWindowsProduceSchemaFourEvidence() async throws {

@@ -67,7 +67,7 @@ private extension ViewerTextNavigationTests {
             defer: false
         )
         window.contentViewController = NSHostingController(rootView: rootView)
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         window.setContentSize(NSSize(width: 860, height: 620))
         return window
     }

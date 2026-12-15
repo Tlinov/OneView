@@ -4,7 +4,7 @@ import Testing
 import WebKit
 
 extension TextDocumentEditorIntegrationTests {
-    @Test("The caret reveals one complete authored Markdown block and Escape restores its preview")
+    @Test("The caret reveals one complete authored Markdown block and Escape restores its preview", .requiresDesktop)
     func revealsTheWholeSourceBlock() async throws {
         let paragraph = "Сначала **жирный**, потом [ссылка](relative.md).\nПродолжение с [[Цель|подпись]] и `кодом`."
         let quote = "> Цитата с **акцентом**\n> и *продолжение*."

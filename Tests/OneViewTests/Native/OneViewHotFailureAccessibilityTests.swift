@@ -6,7 +6,7 @@ import Foundation
 import OneViewTestSupport
 import Testing
 
-@Suite(.serialized)
+@Suite(.serialized, .requiresDesktop)
 @MainActor
 struct OneViewHotFailureAccessibilityTests {
     @Test func replacementFailureKeepsTheCommittedSurfaceAndPublishesEvidence() async throws {

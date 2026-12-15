@@ -140,7 +140,7 @@ struct VideoPresentationIntegrationTests {
             defer: false
         )
         window.contentView = host
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         defer {
             playback.invalidate()
             window.orderOut(nil)

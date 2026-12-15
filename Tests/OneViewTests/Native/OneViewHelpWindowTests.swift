@@ -3,7 +3,7 @@ import AppKit
 @testable import OneViewApplication
 import Testing
 
-@Suite(.serialized)
+@Suite(.serialized, .requiresDesktop)
 @MainActor
 struct OneViewHelpWindowTests {
     @Test func oneReusableWindowExposesEveryAccessibleHelpSection() async throws {

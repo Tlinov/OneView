@@ -7,7 +7,7 @@ import Testing
 @Suite(.serialized)
 struct ViewerWindowChromeIntegrationTests {
     @MainActor
-    @Test func windowButtonsFollowTheSharedViewerChromeState() async throws {
+    @Test(.requiresDesktop) func windowButtonsFollowTheSharedViewerChromeState() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("window-chrome-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let generated = try PDFPresentationIntegrationTests().makeDocument()
@@ -71,7 +71,7 @@ struct ViewerWindowChromeIntegrationTests {
     }
 
     @MainActor
-    @Test func pdfChromeIsAnOverlayAndNeverMovesThePaintedDocument() async throws {
+    @Test(.requiresDesktop) func pdfChromeIsAnOverlayAndNeverMovesThePaintedDocument() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("full-bleed-pdf-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let generated = try PDFPresentationIntegrationTests().makeDocument()
@@ -214,7 +214,7 @@ struct ViewerWindowChromeIntegrationTests {
     }
 
     @MainActor
-    @Test func coldOpeningMultiPagePDFWithRememberedPageSucceedsOnFirstAttempt() async throws {
+    @Test(.requiresDesktop) func coldOpeningMultiPagePDFWithRememberedPageSucceedsOnFirstAttempt() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("cold-remembered-pdf-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -238,7 +238,7 @@ struct ViewerWindowChromeIntegrationTests {
     }
 
     @MainActor
-    @Test func pdfTextCursorDoesNotLeakThroughFloatingPageRailOverlay() async throws {
+    @Test(.requiresDesktop) func pdfTextCursorDoesNotLeakThroughFloatingPageRailOverlay() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("pdf-rail-cursor-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

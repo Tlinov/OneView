@@ -8,7 +8,7 @@ struct NativeTestApplicationTests {
     }
 
     @MainActor
-    @Test func visibleNativeEvidenceLeavesTheTestHostInTheBackground() async throws {
+    @Test func nativeWindowKeepsItsScreenWithoutTakingFocus() async throws {
         let application = NSApplication.shared
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 240, height: 160),
@@ -34,10 +34,37 @@ struct NativeTestApplicationTests {
         #expect(application.activationPolicy() == .prohibited)
         #expect(!application.isActive)
         #expect(!window.isKeyWindow)
+        if !NativeTestApplication.desktopEnabled {
+            #expect(window.alphaValue == 0)
+            #expect(window.ignoresMouseEvents)
+            #expect(window.animationBehavior == .none)
+            #expect(window.collectionBehavior.contains([.transient, .ignoresCycle]))
+        }
     }
 
     @MainActor
-    @Test func inputAcceptanceRestoresPolicyAndForegroundAfterFailure() async throws {
+    @Test(.disabled(if: NativeTestApplication.desktopEnabled))
+    func quietRunRejectsFocusEvenIfATestRequestsIt() async throws {
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 240, height: 160),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        NativeTestApplication.order(window, asKey: true)
+        do {
+            try await NativeTestApplication.withInputFocus(in: window) {}
+            Issue.record("A quiet run accepted a request for focus")
+        } catch NativeTestApplication.InputFocusError.desktopRequired {}
+        #expect(window.alphaValue == 0)
+        #expect(window.ignoresMouseEvents)
+        #expect(!window.isKeyWindow)
+        #expect(!NSApplication.shared.isActive)
+        #expect(NSApplication.shared.activationPolicy() == .prohibited)
+    }
+
+    @MainActor
+    @Test(.requiresDesktop) func inputAcceptanceRestoresPolicyAndForegroundAfterFailure() async throws {
         let application = NSApplication.shared
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 240, height: 160),

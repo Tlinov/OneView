@@ -1,10 +1,10 @@
-.PHONY: format lint source-preflight architecture-verify concurrency-verify test test-all test-tsan build app \
+.PHONY: format lint source-preflight architecture-verify concurrency-verify test test-all test-ui test-tsan build app \
 	distribution-app install default benchmark diagram-benchmark text-benchmark \
 	native-presentation-benchmark presentation-parity presentation-fidelity \
 	presentation-trace presentation-trace-evidence release-evidence-gates \
 	trace-tools-verify diagram-renderer-build diagram-renderer-verify \
 	diagram-renderer-reproducibility \
-	release-tools-verify verify verify-product release-dry-run notarize release release-verify
+	release-tools-verify verify verify-ui verify-product release-dry-run notarize release release-verify
 
 RELEASE_EVIDENCE_GATES := benchmark diagram-benchmark text-benchmark \
 	native-presentation-benchmark presentation-parity presentation-fidelity \
@@ -45,6 +45,11 @@ test:
 
 test-all:
 	./scripts/run-test-gates.py --lane all
+
+test-ui: export ONEVIEW_TEST_DESKTOP := 1
+test-ui:
+	@if [ -n "$$SUITE" ]; then ./scripts/run-test-gates.py --lane native --suite "$$SUITE"; \
+	else ./scripts/run-test-gates.py --lane native; fi
 
 test-tsan:
 	./scripts/run-test-gates.py --lane all --sanitize
@@ -180,8 +185,12 @@ diagram-renderer-reproducibility:
 
 verify: verify-product diagram-renderer-verify
 
+verify-ui release-dry-run release-verify: export ONEVIEW_TEST_DESKTOP := 1
+verify-ui: verify
+
 verify-product: source-preflight lint architecture-verify concurrency-verify trace-tools-verify release-tools-verify test-all app
-	./scripts/verify-app-runtime.sh Build/OneView.app
+	@if [ "$$ONEVIEW_TEST_DESKTOP" = 1 ]; then ./scripts/verify-app-runtime.sh Build/OneView.app; \
+	else echo "Desktop verification skipped. Run make verify-ui to launch the signed app."; fi
 
 release-dry-run: verify
 	./scripts/release-app.sh --dry-run --reuse-app

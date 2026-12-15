@@ -135,7 +135,7 @@ struct PresentationFidelityCorpusTests {
         )
         window.contentView = contentView
         window.backgroundColor = .clear
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         return window
     }
 

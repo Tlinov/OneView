@@ -158,7 +158,7 @@ private final class FormattingFixture {
             rootView: TextDocumentCanvas(presentation: presentation)
         )
         window.contentViewController = controller
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         window.contentView?.layoutSubtreeIfNeeded()
         webView = try #require(Self.findWebView(in: controller.view))
         _ = try await MermaidDiagramIntegrationHarness.waitForState(

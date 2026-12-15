@@ -5,7 +5,7 @@ import PDFKit
 import Testing
 
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .requiresDesktop)
 struct ViewerDocumentNavigationIntegrationTests {
     @Test func nativePDFReadingJourneyKeepsOneOwnerAndFocusBasedNavigation() async throws {
         let harness = try await ViewerDocumentNavigationHarness.openPDF()

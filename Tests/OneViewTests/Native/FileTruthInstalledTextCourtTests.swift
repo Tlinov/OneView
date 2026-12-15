@@ -13,7 +13,7 @@ struct FileTruthInstalledTextCourtTests {
         let viewer = ViewerModel(candidateFactory: factory.candidateFactory)
         viewer.requirePresentationMountReceipts()
         let window = mount(factory.presentation)
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         defer {
             factory.presentation.invalidate()
             window.orderOut(nil)

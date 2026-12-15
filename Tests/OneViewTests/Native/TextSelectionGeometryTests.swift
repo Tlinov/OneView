@@ -4,7 +4,7 @@ import Testing
 import WebKit
 
 extension TextDocumentEditorIntegrationTests {
-    @Test("Text selection paints only glyph runs and copies original line endings")
+    @Test("Text selection paints only glyph runs and copies original line endings", .requiresDesktop)
     func selectionLeavesPageMarginsClear() async throws {
         let source = "Первая строка\r\nA 🙂 e\u{301}\n\n" + String(repeating: "עברית текст ", count: 14) + "\rКонец"
         let doc = EditableTextDocument(url: temporaryURL(extension: "txt"), format: .source(.plain), source: source)

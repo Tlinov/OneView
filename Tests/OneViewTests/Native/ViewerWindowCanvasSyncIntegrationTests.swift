@@ -7,7 +7,7 @@ import Foundation
 import OneViewTestSupport
 import Testing
 
-@Suite(.serialized)
+@Suite(.serialized, .requiresDesktop)
 struct ViewerWindowCanvasSyncIntegrationTests {
     @MainActor
     @Test func navigationNeverFitsTheWindowAroundTheOutgoingCanvas() async throws {
@@ -37,7 +37,7 @@ struct ViewerWindowCanvasSyncIntegrationTests {
                 && viewer.catalog.count == 3
                 && findImageView(in: window.contentView)?.assetURL == fixture.firstURL
         }
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         try await waitUntil { window.isVisible }
 
         let firstFrame = window.frame
@@ -100,7 +100,7 @@ struct ViewerWindowCanvasSyncIntegrationTests {
                 && viewer.catalog.count == 3
                 && findImageViews(in: window.contentView).count == 1
         }
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         try await waitUntil { window.isVisible }
 
         let coverage = WindowTargetCoverageProbe(window: window)

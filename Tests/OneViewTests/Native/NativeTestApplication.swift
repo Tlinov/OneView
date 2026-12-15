@@ -1,7 +1,15 @@
 import AppKit
+import Testing
+
+extension Trait where Self == ConditionTrait {
+    static var requiresDesktop: Self {
+        .enabled(if: NativeTestApplication.desktopEnabled, "Needs a visible desktop. Run make test-ui.")
+    }
+}
 
 @MainActor
 enum NativeTestApplication {
+    nonisolated static let desktopEnabled = ProcessInfo.processInfo.environment["ONEVIEW_TEST_DESKTOP"] == "1"
     private static var scheduledRunLoop = false
 
     /// Keeps native evidence attached to WindowServer while the test host
@@ -23,7 +31,30 @@ enum NativeTestApplication {
 
     static func present(_ window: NSWindow) {
         prepareForVisibleEvidence()
-        window.orderFrontRegardless()
+        order(window)
+    }
+
+    /// Ordering a fixture must not start a second event loop. AppKit's run
+    /// loop changes when WebKit lays out and measures the document.
+    static func order(_ window: NSWindow, asKey: Bool = false) {
+        if !desktopEnabled {
+            let application = NSApplication.shared
+            guard application.activationPolicy() == .prohibited || application.setActivationPolicy(.prohibited) else {
+                Issue.record("Could not prevent test host activation")
+                return
+            }
+            // Keep the screen, scale and layout of a real window. Set these
+            // before ordering so even the first frame cannot cover the desktop.
+            window.animationBehavior = .none
+            window.ignoresMouseEvents = true
+            window.alphaValue = 0
+            window.collectionBehavior.formUnion([.transient, .ignoresCycle])
+            window.orderBack(nil)
+        } else if asKey {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            window.orderFrontRegardless()
+        }
     }
 
     /// Input acceptance uses an actual key window and restores the user's app
@@ -31,14 +62,11 @@ enum NativeTestApplication {
     static func withInputFocus<Result>(
         in window: NSWindow, operation: @MainActor () async throws -> Result
     ) async throws -> Result {
+        guard desktopEnabled else { throw InputFocusError.desktopRequired }
         let application = NSApplication.shared
         let previousPolicy = application.activationPolicy()
         var previousForeground = NSWorkspace.shared.frontmostApplication
-        var focusObservers: [NSObjectProtocol] = []
         defer {
-            for observer in focusObservers {
-                NotificationCenter.default.removeObserver(observer)
-            }
             let ownsForeground = NSWorkspace.shared.frontmostApplication?.processIdentifier
                 == ProcessInfo.processInfo.processIdentifier
             let restoresForeground = ownsForeground
@@ -75,17 +103,6 @@ enum NativeTestApplication {
             }
             try await Task.sleep(for: .milliseconds(5))
         }
-        let reclaimFocus: @Sendable (Notification) -> Void = { [weak window] _ in
-            MainActor.assumeIsolated {
-                guard let window, window.isVisible else { return }
-                application.activate(ignoringOtherApps: true)
-                window.makeKeyAndOrderFront(nil)
-            }
-        }
-        focusObservers = [
-            (NSApplication.didResignActiveNotification, application as AnyObject),
-            (NSWindow.didResignKeyNotification, window as AnyObject),
-        ].map { NotificationCenter.default.addObserver(forName: $0.0, object: $0.1, queue: .main, using: reclaimFocus) }
         return try await operation()
     }
 
@@ -100,7 +117,8 @@ enum NativeTestApplication {
             + "foreground=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil")"
     }
 
-    private enum InputFocusError: Error {
+    enum InputFocusError: Error {
+        case desktopRequired
         case activationPolicyRejected
         case keyWindowUnavailable(String)
     }

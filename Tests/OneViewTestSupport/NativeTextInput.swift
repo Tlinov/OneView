@@ -18,7 +18,6 @@ public func replaceAllText(
     guard let window = webView.window else {
         throw NativeTextInputError.missingWindow
     }
-    window.makeKeyAndOrderFront(nil)
     guard window.makeFirstResponder(webView) else {
         throw NativeTextInputError.rejectedFirstResponder
     }

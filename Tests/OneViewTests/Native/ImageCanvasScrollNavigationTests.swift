@@ -180,7 +180,7 @@ struct ImageCanvasScrollNavigationTests {
         let window = NSWindow(contentRect: root.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = root
         root.addSubview(view)
-        window.orderBack(nil)
+        NativeTestApplication.order(window)
         defer { window.orderOut(nil) }
         let child = ScrollConsumingView(frame: CGRect(origin: .zero, size: size))
         view.documentView = child

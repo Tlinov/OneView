@@ -131,7 +131,7 @@ private final class TextShellFixture {
             defer: false
         )
         window.contentView = presentation.canvasView
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
     }
 
     func cleanUp() {

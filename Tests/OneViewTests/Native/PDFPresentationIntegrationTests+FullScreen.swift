@@ -5,7 +5,7 @@ import Testing
 
 extension PDFPresentationIntegrationTests {
     @MainActor
-    @Test func nativeFullScreenHistoryRoundTripKeepsReadingPageAndScale() async throws {
+    @Test(.requiresDesktop) func nativeFullScreenHistoryRoundTripKeepsReadingPageAndScale() async throws {
         // The first page crosses PDFKit's reading line in the normal window;
         // fullscreen exposes all three pages and puts that line on a later one.
         let url = try makeOutlinedDocument(firstPageHeight: 240, secondPageHeight: 120, thirdPageHeight: 120)

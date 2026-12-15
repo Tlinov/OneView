@@ -145,7 +145,7 @@ struct ViewerBehaviorIntegrationTests {
             defer: false
         )
         window.contentView = preparationHost
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         let pendingMount = viewer.$pendingCandidate.sink { candidate in
             preparationHost.mount(candidate?.presentation)
         }

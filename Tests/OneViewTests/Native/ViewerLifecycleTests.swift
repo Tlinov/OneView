@@ -57,7 +57,7 @@ struct ViewerLifecycleTests {
         )
         defer { window.orderOut(nil) }
         window.contentView = presentation.surface.canvasView
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         try await replaceAllText(
             in: presentation.surface.webView,
             with: "# Saved on quit"

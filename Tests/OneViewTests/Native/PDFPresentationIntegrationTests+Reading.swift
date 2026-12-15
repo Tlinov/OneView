@@ -41,7 +41,7 @@ extension PDFPresentationIntegrationTests {
     }
 
     @MainActor
-    @Test func passwordRetriesAreEphemeralAndCancellationDoesNotPublishACandidate() async throws {
+    @Test(.requiresDesktop) func passwordRetriesAreEphemeralAndCancellationDoesNotPublishACandidate() async throws {
         let url = try makeLockedDocument()
         defer { try? FileManager.default.removeItem(at: url) }
         let prompt = PDFPasswordPrompt()

@@ -39,7 +39,7 @@ struct OneViewEmbeddingTests {
         )
         defer { window.orderOut(nil) }
         window.contentViewController = controller
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         try await waitUntil("editable text surface") {
             controller.state == .ready(url) && findWebView(in: controller.view) != nil
         }
@@ -76,7 +76,7 @@ struct OneViewEmbeddingTests {
         }
         window.contentViewController = controller
         window.setContentSize(CGSize(width: 640, height: 480))
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         try await waitUntil("editable text before save") {
             controller.state == .ready(url) && findWebView(in: controller.view) != nil
         }
@@ -131,7 +131,7 @@ struct OneViewEmbeddingTests {
         }
         window.contentViewController = controller
         window.setContentSize(CGSize(width: 640, height: 480))
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         try await waitUntil("first read-only text") {
             controller.state == .ready(firstURL) && findWebView(in: controller.view) != nil
         }
@@ -178,7 +178,7 @@ struct OneViewEmbeddingTests {
         }
         window.contentViewController = controller
         window.setContentSize(NSSize(width: 640, height: 420))
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         try await waitUntil("live SVG embedding") {
             controller.state == .ready(url) && findWebView(in: controller.view) != nil
         }

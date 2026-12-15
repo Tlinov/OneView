@@ -22,7 +22,7 @@ struct TextPresentationStagingTests {
             frame: CGRect(x: 0, y: 0, width: 720, height: 520)
         )
         let window = makeWindow(contentView: host)
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         defer {
             presentation.invalidate()
             window.orderOut(nil)
@@ -158,7 +158,7 @@ struct TextPresentationStagingTests {
             .write(to: url)
         let viewer = ViewerModel()
         let window = makeViewerWindow(viewer: viewer)
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         defer { window.orderOut(nil) }
 
         viewer.open(url)
@@ -240,7 +240,7 @@ struct TextPresentationStagingTests {
         )
         host.mount(.text(presentation))
         let window = makeWindow(contentView: host)
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         return window
     }
 

@@ -4,7 +4,7 @@ import Testing
 import WebKit
 
 extension TextDocumentEditorIntegrationTests {
-    @Test func sourcePaintsOnlyTheCaretRowOfAWrappedParagraph() async throws {
+    @Test(.requiresDesktop) func sourcePaintsOnlyTheCaretRowOfAWrappedParagraph() async throws {
         let source = "Заголовок\n" + String(repeating: "Длинный абзац с переносами. ", count: 50)
         let doc = EditableTextDocument(url: temporaryURL(extension: "txt"), format: .source(.plain), source: source)
         let (window, web) = try await MermaidDiagramIntegrationHarness.hostedWindow(for: doc)

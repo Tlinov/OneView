@@ -43,7 +43,7 @@ struct SVGPresentationIntegrationTests {
         scrollView.documentView = presentation.canvasView
         scrollView.updateImagePointSize(presentation.source.sourceGeometry.size)
         window.contentView = scrollView
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         defer {
             presentation.invalidate()
             window.orderOut(nil)

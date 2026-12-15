@@ -95,7 +95,7 @@ struct VideoCanvasTests {
             defer: false
         )
         window.contentViewController = hosting
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         defer { window.orderOut(nil) }
         try await Task.sleep(for: .milliseconds(30))
         window.contentView?.layoutSubtreeIfNeeded()
@@ -144,7 +144,7 @@ struct VideoCanvasTests {
             defer: false
         )
         window.contentViewController = hosting
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         defer { window.orderOut(nil) }
         try await Task.sleep(for: .milliseconds(30))
         window.setContentSize(CGSize(width: 2400, height: 1350))

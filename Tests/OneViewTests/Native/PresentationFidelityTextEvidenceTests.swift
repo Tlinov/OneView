@@ -45,7 +45,7 @@ func makeFidelityWindow(contentView: NSView) -> NSWindow {
     )
     window.contentView = contentView
     window.backgroundColor = .clear
-    window.orderFrontRegardless()
+    NativeTestApplication.order(window)
     return window
 }
 

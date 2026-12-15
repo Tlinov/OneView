@@ -36,7 +36,7 @@ struct MarkdownViewportMemoryTests {
         hostingView.autoresizingMask = [.width, .height]
         container.addSubview(hostingView)
         window.contentView = container
-        window.makeKeyAndOrderFront(nil)
+        NativeTestApplication.order(window, asKey: true)
         defer { window.orderOut(nil) }
         let webView = try await waitForWebView(in: hostingView)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(

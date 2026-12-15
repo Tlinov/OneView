@@ -24,7 +24,7 @@ struct ViewerMarkdownNavigationIntegrationTests {
             defer: false
         )
         window.contentViewController = NSHostingController(rootView: rootView)
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         defer { window.orderOut(nil) }
         let webView = try await waitForWebView(in: #require(window.contentView))
         let firstState = try await MermaidDiagramIntegrationHarness.waitForState(
@@ -217,7 +217,7 @@ struct ViewerMarkdownNavigationIntegrationTests {
             defer: false
         )
         window.contentViewController = NSHostingController(rootView: rootView)
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         return try await (window, waitForWebView(in: #require(window.contentView)))
     }
 
@@ -340,7 +340,7 @@ private extension ViewerMarkdownNavigationIntegrationTests {
             defer: false
         )
         window.contentViewController = NSHostingController(rootView: MarkdownPreviewHarness(input: input))
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         defer { window.orderOut(nil) }
         let webView = try await waitForWebView(in: #require(window.contentView))
         _ = try await MermaidDiagramIntegrationHarness.waitForState(

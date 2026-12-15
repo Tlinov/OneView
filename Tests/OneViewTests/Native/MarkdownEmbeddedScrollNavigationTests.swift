@@ -74,7 +74,7 @@ private extension MarkdownEmbeddedScrollNavigationTests {
             defer: false
         )
         window.contentViewController = NSHostingController(rootView: preview)
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         window.setContentSize(NSSize(width: 620, height: 460))
         return window
     }

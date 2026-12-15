@@ -166,7 +166,7 @@ private func mountedSVGWindow(for presentation: SVGPresentationController) -> NS
     host.autoresizingMask = [.width, .height]
     window.contentView = host
     host.mount(.svg(presentation))
-    window.orderFrontRegardless()
+    NativeTestApplication.order(window)
     return window
 }
 

@@ -57,7 +57,7 @@ private extension ViewerMarkdownSwipeSessionTests {
             defer: false
         )
         window.contentViewController = NSHostingController(rootView: rootView)
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         window.setContentSize(NSSize(width: 760, height: 540))
         return window
     }

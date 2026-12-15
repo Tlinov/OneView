@@ -28,7 +28,9 @@ enum MermaidDiagramIntegrationHarness {
         )
         presentation.canvasView.frame = window.contentLayoutRect
         window.contentView = presentation.canvasView
-        window.orderFrontRegardless()
+        // The editor's frame callbacks need AppKit to drive WebKit even when
+        // the suite runs without any interactive test starting the event loop.
+        NativeTestApplication.present(window)
         try await presentation.prepareReplacement(document, viewMode: viewMode)
         try await presentation.commitPreparedReplacement(document)
         let controller = NSHostingController(

@@ -40,7 +40,7 @@ final class MermaidCompatibilityHarness {
             defer: false
         )
         window.contentView = webView
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         try await navigationWaiter.load(webView, html: TextDocumentHTML.shell())
         let harness = MermaidCompatibilityHarness(
             window: window,

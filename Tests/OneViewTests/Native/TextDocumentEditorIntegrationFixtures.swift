@@ -83,7 +83,7 @@ final class TextCoordinatorFixture {
             defer: false
         )
         window.contentView = presentation.canvasView
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         let document = EditableTextDocument(
             url: FileManager.default.temporaryDirectory
                 .appendingPathComponent("oneview-link-\(UUID().uuidString).\(fileExtension)"),

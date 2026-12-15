@@ -5,7 +5,7 @@ import Foundation
 import Testing
 import UniformTypeIdentifiers
 
-@Suite(.serialized)
+@Suite(.serialized, .requiresDesktop)
 @MainActor
 struct OneViewSettingsWindowTests {
     @Test func oneReusableWindowExposesBothAccessibleTabs() async throws {

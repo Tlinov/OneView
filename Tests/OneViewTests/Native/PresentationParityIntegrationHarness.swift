@@ -22,7 +22,7 @@ final class PresentationParityWindowHarness {
         window.contentViewController = parentController
         window.setContentSize(CGSize(width: 720, height: 520))
         parentController.view.frame = window.contentView?.bounds ?? window.contentLayoutRect
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         window.contentView?.layoutSubtreeIfNeeded()
     }
 

@@ -80,7 +80,7 @@ struct PresentationTraceNavigationChannelTests {
     }
 
     @MainActor
-    @Test func measurementRequiresAnExposedDrawAndLosingExposureInvalidatesTheScope() async throws {
+    @Test(.requiresDesktop) func measurementRequiresAnExposedDrawAndLosingExposureInvalidatesTheScope() async throws {
         let files = try makeTraceRasterFiles()
         defer { try? FileManager.default.removeItem(at: files.directory) }
         let transport = TraceTestTransport()
@@ -117,7 +117,8 @@ struct PresentationTraceNavigationChannelTests {
     }
 
     @MainActor
-    @Test func hiddenAcceptedMountWaitsForExposureAndNativeDrawAndRetriesShareOneResponse() async throws {
+    @Test(.requiresDesktop)
+    func hiddenAcceptedMountWaitsForExposureAndNativeDrawAndRetriesShareOneResponse() async throws {
         let files = try makeTraceRasterFiles()
         defer { try? FileManager.default.removeItem(at: files.directory) }
         let transport = TraceTestTransport()
@@ -214,7 +215,7 @@ struct PresentationTraceNavigationChannelTests {
     }
 
     @MainActor
-    @Test func delayedRasterNavigationRepliesOnlyAfterTheExactSurfaceMount() async throws {
+    @Test(.requiresDesktop) func delayedRasterNavigationRepliesOnlyAfterTheExactSurfaceMount() async throws {
         let files = try makeTraceRasterFiles()
         let directory = files.directory
         defer { try? FileManager.default.removeItem(at: directory) }

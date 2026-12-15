@@ -33,7 +33,7 @@ struct ViewerFullBleedIntegrationTests {
         window.titleVisibility = .hidden
         window.contentViewController = hostingController
         window.setFrame(CGRect(x: 0, y: 0, width: 800, height: 500), display: false)
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         defer { window.orderOut(nil) }
         try await Task.sleep(for: .milliseconds(30))
         window.contentView?.layoutSubtreeIfNeeded()

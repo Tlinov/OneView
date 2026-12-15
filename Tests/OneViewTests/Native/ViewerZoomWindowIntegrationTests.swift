@@ -43,7 +43,7 @@ struct ViewerZoomWindowIntegrationTests {
         hostingView.frame = try #require(window.contentView).bounds
         hostingView.autoresizingMask = [.width, .height]
         window.contentView = hostingView
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         defer { window.orderOut(nil) }
 
         let firstCanvas = try await waitForZoomCanvas(in: #require(window.contentView))

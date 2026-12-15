@@ -85,7 +85,7 @@ struct SystemPreviewIntegrationTests {
             defer: false
         )
         window.contentView = host
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         host.mount(.systemPreview(presentation))
         defer {
             presentation.invalidate()
@@ -152,7 +152,7 @@ struct SystemPreviewIntegrationTests {
             defer: false
         )
         window.contentView = host
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         defer { window.orderOut(nil) }
 
         host.mount(.systemPreview(presentation))

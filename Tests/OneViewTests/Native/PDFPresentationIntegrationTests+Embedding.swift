@@ -54,7 +54,7 @@ extension PDFPresentationIntegrationTests {
 
     @MainActor
     private func verifyMountedSearchInput(_ owner: PDFPresentationController, in window: NSWindow) async throws {
-        window.makeKey()
+        NativeTestApplication.order(window, asKey: true)
         owner.openSearch()
         try await waitForPDFPreparation {
             (window.firstResponder as? NSTextView)?.isFieldEditor == true

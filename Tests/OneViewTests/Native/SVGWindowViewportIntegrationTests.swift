@@ -7,7 +7,7 @@ import Testing
 @Suite(.serialized)
 struct SVGWindowViewportIntegrationTests {
     @MainActor
-    @Test func hotShapeChangeCommitsOneDirectVectorViewportWithoutDeformation() async throws {
+    @Test(.requiresDesktop) func hotShapeChangeCommitsOneDirectVectorViewportWithoutDeformation() async throws {
         let fixture = try SVGShapeChangeFixture()
         defer { fixture.remove() }
         let viewer = ViewerModel()
@@ -51,7 +51,7 @@ struct SVGWindowViewportIntegrationTests {
             defer: false
         )
         window.contentView = presentation.canvasView
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         defer {
             presentation.invalidate()
             window.orderOut(nil)

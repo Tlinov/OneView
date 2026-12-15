@@ -80,7 +80,7 @@ struct FrozenTextNavigationTests {
         viewer.publishPendingAsset(nil)
         viewer.publishPendingCandidate(nil)
         let window = makePreparationWindow(presentation: presentation)
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         do {
             try await presentation.prepareReplacement(document)
         } catch {

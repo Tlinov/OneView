@@ -138,7 +138,7 @@ struct OneViewMenuControllerTests {
             defer: false
         )
         viewerWindow.contentView = presentation.canvasView
-        viewerWindow.makeKeyAndOrderFront(nil)
+        NativeTestApplication.order(viewerWindow, asKey: true)
         #expect(viewerWindow.makeFirstResponder(presentation.canvasView.inputSurface))
         defer { viewerWindow.orderOut(nil) }
         let viewer = ViewerModel()
@@ -185,7 +185,7 @@ struct OneViewMenuControllerTests {
             defer: false
         )
         viewerWindow.contentView = presentation.canvasView
-        viewerWindow.orderFrontRegardless()
+        NativeTestApplication.order(viewerWindow)
         defer { viewerWindow.orderOut(nil) }
         let viewer = ViewerModel()
         viewer.publishState(.presented(ImageAsset(url: fixture.url), .svg(presentation)))
@@ -198,7 +198,7 @@ struct OneViewMenuControllerTests {
             defer: false
         )
         textWindow.contentView = textResponder
-        textWindow.makeKeyAndOrderFront(nil)
+        NativeTestApplication.order(textWindow, asKey: true)
         #expect(textWindow.makeFirstResponder(textResponder))
         defer { textWindow.orderOut(nil) }
         let controller = OneViewMenuController(

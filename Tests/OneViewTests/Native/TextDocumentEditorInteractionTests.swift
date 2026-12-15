@@ -64,7 +64,7 @@ extension TextDocumentEditorIntegrationTests {
             "return String(document.querySelector('.cm-content') === document.activeElement);"
         )
         #expect(initialFocus == "false")
-        window.makeKeyAndOrderFront(nil)
+        NativeTestApplication.order(window, asKey: true)
         #expect(window.makeFirstResponder(editor))
         _ = try await MermaidDiagramIntegrationHarness.callAsync(
             webView,
@@ -150,7 +150,7 @@ extension TextDocumentEditorIntegrationTests {
         #expect(try await currentSource(in: webView) == expected)
     }
 
-    @Test("Native copy, cut, and paste commands use the one editor selection")
+    @Test("Native copy, cut, and paste commands use the one editor selection", .requiresDesktop)
     func nativeClipboardCommandsUseTheCanonicalSelection() async throws {
         let source = "Clipboard Привет 世界 \(UUID().uuidString)"
         let replacement = "Вставлено 世界 \(UUID().uuidString)"

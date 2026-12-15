@@ -88,7 +88,7 @@ struct SVGCanvasInteractionTests {
             defer: false
         )
         window.contentView = scrollView
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         defer {
             canvas.invalidateInteractionRouting()
             window.orderOut(nil)
@@ -133,7 +133,7 @@ struct SVGCanvasInteractionTests {
         #expect(webView.bounds.origin == webOrigin)
     }
 
-    @Test func commandCopyFromTheRealWebSubviewWritesExactSourceAndStopsAfterInvalidation() throws {
+    @Test(.requiresDesktop) func commandCopyFromTheRealWebSubviewWritesExactSourceAndStopsAfterInvalidation() throws {
         let fixture = try ScriptedSVGFixture()
         defer { fixture.cleanUp() }
         let source = try SVGPreparedSourceLoader.loadSynchronously(fixture.url)
@@ -145,7 +145,7 @@ struct SVGCanvasInteractionTests {
             defer: false
         )
         window.contentView = presentation.canvasView
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         defer {
             presentation.invalidate()
             NSPasteboard.general.clearContents()

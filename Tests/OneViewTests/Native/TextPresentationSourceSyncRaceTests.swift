@@ -67,7 +67,7 @@ struct TextPresentationSourceSyncRaceTests {
             defer: false
         )
         window.contentView = host
-        window.orderFrontRegardless()
+        NativeTestApplication.order(window)
         return window
     }
 }

@@ -33,7 +33,7 @@ extension TextDocumentBridgeCoordinator {
                 documentID: documentID
             )
         case "compositionEnded":
-            if body["documentID"] as? String == activeDocumentID { compositionEnded() }
+            if body["documentID"] as? String == activeDocumentID { activeDocument?.scheduleAutosave() }
         case "sourceChanged":
             receiveSourceChange(body, in: webView)
         case "visibleDocumentChanged":

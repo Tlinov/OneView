@@ -31,6 +31,7 @@ struct ReleasePerformanceBudgetsTests {
         #expect(budgets.text.warmInputP95Milliseconds == 16)
         #expect(budgets.text.warmViewportP95Milliseconds == 100)
         #expect(budgets.text.oneMiBInputP95Milliseconds == 33)
+        #expect(budgets.text.eightMiBEditP95Milliseconds == 4)
         #expect(budgets.diagram.coldP95Milliseconds == 1200)
         #expect(budgets.diagram.warmP95Milliseconds == 100)
         #expect(budgets.diagram.cacheP95Milliseconds == 100)

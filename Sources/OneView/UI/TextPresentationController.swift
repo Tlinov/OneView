@@ -27,7 +27,6 @@ package final class TextPresentationController: ObservableObject {
         let document: EditableTextDocument
         let candidate: TextDocumentBridgeCandidate
         let allowsEditing: Bool
-        let replaceSourceOverride: (@MainActor (String) -> Bool)?
     }
 
     private struct PreparationFlight {
@@ -43,9 +42,9 @@ package final class TextPresentationController: ObservableObject {
     private var requestedAllowsEditing = true
     private var editTransitionIsActive = false
     private var rendererUpdateWasDeferred = false
-    private var activeReplaceSourceOverride: (@MainActor (String) -> Bool)?
     private var sourceSyncTask: Task<Void, Never>?
     private var sourceSyncRevision: UInt64 = 0
+    private var syncingDocumentRevision: Int?
     var formattingTasks: [UUID: Task<Void, Never>] = [:]
     var formattingTail: Task<Void, Never>?
     var formattingTailID: UUID?
@@ -92,8 +91,7 @@ package final class TextPresentationController: ObservableObject {
     func prepareReplacement(
         _ nextDocument: EditableTextDocument,
         allowsEditing: Bool = true,
-        viewMode: TextDocumentViewMode = .automatic,
-        replaceSourceOverride: (@MainActor (String) -> Bool)? = nil
+        viewMode: TextDocumentViewMode = .automatic
     ) async throws {
         guard !isInvalidated else { throw CancellationError() }
         if let terminalSessionFailure { throw terminalSessionFailure }
@@ -106,8 +104,7 @@ package final class TextPresentationController: ObservableObject {
         let update = TextDocumentSurfaceUpdate(
             nextDocument,
             allowsEditing: allowsEditing,
-            viewMode: viewMode,
-            replaceSourceOverride: replaceSourceOverride
+            viewMode: viewMode
         )
         let flightID = UUID()
         let protectsCommittedFrame = document != nil
@@ -146,8 +143,7 @@ package final class TextPresentationController: ObservableObject {
             preparedReplacement = PreparedReplacement(
                 document: nextDocument,
                 candidate: candidate,
-                allowsEditing: allowsEditing,
-                replaceSourceOverride: replaceSourceOverride
+                allowsEditing: allowsEditing
             )
         } catch {
             if preparationFlight?.id == flightID { preparationFlight = nil }
@@ -197,7 +193,6 @@ package final class TextPresentationController: ObservableObject {
         rendererUpdateWasDeferred = false
         viewMode = replacement.candidate.document.viewMode
         document = nextDocument
-        activeReplaceSourceOverride = replacement.replaceSourceOverride
         preparedReplacement = nil
         surface.completeCandidate(
             replacement.candidate,
@@ -272,8 +267,7 @@ package final class TextPresentationController: ObservableObject {
         let update = TextDocumentSurfaceUpdate(
             document,
             allowsEditing: allowsEditing,
-            viewMode: viewMode,
-            replaceSourceOverride: activeReplaceSourceOverride
+            viewMode: viewMode
         )
         let requiresRendererUpdate = surface.updateActive(
             update,
@@ -285,6 +279,8 @@ package final class TextPresentationController: ObservableObject {
         }
         guard requiresRendererUpdate || rendererUpdateWasDeferred else { return }
         rendererUpdateWasDeferred = false
+        if sourceSyncTask != nil, syncingDocumentRevision == document.sourceRevision { return }
+        syncingDocumentRevision = document.sourceRevision
         sourceSyncRevision &+= 1
         let revision = sourceSyncRevision
         sourceSyncTask?.cancel()
@@ -297,8 +293,7 @@ package final class TextPresentationController: ObservableObject {
                 try await prepareReplacement(
                     document,
                     allowsEditing: allowsEditing,
-                    viewMode: viewMode,
-                    replaceSourceOverride: activeReplaceSourceOverride
+                    viewMode: viewMode
                 )
                 try Task.checkCancellation()
                 guard sourceSyncRevision == revision else {
@@ -310,8 +305,7 @@ package final class TextPresentationController: ObservableObject {
                     TextDocumentSurfaceUpdate(
                         document,
                         allowsEditing: allowsEditing,
-                        viewMode: viewMode,
-                        replaceSourceOverride: activeReplaceSourceOverride
+                        viewMode: viewMode
                     ),
                     behavior: behavior
                 )
@@ -343,8 +337,6 @@ package extension TextPresentationController {
             guard !isInvalidated, terminalSessionFailure == nil else { return false }
         }
         let synchronized = await surface.synchronizeActiveSource(
-            modelSource: document.source,
-            modelSourceRevision: document.sourceRevision,
             freezing: freezing
         )
         guard !isInvalidated, self.document === document else { return false }

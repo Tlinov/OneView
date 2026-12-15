@@ -1,3 +1,4 @@
+import { bridgeVersion } from "./src/TextDocumentEditorSupport.js"
 import { build } from 'esbuild'
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
@@ -14,46 +15,6 @@ const runtimeEntry = resolve(outDir, 'text-document-runtime.min.js')
 const shellSourceFile = resolve(here, 'src/TextDocumentShell.html')
 const shellFile = resolve(outDir, 'text-document-shell.html')
 const officialMermaidFile = resolve(outDir, 'mermaid.min.js')
-const sourceFiles = [
-  'build.mjs',
-  'verify.mjs',
-  'package.json',
-  'package-lock.json',
-  'src/BeautifulMermaidWorker.js',
-  'src/MarkdownReferencePresentation.js',
-  'src/MarkdownReferenceResolver.js',
-  'src/MermaidDiagramRenderer.js',
-  'src/BeautifulMermaidWorkerHost.js',
-  'src/MermaidCompatibility.js',
-  'src/MermaidCompatibilityDialects.js',
-  'src/MermaidRenderSupport.js',
-  'src/MermaidSVGCache.js',
-  'src/MermaidSVGPolicy.js',
-  'src/TextDocumentEditor.js',
-  'src/TextDocumentEditorConfiguration.js',
-  'src/TextDocumentEditorSupport.js',
-  'src/TextDocumentEditingLifecycle.js',
-  'src/TextDocumentFormatting.js',
-  'src/TextDocumentGutterNavigation.js',
-  'src/TextDocumentHighlighting.js',
-  'src/TextDocumentLivePreview.js',
-  'src/TextDocumentMath.js',
-  'src/TextDocumentPreviewWidgets.js',
-  'src/MarkdownWikiLinks.js',
-  'src/TextDocumentLineEndings.js',
-  'src/TextDocumentProse.js',
-  'src/TextDocumentReading.js',
-  'src/TextDocumentScrolling.js',
-  'src/TextDocumentSelection.js',
-  'src/TextDocumentTables.js',
-  'src/TextDocumentRuntime.js',
-  'src/TextDocumentShell.html',
-  'src/TextDocumentTransactionLifecycle.js',
-  'src/TextDocumentViewportLifecycle.js',
-  'src/TextLanguageRegistry.js',
-  'src/TextStructuredLanguages.js',
-]
-
 const packageLock = JSON.parse(await readFile(resolve(here, 'package-lock.json'), 'utf8'))
 const beautifulPkg = JSON.parse(await readFile(resolve(here, 'node_modules/beautiful-mermaid/package.json'), 'utf8'))
 const beautifulLock = packageLock.packages?.['node_modules/beautiful-mermaid']
@@ -77,17 +38,6 @@ await copyFile(shellSourceFile, shellFile)
 for (const name of await readdir(outDir)) {
   if (name.startsWith('text-document-') && name.endsWith('.js')) await rm(resolve(outDir, name))
 }
-for (const obsolete of [
-  'markdown-document-bridge.min.js',
-  'markdown-live-editor.min.js',
-  'markdown-live-editor.min.js.sha256',
-  'marked.min.js',
-  'marked.min.js.sha256',
-  'beautiful-mermaid-worker.metadata.json',
-]) {
-  await rm(resolve(outDir, obsolete), { force: true })
-}
-
 const controllerBuild = await build({
   entryPoints: [resolve(here, 'src/MermaidDiagramRenderer.js')],
   outfile: controllerFile,
@@ -174,6 +124,15 @@ const packageVersions = Object.fromEntries(packageNames.map(name => {
 }))
 await writeLicenseReceipt(packageNames)
 
+const sourceFiles = [
+  'package.json',
+  'package-lock.json',
+  ...(await readdir(here)).filter(name => name.endsWith('.mjs')),
+  relative(here, shellSourceFile),
+  ...[...allInputs].map(canonicalInputPath)
+    .filter(input => !input.includes('/node_modules/'))
+    .map(input => relative(here, resolve(repoRoot, input))),
+].sort()
 const sourceArtifacts = await Promise.all(sourceFiles.map(async artifact => {
   const data = await readFile(resolve(here, artifact))
   return { artifact: `scripts/diagram-renderer/${artifact}`, bytes: data.length, sha256: hash(data) }
@@ -187,7 +146,7 @@ const metadata = {
   upstream,
   packageVersions,
   runtime: {
-    protocolVersion: 8,
+    protocolVersion: bridgeVersion,
     entry: 'text-document-runtime.min.js',
     format: 'esm',
     splitting: true,

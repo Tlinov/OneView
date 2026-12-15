@@ -327,7 +327,7 @@ private struct TextZoomHarness: View {
             isEditable: true,
             command: controls.command,
             windowScaler: windowScaler,
-            replaceSource: document.replaceSource
+            replaceSource: { document.replaceSource($0) }
         )
         .ignoresSafeArea()
     }

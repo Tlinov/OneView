@@ -22,7 +22,7 @@ struct MarkdownViewportMemoryTests {
             documentURL: document.url,
             viewportMemory: memory,
             isEditable: true,
-            replaceSource: document.replaceSource
+            replaceSource: { document.replaceSource($0) }
         ))
         hostingView.sizingOptions = []
         let window = NSWindow(

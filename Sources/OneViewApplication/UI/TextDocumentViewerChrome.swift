@@ -19,12 +19,10 @@ private let textFormattingLabelKeys = [
 
 struct TextDocumentViewerChrome: View {
     @ObservedObject var presentation: TextPresentationController
-    let asset: ImageAsset
     @ObservedObject private var inputState: TextDocumentWebView
 
-    init(presentation: TextPresentationController, asset: ImageAsset) {
+    init(presentation: TextPresentationController) {
         self.presentation = presentation
-        self.asset = asset
         inputState = presentation.inputState
     }
 
@@ -70,11 +68,11 @@ struct TextDocumentViewerChrome: View {
 
     private var headingMenu: some View {
         Menu {
-            formatMenuItem(.paragraph, key: "text.format.paragraph")
+            formatMenuItem(.paragraph)
             Divider()
-            formatMenuItem(.heading1, key: "text.format.heading1")
-            formatMenuItem(.heading2, key: "text.format.heading2")
-            formatMenuItem(.heading3, key: "text.format.heading3")
+            formatMenuItem(.heading1)
+            formatMenuItem(.heading2)
+            formatMenuItem(.heading3)
         } label: {
             HStack(spacing: 3) {
                 Text("H")
@@ -92,8 +90,8 @@ struct TextDocumentViewerChrome: View {
 
     private var codeMenu: some View {
         Menu {
-            formatMenuItem(.inlineCode, key: "text.format.inline_code")
-            formatMenuItem(.codeBlock, key: "text.format.code_block")
+            formatMenuItem(.inlineCode)
+            formatMenuItem(.codeBlock)
         } label: {
             HStack(spacing: 3) {
                 Text("</>")
@@ -111,9 +109,9 @@ struct TextDocumentViewerChrome: View {
 
     private var listMenu: some View {
         Menu {
-            formatMenuItem(.unorderedList, key: "text.format.unordered_list")
-            formatMenuItem(.orderedList, key: "text.format.ordered_list")
-            formatMenuItem(.taskList, key: "text.format.task_list")
+            formatMenuItem(.unorderedList)
+            formatMenuItem(.orderedList)
+            formatMenuItem(.taskList)
         } label: {
             HStack(spacing: 3) {
                 Image(systemName: "list.bullet")
@@ -144,10 +142,9 @@ struct TextDocumentViewerChrome: View {
     }
 
     private func formatMenuItem(
-        _ command: TextDocumentFormattingCommand,
-        key: String
+        _ command: TextDocumentFormattingCommand
     ) -> some View {
-        Button(OneViewL10n.string(key)) {
+        Button(formattingLabel(command)) {
             presentation.applyFormatting(command)
         }
     }
@@ -302,11 +299,11 @@ private struct TextDocumentSaveStatusButton: View {
             saveButton(
                 symbol: "circle.fill",
                 size: 8,
-                tint: .white.opacity(0.72),
+                tint: .primary.opacity(0.72),
                 help: OneViewL10n.string("text.save")
             )
         case let .failed(message):
-            saveButton(symbol: "exclamationmark.triangle.fill", size: 12, tint: .yellow, help: message)
+            saveButton(symbol: "exclamationmark.triangle.fill", size: 12, tint: .orange, help: message)
         }
     }
 
@@ -331,19 +328,10 @@ struct TextDocumentWordCount: View {
     @ObservedObject var document: EditableTextDocument
 
     var body: some View {
-        Text(OneViewL10n.string("text.word_count", wordCount))
+        Text(OneViewL10n.string("text.word_count", document.wordCount))
             .font(.system(size: 12, weight: .medium, design: .rounded))
             .foregroundStyle(.secondary)
             .monospacedDigit()
-            .accessibilityLabel(OneViewL10n.string("text.word_count", wordCount))
-    }
-
-    private var wordCount: Int {
-        Self.count(in: document.source)
-    }
-
-    nonisolated static func count(in source: String) -> Int {
-        source.split(whereSeparator: \Character.isWhitespace).count
     }
 }
 

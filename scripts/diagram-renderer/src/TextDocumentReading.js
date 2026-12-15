@@ -1,3 +1,4 @@
+import { languageExtension, presentationExtensions } from "./TextDocumentEditorConfiguration.js";
 import { markdownMarkerEnd } from "./TextDocumentLivePreview.js";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
@@ -13,7 +14,7 @@ export async function setDocumentView(editor, mode, id) {
   if (!["automatic", "source"].includes(mode) || id !== editor.context?.documentID) return false;
   const request = ++editor.viewModeRequest;
   if (mode === editor.displayMode) return true;
-  const language = await editor.languageExtension(editor.profile, mode);
+  const language = await languageExtension(editor, editor.profile, mode);
   if (mode === "automatic" && (readsMarkdown(editor.profile) || readsLatex(editor.profile))) {
     await ensureMathEngine(editor.view.state.doc.toString());
   }
@@ -25,7 +26,7 @@ export async function setDocumentView(editor, mode, id) {
   editor.displayMode = mode;
   editor.localRenderToken++;
   const effects = [editor.presentationCompartment.reconfigure(
-    editor.presentationExtensions(editor.profile, language, editor.vocabulary, mode, doc)
+    presentationExtensions(editor, editor.profile, language, editor.vocabulary, mode, doc)
   ), prose.changes ? scroll.map(prose.changes) : scroll];
   if (prose.effects) effects.push(...prose.effects);
   editor.view.dispatch({ changes: prose.changes, effects, annotations: Transaction.addToHistory.of(false) });
@@ -64,7 +65,7 @@ export async function restoreReadingPosition(editor, location) {
   // can be taller than the estimate, particularly for a formatted heading.
   let stable = 0;
   for (let frame = 0; frame < 12; frame++) {
-    await editor.waitForNativeViewportTurn();
+    await editor.viewport.waitForNativeViewportTurn();
     if (id !== editor.context?.documentID || token !== editor.readingScrollRequest) return false;
     const line = mountedLine(view, position);
     if (!line) continue;

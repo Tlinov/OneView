@@ -1,17 +1,18 @@
+import { applyFormatting } from "./TextDocumentFormatting.js";
 import { editorPosition } from "./TextDocumentProse.js";
 import { stepGutterLines } from "./TextDocumentGutterNavigation.js";
 import { smoothScrollDocument, cancelSmoothDocumentScroll } from "./TextDocumentScrolling.js";
 import { displayedSelection, setDocumentView, jumpToHeading, readingPosition, restoreReadingPosition } from "./TextDocumentReading.js";
 import { TextDocumentEditor } from "./TextDocumentEditor.js";
 
-import { bridgeVersion as BRIDGE_VERSION } from "./TextDocumentEditorSupport.js";
+import { bridgeVersion as BRIDGE_VERSION, validateVocabulary } from "./TextDocumentEditorSupport.js";
 const root = document.getElementById("document-editor");
 const assets = Object.freeze({
   beautifulWorkerURL: new URL("./beautiful-mermaid-worker.min.js", import.meta.url).href,
   officialMermaidURL: new URL("./mermaid.min.js", import.meta.url).href,
 });
 
-if (!root || !globalThis.MermaidDiagramRenderer || !assets) {
+if (!root || !globalThis.MermaidDiagramRenderer) {
   throw new Error("OneView text runtime shell is incomplete");
 }
 
@@ -23,7 +24,7 @@ const editor = new TextDocumentEditor({ parent: root, diagramRenderer: renderer,
 
 async function prepareDocument(rawPayload) {
   const payload = validate(rawPayload);
-  return editor.prepareDocument(payload);
+  return editor.transactions.prepareDocument(payload);
 }
 
 function validate(payload) {
@@ -58,42 +59,6 @@ function validate(payload) {
   return { ...payload, viewMode, vocabulary: validateVocabulary(payload.vocabulary) };
 }
 
-function validateVocabulary(raw) {
-  const keys = [
-    "taskMarkComplete",
-    "taskMarkIncomplete",
-    "imageUnavailable",
-    "diagramFailureTitle",
-    "diagramFailureMessage",
-    "diagramOpenSource",
-    "diagramShowSource",
-    "diagramTitle",
-    "diagramDescriptionBeautiful",
-    "diagramDescriptionOfficial",
-  ];
-  const phraseKeys = [
-    "Control character",
-    "Selection deleted",
-    "current match",
-    "on line",
-  ];
-  if (!raw || raw.version !== 1
-      || keys.some((key) => typeof raw[key] !== "string" || raw[key].length === 0)
-      || !raw.codeMirrorPhrases
-      || phraseKeys.some((key) => typeof raw.codeMirrorPhrases[key] !== "string"
-        || raw.codeMirrorPhrases[key].length === 0)) {
-    const error = new TypeError("Text renderer vocabulary is invalid");
-    error.code = "invalid_vocabulary";
-    throw error;
-  }
-  const vocabulary = Object.fromEntries(keys.map((key) => [key, raw[key]]));
-  vocabulary.version = raw.version;
-  vocabulary.codeMirrorPhrases = Object.freeze(Object.fromEntries(
-    phraseKeys.map((key) => [key, raw.codeMirrorPhrases[key]])
-  ));
-  return Object.freeze(vocabulary);
-}
-
 function inspect() {
   const editorState = editor.inspect();
   const rendererState = renderer.inspect();
@@ -109,8 +74,8 @@ function inspect() {
     revision: editor.pendingRevision,
     pendingRevision: editor.pendingRevision,
     committedRevision: editor.committedRevision,
-    preparedDocumentID: editor.preparedDocument?.payload.documentID || "",
-    installedDocumentID: editor.installedDocument?.candidate.payload.documentID || "",
+    preparedDocumentID: editor.transactions.preparedDocument?.payload.documentID || "",
+    installedDocumentID: editor.transactions.installedDocument?.candidate.payload.documentID || "",
     commitCount: editor.commitCount,
     source: editor.source,
     pending: editor.pendingRevision !== editor.committedRevision,
@@ -141,7 +106,7 @@ function inspect() {
     renderer: rendererState,
     editor: editorState,
     language: editor.languageRegistry.inspect(),
-    cmEditorCount: root.querySelectorAll(".cm-editor").length,
+    cmEditorCount: editorState.editorCount,
     lastError: editor.lastError,
     vocabulary: editor.vocabulary,
     resourceURLs: performance.getEntriesByType("resource").map((entry) => entry.name),
@@ -158,17 +123,19 @@ function svgForBlock(index) {
 const bridge = Object.freeze({
   version: BRIDGE_VERSION,
   prepareDocument,
-  installPreparedDocument: (revision) => editor.installPreparedDocument(revision),
-  acknowledgeCommit: (revision) => editor.acknowledgeCommit(revision),
-  finalizeCommit: (revision) => editor.finalizeCommit(revision),
-  rollbackCommit: (revision) => editor.rollbackCommit(revision),
-  discardPreparedDocument: (revision) => editor.discardPreparedDocument(revision),
+  installPreparedDocument: (revision) => editor.transactions.installPreparedDocument(revision),
+  acknowledgeCommit: (revision) => editor.transactions.acknowledgeCommit(revision),
+  finalizeCommit: (revision) => editor.transactions.finalizeCommit(revision),
+  rollbackCommit: (revision) => editor.transactions.rollbackCommit(revision),
+  discardPreparedDocument: (revision) => editor.transactions.discardPreparedDocument(revision),
   inspect,
   activeDocumentID: () => editor.context?.documentID,
-  snapshot: (id, freezing) => {
+  snapshot: (id, freezing, knownRevision) => {
     if (id !== editor.context?.documentID) return null;
     if (freezing) editor.setEditingEnabled(false);
-    return { documentID: id, revision: editor.committedRevision, source: editor.source, composing: editor.view.composing };
+    const revision = editor.committedRevision;
+    const source = revision === knownRevision ? undefined : editor.source;
+    return { documentID: id, revision, source, composing: editor.view.composing };
   },
   setDocumentView: (mode, id) => setDocumentView(editor, mode, id),
   displayedSelection: () => displayedSelection(editor),
@@ -178,12 +145,12 @@ const bridge = Object.freeze({
   selectAll: () => editor.selectAll(),
   undo: () => editor.undo(),
   redo: () => editor.redo(),
-  prepareViewport: (payload) => editor.prepareViewport(payload),
-  commitViewport: (revision) => editor.commitViewport(revision),
-  viewportState: () => editor.viewportState(),
+  prepareViewport: (payload) => editor.viewport.prepareViewport(payload),
+  commitViewport: (revision) => editor.viewport.commitViewport(revision),
+  viewportState: () => editor.viewport.viewportState(),
   setEditingEnabled: (enabled) => editor.setEditingEnabled(enabled),
   find: (query, backwards = false) => editor.find(query, backwards),
-  applyFormatting: (command, documentID) => editor.applyFormatting(command, documentID),
+  applyFormatting: (command, documentID) => applyFormatting(editor, command, documentID),
   revealSource: (position) => editor.revealSource(editorPosition(editor.view.state, position)),
   stepGutterLines: (steps, clientX, clientY) => stepGutterLines(editor.view, steps, clientX, clientY),
   smoothScrollBy: (deltaY, clientX, clientY) => smoothScrollDocument(editor.view, deltaY, clientX, clientY),

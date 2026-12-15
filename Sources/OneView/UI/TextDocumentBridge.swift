@@ -1,7 +1,7 @@
 import Foundation
 
 enum TextDocumentBridge {
-    static let protocolVersion = 8
+    static let protocolVersion = 9
     private static let diagnosticCodes: Set<String> = [
         "acknowledge_status_mismatch",
         "bridge_internal",
@@ -107,6 +107,13 @@ struct TextDocumentBridgeDocument {
         self.resourceBaseURL = resourceBaseURL
         self.isEditable = isEditable
         self.vocabulary = vocabulary
+    }
+
+    func arguments(for operation: String) -> [String: Any] {
+        if operation == "prepareDocument" {
+            return ["operation": operation, "payload": bridgePayload]
+        }
+        return ["operation": operation, "revision": revision]
     }
 
     var bridgePayload: [String: Any] {

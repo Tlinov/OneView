@@ -3,7 +3,16 @@ import { clamp, validateViewportPayload } from "./TextDocumentEditorSupport.js";
 const VIEWPORT_MEASURE_RETRY_INTERVAL_MS = 16;
 const VIEWPORT_MEASURE_RETRY_LIMIT = 119;
 
-class TextDocumentViewportMethods {
+export class TextDocumentViewport {
+  constructor(view, parent) {
+    this.view = view;
+    this.parent = parent;
+    this.preparedViewport = null;
+    this.appliedViewportRevision = 0;
+    this.cameraRemainder = { x: 0, y: 0 };
+    this.initializeViewport();
+  }
+
   prepareViewport(rawPayload) {
     const payload = validateViewportPayload(rawPayload);
     if (payload.revision <= this.appliedViewportRevision) {
@@ -57,19 +66,10 @@ class TextDocumentViewportMethods {
     return prepared.promise;
   }
 
-  async waitForNativeViewportTurn() {
-    await new Promise((resolve) => {
-      let finished = false;
-      const finish = () => {
-        if (finished) return;
-        finished = true;
-        resolve();
-      };
-      const frame = requestAnimationFrame(finish);
-      setTimeout(() => {
-        cancelAnimationFrame(frame);
-        finish();
-      }, 50);
+  waitForNativeViewportTurn() {
+    return new Promise(resolve => {
+      const frame = requestAnimationFrame(() => { clearTimeout(timeout); resolve(); });
+      const timeout = setTimeout(() => { cancelAnimationFrame(frame); resolve(); }, 50);
     });
   }
 
@@ -254,15 +254,6 @@ class TextDocumentViewportMethods {
     this.preparedViewport = null;
     prepared.resolve({ status: "stale", ...this.viewportState() });
   }
-
-}
-
-export const textDocumentViewportMethods = extensionMethods(TextDocumentViewportMethods);
-
-function extensionMethods(type) {
-  const descriptors = Object.getOwnPropertyDescriptors(type.prototype);
-  delete descriptors.constructor;
-  return descriptors;
 }
 
 function subpixelRemainder(value) {

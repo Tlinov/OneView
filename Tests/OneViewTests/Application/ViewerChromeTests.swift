@@ -38,11 +38,6 @@ struct ViewerChromeTests {
         #expect(ViewerFileHeader.compactPositionLabel(context: nil) == nil)
     }
 
-    @Test func textChromeCountsVisibleWords() {
-        #expect(TextDocumentWordCount.count(in: "Heading\nBold italic") == 3)
-        #expect(TextDocumentWordCount.count(in: "  \n\t") == 0)
-    }
-
     @MainActor
     @Test func aSingleFileDoesNotShowAnAmbiguousOneOfOneCounter() {
         let context = ViewerModel.VisibleFileContext(

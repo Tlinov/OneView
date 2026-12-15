@@ -41,6 +41,7 @@ struct TextReleasePerformanceBudget: Codable, Equatable {
     let warmInputP95Milliseconds: Double
     let warmViewportP95Milliseconds: Double
     let oneMiBInputP95Milliseconds: Double
+    let eightMiBEditP95Milliseconds: Double
 }
 
 struct DiagramReleasePerformanceBudget: Codable, Equatable {
@@ -137,6 +138,7 @@ enum ReleasePerformanceBudgets {
             manifest.text.warmInputP95Milliseconds,
             manifest.text.warmViewportP95Milliseconds,
             manifest.text.oneMiBInputP95Milliseconds,
+            manifest.text.eightMiBEditP95Milliseconds,
             manifest.diagram.coldP95Milliseconds,
             manifest.diagram.warmP95Milliseconds,
             manifest.diagram.cacheP95Milliseconds,

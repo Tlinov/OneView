@@ -1,3 +1,4 @@
+import { previewMarkers, hasDiagramFence } from "./TextDocumentPreviewIndex.js";
 import { syntaxTree } from "@codemirror/language";
 import { StateField } from "@codemirror/state";
 import { activeSourceBlocks, showsSource, sourceInteraction } from "./TextDocumentSourceBlocks.js";
@@ -22,11 +23,13 @@ import {
   makeBlockMathDecoration,
   makeInlineMathDecoration,
   overlapsActiveSource,
-  scanDisplayMathBlocks,
+  markdownDisplayMath,
+  latexDisplayMath,
   scanInlineMathInLine,
 } from "./TextDocumentMath.js";
 
 export function livePreviewExtension(editor, vocabulary, standalone = false, isLatex = false) {
+  const math = isLatex ? latexDisplayMath : markdownDisplayMath;
   const blockDecorations = StateField.define({
     // The candidate owns its diagrams only after the editor installs its state.
     create: () => Decoration.none,
@@ -36,6 +39,7 @@ export function livePreviewExtension(editor, vocabulary, standalone = false, isL
       }
       if (
         transaction.docChanged || transaction.reconfigured
+        || (!standalone && transaction.startState.field(math, false) !== transaction.state.field(math))
         || transaction.effects.some((effect) => effect.is(editor.refreshPreviewEffect))
         || transaction.startState.field(activeSourceBlocks, false) !== transaction.state.field(activeSourceBlocks, false)
         || (standalone && (transaction.startState.readOnly !== transaction.state.readOnly ||
@@ -68,25 +72,25 @@ export function livePreviewExtension(editor, vocabulary, standalone = false, isL
       }
     }
   }, { decorations: (plugin) => plugin.decorations });
-  return [blockDecorations, inlineDecorations];
+  return [previewMarkers, math, blockDecorations, inlineDecorations];
 }
 
 export function mermaidBlocks(state, profile) {
   if (profile.kind === "mermaid") {
     return [{ index: 0, from: 0, to: state.doc.length, source: state.doc.toString() }];
   }
-  if (profile.kind !== "markdown") return [];
+  if (profile.kind !== "markdown" || !hasDiagramFence(state)) return [];
 
   const blocks = [];
   syntaxTree(state).iterate({
     enter(node) {
       if (node.name !== "FencedCode") return;
-      const authored = state.sliceDoc(node.from, node.to);
-      const lines = authored.split(/\r\n?|\n/u);
-      const opening = lines[0]?.match(/^\s*(`{3,}|~{3,})\s*([^\s`]*)/u);
-      if (opening?.[2]?.toLocaleLowerCase() !== "mermaid") return;
-      const source = lines.slice(1, lines.length > 1 ? -1 : undefined).join("\n");
+      const fence = node.node;
+      const info = fence.getChild("CodeInfo");
+      if (!info || !/^mermaid(?:\s|$)/iu.test(state.sliceDoc(info.from, info.to).trim())) return false;
+      const source = fence.getChildren("CodeText").map(line => state.doc.sliceString(line.from, line.to)).join("");
       blocks.push({ index: blocks.length, from: node.from, to: node.to, source });
+      return false;
     },
   });
   return blocks;
@@ -96,7 +100,7 @@ function buildDecorations(view, editor, vocabulary, isLatex = false) {
   const state = view.state;
   const sourceBlocks = state.field(activeSourceBlocks, false) || [];
   const decorations = [];
-  const displayMath = scanDisplayMathBlocks(state, isLatex);
+  const displayMath = state.field(isLatex ? latexDisplayMath : markdownDisplayMath);
   const covered = [...displayMath];
   const visible = mergedVisibleRanges(view);
   const tree = syntaxTree(state);
@@ -279,7 +283,7 @@ function buildBlockDecorations(state, editor, vocabulary, standalone, isLatex = 
       }).range(block.from, block.to));
     }
   }
-  for (const mathBlock of scanDisplayMathBlocks(state, isLatex)) {
+  for (const mathBlock of state.field(isLatex ? latexDisplayMath : markdownDisplayMath)) {
     if (overlapsActiveSource(sourceBlocks, mathBlock.from, mathBlock.to)) continue;
     decorations.push(makeBlockMathDecoration(mathBlock, editor));
   }

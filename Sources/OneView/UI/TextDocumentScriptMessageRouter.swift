@@ -2,7 +2,7 @@
 
 /// Routes messages from one retained WebKit configuration to the coordinator
 /// that owns the exact sending view. The router owns transport lookup only;
-/// each coordinator continues to own its Bridge v8 transaction state.
+/// each coordinator continues to own its bridge transaction state.
 @MainActor
 final class TextDocumentScriptMessageRouter: NSObject, WKScriptMessageHandler {
     private final class WeakCoordinator {

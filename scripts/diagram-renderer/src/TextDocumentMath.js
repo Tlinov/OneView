@@ -1,8 +1,9 @@
+import { StateField } from "@codemirror/state";
+import { previewMarkers } from "./TextDocumentPreviewIndex.js";
 import { syntaxTree } from "@codemirror/language";
 import { Decoration, WidgetType } from "@codemirror/view";
 
 const QUICK_MATH_PATTERN = /\$|\\[([\]]|\\begin\{(?:equation|align|gather|multline|displaymath)\*?\}/u;
-const DISPLAY_ENV_PATTERN = /\\begin\{(equation\*?|align\*?|gather\*?|multline\*?|displaymath)\}([\s\S]*?)\\end\{\1\}/gu;
 const LATEX_HEADING_PATTERN = /^\s*\\(title|section\*?|subsection\*?|subsubsection\*?)\{([^{}\n]*)\}\s*$/u;
 const IGNORED_MARKDOWN_NODES = new Set([
   "FencedCode",
@@ -118,79 +119,74 @@ function intersectsAny(ranges, from, to) {
   return false;
 }
 
-export function scanDisplayMathBlocks(state, isLatex = false) {
-  const docLength = state.doc.length;
-  if (docLength === 0) return [];
-  const source = state.doc.toString();
-  if (!hasMathSyntax(source)) return [];
+// Pair delimiters from the indexed lines. Looking backwards records the next
+// possible close even when an unmatched opener precedes a different formula.
+function pairDelimiters(tokens, accept) {
+  const next = new Map();
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const token = tokens[i];
+    if (token.opens) token.end = next.get(token.kind);
+    if (token.closes) next.set(token.kind, token);
+  }
+  let consumed = 0;
+  for (const token of tokens) {
+    if (!token.end || token.from < consumed) continue;
+    consumed = token.end.to;
+    accept(token, token.end);
+  }
+}
 
-  const excluded = excludedCodeRanges(state, 0, docLength, isLatex);
+function scanDisplayMathBlocks(state, isLatex) {
+  const lines = state.field(previewMarkers).math;
+  if (!lines.size) return [];
+  const delimiters = [], environments = [];
+  for (let it = lines.iter(); it.value; it.next()) {
+    const text = state.doc.sliceString(it.from, it.to);
+    for (let i = 0; i < text.length - 1; i++) {
+      const from = it.from + i;
+      if (text[i] === "\\") {
+        const next = text[++i];
+        if (next === "[" || next === "]") {
+          delimiters.push({ from, to: from + 2, kind: "bracket", opens: next === "[", closes: next === "]" });
+        }
+      } else if (text[i] === "$" && text[i + 1] === "$") {
+        delimiters.push({ from, to: from + 2, kind: "dollar", opens: text[i + 2] !== "$", closes: true });
+      }
+    }
+    for (const match of text.matchAll(/\\(begin|end)\{(equation\*?|align\*?|gather\*?|multline\*?|displaymath)\}/gu)) {
+      const from = it.from + match.index;
+      environments.push({ from, to: from + match[0].length, kind: match[2], opens: match[1] === "begin", closes: match[1] === "end" });
+    }
+  }
+
   const blocks = [];
-
-  const acceptBlock = (from, to, tex) => {
-    if (from >= to || !tex.trim()) return;
-    if (intersectsAny(excluded, from, to)) return;
-    if (blocks.some((existing) => existing.from < to && from < existing.to)) return;
+  function accept({ from, to: innerFrom }, { from: innerTo, to }, includeEnvironment) {
     const firstLine = state.doc.lineAt(from);
     const lastLine = state.doc.lineAt(to);
-    const leading = state.sliceDoc(firstLine.from, from).trim();
-    const trailing = state.sliceDoc(to, lastLine.to).trim();
-    if (firstLine.number === lastLine.number && (leading.length > 0 || trailing.length > 0)) {
-      return;
-    }
-    blocks.push({ from, to, tex });
-  };
-
-  for (let i = 0; i < source.length - 1; i += 1) {
-    if (source[i] === "\\") {
-      if (source[i + 1] === "[") {
-        const close = findClosingBracketDisplay(source, i + 2);
-        if (close >= 0) {
-          acceptBlock(i, close + 2, source.slice(i + 2, close));
-          i = close + 1;
-          continue;
-        }
-      }
-      i += 1;
-      continue;
-    }
-    if (source[i] === "$" && source[i + 1] === "$" && source[i + 2] !== "$") {
-      const close = findClosingDoubleDollar(source, i + 2);
-      if (close >= 0) {
-        acceptBlock(i, close + 2, source.slice(i + 2, close));
-        i = close + 1;
-      }
-    }
+    if (firstLine.number === lastLine.number &&
+        (state.sliceDoc(firstLine.from, from).trim() || state.sliceDoc(to, lastLine.to).trim())) return;
+    if (includeEnvironment && blocks.some(block => block.from < to && from < block.to)) return;
+    if (intersectsAny(excludedCodeRanges(state, from, to, isLatex), from, to)) return;
+    const tex = includeEnvironment ? state.doc.sliceString(from, to) : state.doc.sliceString(innerFrom, innerTo);
+    if (tex.trim()) blocks.push({ from, to, tex });
   }
-
-  DISPLAY_ENV_PATTERN.lastIndex = 0;
-  for (let match; (match = DISPLAY_ENV_PATTERN.exec(source)) !== null; ) {
-    acceptBlock(match.index, match.index + match[0].length, match[0]);
-  }
-
+  pairDelimiters(delimiters, (open, close) => accept(open, close, false));
+  pairDelimiters(environments, (open, close) => accept(open, close, true));
   return blocks.sort((a, b) => a.from - b.from);
 }
 
-function findClosingDoubleDollar(source, start) {
-  for (let i = start; i < source.length - 1; i += 1) {
-    if (source[i] === "\\") {
-      i += 1;
-      continue;
-    }
-    if (source[i] === "$" && source[i + 1] === "$") return i;
-  }
-  return -1;
+function displayMathField(isLatex) {
+  return StateField.define({
+    create: state => scanDisplayMathBlocks(state, isLatex),
+    update(previous, tr) {
+      return tr.docChanged || (!isLatex && syntaxTree(tr.startState) !== syntaxTree(tr.state))
+        ? scanDisplayMathBlocks(tr.state, isLatex) : previous;
+    },
+  });
 }
 
-function findClosingBracketDisplay(source, start) {
-  for (let i = start; i < source.length - 1; i += 1) {
-    if (source[i] === "\\") {
-      if (source[i + 1] === "]") return i;
-      i += 1;
-    }
-  }
-  return -1;
-}
+export const markdownDisplayMath = displayMathField(false);
+export const latexDisplayMath = displayMathField(true);
 
 export function scanInlineMathInLine(lineText, lineFrom, coveredRanges, isLatex = false) {
   if (!lineText.includes("$") && !lineText.includes("\\(") && !lineText.includes("\\[")) {

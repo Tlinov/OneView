@@ -43,11 +43,38 @@ package final class EditableTextDocument: ObservableObject {
         fileSnapshot?.move(to: renamedURL)
     }
 
-    @Published package private(set) var source: String
+    /// Read-only previews keep the loaded string. Editable documents own their
+    /// UTF-16 storage. The next edit invalidates only the cached Swift snapshot.
+    private enum Storage {
+        case loaded(String)
+        case editable(NSMutableString, snapshot: String?)
+    }
+
+    private var storage: Storage
+    private var cachedWordCount: Int?
+
+    package var wordCount: Int {
+        if let cachedWordCount { return cachedWordCount }
+        let count = TextDocumentEdit.countWords(in: source)
+        cachedWordCount = count
+        return count
+    }
+
+    package var source: String {
+        switch storage {
+        case let .loaded(value), let .editable(_, .some(value)):
+            return value
+        case let .editable(buffer, nil):
+            let value = buffer as String
+            storage = .editable(buffer, snapshot: value)
+            return value
+        }
+    }
+
     @Published package private(set) var saveState: SaveState = .saved
     private let writer: PersistenceWriter
     private var fileSnapshot: TextDocumentLoader.FileSnapshot?
-    private(set) var sourceRevision = 0
+    @Published private(set) var sourceRevision = 0
     private var savedCopy: (revision: Int, file: TextDocumentLoader.FileSnapshot)?
     private var autosaveTask: Task<Void, Never>?
     private var autosaveFailure: String?
@@ -64,7 +91,7 @@ package final class EditableTextDocument: ObservableObject {
     ) {
         self.url = url
         self.format = format
-        self.source = source
+        storage = .loaded(source)
         self.fileSnapshot = fileSnapshot
         self.writer = if let writer {
             { source, url, snapshot in
@@ -87,18 +114,51 @@ package final class EditableTextDocument: ObservableObject {
     }
 
     @discardableResult
-    func replaceSource(_ source: String) -> Bool {
-        replaceSource(source, composing: false)
+    func replaceSource(_ source: String, composing: Bool = false) -> Bool {
+        guard !self.source.utf8.elementsEqual(source.utf8) else { return false }
+        storage = .loaded(source)
+        cachedWordCount = nil
+        didEdit(composing: composing)
+        return true
     }
 
-    func replaceSource(_ source: String, composing: Bool) -> Bool {
-        guard !self.source.utf8.elementsEqual(source.utf8) else { return true }
-        self.source = source
+    func prepareForEditing() async {
+        guard case let .loaded(value) = storage else { return }
+        let revision = sourceRevision
+        let buffer = await Self.editingBuffer(value)
+        guard !Task.isCancelled, revision == sourceRevision, case .loaded = storage else { return }
+        storage = .editable(buffer, snapshot: value)
+    }
+
+    @concurrent
+    private nonisolated static func editingBuffer(_ text: String) async -> sending NSMutableString {
+        NSMutableString(string: text)
+    }
+
+    func apply(_ edits: [TextDocumentEdit], composing: Bool) -> Bool {
+        let buffer = switch storage {
+        case let .loaded(value): NSMutableString(string: value)
+        case let .editable(value, _): value
+        }
+        switch TextDocumentEdit.apply(edits, to: buffer, wordCount: &cachedWordCount) {
+        case .invalid: return false
+        case .unchanged: return true
+        case .changed:
+            storage = .editable(buffer, snapshot: nil)
+            didEdit(composing: composing)
+            return true
+        }
+    }
+
+    private func didEdit(composing: Bool) {
         sourceRevision += 1
-        saveState = autosaveFailure.map(SaveState.failed) ?? .modified
-        autosaveTask?.cancel()
-        if !composing { scheduleAutosave() }
-        return true
+        let state = autosaveFailure.map(SaveState.failed) ?? .modified
+        if saveState != state { saveState = state }
+        if composing {
+            autosaveTask?.cancel()
+        } else {
+            scheduleAutosave()
+        }
     }
 
     func scheduleAutosave() {

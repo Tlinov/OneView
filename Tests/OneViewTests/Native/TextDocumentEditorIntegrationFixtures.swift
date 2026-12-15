@@ -94,10 +94,7 @@ final class TextCoordinatorFixture {
         preparationTask = Task { @MainActor [weak presentation] in
             guard let presentation else { return }
             do {
-                try await presentation.prepareReplacement(
-                    document,
-                    replaceSourceOverride: { _ in true }
-                )
+                try await presentation.prepareReplacement(document)
                 try Task.checkCancellation()
                 try await presentation.commitPreparedReplacement(document)
                 presentation.update(behavior: .staging)

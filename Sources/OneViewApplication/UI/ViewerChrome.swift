@@ -9,10 +9,7 @@ struct ViewerChrome: View {
     var body: some View {
         ZStack {
             if case let .text(textPresentation)? = presentation {
-                TextDocumentViewerChrome(
-                    presentation: textPresentation,
-                    asset: asset
-                )
+                TextDocumentViewerChrome(presentation: textPresentation)
             }
 
             Group {

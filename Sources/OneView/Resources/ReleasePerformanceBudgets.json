@@ -18,7 +18,8 @@
     "warmSwitchP95Milliseconds": 100,
     "warmInputP95Milliseconds": 16,
     "warmViewportP95Milliseconds": 100,
-    "oneMiBInputP95Milliseconds": 33
+    "oneMiBInputP95Milliseconds": 33,
+    "eightMiBEditP95Milliseconds": 4
   },
   "diagram": {
     "coldP95Milliseconds": 1200,

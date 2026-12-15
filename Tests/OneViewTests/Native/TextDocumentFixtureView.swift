@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 @testable import OneView
 import SwiftUI
 import Testing
@@ -96,6 +97,7 @@ extension TextDocumentFixtureView {
         let presentation: TextPresentationController
 
         private var signature: Signature?
+        private var sourceObservation: AnyCancellable?
         private var revision: UInt64 = 0
         private var task: Task<Void, Never>?
 
@@ -133,8 +135,7 @@ extension TextDocumentFixtureView {
                 do {
                     try await presentation.prepareReplacement(
                         document,
-                        allowsEditing: signature.isEditable,
-                        replaceSourceOverride: replaceSource
+                        allowsEditing: signature.isEditable
                     )
                     try Task.checkCancellation()
                     guard revision == expectedRevision else {
@@ -142,6 +143,9 @@ extension TextDocumentFixtureView {
                         return
                     }
                     try await presentation.commitPreparedReplacement(document)
+                    sourceObservation = document.$sourceRevision.dropFirst().sink { _ in
+                        _ = replaceSource(document.source)
+                    }
                     presentation.update(
                         allowsEditing: signature.isEditable,
                         behavior: behavior
@@ -159,6 +163,7 @@ extension TextDocumentFixtureView {
             revision &+= 1
             task?.cancel()
             task = nil
+            sourceObservation = nil
             presentation.invalidate()
         }
     }

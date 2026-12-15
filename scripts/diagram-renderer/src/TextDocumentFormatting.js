@@ -18,36 +18,32 @@ const lineCommands = new Set([
   "task-list",
 ]);
 
-class TextDocumentFormattingMethods {
-  applyFormatting(command, documentID) {
-    if (!this.context || this.context.documentID !== documentID) {
-      return { status: "stale", applied: false };
-    }
-    if (!this.isEditable || !this.isMarkdown && !(this.displayMode === "source" && this.profile.kind === "markdown")) {
-      return { status: "unavailable", applied: false };
-    }
-
-    const formatted = markdownFormattingTransaction(this.view.state, command);
-    if (!formatted) return { status: "unsupported", applied: false };
-
-    this.view.dispatch({
-      changes: formatted.changes,
-      selection: EditorSelection.range(
-        formatted.selection.anchor,
-        formatted.selection.head,
-      ),
-      scrollIntoView: true,
-    });
-    this.view.focus();
-    return {
-      status: "applied",
-      applied: true,
-      selection: formatted.selection,
-    };
+export function applyFormatting(editor, command, documentID) {
+  if (!editor.context || editor.context.documentID !== documentID) {
+    return { status: "stale", applied: false };
   }
-}
+  if (!editor.isEditable || !editor.isMarkdown && !(editor.displayMode === "source" && editor.profile.kind === "markdown")) {
+    return { status: "unavailable", applied: false };
+  }
 
-export const textDocumentFormattingMethods = extensionMethods(TextDocumentFormattingMethods);
+  const formatted = markdownFormattingTransaction(editor.view.state, command);
+  if (!formatted) return { status: "unsupported", applied: false };
+
+  editor.view.dispatch({
+    changes: formatted.changes,
+    selection: EditorSelection.range(
+      formatted.selection.anchor,
+      formatted.selection.head,
+    ),
+    scrollIntoView: true,
+  });
+  editor.view.focus();
+  return {
+    status: "applied",
+    applied: true,
+    selection: formatted.selection,
+  };
+}
 
 export function markdownFormattingTransaction(state, command) {
   const selection = state.selection.main;
@@ -319,10 +315,4 @@ function unchanged(source, selection) {
 
 function clamp(value, minimum, maximum) {
   return Math.max(minimum, Math.min(maximum, value));
-}
-
-function extensionMethods(type) {
-  const descriptors = Object.getOwnPropertyDescriptors(type.prototype);
-  delete descriptors.constructor;
-  return descriptors;
 }

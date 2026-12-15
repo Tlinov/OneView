@@ -21,15 +21,16 @@ struct TextDocumentSurfaceBehavior {
 
 @MainActor
 struct TextDocumentSurfaceUpdate {
-    let source: String
+    let document: EditableTextDocument
     let sourceRevision: Int
     let presentationProfile: TextDocumentPresentationProfile
     let viewMode: TextDocumentViewMode
     let documentURL: URL
     let isEditable: Bool
-    let applyEdits: @MainActor ([TextDocumentEdit], Bool) -> Bool
-    let compositionEnded: @MainActor () -> Void
-    let replaceSource: @MainActor (String, Bool) -> Bool
+
+    func prepareEditingStorage() async {
+        if isEditable { await document.prepareForEditing() }
+    }
 
     func prepareResourceRoot() async -> EmbeddedDocumentResourceRoot? {
         if case .source = presentationProfile { return nil }
@@ -42,25 +43,14 @@ struct TextDocumentSurfaceUpdate {
     init(
         _ document: EditableTextDocument,
         allowsEditing: Bool,
-        viewMode: TextDocumentViewMode = .automatic,
-        replaceSourceOverride: (@MainActor (String) -> Bool)? = nil
+        viewMode: TextDocumentViewMode = .automatic
     ) {
-        source = document.source
+        self.document = document
         sourceRevision = document.sourceRevision
         presentationProfile = document.format.presentationProfile
         self.viewMode = viewMode
         documentURL = document.url
         isEditable = allowsEditing
-        applyEdits = { edits, composing in
-            guard let next = TextDocumentEdit.apply(edits, to: document.source),
-                  replaceSourceOverride?(next) ?? true else { return false }
-            return document.replaceSource(next, composing: composing)
-        }
-        compositionEnded = { document.scheduleAutosave() }
-        replaceSource = { source, composing in
-            guard replaceSourceOverride?(source) ?? true else { return false }
-            return document.replaceSource(source, composing: composing)
-        }
     }
 }
 
@@ -206,16 +196,8 @@ final class TextDocumentPresentationSurface {
         )
         defer { signposter.endInterval("PrepareSurface", interval) }
         let preparationDeadline = readinessPolicy.preparationDeadline(using: readinessClock)
-        await webEnvironment.prepareForUse()
-        try Task.checkCancellation()
-        guard !isInvalidated else { throw CancellationError() }
-        await finishCommitFinalization()
-        let resourceRoot = await update.prepareResourceRoot()
-        try Task.checkCancellation()
-        guard !isInvalidated else { throw CancellationError() }
-        _ = try preparationDeadline.remaining(timedOutAs: TextDocumentBridgeError.timedOut)
-        ensureRenderableBounds()
-        var candidate = coordinator.makeCandidate(update, resourceRoot: resourceRoot)
+        var candidate = try await makeCandidate(update, deadline: preparationDeadline)
+        async let storage: Void = update.prepareEditingStorage()
         var installed = false
         var failurePhase = PresentationFailurePhase.prepare
         do {
@@ -224,7 +206,9 @@ final class TextDocumentPresentationSurface {
                 in: webView,
                 deadline: preparationDeadline
             )
+            await storage
             try Task.checkCancellation()
+            guard update.document.sourceRevision == update.sourceRevision else { throw CancellationError() }
             failurePhase = .firstFrame
             let firstFrameDeadline = readinessPolicy.firstExactFrameDeadline(
                 using: readinessClock
@@ -258,6 +242,23 @@ final class TextDocumentPresentationSurface {
                 phase: failurePhase
             )
         }
+    }
+
+    private func makeCandidate(
+        _ update: TextDocumentSurfaceUpdate,
+        deadline: PresentationReadinessDeadline
+    ) async throws -> TextDocumentBridgeCandidate {
+        await webEnvironment.prepareForUse()
+        try Task.checkCancellation()
+        guard !isInvalidated else { throw CancellationError() }
+        await finishCommitFinalization()
+        let resourceRoot = await update.prepareResourceRoot()
+        try Task.checkCancellation()
+        guard !isInvalidated else { throw CancellationError() }
+        _ = try deadline.remaining(timedOutAs: TextDocumentBridgeError.timedOut)
+        ensureRenderableBounds()
+        guard update.document.sourceRevision == update.sourceRevision else { throw CancellationError() }
+        return coordinator.makeCandidate(update, resourceRoot: resourceRoot)
     }
 
     /// Produces the bridge's bounded commit receipt while the exact A cover and

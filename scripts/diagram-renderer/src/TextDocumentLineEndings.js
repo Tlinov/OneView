@@ -48,22 +48,8 @@ const rememberRemovedEndings = invertedEffects.of(tr => {
 });
 
 export function documentText(source, present) {
-  const lines = [], endings = [];
-  const counts = new Map();
-  let offset = 0, last = 0;
-  for (const match of source.matchAll(/\r\n?|\n/gu)) {
-    const line = source.slice(last, match.index);
-    lines.push(line);
-    offset += line.length;
-    endings.push({ at: offset++, value: match[0] });
-    counts.set(match[0], (counts.get(match[0]) || 0) + 1);
-    last = match.index + match[0].length;
-  }
-  lines.push(source.slice(last));
-  let preferred = "\n", most = 0;
-  for (const [ending, count] of counts) if (count > most) { preferred = ending; most = count; }
-  const initial = RangeSet.of(endings.filter(end => end.value !== preferred)
-    .map(end => new LineEnding(end.value).range(end.at, end.at + 1)));
+  const { lines, preferred, initial } = source.includes("\r") ? splitLineEndings(source)
+    : { lines: source.split("\n"), preferred: "\n", initial: RangeSet.empty };
   const original = Text.of(lines);
   const presentation = present?.(original);
   const changes = presentation?.changes;
@@ -72,6 +58,29 @@ export function documentText(source, present) {
     extensions: [EditorState.lineSeparator.of(preferred), exceptions.init(() => changes ? initial.map(changes) : initial),
       rememberRemovedEndings, presentation?.extensions ?? []],
   };
+}
+
+function splitLineEndings(source) {
+  const counts = new Map();
+  for (const [ending] of source.matchAll(/\r\n?|\n/gu)) {
+    counts.set(ending, (counts.get(ending) || 0) + 1);
+  }
+  let preferred, most = 0;
+  for (const [ending, count] of counts) if (count > most) { preferred = ending; most = count; }
+  if (counts.size === 1) return { lines: source.split(preferred), preferred, initial: RangeSet.empty };
+
+  const lines = [], ranges = [];
+  let offset = 0, last = 0;
+  for (const match of source.matchAll(/\r\n?|\n/gu)) {
+    const line = source.slice(last, match.index);
+    lines.push(line);
+    offset += line.length;
+    if (match[0] !== preferred) ranges.push(new LineEnding(match[0]).range(offset, offset + 1));
+    offset++;
+    last = match.index + match[0].length;
+  }
+  lines.push(source.slice(last));
+  return { lines, preferred, initial: RangeSet.of(ranges) };
 }
 
 export function exactText(state, from = 0, to = state.doc.length) {
@@ -88,7 +97,7 @@ export function exactText(state, from = 0, to = state.doc.length) {
 
 export function fileOffset(state, pos) {
   const lineBreak = state.lineBreak;
-  let offset = pos + (lineBreak.length - 1) * (state.doc.lineAt(pos).number - 1);
+  let offset = lineBreak.length === 1 ? pos : pos + state.doc.lineAt(pos).number - 1;
   state.field(exceptions, false)?.between(0, pos, (_at, end, marker) => {
     if (end <= pos) offset += marker.value.length - lineBreak.length;
   });

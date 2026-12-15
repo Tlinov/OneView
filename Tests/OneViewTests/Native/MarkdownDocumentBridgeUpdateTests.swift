@@ -17,7 +17,14 @@ struct TextDocumentBridgeTests {
             isEditable: true
         )
 
-        #expect(TextDocumentBridge.protocolVersion == 8)
+        #expect(TextDocumentBridge.protocolVersion == 9)
+        let preparation = try #require(document.arguments(for: "prepareDocument")["payload"] as? [String: Any])
+        #expect(preparation["source"] as? String == source)
+        for operation in ["installPreparedDocument", "acknowledgeCommit", "rollbackCommit", "finalizeCommit"] {
+            let arguments = document.arguments(for: operation)
+            #expect(arguments["payload"] == nil)
+            #expect(arguments["revision"] as? Int == document.revision)
+        }
         #expect(!TextDocumentBridge.operationScript.contains(source))
         #expect(document.bridgePayload["source"] as? String == source)
         #expect(document.bridgePayload["documentID"] as? String == "document-id")

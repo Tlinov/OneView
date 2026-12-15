@@ -16,107 +16,96 @@ import { gutterLineNavigation } from "./TextDocumentGutterNavigation.js";
 import { documentText, exactText } from "./TextDocumentLineEndings.js";
 import { plainProse, readsLatex, readsMarkdown, profileWrapsLines } from "./TextDocumentEditorSupport.js";
 
-class TextDocumentConfigurationMethods {
-  createState(source, profile, languageExtension, editable, vocabulary, mode = "automatic") {
-    const text = documentText(source, plainProse(profile) && mode === "automatic" ? proseDocument : undefined);
-    return EditorState.create({
-      doc: text.doc,
-      selection: EditorSelection.cursor(0),
-      extensions: [
-        ...text.extensions,
-        EditorState.allowMultipleSelections.of(true),
-        EditorState.phrases.of(vocabulary.codeMirrorPhrases),
-        history(),
-        documentScrolling,
-        textSelection,
-        documentCarets,
-        sourceInteraction,
-        clickAndDrag(this),
-        dropCursor(),
-        documentHighlighting,
-        EditorView.clipboardInputFilter.of((value, state) => value.replace(/\r\n?|\n/gu, state.lineBreak)),
-        EditorView.clipboardOutputFilter.of((text, state) => {
-          const ranges = state.selection.ranges.filter(range => !range.empty);
-          const editing = state.field(activeSourceBlocks, false) ?? [];
-          return ranges.length ? ranges.map(r => editing.some(block => r.from >= block.from && r.to <= block.to)
-            ? exactText(state, r.from, r.to) : storedText(state, r.from, r.to)).join(state.lineBreak) : text;
-        }),
-        keymap.of([{ key: "Escape", run: (view) => {
-          view.contentDOM.blur();
-          this.publishDocumentFocus();
+export function createState(editor, source, profile, languageExtension, editable, vocabulary, mode = "automatic") {
+  const text = documentText(source, plainProse(profile) && mode === "automatic" ? proseDocument : undefined);
+  return EditorState.create({
+    doc: text.doc,
+    selection: EditorSelection.cursor(0),
+    extensions: [
+      ...text.extensions,
+      EditorState.allowMultipleSelections.of(true),
+      EditorState.phrases.of(vocabulary.codeMirrorPhrases),
+      history(),
+      documentScrolling,
+      textSelection,
+      documentCarets,
+      sourceInteraction,
+      clickAndDrag(editor),
+      dropCursor(),
+      documentHighlighting,
+      EditorView.clipboardInputFilter.of((value, state) => value.replace(/\r\n?|\n/gu, state.lineBreak)),
+      EditorView.clipboardOutputFilter.of((text, state) => {
+        const ranges = state.selection.ranges.filter(range => !range.empty);
+        const editing = state.field(activeSourceBlocks, false) ?? [];
+        return ranges.length ? ranges.map(r => editing.some(block => r.from >= block.from && r.to <= block.to)
+          ? exactText(state, r.from, r.to) : storedText(state, r.from, r.to)).join(state.lineBreak) : text;
+      }),
+      keymap.of([{ key: "Escape", run: (view) => {
+        view.contentDOM.blur();
+        editor.publishDocumentFocus();
+        return true;
+      } }, ...defaultKeymap, ...historyKeymap]),
+      search(),
+      editor.editableCompartment.of(EditorView.editable.of(editable)),
+      editor.readOnlyCompartment.of(EditorState.readOnly.of(!editable)),
+      editor.wrapCompartment.of(profileWrapsLines(profile) ? EditorView.lineWrapping : []),
+      editor.presentationCompartment.of(presentationExtensions(editor, profile, languageExtension, vocabulary, mode, text.doc)),
+      EditorView.updateListener.of((update) => editor.receiveViewUpdate(update)),
+      EditorView.domEventHandlers({
+        contextmenu: event => editor.showReferenceMenu(event),
+        keydown: event => {
+          if (event.key !== "Enter" || !event.target.matches?.("[role=link][data-oneview-reference-kind]")) return false;
+          event.target.click();
           return true;
-        } }, ...defaultKeymap, ...historyKeymap]),
-        search(),
-        this.editableCompartment.of(EditorView.editable.of(editable)),
-        this.readOnlyCompartment.of(EditorState.readOnly.of(!editable)),
-        this.wrapCompartment.of(profileWrapsLines(profile) ? EditorView.lineWrapping : []),
-        this.presentationCompartment.of(this.presentationExtensions(profile, languageExtension, vocabulary, mode, text.doc)),
-        EditorView.updateListener.of((update) => this.receiveViewUpdate(update)),
-        EditorView.domEventHandlers({
-          contextmenu: event => this.showReferenceMenu(event),
-          keydown: event => {
-            if (event.key !== "Enter" || !event.target.matches?.("[role=link][data-oneview-reference-kind]")) return false;
-            event.target.click();
-            return true;
-          },
-          click: (event, view) => this.handleClick(event, view),
-          compositionstart: (_event, view) => {
-            view.dom.setAttribute("data-oneview-composing", "");
-            return false;
-          },
-          compositionend: (_event, view) => {
-            view.dom.removeAttribute("data-oneview-composing");
-            queueMicrotask(() => this.context && this.postMessage({ kind: "compositionEnded", documentID: this.context.documentID }));
-            return false;
-          },
-          focus: () => this.refreshPreviewForFocusChange(),
-          blur: (_event, view) => {
-            view.dom.removeAttribute("data-oneview-composing");
-            return this.refreshPreviewForFocusChange();
-          },
-        }),
-        editorTheme,
-      ],
-    });
-  }
-
-  presentationExtensions(profile, language, vocabulary, mode, doc) {
-    const isMarkdown = readsMarkdown(profile) && mode !== "source";
-    const isLatexReading = readsLatex(profile) && mode !== "source";
-    const grammar = plainProse(profile) ? proseMarkdownLanguage(doc, language) : language;
-    const extensions = [EditorView.editorAttributes.of({
-      "data-oneview-typography": (isMarkdown || isLatexReading) ? "prose" : "code", "data-oneview-view": mode,
-    }), grammar];
-    if (mode === "source") return [...extensions, sourceMarkup, lineNumbers(), highlightActiveLineGutter(), sourceActiveRow,
-      gutterLineNavigation, plainProse(profile) ? literalProse : []];
-    if (isMarkdown) return [...extensions, activeSourceBlocks, tableEditing, livePreviewExtension(this, vocabulary)];
-    if (isLatexReading) return [...extensions, activeSourceBlocks, livePreviewExtension(this, vocabulary, false, true)];
-    if (profile.kind === "mermaid") return [...extensions, livePreviewExtension(this, vocabulary, true)];
-    return [...extensions, sourceMarkup];
-  }
-
-  async languageExtension(profile, mode = "automatic") {
-    if (readsMarkdown(profile)) {
-      const support = markdown({
-        extensions: [GFM, wikiLinks, markdownSourceStyles],
-        codeLanguages: name => this.languageRegistry.find(name),
-      });
-      // A literal TXT needs the parser for color, but Enter and paste must stay plain text.
-      return mode === "source" && plainProse(profile) ? support.language : support;
-    }
-    if (profile.kind === "mermaid" && mode === "source") return this.languageRegistry.extension("mermaid");
-    if (profile.kind !== "source") return [];
-    return this.languageRegistry.extension(profile.language);
-  }
-
+        },
+        click: (event, view) => editor.handleClick(event, view),
+        compositionstart: (_event, view) => {
+          view.dom.setAttribute("data-oneview-composing", "");
+          return false;
+        },
+        compositionend: (_event, view) => {
+          view.dom.removeAttribute("data-oneview-composing");
+          queueMicrotask(() => editor.context && editor.postMessage({ kind: "compositionEnded", documentID: editor.context.documentID }));
+          return false;
+        },
+        focus: () => editor.refreshPreviewForFocusChange(),
+        blur: (_event, view) => {
+          view.dom.removeAttribute("data-oneview-composing");
+          return editor.refreshPreviewForFocusChange();
+        },
+      }),
+      editorTheme,
+    ],
+  });
 }
 
-export const textDocumentConfigurationMethods = extensionMethods(TextDocumentConfigurationMethods);
+export function presentationExtensions(editor, profile, language, vocabulary, mode, doc) {
+  const isMarkdown = readsMarkdown(profile) && mode !== "source";
+  const isLatexReading = readsLatex(profile) && mode !== "source";
+  const grammar = plainProse(profile) ? proseMarkdownLanguage(doc, language) : language;
+  const extensions = [EditorView.editorAttributes.of({
+    "data-oneview-typography": (isMarkdown || isLatexReading) ? "prose" : "code", "data-oneview-view": mode,
+  }), grammar];
+  if (mode === "source") return [...extensions, sourceMarkup, lineNumbers(), highlightActiveLineGutter(), sourceActiveRow,
+    gutterLineNavigation, plainProse(profile) ? literalProse : []];
+  if (isMarkdown) return [...extensions, activeSourceBlocks, tableEditing, livePreviewExtension(editor, vocabulary)];
+  if (isLatexReading) return [...extensions, activeSourceBlocks, livePreviewExtension(editor, vocabulary, false, true)];
+  if (profile.kind === "mermaid") return [...extensions, livePreviewExtension(editor, vocabulary, true)];
+  return [...extensions, sourceMarkup];
+}
 
-function extensionMethods(type) {
-  const descriptors = Object.getOwnPropertyDescriptors(type.prototype);
-  delete descriptors.constructor;
-  return descriptors;
+export async function languageExtension(editor, profile, mode = "automatic") {
+  if (readsMarkdown(profile)) {
+    const support = markdown({
+      extensions: [GFM, wikiLinks, markdownSourceStyles],
+      codeLanguages: name => editor.languageRegistry.find(name),
+    });
+    // A literal TXT needs the parser for color, but Enter and paste must stay plain text.
+    return mode === "source" && plainProse(profile) ? support.language : support;
+  }
+  if (profile.kind === "mermaid" && mode === "source") return editor.languageRegistry.extension("mermaid");
+  if (profile.kind !== "source") return [];
+  return editor.languageRegistry.extension(profile.language);
 }
 
 // A TXT can be a single paragraph many thousands of lines long. Parsing it

@@ -15,10 +15,8 @@ struct TextDocumentBenchmarkMetric: Codable {
     let p95Milliseconds: Double
 
     init(_ samples: [Double]) {
-        samplesMilliseconds = DiagramBenchmarkMath.roundedMilliseconds(samples)
-        p95Milliseconds = DiagramBenchmarkMath.roundedMilliseconds(
-            DiagramBenchmarkMath.p95(samples)
-        )
+        samplesMilliseconds = samples
+        p95Milliseconds = DiagramBenchmarkMath.p95(samples)
     }
 
     func validate(expectedCount: Int) throws {
@@ -52,6 +50,7 @@ struct TextDocumentBenchmarkReceipt: Codable {
     let languageWarm: TextDocumentBenchmarkMetric
     let input100KB: TextDocumentBenchmarkMetric
     let input1MB: TextDocumentBenchmarkMetric
+    let swiftEdits8MiB: TextEditMeasurements
     let warmViewport: TextDocumentBenchmarkMetric
     let peakResidentBytes: UInt64
     let baselineResidentBytes: UInt64
@@ -70,6 +69,7 @@ struct TextDocumentBenchmarkReceipt: Codable {
         try languageWarm.validate(expectedCount: sampleCounts.languageWarm)
         try input100KB.validate(expectedCount: sampleCounts.input)
         try input1MB.validate(expectedCount: sampleCounts.input)
+        try swiftEdits8MiB.validate(limit: releaseBudgets.eightMiBEditP95Milliseconds)
         try warmViewport.validate(expectedCount: sampleCounts.viewport)
         guard coldRuntime.p95Milliseconds <= releaseBudgets.coldP95Milliseconds else {
             throw TextDocumentBenchmarkValidationError.cold(coldRuntime.p95Milliseconds)
@@ -118,5 +118,6 @@ enum TextDocumentBenchmarkValidationError: Error, Equatable {
     case warmSwitch(Double)
     case warmInput(Double)
     case oneMiBInput(Double)
+    case eightMiBEdit(Double)
     case viewport(Double)
 }

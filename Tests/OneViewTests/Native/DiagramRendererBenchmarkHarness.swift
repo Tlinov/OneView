@@ -126,11 +126,7 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
         for operation in ["prepareDocument", "installPreparedDocument", "acknowledgeCommit"] {
             _ = try await webView.callAsyncJavaScript(
                 TextDocumentBridge.operationScript,
-                arguments: [
-                    "operation": operation,
-                    "payload": document.bridgePayload,
-                    "revision": revision,
-                ],
+                arguments: document.arguments(for: operation),
                 in: nil,
                 contentWorld: .page
             )
@@ -139,36 +135,6 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
         var state = try await inspect()
         state.elapsedMilliseconds = elapsed
         return state
-    }
-
-    func setEditingEnabled(_ enabled: Bool) async throws {
-        _ = try await evaluate(
-            "String(window.OneViewDocumentBridge.setEditingEnabled(\(enabled)))"
-        )
-    }
-
-    func insertText(_ text: String) async throws -> Double {
-        let before = try await inspect().sourceLength
-        _ = try await webView.callAsyncJavaScript(
-            "window.OneViewDocumentBridge.revealSource(position); return 'focused';",
-            arguments: ["position": before],
-            in: nil,
-            contentWorld: .page
-        )
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(webView)
-        let event = try requireEvent(text)
-        let started = DispatchTime.now().uptimeNanoseconds
-        webView.keyDown(with: event)
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(2))
-        while clock.now < deadline {
-            if try await inspect().sourceLength == before + text.utf16.count {
-                return Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
-            }
-            try await Task.sleep(for: .milliseconds(1))
-        }
-        throw DiagramBenchmarkError.inputDidNotCommit
     }
 
     func prepareViewportBenchmark() async throws {
@@ -264,22 +230,6 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
         )
     }
 
-    private func requireEvent(_ text: String) throws -> NSEvent {
-        guard let event = NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber,
-            context: nil,
-            characters: text,
-            charactersIgnoringModifiers: text,
-            isARepeat: false,
-            keyCode: 0
-        ) else { throw DiagramBenchmarkError.keyEventCreationFailed }
-        return event
-    }
-
     private var webProcessIdentifier: pid_t {
         (webView.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value ?? 0
     }
@@ -294,7 +244,6 @@ struct DiagramRenderState {
     let cacheEntries: Int
     let cacheHits: Int
     let cacheMisses: Int
-    let sourceLength: Int
     let loadedLanguages: [String]
 
     init(json: String) throws {
@@ -314,8 +263,6 @@ struct DiagramRenderState {
         cacheEntries = cache["entries"] as? Int ?? 0
         cacheHits = cache["hits"] as? Int ?? 0
         cacheMisses = cache["misses"] as? Int ?? 0
-        let editor = inspect["editor"] as? [String: Any] ?? [:]
-        sourceLength = editor["sourceLength"] as? Int ?? 0
         let language = inspect["language"] as? [String: Any] ?? [:]
         loadedLanguages = language["loadedLanguages"] as? [String] ?? []
     }

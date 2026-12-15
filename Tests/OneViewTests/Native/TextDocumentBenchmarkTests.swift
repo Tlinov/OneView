@@ -15,7 +15,7 @@ struct TextDocumentBenchmarkTests {
         let counts = Self.sampleCounts()
         let corpus = Self.corpus()
         let baselineResidentBytes = try await Self.measureBaselineResidentBytes()
-        var samples = TextBenchmarkSamples()
+        var samples = try await TextBenchmarkSamples(swiftEdits: TextEditMeasurements.measure(corpus.plain8MiB))
         try await measureViewport(counts.viewport, corpus: corpus, samples: &samples)
         try await measureInput(counts.input, corpus: corpus, samples: &samples)
         try await measureWarm(counts.warmSwitch, corpus: corpus, samples: &samples)
@@ -46,6 +46,10 @@ struct TextDocumentBenchmarkTests {
             ("language-warm", receipt.languageWarm),
             ("input-100KB", receipt.input100KB),
             ("input-1MB", receipt.input1MB),
+            ("edit-8MiB-first", receipt.swiftEdits8MiB.first),
+            ("edit-8MiB-start", receipt.swiftEdits8MiB.start),
+            ("edit-8MiB-middle", receipt.swiftEdits8MiB.middle),
+            ("edit-8MiB-end", receipt.swiftEdits8MiB.end),
             ("viewport", receipt.warmViewport),
         ] {
             print("  \(name) p95: \(metric.p95Milliseconds) ms")
@@ -68,6 +72,7 @@ struct TextDocumentBenchmarkTests {
             markdown100KB: documentSource(minimumUTF8Bytes: 100 * 1024, markdown: true),
             plain100KB: documentSource(minimumUTF8Bytes: 100 * 1024, markdown: false),
             plain1MB: documentSource(minimumUTF8Bytes: 1024 * 1024, markdown: false),
+            plain8MiB: documentSource(minimumUTF8Bytes: 8 * 1024 * 1024, markdown: false),
             json: jsonSource(itemCount: 4000)
         )
     }
@@ -169,18 +174,11 @@ struct TextDocumentBenchmarkTests {
         corpus: TextBenchmarkCorpus,
         samples: inout TextBenchmarkSamples
     ) async throws {
-        let host = WebViewBenchmarkHost()
+        let host = TextInputBenchmark()
         defer { host.close() }
-        _ = try await host.loadShellAndUpdate(corpus.plain100KB, profile: .source(.plain), revision: 1)
-        try await host.setEditingEnabled(true)
-        for _ in 0 ..< count {
-            try await samples.input100KB.append(host.insertText("x"))
-        }
-        _ = try await host.update(corpus.plain1MB, profile: .source(.plain), revision: 10000)
-        for _ in 0 ..< count {
-            try await samples.input1MB.append(host.insertText("x"))
-        }
-        record(host, peak: &samples.peakResidentBytes)
+        samples.input100KB = try await host.type(count, into: corpus.plain100KB)
+        samples.input1MB = try await host.type(count, into: corpus.plain1MB)
+        samples.peakResidentBytes = max(samples.peakResidentBytes, host.residentBytes)
     }
 
     @MainActor
@@ -217,6 +215,7 @@ private extension TextDocumentBenchmarkTests {
                 corpus.markdown100KB,
                 corpus.plain100KB,
                 corpus.plain1MB,
+                corpus.plain8MiB,
                 corpus.json,
             ])),
             generatedAt: ISO8601DateFormatter().string(from: Date()),
@@ -229,6 +228,7 @@ private extension TextDocumentBenchmarkTests {
             languageWarm: TextDocumentBenchmarkMetric(samples.languageWarm),
             input100KB: input100Metric,
             input1MB: input1MBMetric,
+            swiftEdits8MiB: samples.swiftEdits,
             warmViewport: viewportMetric,
             peakResidentBytes: samples.peakResidentBytes,
             baselineResidentBytes: baselineResidentBytes,
@@ -357,10 +357,12 @@ private struct TextBenchmarkCorpus {
     let markdown100KB: String
     let plain100KB: String
     let plain1MB: String
+    let plain8MiB: String
     let json: String
 }
 
 private struct TextBenchmarkSamples {
+    let swiftEdits: TextEditMeasurements
     var cold: [Double] = []
     var warm: [Double] = []
     var languageCold: [Double] = []

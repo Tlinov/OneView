@@ -5,7 +5,7 @@ import Foundation
 @MainActor
 final class TextDocumentBridgeCoordinator: NSObject {
     static let messageHandlerName = "oneviewDocument"
-    var replaceSource: @MainActor (String, Bool) -> Bool = { _, _ in false }
+    weak var activeDocument: EditableTextDocument?
     let resourceSchemeHandler: DocumentResourceSchemeHandler
     private let shellProvider: () throws -> String
     let frameProbe: WebKitFrameProbe
@@ -18,11 +18,8 @@ final class TextDocumentBridgeCoordinator: NSObject {
     var loadedBaseURL: URL?
     var activeDocumentID = ""
     var lastSeenSourceRevision = -1
-    var expectsSourceEcho = false
     var revisionHighWatermark = 0
     var lastRendererRevision = 0
-    var applyEdits: @MainActor ([TextDocumentEdit], Bool) -> Bool = { _, _ in false }
-    var compositionEnded: @MainActor () -> Void = {}
     private var retainedCandidateIDs: Set<String> = []
     private var registeredDocumentIDs: Set<String> = []
     private var runtimeFlight: Task<Void, Error>?
@@ -71,7 +68,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
             document: TextDocumentBridgeDocument(
                 documentID: documentID,
                 revision: revisionHighWatermark,
-                source: update.source,
+                source: update.document.source,
                 presentationProfile: update.presentationProfile,
                 viewMode: update.viewMode,
                 documentBaseURL: documentRoot,
@@ -223,23 +220,12 @@ final class TextDocumentBridgeCoordinator: NSObject {
         in webView: TextDocumentWebView
     ) -> Bool {
         configure(webView, update: update, behavior: behavior)
-        replaceSource = update.replaceSource
-        applyEdits = update.applyEdits
-        compositionEnded = update.compositionEnded
         editingGate.updateCurrent(
             documentID: activeDocumentID,
             acceptsEdits: update.isEditable,
             in: webView
         )
-        guard update.sourceRevision >= 0,
-              update.sourceRevision != lastSeenSourceRevision
-        else { return false }
-        lastSeenSourceRevision = update.sourceRevision
-        if expectsSourceEcho {
-            expectsSourceEcho = false
-            return false
-        }
-        return true
+        return update.sourceRevision != lastSeenSourceRevision
     }
 
     func captureViewport(in webView: WKWebView) {
@@ -252,6 +238,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
         viewportTransition.invalidate()
         retainedCandidateIDs.removeAll()
         activeDocumentID = ""
+        activeDocument = nil
         resourceSchemeHandler.remove(documentIDs: registeredDocumentIDs)
         registeredDocumentIDs.removeAll()
     }
@@ -359,11 +346,7 @@ extension TextDocumentBridgeCoordinator {
         do {
             value = try await frameProbe.callAsyncJavaScript(
                 TextDocumentBridge.operationScript,
-                arguments: [
-                    "operation": operation,
-                    "payload": candidate.document.bridgePayload,
-                    "revision": candidate.document.revision,
-                ],
+                arguments: candidate.document.arguments(for: operation),
                 in: webView,
                 timeout: deadline.remaining(timedOutAs: TextDocumentBridgeError.timedOut)
             )
@@ -400,10 +383,7 @@ extension TextDocumentBridgeCoordinator {
         activeDocumentID = candidate.document.documentID
         lastRendererRevision = candidate.document.revision
         lastSeenSourceRevision = update.sourceRevision
-        expectsSourceEcho = false
-        replaceSource = update.replaceSource
-        applyEdits = update.applyEdits
-        compositionEnded = update.compositionEnded
+        activeDocument = update.document
         retainedCandidateIDs = [activeDocumentID]
         configure(webView, update: update, behavior: behavior)
         editingGate.showCommittedDocument(activeDocumentID)

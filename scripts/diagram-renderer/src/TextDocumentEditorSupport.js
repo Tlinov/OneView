@@ -1,4 +1,4 @@
-export const bridgeVersion = 8;
+export const bridgeVersion = 9;
 
 export function validateProfile(profile) {
   if (!profile || typeof profile !== "object") throw new TypeError("Document presentation profile is required");
@@ -102,3 +102,39 @@ export const emptyVocabulary = Object.freeze({
   diagramDescriptionOfficial: "",
   codeMirrorPhrases: Object.freeze({}),
 });
+
+export function validateVocabulary(raw) {
+  const keys = [
+    "taskMarkComplete",
+    "taskMarkIncomplete",
+    "imageUnavailable",
+    "diagramFailureTitle",
+    "diagramFailureMessage",
+    "diagramOpenSource",
+    "diagramShowSource",
+    "diagramTitle",
+    "diagramDescriptionBeautiful",
+    "diagramDescriptionOfficial",
+  ];
+  const phraseKeys = [
+    "Control character",
+    "Selection deleted",
+    "current match",
+    "on line",
+  ];
+  if (!raw || raw.version !== 1
+      || keys.some((key) => typeof raw[key] !== "string" || raw[key].length === 0)
+      || !raw.codeMirrorPhrases
+      || phraseKeys.some((key) => typeof raw.codeMirrorPhrases[key] !== "string"
+        || raw.codeMirrorPhrases[key].length === 0)) {
+    const error = new TypeError("Text renderer vocabulary is invalid");
+    error.code = "invalid_vocabulary";
+    throw error;
+  }
+  const vocabulary = Object.fromEntries(keys.map((key) => [key, raw[key]]));
+  vocabulary.version = raw.version;
+  vocabulary.codeMirrorPhrases = Object.freeze(Object.fromEntries(
+    phraseKeys.map((key) => [key, raw.codeMirrorPhrases[key]])
+  ));
+  return Object.freeze(vocabulary);
+}

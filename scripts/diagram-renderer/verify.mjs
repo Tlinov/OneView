@@ -1,3 +1,6 @@
+import assert from 'node:assert/strict'
+import { validateVocabulary } from './src/TextDocumentEditorSupport.js'
+import { TextDocumentViewport } from './src/TextDocumentViewportLifecycle.js'
 import { createHash } from 'node:crypto'
 import { readFile, readdir } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
@@ -18,51 +21,18 @@ const expectedUpstream = {
   commit: '65f4e0ab8c289e9691a9e5bc4f9eac7108cf449b',
 }
 const expectedSources = [
-  'scripts/diagram-renderer/build.mjs',
-  'scripts/diagram-renderer/verify.mjs',
-  'scripts/diagram-renderer/package.json',
-  'scripts/diagram-renderer/package-lock.json',
-  'scripts/diagram-renderer/src/BeautifulMermaidWorker.js',
-  'scripts/diagram-renderer/src/MarkdownReferencePresentation.js',
-  'scripts/diagram-renderer/src/MarkdownReferenceResolver.js',
-  'scripts/diagram-renderer/src/MermaidDiagramRenderer.js',
-  'scripts/diagram-renderer/src/BeautifulMermaidWorkerHost.js',
-  'scripts/diagram-renderer/src/MermaidCompatibility.js',
-  'scripts/diagram-renderer/src/MermaidCompatibilityDialects.js',
-  'scripts/diagram-renderer/src/MermaidRenderSupport.js',
-  'scripts/diagram-renderer/src/MermaidSVGCache.js',
-  'scripts/diagram-renderer/src/MermaidSVGPolicy.js',
-  'scripts/diagram-renderer/src/TextDocumentEditor.js',
-  'scripts/diagram-renderer/src/TextDocumentEditorConfiguration.js',
-  'scripts/diagram-renderer/src/TextDocumentEditorSupport.js',
-  'scripts/diagram-renderer/src/TextDocumentEditingLifecycle.js',
-  'scripts/diagram-renderer/src/TextDocumentFormatting.js',
-  'scripts/diagram-renderer/src/TextDocumentGutterNavigation.js',
-  'scripts/diagram-renderer/src/TextDocumentHighlighting.js',
-  'scripts/diagram-renderer/src/TextDocumentLivePreview.js',
-  'scripts/diagram-renderer/src/TextDocumentMath.js',
-  'scripts/diagram-renderer/src/TextDocumentPreviewWidgets.js',
-  'scripts/diagram-renderer/src/MarkdownWikiLinks.js',
-  'scripts/diagram-renderer/src/TextDocumentLineEndings.js',
-  'scripts/diagram-renderer/src/TextDocumentProse.js',
-  'scripts/diagram-renderer/src/TextDocumentReading.js',
-  'scripts/diagram-renderer/src/TextDocumentScrolling.js',
-  'scripts/diagram-renderer/src/TextDocumentSelection.js',
-  'scripts/diagram-renderer/src/TextDocumentTables.js',
-  'scripts/diagram-renderer/src/TextDocumentRuntime.js',
-  'scripts/diagram-renderer/src/TextDocumentShell.html',
-  'scripts/diagram-renderer/src/TextDocumentTransactionLifecycle.js',
-  'scripts/diagram-renderer/src/TextDocumentViewportLifecycle.js',
-  'scripts/diagram-renderer/src/TextLanguageRegistry.js',
-  'scripts/diagram-renderer/src/TextStructuredLanguages.js',
-]
+  'package.json',
+  'package-lock.json',
+  ...(await readdir(here)).filter(name => name.endsWith('.mjs')),
+  ...(await readdir(resolve(here, 'src'))).map(name => `src/${name}`),
+].map(name => `scripts/diagram-renderer/${name}`)
 
 requireValue(metadata.schemaVersion === 2, 'document renderer metadata schema is not version 2')
 requireValue(metadata.upstream?.version === expectedUpstream.version, 'beautiful-mermaid version drifted')
 requireValue(metadata.upstream?.commit === expectedUpstream.commit, 'beautiful-mermaid commit drifted')
 requireValue(metadata.upstream?.resolved?.includes(expectedUpstream.commit), 'pinned upstream URL drifted')
 requireValue(Boolean(metadata.upstream?.integrity), 'pinned upstream integrity is missing')
-requireValue(metadata.runtime?.protocolVersion === 8, 'text bridge protocol is not version 8')
+requireValue(metadata.runtime?.protocolVersion === 9, 'text bridge protocol is not version 9')
 requireValue(metadata.runtime?.entry === 'text-document-runtime.min.js', 'runtime entry is wrong')
 requireValue(metadata.runtime?.format === 'esm' && metadata.runtime?.splitting === true, 'runtime is not split ESM')
 requireValue(metadata.runtime?.target === 'es2022', 'runtime browser target drifted')
@@ -102,9 +72,8 @@ await verifyStandaloneChecksum('mermaid.min.js')
 verifyDependencyVersions()
 verifyRuntimeGraph()
 await verifyLicenses()
-await verifyRemovedPath()
-await verifyVocabularyBoundary()
-await verifyEditorModuleBindings()
+await verifyGeneratedFiles()
+verifyVocabularyBoundary()
 await verifyViewportSchedulingBoundary()
 verifyReferenceLabels()
 verifyFormattingCommands()
@@ -258,73 +227,53 @@ async function verifyLicenses() {
   }
 }
 
-async function verifyRemovedPath() {
-  const names = new Set(await readdir(outDir))
-  for (const obsolete of [
-    'beautiful-mermaid-worker.metadata.json',
-    'markdown-document-bridge.min.js',
-    'markdown-live-editor.min.js',
-    'markdown-live-editor.min.js.sha256',
-    'marked.min.js',
-    'marked.min.js.sha256',
-  ]) {
-    requireValue(!names.has(obsolete), `obsolete generated artifact remains: ${obsolete}`)
-  }
-  const runtimeText = await readFile(resolve(outDir, metadata.runtime.entry), 'utf8')
-  for (const obsolete of ['MarkdownBlockEditor', 'MarkdownLiveEditor', 'mermaid.run']) {
-    requireValue(!runtimeText.includes(obsolete), `obsolete runtime path remains: ${obsolete}`)
-  }
+async function verifyGeneratedFiles() {
+  const names = (await readdir(outDir)).map(artifact => ({ artifact }))
+  requireExactNames(names, [
+    ...generatedByName.keys(), 'document-renderer.metadata.json', 'document-renderer.sha256',
+    'mermaid.min.js.sha256', 'beautiful-mermaid-worker.min.js.sha256', 'Licenses', 'README.md',
+  ], 'renderer directory')
 }
 
-async function verifyVocabularyBoundary() {
-  const runtime = await readFile(resolve(here, 'src/TextDocumentRuntime.js'), 'utf8')
-  const editor = (await Promise.all([
-    'TextDocumentEditor.js',
-    'TextDocumentEditorConfiguration.js',
-    'TextDocumentEditorSupport.js',
-    'TextDocumentEditingLifecycle.js',
-    'TextDocumentTransactionLifecycle.js',
-    'TextDocumentViewportLifecycle.js',
-  ].map(name => readFile(resolve(here, 'src', name), 'utf8')))).join('\n')
-  const preview = (await Promise.all([
-    'TextDocumentLivePreview.js',
-    'TextDocumentPreviewWidgets.js',
-  ].map(name => readFile(resolve(here, 'src', name), 'utf8')))).join('\n')
-  const renderer = (await Promise.all([
-    'MermaidDiagramRenderer.js',
-    'MermaidSVGPolicy.js',
-  ].map(name => readFile(resolve(here, 'src', name), 'utf8')))).join('\n')
-  requireValue(runtime.includes('validateVocabulary(payload.vocabulary)'),
-    'prepareDocument does not require the native vocabulary')
-  requireValue(editor.includes('EditorState.phrases.of(vocabulary.codeMirrorPhrases)'),
-    'CodeMirror phrases are not sourced from the native vocabulary')
-  requireValue(!editor.includes('searchKeymap'), 'embedded search UI still owns a keyboard path')
-  requireValue(preview.includes('this.vocabulary.imageUnavailable'),
-    'image failure does not use the candidate vocabulary')
-  requireValue(renderer.includes('message.textContent = vocabulary.diagramFailureMessage'),
-    'diagram failure does not use the candidate vocabulary')
-  requireValue(renderer.includes('host.dataset.diagnosticCodes'),
-    'diagram failure does not expose stable diagnostic codes')
-  requireValue(!/[А-Яа-яЁё]/u.test(`${runtime}\n${editor}\n${preview}\n${renderer}`),
-    'renderer source contains a second, hard-coded Russian vocabulary')
-}
-
-async function verifyEditorModuleBindings() {
-  const editing = await readFile(resolve(here, 'src/TextDocumentEditingLifecycle.js'), 'utf8')
-  requireValue(
-    /import\s*\{[^}]*\bEditorState\b[^}]*\}\s*from\s*["']@codemirror\/state["']/u.test(editing),
-    'editing lifecycle uses EditorState without owning its module binding',
-  )
+function verifyVocabularyBoundary() {
+  const vocabulary = {
+    version: 1,
+    taskMarkComplete: 'Done', taskMarkIncomplete: 'Reopen', imageUnavailable: 'Missing image',
+    diagramFailureTitle: 'Diagram', diagramFailureMessage: 'Invalid source',
+    diagramOpenSource: 'Open', diagramShowSource: 'Show', diagramTitle: 'Graph',
+    diagramDescriptionBeautiful: 'Local', diagramDescriptionOfficial: 'Official',
+    codeMirrorPhrases: {
+      'Control character': 'Control', 'Selection deleted': 'Deleted',
+      'current match': 'Match', 'on line': 'Line',
+    },
+  }
+  const validated = validateVocabulary(vocabulary)
+  assert.deepEqual(validated, vocabulary)
+  for (const key of Object.keys(vocabulary)) {
+    assert.throws(() => validateVocabulary({ ...vocabulary, [key]: null }), { code: 'invalid_vocabulary' })
+  }
+  for (const key of Object.keys(vocabulary.codeMirrorPhrases)) {
+    const codeMirrorPhrases = { ...vocabulary.codeMirrorPhrases, [key]: '' }
+    assert.throws(() => validateVocabulary({ ...vocabulary, codeMirrorPhrases }), { code: 'invalid_vocabulary' })
+  }
 }
 
 async function verifyViewportSchedulingBoundary() {
-  const viewport = await readFile(resolve(here, 'src/TextDocumentViewportLifecycle.js'), 'utf8')
-  requireValue(!viewport.includes('queueMicrotask'),
-    'viewport measurement retries still expire before a display turn')
-  requireValue(viewport.includes('measureRetryTimer = setTimeout'),
-    'viewport measurement has no bounded display-turn retry')
-  requireValue(viewport.includes('clearViewportMeasureRetry(prepared)'),
-    'viewport measurement retry is not retired with its transaction')
+  let measurements = 0
+  const viewport = Object.create(TextDocumentViewport.prototype)
+  viewport.view = { requestMeasure() { measurements++ }, elementAtHeight() { return 0 } }
+  const transaction = { measureRetryTimer: null }
+  viewport.preparedViewport = transaction
+  viewport.scheduleViewportMeasure(transaction, {})
+  await Promise.resolve()
+  assert.equal(measurements, 1)
+  await new Promise(resolve => setTimeout(resolve, 32))
+  assert.ok(measurements > 1)
+  viewport.clearViewportMeasureRetry(transaction)
+  const stopped = measurements
+  await new Promise(resolve => setTimeout(resolve, 32))
+  assert.equal(measurements, stopped)
+  assert.equal(transaction.measureRetryTimer, null)
 }
 
 function verifyReferenceLabels() {

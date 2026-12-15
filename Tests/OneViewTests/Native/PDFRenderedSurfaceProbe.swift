@@ -32,6 +32,8 @@ enum PDFRenderedSurfaceProbe {
 
     static func snapshot(_ view: PDFView, page: PDFPage, presented: Bool = false) -> CGImage? {
         guard let root = presented ? view.layer?.presentation() : view.layer else { return nil }
+        let visibleTiles = tiles(in: root)
+        guard !visibleTiles.isEmpty else { return nil }
         let scale = view.window?.backingScaleFactor ?? 1
         let size = view.bounds.size
         guard let context = CGContext(
@@ -46,7 +48,7 @@ enum PDFRenderedSurfaceProbe {
         else { return nil }
         context.scaleBy(x: scale, y: scale)
         context.clip(to: view.convert(page.bounds(for: .cropBox), from: page))
-        for tile in tiles(in: root) {
+        for tile in visibleTiles {
             context.saveGState()
             var ancestor: CALayer? = tile.layer
             while let layer = ancestor, layer !== root {
@@ -105,23 +107,48 @@ enum PDFRenderedSurfaceProbe {
 }
 
 extension PDFRenderedSurfaceProbe {
-    enum Landmark { case magenta, cyan, green }
+    struct LandmarkCounts {
+        var magenta = 0
+        var cyan = 0
+        var green = 0
+    }
+
+    /// The crop assertion needs all three colors in the same frame. Count them
+    /// in one pass over the immutable RGBA snapshot, away from PDFKit's run loop.
+    @concurrent
+    nonisolated static func landmarkCounts(in image: CGImage) async -> LandmarkCounts? {
+        guard image.bitsPerPixel == 32, let data = image.dataProvider?.data,
+              let bytes = CFDataGetBytePtr(data) else { return nil }
+        var counts = LandmarkCounts()
+        for row in 0 ..< image.height {
+            var pixel = bytes + row * image.bytesPerRow
+            for _ in 0 ..< image.width {
+                let red = Int(pixel[0])
+                let green = Int(pixel[1])
+                let blue = Int(pixel[2])
+                pixel += 4
+                if red > green + 64, blue > green + 64 { counts.magenta += 1 }
+                if green > red + 64, blue > red + 64 { counts.cyan += 1 }
+                if green > red + 64, green > blue + 64 { counts.green += 1 }
+            }
+        }
+        return counts
+    }
+
     struct Mark {
         let bounds: CGRect
-        let pixels: Int
         let center: CGPoint
     }
 
     /// The snapshot is RGBA8. Relative channel separation tolerates the display
     /// color profile without moving the edges used by physical-pixel assertions.
-    static func landmark(_ kind: Landmark, in image: CGImage) -> Mark? {
+    static func magentaMark(in image: CGImage) -> Mark? {
         guard image.bitsPerPixel == 32, let data = image.dataProvider?.data,
               let bytes = CFDataGetBytePtr(data) else { return nil }
         var minX = image.width
         var minY = image.height
         var maxX = -1
         var maxY = -1
-        var pixels = 0
         var coverage = CGFloat.zero
         var xSum = CGFloat.zero
         var ySum = CGFloat.zero
@@ -131,11 +158,7 @@ extension PDFRenderedSurfaceProbe {
                 let red = Int(bytes[offset])
                 let green = Int(bytes[offset + 1])
                 let blue = Int(bytes[offset + 2])
-                let contrast = switch kind {
-                case .magenta: min(red - green, blue - green)
-                case .cyan: min(green - red, blue - red)
-                case .green: min(green - red, green - blue)
-                }
+                let contrast = min(red - green, blue - green)
                 let weight = max(contrast, 0)
                 // Integrate rendered antialias coverage instead of deriving the
                 // paint center from thresholded first/last pixels. Bounds retain
@@ -150,14 +173,12 @@ extension PDFRenderedSurfaceProbe {
                     maxX = max(maxX, column)
                     minY = min(minY, row)
                     maxY = max(maxY, row)
-                    pixels += 1
                 }
             }
         }
-        guard pixels > 0 else { return nil }
+        guard maxX >= minX else { return nil }
         return Mark(
             bounds: CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1),
-            pixels: pixels,
             center: CGPoint(x: xSum / coverage, y: ySum / coverage)
         )
     }

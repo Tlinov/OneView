@@ -281,7 +281,7 @@ extension PDFPresentationIntegrationTests {
         var result: PDFRenderedSurfaceProbe.Mark?
         try await waitForPDFPreparation {
             guard let image = PDFRenderedSurfaceProbe.snapshot(view, page: page) else { return false }
-            result = PDFRenderedSurfaceProbe.landmark(.magenta, in: image)
+            result = PDFRenderedSurfaceProbe.magentaMark(in: image)
             return result != nil
         }
         return try #require(result)

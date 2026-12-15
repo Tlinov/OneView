@@ -157,7 +157,7 @@ extension NativePresentationBenchmarkTests {
         while timestamp - start < 1 {
             timestamp = await clock.frame(after: timestamp)
             guard let image = PDFRenderedSurfaceProbe.snapshot(view, page: page, presented: true),
-                  let mark = PDFRenderedSurfaceProbe.landmark(.magenta, in: image) else { continue }
+                  let mark = PDFRenderedSurfaceProbe.magentaMark(in: image) else { continue }
             let errors = [
                 abs(mark.bounds.width - expected.width), abs(mark.bounds.height - expected.height),
                 abs(mark.center.x - expected.midX), abs(mark.center.y - expected.midY),

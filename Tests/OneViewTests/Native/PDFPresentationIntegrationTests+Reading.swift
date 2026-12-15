@@ -174,15 +174,15 @@ extension PDFPresentationIntegrationTests {
         try await presentation.prepare()
         let view = presentation.canvasView.pdfView
         let page = try #require(presentation.document.page(at: 0))
-        var paintedSnapshot: CGImage?
-        var colors = LandmarkCounts(magenta: 0, cyan: 0, green: 0)
+        var colors = PDFRenderedSurfaceProbe.LandmarkCounts()
         do {
             // A native tile may exist before PDFKit has painted its contents.
             // Accept the current CropBox's actual ink, not a blank IOSurface.
             try await waitForPDFPreparation {
-                guard let image = PDFRenderedSurfaceProbe.snapshot(view, page: page) else { return false }
-                paintedSnapshot = image
-                colors = landmarkPixelCounts(image)
+                guard let image = PDFRenderedSurfaceProbe.snapshot(view, page: page),
+                      let counts = await PDFRenderedSurfaceProbe.landmarkCounts(in: image)
+                else { return false }
+                colors = counts
                 return colors.magenta > 20 && colors.cyan > 20
             }
         } catch {
@@ -193,29 +193,9 @@ extension PDFPresentationIntegrationTests {
             """)
             throw error
         }
-        let rendered = try #require(paintedSnapshot)
-        let image = NSBitmapImageRep(cgImage: rendered)
         #expect(colors.magenta > 20)
         #expect(colors.cyan > 20)
         #expect(colors.green == 0)
-        if let data = image.representation(using: .png, properties: [:]) {
-            try data.write(to: URL(fileURLWithPath: "/tmp/oneview-pdf-rendered-crop.png"))
-        }
-    }
-
-    private struct LandmarkCounts {
-        let magenta: Int
-        let cyan: Int
-        let green: Int
-    }
-
-    @MainActor
-    private func landmarkPixelCounts(_ image: CGImage) -> LandmarkCounts {
-        LandmarkCounts(
-            magenta: PDFRenderedSurfaceProbe.landmark(.magenta, in: image)?.pixels ?? 0,
-            cyan: PDFRenderedSurfaceProbe.landmark(.cyan, in: image)?.pixels ?? 0,
-            green: PDFRenderedSurfaceProbe.landmark(.green, in: image)?.pixels ?? 0
-        )
     }
 
     func makeOutlinedDocument(

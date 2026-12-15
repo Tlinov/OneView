@@ -42,11 +42,16 @@ package struct FolderCatalog {
     ) -> [Candidate]? {
         let selectedURL = selectedURL.standardizedFileURL
         let folder = selectedURL.deletingLastPathComponent()
+        // The directory lister cannot traverse a final symlink itself.
         let siblings = (try? fileManager.contentsOfDirectory(
-            at: folder,
+            at: folder.resolvingSymlinksInPath(),
             includingPropertiesForKeys: [.isDirectoryKey],
             options: [.skipsHiddenFiles]
         )) ?? []
+        // A nonrecursive listing has one parent. FileManager may return a
+        // different spelling (/private/var for /var) or resolve a folder link.
+        // Rebase just the name in that case, preserving the user's path.
+        let rebase = siblings.first?.deletingLastPathComponent() != folder
         var discovered: [Candidate] = []
         discovered.reserveCapacity(siblings.count)
         var containsSelected = false
@@ -58,9 +63,9 @@ package struct FolderCatalog {
             guard !url.hasDirectoryPath, let category = MediaFormatPolicy.category(for: url),
                   (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true
             else { continue }
-            // FileManager may enumerate /var as /private/var. Match the same
-            // normalized paths as the selection without resolving file symlinks.
-            let entry = url.standardizedFileURL
+            let entry = rebase
+                ? folder.appending(path: url.lastPathComponent, directoryHint: .notDirectory)
+                : url
             containsSelected = containsSelected || entry == selectedURL
             discovered.append(Candidate(url: entry, category: category))
         }

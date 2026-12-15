@@ -153,6 +153,24 @@ struct FolderCatalogTests {
         #expect(catalog.assets.count == 3)
     }
 
+    @Test func linkedFolderPreservesSelectionAndEscapedFileNamesExactlyOnce() async throws {
+        let fixture = try FolderCatalogFixture(names: [])
+        defer { fixture.remove() }
+        let folder = fixture.url("Оригинал")
+        let alias = fixture.url("Папка #1")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: folder)
+        let names = ["файл #1.png", "файл %20.png", "трек 空.png"]
+        for name in names {
+            try Data().write(to: folder.appending(path: name))
+        }
+        let selected = alias.appending(path: names[0])
+        let catalog = try await FolderCatalogDiscovery().discover(containing: selected, behavior: .defaults)
+        #expect(catalog.assets.count == names.count)
+        #expect(Set(catalog.assets.map(\.url)) == Set(names.map { alias.appending(path: $0).standardizedFileURL }))
+        #expect(catalog.assets.count(where: { $0.url == selected.standardizedFileURL }) == 1)
+    }
+
     @Test func discoveryCancellationPropagatesThroughAssignmentResolution() async throws {
         let fixture = try FolderCatalogFixture(names: ["selected.png", "other.txt"])
         defer { fixture.remove() }

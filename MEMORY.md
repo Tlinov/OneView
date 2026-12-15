@@ -55,6 +55,14 @@ builds and performance checks. This map points to the code that owns each decisi
   `RasterWorkingSetPolicy` marks the highest tier allowed by the source and
   decoder memory limit. Higher requests can reuse that tier for the same frame
   and fingerprint. `RasterPlaybackSession` preserves frame timing across tiers.
+- `RasterBandPlan` can split large opaque 8-bit images into independently
+  decodable rows within that same tier. `PhotoshopBands` reads the merged RGB
+  PackBits planes. `TIFFBands` sends contiguous LZW strips to ImageIO with
+  their predictor and sampling alignment intact. `RasterBandPlan.decode` uses the
+  original color space and one transform across overlapping output bands.
+  Other layouts and insufficient scratch space take the whole-image ImageIO
+  path. `RasterBandDecoderTests` compares the resulting pixels and ICC profiles
+  with that path.
 - `PDFPresentationController` owns the visible PDFKit objects on the main actor,
   page, selection, links, search and reading position. `PDFReloadRequest` prepares
   metadata and optional text-column geometry off the main actor. Both initial

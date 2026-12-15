@@ -41,14 +41,18 @@ struct ImageIORasterDecoder: RasterDecoder {
             sourceBitsPerComponent: metadata.bitsPerComponent,
             decodesToHDR: metadata.decodesToHDR
         )
+        let bands = RasterBandPlan(
+            metadata: metadata, edge: plan.effectiveMaxPixelSize,
+            maximumWorkingBytes: workingSetPolicy.maximumWorkingBytes
+        )
         return try await memoryBudget.withReservation(
-            cost: plan.reservedWorkingBytes,
+            cost: max(plan.reservedWorkingBytes, bands?.workingBytes ?? 0),
             priority: .init(taskPriority: request.priority)
         ) {
             try Task.checkCancellation()
             try Self.requireFingerprint(request.expectedFingerprint, at: request.url)
             let decoded = try autoreleasepool {
-                try Self.decodeSynchronously(request, metadata: metadata, plan: plan)
+                try Self.decodeSynchronously(request, metadata: metadata, plan: plan, bands: bands)
             }
             try Self.requireFingerprint(request.expectedFingerprint, at: request.url)
             try Task.checkCancellation()
@@ -59,20 +63,29 @@ struct ImageIORasterDecoder: RasterDecoder {
     private static func decodeSynchronously(
         _ request: RasterDecodeRequest,
         metadata: ImageIOSourceMetadata,
-        plan: RasterDecodePlan
+        plan: RasterDecodePlan,
+        bands: RasterBandPlan?
     ) throws -> RasterDecode {
         let source = try ImageIOSourceMetadata.open(request.url)
         try requireFingerprint(request.expectedFingerprint, at: request.url)
-        var options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: plan.effectiveMaxPixelSize,
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        if metadata.decodesToHDR {
-            options[kCGImageSourceDecodeRequest] = kCGImageSourceDecodeToHDR
-        }
         let image = try PresentationInstrumentation.measure("FirstExactFrame") {
+            if let bands {
+                do {
+                    return try autoreleasepool { try bands.decode(request, source: source) }
+                } catch RasterBandError.unavailable {
+                    try Task.checkCancellation()
+                    try requireFingerprint(request.expectedFingerprint, at: request.url)
+                }
+            }
+            var options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: plan.effectiveMaxPixelSize,
+                kCGImageSourceShouldCacheImmediately: true,
+            ]
+            if metadata.decodesToHDR {
+                options[kCGImageSourceDecodeRequest] = kCGImageSourceDecodeToHDR
+            }
             guard let image = CGImageSourceCreateThumbnailAtIndex(
                 source, request.frameIndex, options as CFDictionary
             ) else {

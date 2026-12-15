@@ -126,7 +126,7 @@ package enum StableFileContentReader {
     }
 }
 
-private struct FileStatIdentity: Equatable {
+struct FileStatIdentity: Equatable {
     let device: UInt64
     let inode: UInt64
     let mode: UInt16

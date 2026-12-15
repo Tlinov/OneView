@@ -9,6 +9,7 @@ struct ImageIOSourceMetadata {
     let pixelSize: CGSize
     let typeIdentifier: String?
     let bitsPerComponent: Int
+    let bandFormat: RasterBandFormat?
     let decodesToHDR: Bool
     let frameCount: Int
     let temporalModel: RasterTemporalModel
@@ -39,6 +40,11 @@ struct ImageIOSourceMetadata {
         decodesToHDR = Self.number(frame?["Headroom" as CFString]) > 1
             || CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, frameIndex, kCGImageAuxiliaryDataTypeISOGainMap) != nil
             || CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, frameIndex, kCGImageAuxiliaryDataTypeHDRGainMap) != nil
+        bandFormat = if frameCount == 1, bitsPerComponent == 8, !decodesToHDR, orientation == 0 || orientation == 1 {
+            RasterBandFormat(identifier: typeIdentifier, properties: frame)
+        } else {
+            nil
+        }
         temporalModel = RasterContainerTemporalPolicy.model(typeIdentifier: typeIdentifier, frameCount: frameCount)
         duration = if case .animation = temporalModel {
             Self.frameDuration(frame) ?? 0.1

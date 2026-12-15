@@ -31,7 +31,6 @@ package final class TextDocumentWebView: WKWebView, ObservableObject {
     private var suppressesNavigatedGestureTail = false
     private(set) var viewportController = TextDocumentViewportController()
     private var documentViewportFailureHandler: (@MainActor (Error) -> Void)?
-    package var navigationArbitrationTimeout: TimeInterval = 0.25
 
     override package var isOpaque: Bool {
         false
@@ -234,21 +233,20 @@ package final class TextDocumentWebView: WKWebView, ObservableObject {
             trigger: event,
             direction: direction
         )
-        evaluateJavaScript(script) { [weak self] value, _ in
+        evaluateJavaScript(script) { [weak self] value, error in
             self?.finishArbitration(
                 id: arbitrationID,
                 representationGeneration: generation,
-                embeddedScrollerCanConsume: value as? Bool == true
+                mayNavigate: error == nil && (value as? Bool) == false
             )
         }
-        // Погибший или надолго занятый WebContent не должен замораживать жесты:
-        // не решённый за 250 мс арбитраж распускается в пользу контента —
-        // навигация не срабатывает по догадке, а буфер жеста освобождается.
-        DispatchQueue.main.asyncAfter(deadline: .now() + navigationArbitrationTimeout) { [weak self] in
+        // A missing answer leaves the gesture with the document. Never
+        // change files unless WebKit has confirmed the horizontal boundary.
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) { [weak self] in
             self?.finishArbitration(
                 id: arbitrationID,
                 representationGeneration: generation,
-                embeddedScrollerCanConsume: true
+                mayNavigate: false
             )
         }
     }
@@ -256,7 +254,7 @@ package final class TextDocumentWebView: WKWebView, ObservableObject {
     private func finishArbitration(
         id: UInt64,
         representationGeneration: UInt64,
-        embeddedScrollerCanConsume: Bool
+        mayNavigate: Bool
     ) {
         guard let arbitration = pendingArbitration,
               arbitration.id == id,
@@ -265,7 +263,7 @@ package final class TextDocumentWebView: WKWebView, ObservableObject {
               representedDocumentURL == arbitration.documentURL
         else { return }
         pendingArbitration = nil
-        if embeddedScrollerCanConsume {
+        guard mayNavigate, horizontalNavigationEnabled, canNavigateHorizontally(arbitration.direction) else {
             forwardArbitrationToWebContent(arbitration)
             return
         }
@@ -368,72 +366,6 @@ extension TextDocumentWebView {
           return false;
         })()
         """
-    }
-
-    func prepareViewport(
-        _ update: TextDocumentViewportUpdate,
-        frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
-        timeout: Duration = TextDocumentViewportTimingPolicy.production.forwardTimeout
-    ) async -> TextDocumentViewportSnapshot? {
-        do {
-            try Task.checkCancellation()
-            let value = try await frameProbe.callAsyncJavaScript(
-                TextDocumentViewportUpdate.prepareScript,
-                arguments: ["payload": update.bridgePayload],
-                in: self,
-                timeout: timeout
-            )
-            try Task.checkCancellation()
-            guard let result = value as? [String: Any],
-                  let status = result["status"] as? String
-            else { return nil }
-            guard status == "prepared" || status == "applied" else { return nil }
-            return TextDocumentViewportSnapshot(bridgeValue: result)
-        } catch {
-            return nil
-        }
-    }
-
-    func commitViewport(
-        revision: Int,
-        frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
-        timeout: Duration = TextDocumentViewportTimingPolicy.production.forwardTimeout
-    ) async -> TextDocumentViewportSnapshot? {
-        do {
-            try Task.checkCancellation()
-            let value = try await frameProbe.callAsyncJavaScript(
-                TextDocumentViewportUpdate.commitScript,
-                arguments: ["revision": revision],
-                in: self,
-                timeout: timeout
-            )
-            try Task.checkCancellation()
-            guard (value as? [String: Any])?["status"] as? String == "applied" else {
-                return nil
-            }
-            return TextDocumentViewportSnapshot(bridgeValue: value)
-        } catch {
-            return nil
-        }
-    }
-
-    func captureViewport(
-        frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
-        timeout: Duration = TextDocumentViewportTimingPolicy.production.forwardTimeout
-    ) async -> TextDocumentViewportSnapshot? {
-        do {
-            try Task.checkCancellation()
-            let value = try await frameProbe.callAsyncJavaScript(
-                TextDocumentViewportUpdate.stateScript,
-                arguments: [:],
-                in: self,
-                timeout: timeout
-            )
-            try Task.checkCancellation()
-            return TextDocumentViewportSnapshot(bridgeValue: value)
-        } catch {
-            return nil
-        }
     }
 }
 

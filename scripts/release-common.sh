@@ -180,11 +180,11 @@ validate_release_manifest() {
     [[ "$architecture" == arm64 ]] || { print -u2 "unsupported release architecture: $architecture"; return 1; }
     [[ "$team" == M94V58FCVP ]] || { print -u2 "unexpected signing team: $team"; return 1; }
     [[ "$sparkle" == 2.9.6 ]] || { print -u2 "unexpected Sparkle version: $sparkle"; return 1; }
-    [[ "$feed" == https://amirtlinov.github.io/OneView-Releases/appcast.xml ]] || {
+    [[ "$feed" == https://tlinov.github.io/OneView-Releases/appcast.xml ]] || {
         print -u2 "unexpected Sparkle feed: $feed"
         return 1
     }
-    [[ "$repository" == AmirTlinov/OneView-Releases ]] || {
+    [[ "$repository" == Tlinov/OneView-Releases ]] || {
         print -u2 "unexpected release repository: $repository"
         return 1
     }

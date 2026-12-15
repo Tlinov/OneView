@@ -27,7 +27,7 @@ extension ViewerGeometryControllerTests {
             browsingSessionID: UUID()
         )
 
-        let plan = try #require(sizer.windowScaler(for: window).plan(4))
+        let plan = try #require(sizer.windowScaler(for: window).plan(4, nil))
 
         #expect(replacementSize == CGSize(width: 600, height: 400))
         #expect(sizer.fittedRequest?.backingScale == fittedDisplay.backingScale)
@@ -105,7 +105,7 @@ extension ViewerGeometryControllerTests {
         let sourceFrame = window.frame
         let scaler = sizer.windowScaler(for: window, display: display)
 
-        let plan = try #require(scaler.plan(1.25))
+        let plan = try #require(scaler.plan(1.25, nil))
 
         #expect(window.frame == sourceFrame)
         #expect(plan.sourceFrame == sourceFrame)
@@ -113,6 +113,40 @@ extension ViewerGeometryControllerTests {
         let transition = try #require(scaler.commit(plan))
         #expect(window.frame == plan.targetFrame)
         #expect(transition.contentSize == window.contentRect(forFrameRect: window.frame).size)
+    }
+
+    @MainActor
+    @Test func windowZoomPlanPreservesTheGesturePositionInsideTitledContent() throws {
+        let window = makeWindow()
+        let sizer = ViewerPresentationGeometryController()
+        let display = ViewerDisplayContext(
+            visibleFrame: CGRect(x: 0, y: 25, width: 3000, height: 2000),
+            backingScale: 2
+        )
+        sizer.fit(
+            window: window,
+            assetID: URL(fileURLWithPath: "/tmp/anchored-window-zoom.svg"),
+            sourceGeometry: .pixels(CGSize(width: 800, height: 500)),
+            display: display
+        )
+        let sourceContent = window.contentRect(forFrameRect: window.frame)
+        let expectedPosition = CGPoint(x: 0.83, y: 0.24)
+        let screenAnchor = CGPoint(
+            x: sourceContent.minX + sourceContent.width * expectedPosition.x,
+            y: sourceContent.minY + sourceContent.height * expectedPosition.y
+        )
+
+        let plan = try #require(
+            sizer.windowScaler(for: window, display: display).plan(1.25, screenAnchor)
+        )
+        let targetContent = window.contentRect(forFrameRect: plan.targetFrame)
+        let achievedPosition = CGPoint(
+            x: (screenAnchor.x - targetContent.minX) / targetContent.width,
+            y: (screenAnchor.y - targetContent.minY) / targetContent.height
+        )
+
+        #expect(abs(achievedPosition.x - expectedPosition.x) <= 0.5 / targetContent.width)
+        #expect(abs(achievedPosition.y - expectedPosition.y) <= 0.5 / targetContent.height)
     }
 
     @MainActor
@@ -193,8 +227,8 @@ extension ViewerGeometryControllerTests {
         var magnificationWhenWindowResizes: CGFloat?
         let scaler = sizer.windowScaler(for: window, display: display)
         scrollView.windowScaler = ViewerWindowScaler(
-            plan: { factor in
-                let plan = scaler.plan(factor)
+            plan: { factor, screenAnchor in
+                let plan = scaler.plan(factor, screenAnchor)
                 if plan != nil {
                     magnificationWhenWindowResizes = scrollView.magnification
                 }
@@ -274,7 +308,7 @@ extension ViewerGeometryControllerTests {
     }
 
     @MainActor
-    @Test func textDocumentZoomKeepsItsFittedA4ShapeAtTheScreenBoundary() {
+    @Test func textDocumentWindowZoomUsesTheOrdinaryScreenBoundary() {
         let window = makeWindow()
         let sizer = ViewerPresentationGeometryController()
         let display = ViewerDisplayContext(
@@ -286,23 +320,17 @@ extension ViewerGeometryControllerTests {
             assetID: URL(fileURLWithPath: "/tmp/ratio.md"),
             display: display
         )
-        let fittedContent = window.contentRect(forFrameRect: window.frame).size
-
         var transitions = 0
         while scaleViewerWindow(sizer, window: window, factor: 1.25, display: display) != nil {
             transitions += 1
         }
 
-        let maximumContent = window.contentRect(forFrameRect: window.frame).size
         #expect(transitions > 0)
-        #expect(abs(maximumContent.width / maximumContent.height
-                - fittedContent.width / fittedContent.height) < 0.001)
-        #expect(window.frame.height == display.visibleFrame.height)
-        #expect(window.frame.width < display.visibleFrame.width)
+        #expect(window.frame == display.visibleFrame)
     }
 
     @MainActor
-    @Test func textDocumentAbsoluteScaleCrossesTheWindowBoundaryWithoutLosingFactor() throws {
+    @Test func textDocumentWindowScaleUsesTheSharedMaximumAndMinimumBounds() throws {
         let window = makeWindow()
         let sizer = ViewerPresentationGeometryController()
         let display = ViewerDisplayContext(
@@ -316,46 +344,45 @@ extension ViewerGeometryControllerTests {
         )
         let fittedFrame = window.frame
 
-        let detailedPlan = try #require(sizer.planTextDocumentScale(
+        let maximumMagnification = try #require(sizer.resolveWindowMagnification(
             window: window,
-            magnification: 1.8,
+            requestedMagnification: 16,
+            display: display
+        ))
+        let maximumPlan = try #require(sizer.planWindowScale(
+            window: window,
+            magnification: maximumMagnification,
             display: display
         ))
         #expect(window.frame == fittedFrame)
-        let detailed = try #require(sizer.commitTextDocumentScale(
+        _ = try #require(sizer.commitWindowZoom(
             window: window,
-            plan: detailedPlan,
-            display: display
+            plan: maximumPlan
         ))
-        #expect(detailed.documentMagnification == 1.8)
-        #expect(detailed.windowMagnification < detailed.documentMagnification)
-        #expect(window.frame.height == display.visibleFrame.height)
+        #expect(window.frame == display.visibleFrame)
 
-        let reducedPlan = try #require(sizer.planTextDocumentScale(
+        let minimumMagnification = try #require(sizer.resolveWindowMagnification(
             window: window,
-            magnification: 0.25,
+            requestedMagnification: 0.01,
             display: display
         ))
-        let reduced = try #require(sizer.commitTextDocumentScale(
+        let minimumPlan = try #require(sizer.planWindowScale(
             window: window,
-            plan: reducedPlan,
+            magnification: minimumMagnification,
             display: display
         ))
-        #expect(reduced.documentMagnification == 0.25)
-        #expect(reduced.windowMagnification > reduced.documentMagnification)
+        _ = try #require(sizer.commitWindowZoom(window: window, plan: minimumPlan))
+        #expect(abs(window.frame.width / fittedFrame.width - minimumMagnification) < 0.001)
 
-        let restoredPlan = try #require(sizer.planTextDocumentScale(
+        let restoredPlan = try #require(sizer.planWindowScale(
             window: window,
             magnification: 1,
             display: display
         ))
-        let restored = try #require(sizer.commitTextDocumentScale(
+        _ = try #require(sizer.commitWindowZoom(
             window: window,
-            plan: restoredPlan,
-            display: display
+            plan: restoredPlan
         ))
-        #expect(restored.documentMagnification == 1)
-        #expect(restored.windowMagnification == 1)
         #expect(window.frame == fittedFrame)
     }
 

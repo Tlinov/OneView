@@ -7,7 +7,7 @@ import Foundation
 final class PDFVisibleDocumentLoadSlot {
     private var document: PDFDocument?
 
-    func load(_ source: PDFPreparedSource) throws {
+    func load(_ source: PDFPreparedSource, password: String? = nil) throws {
         precondition(document == nil)
         try Task.checkCancellation()
         guard source.sourceFingerprint == FileContentFingerprint.make(for: source.url) else {
@@ -16,6 +16,7 @@ final class PDFVisibleDocumentLoadSlot {
         guard let document = PDFDocument(url: source.url) else {
             throw PresentationPreparationError.unreadable
         }
+        if let password, document.isLocked { _ = document.unlock(withPassword: password) }
         guard !document.isLocked else {
             throw PresentationPreparationError.passwordProtected
         }

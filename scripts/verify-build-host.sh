@@ -19,8 +19,8 @@ ACTUAL_MACOS_MAJOR="${$(/usr/bin/sw_vers -productVersion)%%.*}"
     print -u2 "release host architecture is $ACTUAL_ARCHITECTURE; expected $EXPECTED_ARCHITECTURE"
     exit 1
 }
-[[ "$ACTUAL_MACOS_MAJOR" == "$EXPECTED_MACOS_MAJOR" ]] || {
-    print -u2 "release host macOS major is $ACTUAL_MACOS_MAJOR; expected $EXPECTED_MACOS_MAJOR"
+(( ACTUAL_MACOS_MAJOR >= EXPECTED_MACOS_MAJOR )) || {
+    print -u2 "release host macOS major is $ACTUAL_MACOS_MAJOR; expected $EXPECTED_MACOS_MAJOR or later"
     exit 1
 }
 

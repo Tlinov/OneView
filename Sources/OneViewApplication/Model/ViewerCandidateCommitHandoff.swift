@@ -28,12 +28,8 @@ extension ViewerModel {
             id: signposter.makeSignpostID()
         ) : nil
         defer {
-            if let commitInterval {
-                signposter.endInterval("CommitPresentation", commitInterval)
-            }
-            if let updateInterval {
-                signposter.endInterval("UpdatePresentation", updateInterval)
-            }
+            if let commitInterval { signposter.endInterval("CommitPresentation", commitInterval) }
+            if let updateInterval { signposter.endInterval("UpdatePresentation", updateInterval) }
         }
 
         let previousState = state
@@ -43,7 +39,7 @@ extension ViewerModel {
             && !retainsCurrentPresentation
             && nextIsPresented
         if candidateNeedsMountHandoff {
-            presentationHandoff = PresentationHandoff(
+            publishPresentationHandoff(PresentationHandoff(
                 assetID: asset.id,
                 presentationSessionID: asset.presentationSessionID,
                 previousState: previousState,
@@ -52,7 +48,7 @@ extension ViewerModel {
                     id: signposter.makeSignpostID()
                 ),
                 refinementDemand: refinementDemand
-            )
+            ))
             publishState(nextState)
             finishPendingLoad(of: asset)
             return
@@ -61,15 +57,11 @@ extension ViewerModel {
         publishState(nextState)
         if let pendingCandidate {
             publishPendingCandidate(nil)
-            if pendingCandidate.state != .committed {
-                presentationRetirement.retire(pendingCandidate)
-            }
+            if pendingCandidate.state != .committed { presentationRetirement.retire(pendingCandidate) }
         }
-        invalidatePreviousPresentation(
-            previousState,
-            retainedByNext: retainsCurrentPresentation
-        )
+        invalidatePreviousPresentation(previousState, retainedByNext: retainsCurrentPresentation)
         finishPendingLoad(of: asset)
+        if !retainsCurrentPresentation, nextIsPresented { consumePendingNavigationHeaderHintIfNeeded() }
         if let refinementDemand { requestRender(maxPixelSize: refinementDemand) }
     }
 
@@ -91,17 +83,19 @@ extension ViewerModel {
                 "StateToDisplayPresentation",
                 handoff.stateToDisplayInterval
             )
-            presentationHandoff = nil
+            publishPresentationHandoff(nil)
             publishPendingCandidate(nil)
             if case let .presented(_, retiringPresentation) = handoff.previousState {
                 if !retiringPresentation.sharesLifecycleOwner(with: presentation) {
-                    retiringPresentation.invalidate()
+                    presentationRetirement.retireAfterDisplayHandoff(retiringPresentation)
                 }
             }
             if let refinementDemand = handoff.refinementDemand {
                 requestRender(maxPixelSize: refinementDemand)
             }
         }
+        openingOrigin = nil
+        consumePendingNavigationHeaderHintIfNeeded()
         return true
     }
 
@@ -113,6 +107,7 @@ extension ViewerModel {
         _ previousState: State,
         retainedByNext: Bool
     ) {
+        openingOrigin = nil
         guard !retainedByNext,
               case let .presented(_, presentation) = previousState
         else { return }
@@ -122,7 +117,7 @@ extension ViewerModel {
     func cancelUnconsumedPresentationHandoff() {
         guard let handoff = presentationHandoff else { return }
         let interruptedState = state
-        presentationHandoff = nil
+        publishPresentationHandoff(nil)
         PresentationInstrumentation.signposter.endInterval(
             "StateToDisplayPresentation",
             handoff.stateToDisplayInterval
@@ -131,6 +126,53 @@ extension ViewerModel {
         publishPendingCandidate(nil)
         if case let .presented(_, interruptedPresentation) = interruptedState {
             interruptedPresentation.invalidate()
+        }
+    }
+
+    /// Retires an unaccepted successor after its visible predecessor was
+    /// removed from disk, then advances directly to the chosen replacement.
+    func beginFileRemovalCleanup(replacingStateWith replacementState: State) -> Task<Void, Never> {
+        operationEpoch &+= 1
+        let interruptedLoad = loadingTask
+        loadingTask = nil
+        interruptedLoad?.cancel()
+
+        let candidate = pendingCandidate
+        let candidateRetirement: Task<Void, Never>? = if let candidate, candidate.state != .committed {
+            presentationRetirement.retire(candidate)
+        } else {
+            nil
+        }
+
+        var interruptedPresentation: PreparedPresentation?
+        if let handoff = presentationHandoff {
+            PresentationInstrumentation.signposter.endInterval(
+                "StateToDisplayPresentation",
+                handoff.stateToDisplayInterval
+            )
+            if case let .presented(_, presentation) = state {
+                interruptedPresentation = presentation
+            }
+            // Publish the honest replacement while accepted A still owns the
+            // handoff, then release that handoff. Synchronous observers move
+            // directly from A to the replacement in this MainActor turn.
+            publishState(replacementState)
+            publishPresentationHandoff(nil)
+        } else {
+            publishState(replacementState)
+        }
+
+        publishPendingCandidate(nil)
+        publishPendingAsset(nil)
+        publishReplacementFailure(nil)
+        inFlightImageRequest = nil
+        let presentationToInvalidate = interruptedPresentation
+
+        return Task { @MainActor [presentationRetirement] in
+            if let interruptedLoad { await interruptedLoad.value }
+            if let candidateRetirement { await candidateRetirement.value }
+            await presentationRetirement.wait()
+            presentationToInvalidate?.invalidate()
         }
     }
 }

@@ -225,6 +225,34 @@ struct PresentationSourceRepositoryTests {
         #expect(await budget.snapshot().reservedBytes == 0)
     }
 
+    @Test func coldVisibleTakeDoesNotEvictWarmNeighborSourceFromTightBudget() async throws {
+        let directory = try temporaryTextDirectory(fileCount: 2)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let neighborURL = directory.appendingPathComponent("0.txt")
+        let coldVisibleURL = directory.appendingPathComponent("1.txt")
+        let loader = CountingTextSourceLoader()
+        // Budget holds only one 16-byte text artifact ("prepared" in UTF-16).
+        let budget = PresentationMemoryBudget(
+            maximumRetainedBytes: 16,
+            maximumTransientBytes: 1024 * 1024
+        )
+        let repository = PresentationSourceRepository(
+            textDocumentLoader: loader.load,
+            resourceBudget: budget
+        )
+
+        #expect(await repository.prefetch(ImageAsset(url: neighborURL), plan: .text(.source(.plain))) == .admitted)
+        #expect(await budget.snapshot().neighborArtifacts == 1)
+
+        _ = try await repository.takeText(coldVisibleURL, format: .source(.plain))
+        #expect(await budget.snapshot().neighborArtifacts == 1)
+        #expect(await loader.count == 2)
+
+        _ = try await repository.takeText(neighborURL, format: .source(.plain))
+        #expect(await loader.count == 2)
+        #expect(await budget.snapshot().neighborArtifacts == 0)
+    }
+
     private func temporaryTextFile() throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-source-repository-\(UUID().uuidString).txt")
@@ -388,7 +416,10 @@ private func loadedTextDocument(_ url: URL) -> TextDocumentLoader.LoadedDocument
         source: "prepared",
         fileSnapshot: .init(
             encoding: .utf8(hasBOM: false),
-            fingerprint: FileContentFingerprint.make(for: url)
+            snapshot: StableFileContentSnapshot(
+                url: url, data: Data("prepared".utf8),
+                fingerprint: FileContentFingerprint.make(for: url)
+            )
         )
     )
 }

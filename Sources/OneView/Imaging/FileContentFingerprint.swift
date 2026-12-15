@@ -4,6 +4,12 @@ import Foundation
 /// One metadata identity for the exact filesystem object at a canonical path.
 /// Raster, PDF, and semantic source caches all use the same representation.
 package enum FileContentFingerprint {
+    /// The same object and content across a rename; unlike the cache identity,
+    /// this deliberately excludes the path and metadata-change timestamp.
+    package static func renameStableIdentity(for url: URL) -> String? {
+        FileStatIdentity.read(path: url.standardizedFileURL.resolvingSymlinksInPath().path)?.renameStableIdentity
+    }
+
     package static func make(for url: URL) -> String {
         let targetURL = url.standardizedFileURL.resolvingSymlinksInPath()
         guard let identity = FileStatIdentity.read(path: targetURL.path) else {
@@ -14,6 +20,7 @@ package enum FileContentFingerprint {
 }
 
 package struct StableFileContentSnapshot {
+    package let url: URL
     package let data: Data
     package let fingerprint: String
 }
@@ -50,12 +57,11 @@ package enum StableFileContentReader {
             )
         }
         let targetURL = url.standardizedFileURL.resolvingSymlinksInPath()
-        let handle: FileHandle
-        do {
-            handle = try FileHandle(forReadingFrom: targetURL)
-        } catch {
-            throw PresentationPreparationError.unreadable
-        }
+        // A concurrent replacement by a FIFO must not block the reader
+        // before fstat can reject it as a non-regular file.
+        let descriptor = Darwin.open(targetURL.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+        guard descriptor >= 0 else { throw PresentationPreparationError.unreadable }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         defer { try? handle.close() }
 
         guard let before = FileStatIdentity.read(fileDescriptor: handle.fileDescriptor),
@@ -90,6 +96,7 @@ package enum StableFileContentReader {
         else { return .changed }
 
         return .snapshot(StableFileContentSnapshot(
+            url: targetURL,
             data: data,
             fingerprint: after.fingerprint(path: targetURL.path)
         ))
@@ -111,7 +118,9 @@ package enum StableFileContentReader {
             }
             try Task.checkCancellation()
             data.append(chunk)
-            if data.count > expectedBytes { return data }
+            if data.count > expectedBytes {
+                return data
+            }
         }
         return data
     }
@@ -132,11 +141,10 @@ private struct FileStatIdentity: Equatable {
     }
 
     static func read(path: String) -> Self? {
-        guard let handle = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) else {
-            return nil
-        }
-        defer { try? handle.close() }
-        return read(fileDescriptor: handle.fileDescriptor)
+        let descriptor = Darwin.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        defer { Darwin.close(descriptor) }
+        return read(fileDescriptor: descriptor)
     }
 
     static func read(fileDescriptor: Int32) -> Self? {
@@ -154,6 +162,11 @@ private struct FileStatIdentity: Equatable {
         modificationNanoseconds = value.st_mtimespec.tv_nsec
         changeSeconds = value.st_ctimespec.tv_sec
         changeNanoseconds = value.st_ctimespec.tv_nsec
+    }
+
+    var renameStableIdentity: String {
+        [String(device), String(inode), String(size), "\(modificationSeconds).\(modificationNanoseconds)"]
+            .joined(separator: "|")
     }
 
     func fingerprint(path: String) -> String {

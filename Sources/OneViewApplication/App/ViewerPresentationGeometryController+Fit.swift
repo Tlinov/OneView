@@ -2,6 +2,89 @@ import AppKit
 import OneView
 
 extension ViewerPresentationGeometryController {
+    /// Resolves the exact content viewport a pending media surface will receive
+    /// without mutating either the fitted session or NSWindow. Preparation can
+    /// therefore render the first remote frame in its final shape.
+    func preparationContentSize(
+        window: NSWindow,
+        sourceGeometry: ImageSourceGeometry,
+        browsingSessionID: UUID,
+        display requestedDisplay: ViewerDisplayContext? = nil
+    ) -> CGSize? {
+        if window.styleMask.contains(.fullScreen) {
+            return window.contentRect(forFrameRect: window.frame).size
+        }
+        guard let display = requestedDisplay ?? ViewerDisplayContext(window: window) else {
+            return nil
+        }
+        let preservesCurrentFrame = activeBrowsingSessionID == browsingSessionID
+            && preferences.windowBrowsingBehavior == .keepSize
+            && fittedRequest?.subject.representsFile == true
+        if preservesCurrentFrame {
+            return window.contentRect(forFrameRect: window.frame).size
+        }
+
+        let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
+        let imagePointSize = sourceGeometry.naturalPointSize(
+            backingScale: display.backingScale
+        )
+        let fittedContentSize = policy.fittedContentSize(
+            imagePointSize: imagePointSize,
+            availableContentSize: availableContentSize
+        )
+        let fittedFrameSize = window.frameRect(
+            forContentRect: CGRect(origin: .zero, size: fittedContentSize)
+        ).size
+        let fittedFrame = policy.pixelAlignedFrame(
+            policy.constrainedFrame(
+                size: fittedFrameSize,
+                around: CGPoint(x: window.frame.midX, y: window.frame.midY),
+                visibleFrame: display.visibleFrame
+            ),
+            backingScale: display.backingScale
+        )
+        return window.contentRect(forFrameRect: fittedFrame).size
+    }
+
+    func preparationTextContentSize(
+        window: NSWindow,
+        viewMode: TextDocumentViewMode,
+        browsingSessionID: UUID,
+        display requestedDisplay: ViewerDisplayContext? = nil
+    ) -> CGSize? {
+        if window.styleMask.contains(.fullScreen) {
+            return window.contentRect(forFrameRect: window.frame).size
+        }
+        guard let display = requestedDisplay ?? ViewerDisplayContext(window: window) else {
+            return nil
+        }
+        let preservesCurrentFrame = activeBrowsingSessionID == browsingSessionID
+            && preferences.windowBrowsingBehavior == .keepSize
+            && fittedRequest?.subject.representsFile == true
+        if preservesCurrentFrame {
+            return window.contentRect(forFrameRect: window.frame).size
+        }
+
+        let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
+        let contentSize = policy.fittedTextDocumentContentSize(
+            availableContentSize: availableContentSize,
+            viewMode: viewMode,
+            sourceWindowSize: preferences.sourceWindowSize
+        )
+        let fittedFrameSize = window.frameRect(
+            forContentRect: CGRect(origin: .zero, size: contentSize)
+        ).size
+        let fittedFrame = policy.pixelAlignedFrame(
+            policy.constrainedFrame(
+                size: fittedFrameSize,
+                around: CGPoint(x: window.frame.midX, y: window.frame.midY),
+                visibleFrame: display.visibleFrame
+            ),
+            backingScale: display.backingScale
+        )
+        return window.contentRect(forFrameRect: fittedFrame).size
+    }
+
     func fitEmpty(
         window: NSWindow,
         display: ViewerDisplayContext? = nil,
@@ -66,7 +149,8 @@ extension ViewerPresentationGeometryController {
             subject: mediaRequest.presentationSessionID.map(ViewerFitSubject.mediaSession)
                 ?? .mediaURL(mediaRequest.assetID),
             availableContentSize: window.contentRect(forFrameRect: display.visibleFrame).size,
-            backingScale: display.backingScale
+            backingScale: display.backingScale,
+            quarterTurns: mediaRequest.quarterTurns
         )
         let contentSize = policy.fittedContentSize(
             imagePointSize: imagePointSize,
@@ -91,19 +175,22 @@ extension ViewerPresentationGeometryController {
         assetID: URL,
         presentationSessionID: UUID? = nil,
         browsingSessionID: UUID? = nil,
+        viewMode: TextDocumentViewMode = .automatic,
         display: ViewerDisplayContext? = nil,
         force: Bool = false
     ) {
         guard let display = display ?? ViewerDisplayContext(window: window) else { return }
         let availableContentSize = window.contentRect(forFrameRect: display.visibleFrame).size
         let request = ViewerFitRequest(
-            subject: presentationSessionID.map(ViewerFitSubject.textDocumentSession)
-                ?? .textDocumentURL(assetID),
+            subject: presentationSessionID.map { .textDocumentSession($0, viewMode) }
+                ?? .textDocumentURL(assetID, viewMode),
             availableContentSize: availableContentSize,
             backingScale: display.backingScale
         )
         let contentSize = policy.fittedTextDocumentContentSize(
-            availableContentSize: availableContentSize
+            availableContentSize: availableContentSize,
+            viewMode: viewMode,
+            sourceWindowSize: preferences.sourceWindowSize
         )
         applyFit(
             request,
@@ -188,6 +275,7 @@ extension ViewerPresentationGeometryController {
         intent: ViewerFitIntent = .immediate
     ) -> CGSize {
         guard !window.styleMask.contains(.fullScreen) else {
+            stopWindowMorph()
             return window.contentRect(forFrameRect: window.frame).size
         }
         fittedDisplayContext = ViewerDisplayContext(
@@ -197,48 +285,32 @@ extension ViewerPresentationGeometryController {
         if request == fittedRequest, !force {
             return window.contentRect(forFrameRect: window.frame).size
         }
+        stopWindowMorph()
         let previousRequest = fittedRequest
+        let changesTextMode = request.subject.switchesTextMode(from: previousRequest?.subject)
         let preservesExistingFileFrame = preserveCurrentFrame
+            && !changesTextMode
             && fittedRequest?.subject.representsFile == true
         fittedRequest = request
-        var minimumContentSize = CGSize(
-            width: min(geometry.minimumContentSize.width, geometry.contentSize.width),
-            height: min(geometry.minimumContentSize.height, geometry.contentSize.height)
+        let minimumContentSize = resolvedMinimumContentSize(
+            for: geometry,
+            in: window,
+            preservesExistingFileFrame: preservesExistingFileFrame
         )
-        if preservesExistingFileFrame {
-            let currentContentSize = window.contentRect(forFrameRect: window.frame).size
-            minimumContentSize = CGSize(
-                width: min(minimumContentSize.width, currentContentSize.width),
-                height: min(minimumContentSize.height, currentContentSize.height)
-            )
-        }
         self.minimumContentSize = minimumContentSize
         window.contentMinSize = minimumContentSize
 
-        if preservesExistingFileFrame {
-            let preservedSize = CGSize(
-                width: min(window.frame.width, geometry.visibleFrame.width),
-                height: min(window.frame.height, geometry.visibleFrame.height)
-            )
-            let preservedFrame = policy.constrainedFrame(
-                size: preservedSize,
-                around: CGPoint(x: window.frame.midX, y: window.frame.midY),
-                visibleFrame: geometry.visibleFrame
-            )
-            return applyWindowFrame(
-                preservedFrame,
-                to: window,
-                previousRequest: previousRequest,
-                intent: intent
-            )
+        let current = window.frame
+        let fittedFrameSize = preservesExistingFileFrame ? current.size
+            : window.frameRect(forContentRect: CGRect(origin: .zero, size: geometry.contentSize)).size
+        var anchor = CGPoint(x: current.midX, y: current.midY)
+        if changesTextMode {
+            // Keep the title and mode button under the pointer when changing views.
+            anchor = CGPoint(x: current.minX + fittedFrameSize.width / 2, y: current.maxY - fittedFrameSize.height / 2)
         }
-
-        let fittedFrameSize = window.frameRect(
-            forContentRect: CGRect(origin: .zero, size: geometry.contentSize)
-        ).size
         let fittedFrame = policy.constrainedFrame(
             size: fittedFrameSize,
-            around: CGPoint(x: window.frame.midX, y: window.frame.midY),
+            around: anchor,
             visibleFrame: geometry.visibleFrame
         )
         return applyWindowFrame(
@@ -249,64 +321,22 @@ extension ViewerPresentationGeometryController {
         )
     }
 
-    private func applyWindowFrame(
-        _ proposedFrame: CGRect,
-        to window: NSWindow,
-        previousRequest: ViewerFitRequest?,
-        intent: ViewerFitIntent
+    private func resolvedMinimumContentSize(
+        for geometry: ViewerFitGeometry,
+        in window: NSWindow,
+        preservesExistingFileFrame: Bool
     ) -> CGSize {
-        let backingScale = fittedRequest?.backingScale ?? window.backingScaleFactor
-        let targetFrame = policy.pixelAlignedFrame(proposedFrame, backingScale: backingScale)
-        fittedFrameSize = targetFrame.size
-        let shouldMorph = shouldMorphWindow(
-            from: previousRequest,
-            intent: intent,
-            targetFrame: targetFrame,
-            window: window
+        var minimum = CGSize(
+            width: min(geometry.minimumContentSize.width, geometry.contentSize.width),
+            height: min(geometry.minimumContentSize.height, geometry.contentSize.height)
         )
-        let achievedFrame: CGRect
-        if shouldMorph {
-            let duration = morphTimingPolicy.duration(from: window.frame, to: targetFrame)
-            let signposter = PresentationInstrumentation.signposter
-            let interval = signposter.beginInterval("WindowMorph", id: signposter.makeSignpostID())
-            NSAnimationContext.animate(.smooth(duration: duration)) {
-                window.animator().setFrame(targetFrame, display: true)
-            } completion: {
-                signposter.endInterval("WindowMorph", interval)
-            }
-            achievedFrame = targetFrame
-        } else {
-            window.setFrame(targetFrame, display: true)
-            achievedFrame = window.frame
+        if preservesExistingFileFrame {
+            let currentContentSize = window.contentRect(forFrameRect: window.frame).size
+            minimum = CGSize(
+                width: min(minimum.width, currentContentSize.width),
+                height: min(minimum.height, currentContentSize.height)
+            )
         }
-        zoomState = ViewerWindowZoomState(
-            magnification: 1,
-            frame: achievedFrame,
-            anchor: CGPoint(x: achievedFrame.midX, y: achievedFrame.midY)
-        )
-        return window.contentRect(forFrameRect: achievedFrame).size
-    }
-
-    private func shouldMorphWindow(
-        from previousRequest: ViewerFitRequest?,
-        intent: ViewerFitIntent,
-        targetFrame: CGRect,
-        window: NSWindow
-    ) -> Bool {
-        guard intent == .visibleImageChange,
-              preferences.windowBrowsingBehavior == .fitEachFile,
-              let previousRequest,
-              let request = fittedRequest,
-              case let .mediaSession(previousSessionID) = previousRequest.subject,
-              case let .mediaSession(nextSessionID) = request.subject,
-              previousSessionID != nextSessionID,
-              window.isVisible,
-              !window.isMiniaturized,
-              window.screen != nil,
-              !window.styleMask.contains(.fullScreen),
-              !shouldReduceMotion()
-        else { return false }
-        let tolerance = 0.5 / max(request.backingScale, 1)
-        return !framesMatch(window.frame, targetFrame, tolerance: tolerance)
+        return minimum
     }
 }

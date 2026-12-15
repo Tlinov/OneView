@@ -38,7 +38,8 @@ package actor RasterPipeline {
         let id: UUID
         let task: Task<RasterDecode, Error>
         let pendingResult: RasterDecodePendingResult
-        var consumers: Set<UUID>
+        let priority: TaskPriority
+        var consumers: [UUID: PresentationMemoryBudget.WorkToken?]
     }
 
     struct CachedDecode {

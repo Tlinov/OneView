@@ -65,6 +65,25 @@ struct ViewerDocumentWindowSizingTests {
     }
 
     @MainActor
+    @Test func preparingTheFullBleedViewportNeverChangesTheVisibleGeometry() throws {
+        let window = makeWindow()
+        let sizer = ViewerPresentationGeometryController()
+        let frame = window.frame
+        let visibleViewport = try #require(window.contentView?.bounds.size)
+        let prepared = try #require(sizer.preparationContentSize(
+            window: window,
+            sourceGeometry: .points(CGSize(width: 300, height: 600)),
+            browsingSessionID: UUID(),
+            display: ViewerDisplayContext(
+                visibleFrame: CGRect(x: 0, y: 25, width: 1600, height: 1000), backingScale: 1
+            )
+        ))
+        #expect(prepared == CGSize(width: 360, height: 720))
+        #expect(try #require(window.contentView?.bounds.size) == visibleViewport)
+        #expect(window.frame == frame)
+    }
+
+    @MainActor
     private func makeWindow() -> NSWindow {
         NSWindow(
             contentRect: CGRect(x: 400, y: 300, width: 640, height: 480),

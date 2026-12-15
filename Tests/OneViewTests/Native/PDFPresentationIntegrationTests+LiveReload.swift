@@ -1,0 +1,87 @@
+import AppKit
+import CoreText
+import Foundation
+@testable import OneView
+@testable import OneViewApplication
+import PDFKit
+import Testing
+
+extension PDFPresentationIntegrationTests {
+    @MainActor
+    @Test func liveReloadSurvivesBrokenBuildAndAtomicallyPreservesSubpixelCameraAndSearch() async throws {
+        let suite = "oneview-pdf-livereload-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = PDFReadingPositionStore(defaults: defaults)
+
+        let url = try makeOutlinedDocument(firstPageHeight: 420, secondPageHeight: 620)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let source = try await PDFPreparedSource.load(url)
+        let presentation = try await PDFPresentationController.load(
+            source,
+            pageIndex: 0,
+            readingPositions: store,
+            liveReloadSettleDelay: .milliseconds(25)
+        )
+        defer { presentation.invalidate() }
+
+        PDFPresentationTestWindow.shared.host.mount(.pdf(presentation))
+        try await presentation.prepare()
+        presentation.activate()
+
+        #expect(presentation.pageCount == 2)
+        #expect(presentation.outline.count == 1)
+
+        // Open search first, then scroll to a specific sub-pixel reading coordinate while search remains active.
+        #expect(presentation.selectPage(at: 1))
+        presentation.setScale(2.4)
+        presentation.openSearch()
+        presentation.search("Second")
+        try await waitForPDFPreparation { !presentation.isSearching }
+        #expect(presentation.searchResults.count == 1)
+
+        let view = presentation.canvasView.pdfView
+        let secondPage = try #require(presentation.document.page(at: 1))
+        let anchorPointOnPage = CGPoint(x: 120, y: 360)
+        let viewportTarget = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        presentation.positionDocument(point: anchorPointOnPage, on: secondPage, at: viewportTarget)
+
+        // 1. Simulate a truncated/corrupted TeX compile mid-error: current valid PDF must stay untouched.
+        try Data("%PDF-1.4\ntruncated broken TeX output without trailer".utf8).write(to: url)
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(presentation.pageCount == 2)
+        #expect(presentation.pageIndex == 1)
+        #expect(abs(view.scaleFactor - 2.4) < 0.001)
+        #expect(presentation.document.page(at: 1) != nil)
+
+        // 2. Simulate latexmk / xelatex atomic replacement with a newly added 3rd page and updated outline.
+        let replacementURL = try makeOutlinedDocument(
+            firstPageHeight: 420,
+            secondPageHeight: 620,
+            thirdPageHeight: 500
+        )
+        let replacementBytes = try Data(contentsOf: replacementURL)
+        try? FileManager.default.removeItem(at: replacementURL)
+        try replacementBytes.write(to: url, options: .atomic)
+
+        try await waitForPDFPreparation(timeout: .seconds(2)) {
+            presentation.pageCount == 3
+        }
+        try await waitForPDFPreparation(timeout: .seconds(1)) {
+            !presentation.isSearching && presentation.searchResults.count == 1
+        }
+
+        #expect(presentation.pageCount == 3)
+        #expect(presentation.pageIndex == 1)
+        #expect(abs(view.scaleFactor - 2.4) < 0.001)
+        let reloadedSecondPage = try #require(presentation.document.page(at: 1))
+        let projectedViewport = view.convert(anchorPointOnPage, from: reloadedSecondPage)
+        let backing = max(view.window?.backingScaleFactor ?? 1, 1)
+        #expect(abs(projectedViewport.x - viewportTarget.x) * backing <= 1.5)
+        #expect(abs(projectedViewport.y - viewportTarget.y) * backing <= 1.5)
+
+        let updatedFingerprint = FileContentFingerprint.make(for: url)
+        #expect(store.position(for: url, fingerprint: updatedFingerprint)?.pageIndex == 1)
+    }
+}

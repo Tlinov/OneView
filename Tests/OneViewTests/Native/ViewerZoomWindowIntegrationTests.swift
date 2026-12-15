@@ -38,11 +38,16 @@ struct ViewerZoomWindowIntegrationTests {
             backing: .buffered,
             defer: false
         )
-        window.contentViewController = NSHostingController(rootView: rootView)
+        let hostingView = NSHostingView(rootView: rootView)
+        hostingView.sizingOptions = []
+        hostingView.frame = try #require(window.contentView).bounds
+        hostingView.autoresizingMask = [.width, .height]
+        window.contentView = hostingView
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }
 
         let firstCanvas = try await waitForZoomCanvas(in: #require(window.contentView))
+        #expect(firstCanvas.contentSize == CGSize(width: 420, height: 320))
         let fittedMagnification = ImageDisplayGeometry.fittedMagnification(
             imageSize: firstCanvas.imagePointSize,
             viewport: firstCanvas.contentSize

@@ -1,40 +1,12 @@
 import { syntaxTree } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
-import { GFM } from "@lezer/markdown";
-import { markdown } from "@codemirror/lang-markdown";
 import { referencePresentation, referenceRanges } from "./MarkdownReferencePresentation.js";
 
-export function markdownReferenceDefinitions(source) {
-  if (!source) return new Map();
-  const state = EditorState.create({
-    doc: source,
-    extensions: [markdown({ extensions: [GFM] })],
-  });
-  const definitions = new Map();
-  syntaxTree(state).iterate({
-    enter(node) {
-      if (node.name !== "LinkReference") return;
-      const label = directChild(node.node, "LinkLabel");
-      const destination = directChild(node.node, "URL");
-      if (!label || !destination) return;
-      const action = destinationAction(state.sliceDoc(destination.from, destination.to));
-      if (action) definitions.set(normalizeLabel(state.sliceDoc(label.from, label.to)), action);
-    },
-  });
-  return definitions;
-}
+const definitionsByState = new WeakMap();
 
-export function activeMarkdownLinkRange(state) {
-  const selection = state.selection.main;
-  if (!selection.empty) return null;
-  const node = markdownLinkNodeAt(state, selection.head);
-  return node ? { from: node.from, to: node.to } : null;
-}
-
-export function markdownReferenceAtPosition(state, position, definitions) {
+export function markdownReferenceAtPosition(state, position) {
   const link = markdownLinkNodeAt(state, position);
   if (link) {
-    const action = markdownLinkAction(state, link, definitions);
+    const action = markdownLinkAction(state, link);
     if (action) return { from: link.from, to: link.to, action };
   }
 
@@ -47,13 +19,14 @@ export function markdownReferenceAtPosition(state, position, definitions) {
     node = node.parent;
   }
 
-  const reference = referenceRanges(state.sliceDoc(0)).find(
-    (candidate) => candidate.from <= position && position <= candidate.to
+  const line = state.doc.lineAt(position);
+  const reference = referenceRanges(line.text).find(
+    (candidate) => line.from + candidate.from <= position && position <= line.from + candidate.to
   );
   return reference
     ? {
-        from: reference.from,
-        to: reference.to,
+        from: line.from + reference.from,
+        to: line.from + reference.to,
         action: { kind: reference.kind, value: reference.source },
       }
     : null;
@@ -83,7 +56,7 @@ function markdownLinkNodeAt(state, position) {
   return null;
 }
 
-function markdownLinkAction(state, link, definitions) {
+function markdownLinkAction(state, link) {
   const directDestination = directChild(link, "URL");
   if (directDestination) {
     return destinationAction(state.sliceDoc(directDestination.from, directDestination.to));
@@ -92,36 +65,39 @@ function markdownLinkAction(state, link, definitions) {
 
   const label = referenceLabel(state, link);
   if (!label) return null;
-  return definitionAction(state, label) ?? definitions?.get(label) ?? null;
+  return referenceDefinitions(state).get(label) ?? null;
 }
 
-function definitionAction(state, label) {
-  let action = null;
+function referenceDefinitions(state) {
+  let definitions = definitionsByState.get(state);
+  if (definitions) return definitions;
+  definitions = new Map();
   syntaxTree(state).iterate({
     enter(node) {
-      if (action || node.name !== "LinkReference") return;
+      if (node.name !== "LinkReference") return;
       const definitionLabel = directChild(node.node, "LinkLabel");
-      if (!definitionLabel) return;
-      const authoredLabel = state.sliceDoc(definitionLabel.from, definitionLabel.to);
-      if (normalizeLabel(authoredLabel) !== label) return;
       const destination = directChild(node.node, "URL");
-      if (destination) {
-        action = destinationAction(state.sliceDoc(destination.from, destination.to));
-      }
+      if (!definitionLabel || !destination) return;
+      const label = normalizeLabel(state.sliceDoc(definitionLabel.from, definitionLabel.to));
+      if (definitions.has(label)) return;
+      const action = destinationAction(state.sliceDoc(destination.from, destination.to));
+      if (action) definitions.set(label, action);
     },
   });
-  return action;
+  definitionsByState.set(state, definitions);
+  return definitions;
 }
 
 function destinationAction(source) {
-  const value = source.trim();
-  if (!value || value.startsWith("#")) return null;
+  const value = source.trim().replace(/^<(.*)>$/su, '$1');
+  if (!value) return null;
+  if (value.startsWith("#")) return { kind: "heading", value: value.slice(1) };
   const action = markdownReferenceAction(value);
-  if (action) return action;
+  if (action?.kind === "url") return action;
   try {
     return { kind: "url", value: new URL(value).href };
   } catch {
-    return { kind: "path", value };
+    return { kind: "document", value };
   }
 }
 

@@ -1,6 +1,10 @@
+import { editorPosition } from "./TextDocumentProse.js";
+import { stepGutterLines } from "./TextDocumentGutterNavigation.js";
+import { smoothScrollDocument, cancelSmoothDocumentScroll } from "./TextDocumentScrolling.js";
+import { displayedSelection, setDocumentView, jumpToHeading, readingPosition, restoreReadingPosition } from "./TextDocumentReading.js";
 import { TextDocumentEditor } from "./TextDocumentEditor.js";
 
-const BRIDGE_VERSION = 6;
+import { bridgeVersion as BRIDGE_VERSION } from "./TextDocumentEditorSupport.js";
 const root = document.getElementById("document-editor");
 const assets = Object.freeze({
   beautifulWorkerURL: new URL("./beautiful-mermaid-worker.min.js", import.meta.url).href,
@@ -49,7 +53,9 @@ function validate(payload) {
   if (documentBase.protocol !== "file:" || resourceBase.protocol !== "oneview-document:") {
     throw new TypeError("Document resource context uses an unsupported scheme");
   }
-  return { ...payload, vocabulary: validateVocabulary(payload.vocabulary) };
+  const viewMode = payload.viewMode ?? "automatic";
+  if (viewMode !== "automatic" && viewMode !== "source") throw new TypeError("Invalid text view mode");
+  return { ...payload, viewMode, vocabulary: validateVocabulary(payload.vocabulary) };
 }
 
 function validateVocabulary(raw) {
@@ -158,6 +164,17 @@ const bridge = Object.freeze({
   rollbackCommit: (revision) => editor.rollbackCommit(revision),
   discardPreparedDocument: (revision) => editor.discardPreparedDocument(revision),
   inspect,
+  activeDocumentID: () => editor.context?.documentID,
+  snapshot: (id, freezing) => {
+    if (id !== editor.context?.documentID) return null;
+    if (freezing) editor.setEditingEnabled(false);
+    return { documentID: id, revision: editor.committedRevision, source: editor.source, composing: editor.view.composing };
+  },
+  setDocumentView: (mode, id) => setDocumentView(editor, mode, id),
+  displayedSelection: () => displayedSelection(editor),
+  readingPosition: () => readingPosition(editor),
+  restoreReadingPosition: value => restoreReadingPosition(editor, value),
+  jumpToHeading: name => jumpToHeading(editor, name),
   selectAll: () => editor.selectAll(),
   undo: () => editor.undo(),
   redo: () => editor.redo(),
@@ -166,7 +183,11 @@ const bridge = Object.freeze({
   viewportState: () => editor.viewportState(),
   setEditingEnabled: (enabled) => editor.setEditingEnabled(enabled),
   find: (query, backwards = false) => editor.find(query, backwards),
-  revealSource: (position) => editor.revealSource(position),
+  applyFormatting: (command, documentID) => editor.applyFormatting(command, documentID),
+  revealSource: (position) => editor.revealSource(editorPosition(editor.view.state, position)),
+  stepGutterLines: (steps, clientX, clientY) => stepGutterLines(editor.view, steps, clientX, clientY),
+  smoothScrollBy: (deltaY, clientX, clientY) => smoothScrollDocument(editor.view, deltaY, clientX, clientY),
+  cancelSmoothScroll: () => cancelSmoothDocumentScroll(editor.view),
   svgForBlock,
   analyzeDiagram: (source) => renderer.analyze(source),
 });

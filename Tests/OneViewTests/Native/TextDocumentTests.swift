@@ -1,7 +1,10 @@
+import AppKit
+import CoreGraphics
 import Foundation
 @testable import OneView
 @testable import OneViewApplication
 import Testing
+@preconcurrency import WebKit
 
 struct TextDocumentTests {
     @Test func detectsStableTextSyntaxProfiles() {
@@ -41,10 +44,47 @@ struct TextDocumentTests {
         #expect(html.contains("mermaid-diagram-renderer.min.js"))
         #expect(html.contains("connect-src 'none'"))
         #expect(html.contains("id=\"document-editor\""))
+        #expect(html.contains("html,body,#document-editor { background:transparent; }"))
+        #expect(!html.contains("linear-gradient"))
+        #expect(!html.contains("radial-gradient"))
         #expect(html.utf8.count < 20000)
         #expect(!html.contains("markdown-document-bridge"))
         #expect(!html.contains("markdown-live-editor"))
         #expect(!html.contains("mermaid.run"))
+    }
+
+    @MainActor
+    @Test func textWebSurfaceRevealsItsHostWindowMaterial() {
+        let surface = TextDocumentPresentationSurface()
+
+        #expect(!surface.renderingView.isOpaque)
+        #expect(surface.renderingView.revealsHostWindowMaterial)
+    }
+
+    @MainActor
+    @Test func textWebSurfaceProducesTransparentPixelsInLightAndDarkAppearances() async throws {
+        for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
+            let surface = TextDocumentPresentationSurface()
+            surface.canvasView.frame = CGRect(x: 0, y: 0, width: 120, height: 80)
+            surface.canvasView.appearance = NSAppearance(named: appearanceName)
+            surface.canvasView.layoutSubtreeIfNeeded()
+            defer { surface.invalidate() }
+
+            surface.renderingView.loadHTMLString(
+                "<!doctype html><style>html,body{margin:0;width:100%;height:100%;background:transparent}</style>",
+                baseURL: nil
+            )
+            try await waitForTransparentDocument(in: surface)
+            let configuration = WKSnapshotConfiguration()
+            configuration.rect = surface.renderingView.bounds
+            let image = try await surface.frameProbe.snapshot(
+                of: surface.renderingView,
+                configuration: configuration,
+                timeout: .seconds(2)
+            )
+
+            #expect(try alpha(of: image) == 0, "Appearance: \(appearanceName.rawValue)")
+        }
     }
 
     @MainActor
@@ -103,5 +143,39 @@ struct TextDocumentTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(condition())
+    }
+
+    @MainActor
+    private func waitForTransparentDocument(
+        in surface: TextDocumentPresentationSurface
+    ) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(2))
+        while clock.now < deadline {
+            let state = try? await surface.frameProbe.evaluateJavaScript(
+                "document.readyState",
+                in: surface.renderingView,
+                timeout: .milliseconds(200)
+            ) as? String
+            if state == "complete" { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        throw PresentationPreparationError.timedOut
+    }
+
+    private func alpha(of image: NSImage) throws -> UInt8 {
+        let source = try #require(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let context = try #require(CGContext(
+            data: &pixel,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(source, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return pixel[3]
     }
 }

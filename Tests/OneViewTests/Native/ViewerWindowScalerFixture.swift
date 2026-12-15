@@ -8,13 +8,14 @@ func viewerWindowScalerFixture(
     commit: @escaping (CGSize) -> CGSize = { $0 }
 ) -> ViewerWindowScaler {
     ViewerWindowScaler(
-        plan: { factor in
+        plan: { factor, _ in
             guard let contentSize = plan(factor) else { return nil }
             return ViewerWindowZoomPlan(
                 sourceFrame: .zero,
                 targetFrame: CGRect(origin: .zero, size: contentSize),
                 contentSize: contentSize,
-                magnification: 1,
+                sourceMagnification: 1,
+                magnification: factor,
                 anchor: .zero,
                 backingScale: 1
             )
@@ -33,6 +34,6 @@ func scaleViewerWindow(
     display: ViewerDisplayContext? = nil
 ) -> ViewerWindowZoomTransition? {
     let scaler = controller.windowScaler(for: window, display: display)
-    guard let plan = scaler.plan(factor) else { return nil }
+    guard let plan = scaler.plan(factor, nil) else { return nil }
     return scaler.commit(plan)
 }

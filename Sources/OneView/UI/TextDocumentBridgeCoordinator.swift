@@ -3,30 +3,26 @@ import Foundation
 @preconcurrency import WebKit
 
 @MainActor
-struct TextDocumentBridgeCandidate {
-    let document: TextDocumentBridgeDocument
-    let update: TextDocumentSurfaceUpdate
-}
-
-@MainActor
 final class TextDocumentBridgeCoordinator: NSObject {
     static let messageHandlerName = "oneviewDocument"
-
-    var replaceSource: @MainActor (String) -> Bool
+    var replaceSource: @MainActor (String, Bool) -> Bool = { _, _ in false }
     let resourceSchemeHandler: DocumentResourceSchemeHandler
-
     private let shellProvider: () throws -> String
     let frameProbe: WebKitFrameProbe
-    private let viewportTransition: TextDocumentViewportTransition
+    let viewportTransition: TextDocumentViewportTransition
     let editingGate = TextDocumentEditingGate()
     let diagramActions = DiagramSVGActionController()
+    let scrollIndicator = DocumentScrollIndicatorModel()
     let referenceNavigator: DocumentReferenceNavigator
-    private var loadedDocumentURL: URL?
+    var loadedDocumentURL: URL?
     var loadedBaseURL: URL?
     var activeDocumentID = ""
     var lastSeenSourceRevision = -1
     var expectsSourceEcho = false
-    private var revisionHighWatermark = 0
+    var revisionHighWatermark = 0
+    var lastRendererRevision = 0
+    var applyEdits: @MainActor ([TextDocumentEdit], Bool) -> Bool = { _, _ in false }
+    var compositionEnded: @MainActor () -> Void = {}
     private var retainedCandidateIDs: Set<String> = []
     private var registeredDocumentIDs: Set<String> = []
     private var runtimeFlight: Task<Void, Error>?
@@ -36,16 +32,13 @@ final class TextDocumentBridgeCoordinator: NSObject {
     private var hasLoadedShell = false
     private var terminalRuntimeFailure: Error?
     private var runtimeFailureHandler: (@MainActor (Error) -> Void)?
-
     init(
-        replaceSource: @escaping @MainActor (String) -> Bool,
         viewportMemory: TextDocumentViewportMemory = TextDocumentViewportMemory(),
         shellProvider: @escaping () throws -> String = TextDocumentHTML.shell,
         referenceNavigator: DocumentReferenceNavigator = DocumentReferenceNavigator(),
         frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
         resourceSchemeHandler: DocumentResourceSchemeHandler = DocumentResourceSchemeHandler()
     ) {
-        self.replaceSource = replaceSource
         self.resourceSchemeHandler = resourceSchemeHandler
         viewportTransition = TextDocumentViewportTransition(memory: viewportMemory)
         self.shellProvider = shellProvider
@@ -60,8 +53,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
 
     func makeCandidate(
         _ update: TextDocumentSurfaceUpdate,
-        resourceRoot: EmbeddedDocumentResourceRoot?,
-        in webView: TextDocumentWebView
+        resourceRoot: EmbeddedDocumentResourceRoot?
     ) -> TextDocumentBridgeCandidate {
         revisionHighWatermark += 1
         let documentID = UUID().uuidString
@@ -69,11 +61,10 @@ final class TextDocumentBridgeCoordinator: NSObject {
         let resourceBaseURL = resourceSchemeHandler.register(documentID: documentID, root: resourceRoot)
         registeredDocumentIDs.insert(documentID)
         retainedCandidateIDs.insert(documentID)
-        viewportTransition.prepare(
+        let initialScrollTop = viewportTransition.prepare(
             documentID: documentID,
             arriving: update.documentURL,
-            leaving: loadedDocumentURL,
-            in: webView
+            leaving: loadedDocumentURL
         )
         retainDocumentResources()
         return TextDocumentBridgeCandidate(
@@ -82,11 +73,28 @@ final class TextDocumentBridgeCoordinator: NSObject {
                 revision: revisionHighWatermark,
                 source: update.source,
                 presentationProfile: update.presentationProfile,
+                viewMode: update.viewMode,
                 documentBaseURL: documentRoot,
                 resourceBaseURL: resourceBaseURL,
                 isEditable: update.isEditable
             ),
-            update: update
+            update: update,
+            initialScrollTop: initialScrollTop,
+            viewportCheckpoint: nil
+        )
+    }
+
+    func captureDeparture(
+        for candidate: TextDocumentBridgeCandidate,
+        checkpoint: TextDocumentViewportCheckpoint
+    ) -> TextDocumentBridgeCandidate {
+        let initialScrollTop = viewportTransition.captureDeparture(
+            documentID: candidate.document.documentID,
+            scrollTop: checkpoint.renderer.scrollOffset.y
+        )
+        return candidate.retainingViewport(
+            checkpoint,
+            initialScrollTop: initialScrollTop ?? candidate.initialScrollTop
         )
     }
 
@@ -103,7 +111,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
             deadline: deadline
         )
         guard receipt.status == "prepared" else {
-            throw TextDocumentBridgeError.failed(code: "prepare_\(receipt.status)")
+            throw TextDocumentBridgeError.failed(code: "prepare_status_mismatch")
         }
         return receipt
     }
@@ -121,7 +129,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
         )
         guard receipt.status == "installed",
               receipt.visibleDocumentID == candidate.document.documentID
-        else { throw TextDocumentBridgeError.failed(code: "install_\(receipt.status)") }
+        else { throw TextDocumentBridgeError.failed(code: "install_status_mismatch") }
         return receipt
     }
 
@@ -138,7 +146,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
         )
         guard receipt.status == "committed",
               receipt.visibleDocumentID == candidate.document.documentID
-        else { throw TextDocumentBridgeError.failed(code: "acknowledge_\(receipt.status)") }
+        else { throw TextDocumentBridgeError.failed(code: "acknowledge_status_mismatch") }
     }
 
     func finalizeInstalled(
@@ -154,7 +162,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
         )
         guard receipt.status == "finalized",
               receipt.visibleDocumentID == candidate.document.documentID
-        else { throw TextDocumentBridgeError.failed(code: "finalize_\(receipt.status)") }
+        else { throw TextDocumentBridgeError.failed(code: "finalize_status_mismatch") }
     }
 
     func activate(
@@ -178,7 +186,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
         )
         guard receipt.status == "rolledBack",
               receipt.visibleDocumentID == activeDocumentID
-        else { throw TextDocumentBridgeError.failed(code: "rollback_\(receipt.status)") }
+        else { throw TextDocumentBridgeError.failed(code: "rollback_status_mismatch") }
         retainedCandidateIDs.remove(candidate.document.documentID)
         viewportTransition.discard(documentID: candidate.document.documentID)
         retainDocumentResources()
@@ -199,7 +207,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
                 deadline: deadline
             )
             guard outcome.status == "discarded" || outcome.status == "rolledBack" else {
-                throw TextDocumentBridgeError.failed(code: "discard_\(outcome.status)")
+                throw TextDocumentBridgeError.failed(code: "discard_status_mismatch")
             }
             receipt = outcome
         }
@@ -216,6 +224,8 @@ final class TextDocumentBridgeCoordinator: NSObject {
     ) -> Bool {
         configure(webView, update: update, behavior: behavior)
         replaceSource = update.replaceSource
+        applyEdits = update.applyEdits
+        compositionEnded = update.compositionEnded
         editingGate.updateCurrent(
             documentID: activeDocumentID,
             acceptsEdits: update.isEditable,
@@ -238,6 +248,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
     }
 
     func releaseDocumentResources() {
+        scrollIndicator.invalidate()
         viewportTransition.invalidate()
         retainedCandidateIDs.removeAll()
         activeDocumentID = ""
@@ -299,8 +310,10 @@ extension TextDocumentBridgeCoordinator {
             guard shellNavigation != nil else {
                 throw TextDocumentBridgeError.failed(code: "shell_navigation_missing")
             }
-        } catch {
+        } catch let error as TextDocumentBridgeError {
             finishRuntimeFailure(error)
+        } catch {
+            finishRuntimeFailure(TextDocumentBridgeError.failed(code: "shell_load_failed"))
         }
     }
 
@@ -363,7 +376,7 @@ extension TextDocumentBridgeCoordinator {
         }
         guard envelope["ok"] as? Bool == true else {
             throw TextDocumentBridgeError.failed(
-                code: envelope["errorCode"] as? String ?? "bridge_internal"
+                code: TextDocumentBridge.stableDiagnosticCode(envelope["errorCode"] as? String)
             )
         }
         guard let result = envelope["result"] as? [String: Any],
@@ -385,17 +398,21 @@ extension TextDocumentBridgeCoordinator {
         loadedDocumentURL = update.documentURL.standardizedFileURL
         loadedBaseURL = loadedDocumentURL?.deletingLastPathComponent()
         activeDocumentID = candidate.document.documentID
+        lastRendererRevision = candidate.document.revision
         lastSeenSourceRevision = update.sourceRevision
         expectsSourceEcho = false
         replaceSource = update.replaceSource
+        applyEdits = update.applyEdits
+        compositionEnded = update.compositionEnded
         retainedCandidateIDs = [activeDocumentID]
         configure(webView, update: update, behavior: behavior)
+        editingGate.showCommittedDocument(activeDocumentID)
         editingGate.updateCurrent(
             documentID: activeDocumentID,
             acceptsEdits: update.isEditable,
             in: webView
         )
-        editingGate.showCommittedDocument(activeDocumentID)
+        scrollIndicator.reset()
         viewportTransition.acceptCommit(documentID: activeDocumentID)
         retainDocumentResources()
     }
@@ -414,21 +431,6 @@ extension TextDocumentBridgeCoordinator {
         )
         webView.windowScaler = behavior.windowScaler
         webView.consume(behavior.command)
-    }
-
-    func receiveSourceChange(_ body: [String: Any], in webView: WKWebView?) {
-        guard let source = body["source"] as? String,
-              body["documentID"] as? String == activeDocumentID,
-              let revision = body["revision"] as? Int,
-              revision > 0
-        else { return }
-        revisionHighWatermark = max(revisionHighWatermark, revision + 1)
-        guard editingGate.acceptsSourceChanges else { return }
-        guard replaceSource(source) else {
-            editingGate.reconcile(in: webView)
-            return
-        }
-        expectsSourceEcho = true
     }
 
     func retainDocumentResources() {

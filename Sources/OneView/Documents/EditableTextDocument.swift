@@ -40,12 +40,7 @@ package final class EditableTextDocument: ObservableObject {
 
     package func acceptRenamedURL(_ renamedURL: URL) {
         url = renamedURL
-        if let fileSnapshot {
-            self.fileSnapshot = TextDocumentLoader.FileSnapshot(
-                encoding: fileSnapshot.encoding,
-                fingerprint: FileContentFingerprint.make(for: renamedURL)
-            )
-        }
+        fileSnapshot?.move(to: renamedURL)
     }
 
     @Published package private(set) var source: String
@@ -53,6 +48,9 @@ package final class EditableTextDocument: ObservableObject {
     private let writer: PersistenceWriter
     private var fileSnapshot: TextDocumentLoader.FileSnapshot?
     private(set) var sourceRevision = 0
+    private var savedCopy: (revision: Int, file: TextDocumentLoader.FileSnapshot)?
+    private var autosaveTask: Task<Void, Never>?
+    private var autosaveFailure: String?
     private var saveSequence = 0
     private var saveTask: Task<SaveResult, Never>?
     private var writeTail: Task<SaveResult, Never>?
@@ -79,22 +77,68 @@ package final class EditableTextDocument: ObservableObject {
     }
 
     package var isModified: Bool {
-        if case .modified = saveState { return true }
-        if case .failed = saveState { return true }
+        if case .modified = saveState {
+            return true
+        }
+        if case .failed = saveState {
+            return true
+        }
         return false
     }
 
     @discardableResult
     func replaceSource(_ source: String) -> Bool {
-        guard self.source != source else { return true }
+        replaceSource(source, composing: false)
+    }
+
+    func replaceSource(_ source: String, composing: Bool) -> Bool {
+        guard !self.source.utf8.elementsEqual(source.utf8) else { return true }
         self.source = source
         sourceRevision += 1
-        saveState = .modified
+        saveState = autosaveFailure.map(SaveState.failed) ?? .modified
+        autosaveTask?.cancel()
+        if !composing { scheduleAutosave() }
         return true
     }
 
+    func scheduleAutosave() {
+        autosaveTask?.cancel()
+        guard fileSnapshot != nil, autosaveFailure == nil, case .modified = saveState else { return }
+        let revision = sourceRevision
+        autosaveTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
+            guard let self, revision == sourceRevision, case .modified = saveState else { return }
+            enqueueSave()
+        }
+    }
+
     package func save() {
+        guard isModified else { return }
         enqueueSave()
+    }
+
+    package func hasSavedCopyOfCurrentEdits() async -> Bool {
+        guard let savedCopy, savedCopy.revision == sourceRevision else { return false }
+        let stillMatches = await Task.detached(priority: .userInitiated) {
+            (try? savedCopy.file.verifyContents(at: savedCopy.file.targetURL)) != nil
+        }.value
+        return stillMatches && savedCopy.revision == sourceRevision
+    }
+
+    package func saveCopy(to url: URL) async throws -> Bool {
+        let target = url.standardizedFileURL.resolvingSymlinksInPath()
+        guard target != self.url.standardizedFileURL.resolvingSymlinksInPath() else {
+            throw CocoaError(.fileWriteFileExists, userInfo: [NSURLErrorKey: url])
+        }
+        let source = source
+        let revision = sourceRevision
+        let encoding = encoding
+        let copy = try await Task.detached(priority: .userInitiated) {
+            try TextDocumentLoader.saveCopy(source, encoding: encoding, to: target)
+        }.value
+        guard sourceRevision == revision else { return false }
+        savedCopy = (revision, copy)
+        return true
     }
 
     package func flush() async -> Bool {
@@ -115,13 +159,14 @@ package final class EditableTextDocument: ObservableObject {
             let result = await task.value
             finishSave(result)
 
-            guard sourceRevision == expectedRevision else { return false }
-            guard result.succeeded else { return false }
+            guard sourceRevision == expectedRevision, result.succeeded else { return false }
         }
     }
 
     @discardableResult
     private func enqueueSave() -> Task<SaveResult, Never> {
+        autosaveTask?.cancel()
+        autosaveTask = nil
         let snapshot = source
         let snapshotRevision = sourceRevision
         let url = url
@@ -133,9 +178,11 @@ package final class EditableTextDocument: ObservableObject {
         saveState = .saving
         let task = Task.detached(priority: .userInitiated) {
             let previousResult = await previous?.value
-            let expectedFileSnapshot = previousResult?.succeeded == true
-                ? previousResult?.fileSnapshot
-                : fileSnapshot
+            let expectedFileSnapshot = if let previousResult {
+                previousResult.fileSnapshot
+            } else {
+                fileSnapshot
+            }
             do {
                 let savedSnapshot = try await writer(snapshot, url, expectedFileSnapshot)
                 return SaveResult(
@@ -166,10 +213,11 @@ package final class EditableTextDocument: ObservableObject {
         guard result.sequence == saveSequence else { return }
         saveTask = nil
         writeTail = nil
+        fileSnapshot = result.fileSnapshot
+        autosaveFailure = result.errorDescription
         if let errorDescription = result.errorDescription {
             saveState = .failed(errorDescription)
         } else {
-            fileSnapshot = result.fileSnapshot
             saveState = sourceRevision == result.sourceRevision ? .saved : .modified
         }
     }

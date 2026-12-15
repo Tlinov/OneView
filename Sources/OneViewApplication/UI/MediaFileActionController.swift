@@ -25,7 +25,12 @@ struct MediaFileOpenOptions {
 
 @MainActor
 final class MediaFileActionController {
-    static let shared = MediaFileActionController()
+    typealias FileMutationSink = @MainActor (FileMutation) -> Void
+    typealias ErrorPresenter = @MainActor (_ title: String, _ message: String) -> Void
+
+    static let shared = MediaFileActionController(
+        fileMutationSink: { RecentDocumentsStore.shared.apply($0) }
+    )
 
     static let cutPasteboardType = NSPasteboard.PasteboardType("com.oneview.file-operation")
     static let preferredDropEffectType = NSPasteboard.PasteboardType(
@@ -35,15 +40,21 @@ final class MediaFileActionController {
     private let workspace: any ExternalReferenceWorkspace
     private let fileManager: any MediaFileManaging
     private let pasteboard: any OneViewPasteboardWriting
+    private let fileMutationSink: FileMutationSink
+    private let errorPresenter: ErrorPresenter
 
     init(
         workspace: any ExternalReferenceWorkspace = NSWorkspace.shared,
         fileManager: any MediaFileManaging = FileManager.default,
-        pasteboard: any OneViewPasteboardWriting = NSPasteboard.general
+        pasteboard: any OneViewPasteboardWriting = NSPasteboard.general,
+        fileMutationSink: @escaping FileMutationSink = { _ in },
+        errorPresenter: @escaping ErrorPresenter = MediaFileActionController.presentErrorAlert
     ) {
         self.workspace = workspace
         self.fileManager = fileManager
         self.pasteboard = pasteboard
+        self.fileMutationSink = fileMutationSink
+        self.errorPresenter = errorPresenter
     }
 
     func openOptions(for asset: ImageAsset) -> MediaFileOpenOptions {
@@ -104,11 +115,19 @@ final class MediaFileActionController {
     }
 
     func requestRename(_ asset: ImageAsset, viewer: ViewerModel) {
-        guard viewer.canManageFile(asset), let fileName = renamedFileName(for: asset) else { return }
-        rename(asset, to: fileName, viewer: viewer)
+        guard let target = viewer.fileMutationTarget(for: asset),
+              let fileName = renamedFileName(for: asset)
+        else { return }
+        rename(target, to: fileName, viewer: viewer)
     }
 
     func rename(_ asset: ImageAsset, to fileName: String, viewer: ViewerModel) {
+        guard let target = viewer.fileMutationTarget(for: asset) else { return }
+        rename(target, to: fileName, viewer: viewer)
+    }
+
+    private func rename(_ target: FileMutationTarget, to fileName: String, viewer: ViewerModel) {
+        let asset = target.asset
         guard let destinationURL = Self.destinationURL(for: asset, fileName: fileName) else {
             presentError(
                 title: OneViewL10n.string("file.rename.invalid_title"),
@@ -127,7 +146,7 @@ final class MediaFileActionController {
 
         Task { [weak self, weak viewer] in
             guard let self, let viewer else { return }
-            guard await viewer.prepareForFileMutation(asset) else {
+            guard await viewer.prepareForFileMutation(target) else {
                 presentError(
                     title: OneViewL10n.string("file.rename.invalid_title"),
                     message: OneViewL10n.string("file.rename.save_failed")
@@ -136,7 +155,9 @@ final class MediaFileActionController {
             }
             do {
                 try fileManager.moveItem(at: asset.url, to: destinationURL)
-                viewer.acceptMovedFile(asset, to: destinationURL)
+                let mutation = FileMutation.moved(target, destinationURL: destinationURL)
+                viewer.accept(mutation)
+                fileMutationSink(mutation)
             } catch {
                 presentError(
                     title: OneViewL10n.string("file.rename.invalid_title"),
@@ -147,10 +168,10 @@ final class MediaFileActionController {
     }
 
     func moveToTrash(_ asset: ImageAsset, viewer: ViewerModel) {
-        guard viewer.canManageFile(asset) else { return }
+        guard let target = viewer.fileMutationTarget(for: asset) else { return }
         Task { [weak self, weak viewer] in
             guard let self, let viewer else { return }
-            guard await viewer.prepareForFileMutation(asset) else {
+            guard await viewer.prepareForFileMutation(target) else {
                 presentError(
                     title: OneViewL10n.string("file.trash.failed_title"),
                     message: OneViewL10n.string("file.rename.save_failed")
@@ -159,7 +180,9 @@ final class MediaFileActionController {
             }
             do {
                 try fileManager.trashItem(at: asset.url, resultingItemURL: nil)
-                viewer.acceptRemovedFile(asset)
+                let mutation = FileMutation.removed(target)
+                viewer.accept(mutation)
+                fileMutationSink(mutation)
             } catch {
                 presentError(
                     title: OneViewL10n.string("file.trash.failed_title"),
@@ -213,6 +236,10 @@ final class MediaFileActionController {
     }
 
     private func presentError(title: String, message: String) {
+        errorPresenter(title, message)
+    }
+
+    private static func presentErrorAlert(title: String, message: String) {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message

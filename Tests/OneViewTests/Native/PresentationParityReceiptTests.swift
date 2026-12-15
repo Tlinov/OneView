@@ -173,7 +173,7 @@ struct PresentationParityReceiptTests {
         case .video:
             PresentationParityCapabilities(
                 geometry: .init(kind: .pixels, width: 64, height: 64),
-                zoom: "none", paginationCount: nil, playback: "continuous", editing: nil,
+                zoom: "pixel", paginationCount: nil, playback: "continuous", editing: nil,
                 interaction: "media", copyRepresentations: 8
             )
         case .text:

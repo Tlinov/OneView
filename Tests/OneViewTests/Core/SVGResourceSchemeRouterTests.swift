@@ -39,17 +39,17 @@ struct SVGResourceSchemeRouterTests {
         let firstConsumer = SVGResourceConsumer()
         let secondConsumer = SVGResourceConsumer()
         router.startLoad(
-            request: URLRequest(url: first.handler.presentationURL),
+            request: URLRequest(url: first.handler.sourceURL),
             consumer: firstConsumer
         )
         router.startLoad(
-            request: URLRequest(url: second.handler.presentationURL),
+            request: URLRequest(url: second.handler.sourceURL),
             consumer: secondConsumer
         )
         try await firstConsumer.waitUntilCompleted()
         try await secondConsumer.waitUntilCompleted()
 
-        #expect(first.handler.presentationURL.host != second.handler.presentationURL.host)
+        #expect(first.handler.sourceURL.host != second.handler.sourceURL.host)
         #expect(firstConsumer.data == first.source)
         #expect(secondConsumer.data == second.source)
     }
@@ -69,11 +69,11 @@ struct SVGResourceSchemeRouterTests {
         let retiredConsumer = SVGResourceConsumer()
         let liveConsumer = SVGResourceConsumer()
         router.startLoad(
-            request: URLRequest(url: first.handler.presentationURL),
+            request: URLRequest(url: first.handler.sourceURL),
             consumer: retiredConsumer
         )
         router.startLoad(
-            request: URLRequest(url: second.handler.presentationURL),
+            request: URLRequest(url: second.handler.sourceURL),
             consumer: liveConsumer
         )
         try await retiredConsumer.waitUntilCompleted()

@@ -9,6 +9,16 @@ func runCommand() throws {
         print("Presentation trace analyzer self-test passed")
         return
     }
+    if arguments.count == 6, arguments[1] == "--verify-receipt" {
+        try verifyPresentationTraceReceipt(
+            at: URL(fileURLWithPath: arguments[2]),
+            budgetURL: URL(fileURLWithPath: arguments[3]),
+            corpusDirectory: URL(fileURLWithPath: arguments[4], isDirectory: true),
+            currentCommit: arguments[5]
+        )
+        print("Presentation trace receipt verified: \(arguments[2])")
+        return
+    }
 
     guard arguments.count == 17,
           let transitions = Int(arguments[13]),

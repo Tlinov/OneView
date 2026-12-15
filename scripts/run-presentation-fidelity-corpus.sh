@@ -56,7 +56,7 @@ def require_no_skipped_tests(output: str) -> None:
 
 def swift_command(root: Path, label: str, *arguments: str) -> list[str]:
     command = [
-        str(root / "scripts/run-isolated-swift-test.py"),
+        str(root / "scripts/run_isolated_swift_test.py"),
         "--label",
         label,
         "--",

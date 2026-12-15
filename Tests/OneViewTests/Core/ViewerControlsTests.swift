@@ -17,4 +17,17 @@ struct ViewerControlsTests {
             return
         }
     }
+
+    @Test func rotationGestureAccumulatorCommitsQuarterTurnsWithoutReleaseBounce() {
+        var accumulator = RotationGestureAccumulator()
+
+        #expect(accumulator.consume(phase: .began, rotation: 14) == nil)
+        #expect(accumulator.consume(phase: .changed, rotation: 16) == .counterClockwise)
+        #expect(accumulator.consume(phase: .changed, rotation: 20) == nil)
+        #expect(accumulator.consume(phase: .changed, rotation: -12) == nil)
+        #expect(accumulator.consume(phase: .ended, rotation: 0) == nil)
+
+        #expect(accumulator.consume(phase: .began, rotation: -30) == .clockwise)
+        #expect(accumulator.consume(phase: .ended, rotation: 0) == nil)
+    }
 }

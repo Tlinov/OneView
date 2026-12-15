@@ -16,6 +16,3 @@ struct PDFLoadingReceipt {
     let document: PDFDocument
     let page: PDFPage
 }
-
-// Owns the one-shot deadline of PDFKit's first visible display cycle. PDFKit
-// only announces a draw; this gate turns that announcement, cancellation, or

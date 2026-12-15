@@ -46,7 +46,6 @@ struct TextDocumentWebEnvironmentTests {
         environment: TextDocumentWebEnvironment
     ) -> TextDocumentBridgeCoordinator {
         TextDocumentBridgeCoordinator(
-            replaceSource: { _ in false },
             resourceSchemeHandler: environment.resourceSchemeHandler
         )
     }

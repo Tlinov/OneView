@@ -169,8 +169,8 @@
           "id": "annotations"
         },
         {
-          "evidenceSelector": "PDFPresentationIntegrationTests.lockedPDFFailsBeforePublishingANativeSurface",
-          "expectedContract": "A locked PDF is rejected before a native surface can commit.",
+          "evidenceSelector": "PDFPresentationIntegrationTests.passwordRetriesAreEphemeralAndCancellationDoesNotPublishACandidate",
+          "expectedContract": "Interactive PDF opening retries a wrong password, cancels without publishing, and unlocks search and thumbnails while preserving copy and print permissions.",
           "fixture": "generated:pdf-password-protected-v1",
           "id": "password-protection"
         },
@@ -222,7 +222,7 @@
           "id": "css-animation"
         },
         {
-          "evidenceSelector": "SVGPresentationIntegrationTests.webKitPreservesSMILTimeAndWindowMorphOnOneMountedVectorSurface",
+          "evidenceSelector": "SVGPresentationIntegrationTests.webKitPreservesSMILTimeAcrossPairedVectorScales",
           "expectedContract": "SMIL authored time advances, pauses, and resumes on one live vector surface.",
           "fixture": "generated:svg-live-smil-v1",
           "id": "smil"
@@ -305,7 +305,7 @@
           "id": "audio-sync"
         },
         {
-          "evidenceSelector": "VideoPresentationIntegrationTests.pendingVideoWaitsForOneExactPlayerLayerFrame",
+          "evidenceSelector": "VideoPresentationIntegrationTests.pendingVideoWaitsForTheExactNativePlayerViewFrame",
           "expectedContract": "The pending AVPlayerLayer commits only after it owns a drawable exact frame.",
           "fixture": "embedded:video-playback.mov-v1",
           "id": "first-frame-readiness"

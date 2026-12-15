@@ -13,27 +13,84 @@ extension ImageCanvasScrollView {
         updateDocumentFrameForWindowTransition()
     }
 
-    func showActualSize() {
-        setCustomMagnification(1, centeredAt: imageCenter)
+    func showActualSize(centeredAt point: CGPoint? = nil) {
+        setCustomMagnification(1, centeredAt: resolvedAnchorPoint(point))
     }
 
-    func toggleActualSize() {
-        if abs(presentationMagnification - 1) < 0.01 {
+    func toggleActualSize(centeredAt point: CGPoint? = nil) {
+        let anchor = resolvedAnchorPoint(point)
+        if abs(fittedMagnification - 1) < 0.01 {
+            if abs(presentationMagnification - fittedMagnification) <= max(magnificationTolerance, 0.01) {
+                setCustomMagnification(2, centeredAt: anchor)
+            } else {
+                fitImage()
+            }
+        } else if abs(presentationMagnification - 1) < 0.01 {
             fitImage()
         } else {
-            showActualSize()
+            showActualSize(centeredAt: anchor)
+        }
+    }
+
+    func rotateLeft() {
+        setQuarterTurns((quarterTurns + 3) % 4)
+    }
+
+    func rotateRight() {
+        setQuarterTurns((quarterTurns + 1) % 4)
+    }
+
+    func perform(_ command: ViewerControls.Command) {
+        switch command {
+        case .fit: fitImage()
+        case .actualSize: showActualSize()
+        case .zoomIn, .zoomOut:
+            if let factor = command.zoomFactor {
+                zoom(by: factor)
+            }
+        case .rotateLeft: rotateLeft()
+        case .rotateRight: rotateRight()
+        }
+    }
+
+    func resetRotation() {
+        rotationGesture.reset()
+        guard quarterTurns != 0 else { return }
+        quarterTurns = 0
+        (documentView as? ImageCanvasRotatable)?.imageCanvasSetQuarterTurns(0)
+        if baseImagePointSize != .zero {
+            applyInternalImagePointSize(baseImagePointSize)
+        }
+    }
+
+    func setQuarterTurns(_ turns: Int) {
+        let normalized = ((turns % 4) + 4) % 4
+        guard normalized != quarterTurns else { return }
+        cancelDeferredWindowZoom()
+        quarterTurns = normalized
+        (documentView as? ImageCanvasRotatable)?.imageCanvasSetQuarterTurns(normalized)
+        let baseSize = baseImagePointSize == .zero ? imagePointSize : baseImagePointSize
+        if baseSize != .zero {
+            let rotated = ImageSourceGeometry.rotatedSize(baseSize, quarterTurns: normalized)
+            applyInternalImagePointSize(rotated)
+        }
+        if let rotationChanged {
+            rotationChanged(normalized)
+        } else {
+            fitImage()
         }
     }
 
     func zoom(by factor: CGFloat, centeredAt point: CGPoint? = nil) {
         guard factor.isFinite, factor > 0, factor != 1 else { return }
-        let ownsDeferredTransform = beginDeferredDocumentMagnification()
-        defer {
-            if ownsDeferredTransform {
-                endDeferredDocumentMagnification()
-            }
-        }
         let center = point ?? CGPoint(x: documentVisibleRect.midX, y: documentVisibleRect.midY)
+        let screenAnchor = point.flatMap(screenPoint(forDocumentPoint:))
+
+        if deferredWindowZoomState != nil {
+            _ = stageDeferredWindowZoom(by: factor, centeredAt: center, windowAnchor: screenAnchor)
+            return
+        }
+
         let coupledMagnification = ImageDisplayGeometry.coveringMagnification(
             imageSize: imagePointSize,
             viewport: windowTargetViewport ?? contentSize
@@ -55,7 +112,14 @@ extension ImageCanvasScrollView {
             return
         }
 
-        if let plan = windowScaler.plan(factor) {
+        if let plan = windowScaler.plan(
+            factor,
+            screenAnchor
+        ) {
+            if deferredWindowZoomParticipant != nil {
+                _ = stageDeferredWindowZoom(by: factor, centeredAt: center, windowAnchor: screenAnchor)
+                return
+            }
             prepareWindowResize(viewport: plan.contentSize, centeredAt: center)
             layoutSubtreeIfNeeded()
             guard let transition = windowScaler.commit(plan) else {
@@ -70,6 +134,9 @@ extension ImageCanvasScrollView {
         }
     }
 
+    /// Stages the canvas before native window growth can reveal it. A prepared
+    /// target is geometry evidence only: it never authorizes a renderer layer
+    /// deformation, and responsive SVG continues to use its exact live frame.
     func prepareWindowResize(viewport: CGSize, centeredAt point: CGPoint) {
         guard viewport.width > 0, viewport.height > 0 else { return }
         setWindowTargetViewport(viewport, kind: .preparedWindowResize)
@@ -104,16 +171,31 @@ extension ImageCanvasScrollView {
     }
 
     func updateImagePointSize(_ size: CGSize) {
-        synchronizeDeferredLayoutOwner()
         let safeSize = CGSize(width: max(size.width, 1), height: max(size.height, 1))
-        guard imagePointSize != safeSize else { return }
-        imagePointSize = safeSize
+        baseImagePointSize = safeSize
+        let orientedSize = ImageSourceGeometry.rotatedSize(safeSize, quarterTurns: quarterTurns)
+        guard imagePointSize != orientedSize else { return }
+        applyInternalImagePointSize(orientedSize)
         if magnificationMode == .fitted {
             applyFittedMagnification(viewport: windowTargetViewport)
         } else {
             setCanvasMagnification(presentationMagnification, centeredAt: imageCenter)
         }
         updateDocumentFrameForWindowTransition()
+    }
+
+    func applyInternalImagePointSize(_ size: CGSize) {
+        isApplyingInternalPointSize = true
+        imagePointSize = size
+        isApplyingInternalPointSize = false
+    }
+
+    func resolvedAnchorPoint(_ point: CGPoint?) -> CGPoint {
+        guard let point,
+              point.x.isFinite,
+              point.y.isFinite
+        else { return imageCenter }
+        return point
     }
 
     @discardableResult
@@ -166,8 +248,14 @@ extension ImageCanvasScrollView {
             presentationMagnification = next
             setMagnification(next, centeredAt: point)
         case .documentResize:
-            if deferredMagnificationState.isLiveTransformActive, deferredDocumentScaling != nil {
-                updateDeferredDocumentMagnification(to: next, centeredAt: point)
+            if documentView is SVGCanvasView {
+                let signposter = PresentationInstrumentation.signposter
+                let interval = signposter.beginInterval(
+                    "LiveVectorZoom",
+                    id: signposter.makeSignpostID()
+                )
+                resizeDocument(to: next, centeredAt: point)
+                signposter.endInterval("LiveVectorZoom", interval)
             } else {
                 resizeDocument(to: next, centeredAt: point)
             }
@@ -232,16 +320,16 @@ extension ImageCanvasScrollView {
         )
 
         presentationMagnification = magnification
-        if deferredDocumentScaling != nil {
-            deferredMagnificationState.layoutMagnification = magnification
-        }
         updateDocumentFrameForWindowTransition()
+        documentView?.layoutSubtreeIfNeeded()
         let targetPoint = CGPoint(
             x: (documentView?.frame.width ?? oldSize.width) * sourceAnchor.x,
             y: (documentView?.frame.height ?? oldSize.height) * sourceAnchor.y
         )
         applyDocumentMagnification(centeredAt: targetPoint)
-        guard windowTarget == nil else { return }
+        let rendererOwnsAnActiveDeformation = windowTarget?.kind.deformsNativeSurface == true
+            && documentView is ImageCanvasWindowTargetResponding
+        guard !rendererOwnsAnActiveDeformation else { return }
 
         var bounds = contentView.bounds
         bounds.origin = CGPoint(
@@ -259,14 +347,6 @@ extension ImageCanvasScrollView {
             presentationMagnification,
             centeredAt: point
         )
-    }
-
-    func setDeferredPresentationMagnification(_ magnification: CGFloat) {
-        presentationMagnification = magnification
-    }
-
-    func deferredMagnificationTolerance(for reference: CGFloat) -> CGFloat {
-        magnificationTolerance(for: reference)
     }
 
     var hasActiveWindowTarget: Bool {

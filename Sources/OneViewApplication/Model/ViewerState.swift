@@ -58,7 +58,7 @@ extension ViewerModel {
     struct PresentationHandoff {
         let assetID: URL
         let presentationSessionID: UUID
-        let previousState: State
+        var previousState: State
         let stateToDisplayInterval: OSSignpostIntervalState
         var refinementDemand: Int?
     }

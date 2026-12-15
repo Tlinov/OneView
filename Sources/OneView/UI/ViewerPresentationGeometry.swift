@@ -12,6 +12,7 @@ package struct ViewerWindowZoomPlan: Equatable {
     package let sourceFrame: CGRect
     package let targetFrame: CGRect
     package let contentSize: CGSize
+    package let sourceMagnification: CGFloat
     package let magnification: CGFloat
     package let anchor: CGPoint
     package let backingScale: CGFloat
@@ -20,6 +21,7 @@ package struct ViewerWindowZoomPlan: Equatable {
         sourceFrame: CGRect,
         targetFrame: CGRect,
         contentSize: CGSize,
+        sourceMagnification: CGFloat,
         magnification: CGFloat,
         anchor: CGPoint,
         backingScale: CGFloat
@@ -27,6 +29,7 @@ package struct ViewerWindowZoomPlan: Equatable {
         self.sourceFrame = sourceFrame
         self.targetFrame = targetFrame
         self.contentSize = contentSize
+        self.sourceMagnification = sourceMagnification
         self.magnification = magnification
         self.anchor = anchor
         self.backingScale = backingScale
@@ -35,13 +38,21 @@ package struct ViewerWindowZoomPlan: Equatable {
 
 @MainActor
 package struct ViewerWindowScaler {
-    package let plan: (_ factor: CGFloat) -> ViewerWindowZoomPlan?
+    /// Builds one native-window step around the gesture's point in screen
+    /// coordinates. Commands pass `nil` and retain the current window anchor.
+    package let plan: (
+        _ factor: CGFloat,
+        _ screenAnchor: CGPoint?
+    ) -> ViewerWindowZoomPlan?
     package let commit: (_ plan: ViewerWindowZoomPlan) -> ViewerWindowZoomTransition?
 
-    package static let inert = Self(plan: { _ in nil }, commit: { _ in nil })
+    package static let inert = Self(plan: { _, _ in nil }, commit: { _ in nil })
 
     package init(
-        plan: @escaping (_ factor: CGFloat) -> ViewerWindowZoomPlan?,
+        plan: @escaping (
+            _ factor: CGFloat,
+            _ screenAnchor: CGPoint?
+        ) -> ViewerWindowZoomPlan?,
         commit: @escaping (_ plan: ViewerWindowZoomPlan) -> ViewerWindowZoomTransition?
     ) {
         self.plan = plan
@@ -49,58 +60,24 @@ package struct ViewerWindowScaler {
     }
 }
 
-package struct TextDocumentWindowScale: Equatable {
-    package let contentSize: CGSize
-    package let documentMagnification: CGFloat
-    package let windowMagnification: CGFloat
-
-    package init(
-        contentSize: CGSize,
-        documentMagnification: CGFloat,
-        windowMagnification: CGFloat
-    ) {
-        self.contentSize = contentSize
-        self.documentMagnification = documentMagnification
-        self.windowMagnification = windowMagnification
-    }
-}
-
-package struct TextDocumentWindowScalePlan: Equatable {
-    package let sourceFrame: CGRect
-    package let targetFrame: CGRect
-    package let contentSize: CGSize
-    package let documentMagnification: CGFloat
-    package let windowMagnification: CGFloat
-    package let anchor: CGPoint
-
-    package init(
-        sourceFrame: CGRect,
-        targetFrame: CGRect,
-        contentSize: CGSize,
-        documentMagnification: CGFloat,
-        windowMagnification: CGFloat,
-        anchor: CGPoint
-    ) {
-        self.sourceFrame = sourceFrame
-        self.targetFrame = targetFrame
-        self.contentSize = contentSize
-        self.documentMagnification = documentMagnification
-        self.windowMagnification = windowMagnification
-        self.anchor = anchor
-    }
-}
-
 @MainActor
 package struct TextDocumentWindowScaler {
-    package let plan: (_ magnification: CGFloat) -> TextDocumentWindowScalePlan?
-    package let commit: (_ plan: TextDocumentWindowScalePlan) -> TextDocumentWindowScale?
+    package let resolveMagnification: (_ requestedMagnification: CGFloat) -> CGFloat?
+    package let plan: (_ magnification: CGFloat) -> ViewerWindowZoomPlan?
+    package let commit: (_ plan: ViewerWindowZoomPlan) -> ViewerWindowZoomTransition?
 
-    package static let inert = Self(plan: { _ in nil }, commit: { _ in nil })
+    package static let inert = Self(
+        resolveMagnification: { $0 },
+        plan: { _ in nil },
+        commit: { _ in nil }
+    )
 
     package init(
-        plan: @escaping (_ magnification: CGFloat) -> TextDocumentWindowScalePlan?,
-        commit: @escaping (_ plan: TextDocumentWindowScalePlan) -> TextDocumentWindowScale?
+        resolveMagnification: @escaping (_ requestedMagnification: CGFloat) -> CGFloat?,
+        plan: @escaping (_ magnification: CGFloat) -> ViewerWindowZoomPlan?,
+        commit: @escaping (_ plan: ViewerWindowZoomPlan) -> ViewerWindowZoomTransition?
     ) {
+        self.resolveMagnification = resolveMagnification
         self.plan = plan
         self.commit = commit
     }

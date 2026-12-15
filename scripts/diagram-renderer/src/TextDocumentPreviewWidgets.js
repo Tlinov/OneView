@@ -19,6 +19,10 @@ export class ReferenceWidget extends WidgetType {
     link.className = "oneview-reference";
     link.setAttribute("role", "link");
     link.tabIndex = 0;
+    link.dataset.oneviewReferenceKind = this.action.kind;
+    link.dataset.oneviewReferenceValue = this.action.value;
+    link.dataset.oneviewSourceFrom = String(this.from);
+    link.dataset.oneviewSourceTo = String(this.from + this.source.length);
     link.textContent = this.label;
     link.title = this.source;
     link.addEventListener("click", (event) => {
@@ -66,53 +70,11 @@ export class TaskWidget extends WidgetType {
         ? this.vocabulary.taskMarkIncomplete
         : this.vocabulary.taskMarkComplete
     );
-    checkbox.addEventListener("mousedown", (event) => event.stopPropagation());
     checkbox.addEventListener("change", (event) => {
       event.stopPropagation();
       this.editor.replaceRange(this.from, this.to, checkbox.checked ? "[x]" : "[ ]");
     });
     return checkbox;
-  }
-
-  ignoreEvent() { return false; }
-}
-
-export class TableWidget extends WidgetType {
-  constructor(source, from, editor) {
-    super();
-    this.source = source;
-    this.from = from;
-    this.editor = editor;
-  }
-
-  eq(other) { return other.source === this.source && other.from === this.from; }
-
-  toDOM() {
-    const host = document.createElement("div");
-    host.className = "oneview-table-widget";
-    host.tabIndex = 0;
-    const rows = this.source.split(/\r?\n/u).filter((line) => line.trim());
-    if (rows.length < 2) {
-      host.textContent = this.source;
-      return host;
-    }
-    const table = document.createElement("table");
-    const bodyRows = rows.filter((_, index) => index !== 1);
-    bodyRows.forEach((row, index) => {
-      const tr = document.createElement("tr");
-      splitTableRow(row).forEach((cell) => {
-        const element = document.createElement(index === 0 ? "th" : "td");
-        element.textContent = cell;
-        tr.append(element);
-      });
-      table.append(tr);
-    });
-    host.append(table);
-    host.addEventListener("click", () => this.editor.revealSource(this.from));
-    host.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") this.editor.revealSource(this.from);
-    });
-    return host;
   }
 
   ignoreEvent() { return false; }
@@ -183,10 +145,14 @@ export class MermaidWidget extends WidgetType {
   }
 
   eq(other) {
-    return other.block.from === this.block.from
+    return other.block.index === this.block.index
       && other.block.source === this.block.source
       && other.prepared === this.prepared
       && other.vocabulary === this.vocabulary;
+  }
+
+  revealPosition() {
+    return this.editor.diagramBlocks[this.block.index]?.from ?? this.block.from;
   }
 
   toDOM() {
@@ -203,12 +169,12 @@ export class MermaidWidget extends WidgetType {
         host,
         this.block.source,
         failure,
-        () => this.editor.revealSource(this.block.from),
+        () => this.editor.revealSource(this.revealPosition()),
         this.vocabulary
       );
     }
     host.addEventListener("click", (event) => {
-      if (event.metaKey) this.editor.revealSource(this.block.from);
+      if (event.metaKey) this.editor.revealSource(this.revealPosition());
     });
     host.addEventListener("contextmenu", (event) => {
       event.preventDefault();
@@ -218,8 +184,4 @@ export class MermaidWidget extends WidgetType {
   }
 
   ignoreEvent() { return false; }
-}
-
-function splitTableRow(row) {
-  return row.trim().replace(/^\||\|$/gu, "").split(/(?<!\\)\|/u).map((cell) => cell.trim());
 }

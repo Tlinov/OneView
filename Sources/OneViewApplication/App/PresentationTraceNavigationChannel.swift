@@ -1,27 +1,41 @@
+import AppKit
+import Combine
 import Foundation
 import OneView
 import OSLog
 
 /// A release-profile capability that translates trace commands into the
 /// existing `ViewerModel` navigation owner. A navigation response originates
-/// from the accepted surface-mount receipt, after the new surface is visible.
+/// from an accepted surface mount after drawing the exposed native window.
 @MainActor
 final class PresentationTraceNavigationChannel {
     private struct PendingRequest {
         let request: PresentationTraceWireProtocol.Request
-        let expectedAsset: ImageAsset?
+        var expectedAsset: ImageAsset?
         var responseSinks: [PresentationTraceResponseSink]
+    }
+
+    private struct MountedSurface {
+        let asset: ImageAsset
+        let presentation: PreparedPresentation
+        var didDraw = false
     }
 
     private let namespace: String
     private let transport: any PresentationTraceTransport
     private weak var viewer: ViewerModel?
+    private var openingObservation: AnyCancellable?
     private var pendingRequest: PendingRequest?
-    private var lastMountedAsset: ImageAsset?
-    private var lastMountedFamily: PresentationTraceWireProtocol.Family?
+    private var mountedSurface: MountedSurface?
+    private lazy var exposure = PresentationTraceWindowExposure { [weak self] in
+        self?.exposureDidChange()
+    }
+
+    private var drawScheduled = false
     private var completedResponses: [UUID: PresentationTraceWireProtocol.Response] = [:]
     private var completedRequestOrder: [UUID] = []
     private var measurementInterval: OSSignpostIntervalState?
+    private var measurementInterrupted = false
 
     init?(
         namespace: String,
@@ -39,15 +53,33 @@ final class PresentationTraceNavigationChannel {
         try transport.start(namespace: namespace) { [weak self] payload, responseSink in
             self?.receive(payload, responseSink: responseSink)
         }
+        openingObservation = viewer.$pendingAsset.sink { [weak self] asset in
+            guard let self else { return }
+            if let asset, pendingRequest?.expectedAsset == nil {
+                pendingRequest?.expectedAsset = asset
+            }
+            guard asset == nil else { return }
+            // @Published emits before assignment. Inspect the completed opening
+            // after its failure or cancellation has restored the visible state.
+            DispatchQueue.main.async { [weak self] in
+                self?.completeUnavailableOpeningIfNeeded()
+            }
+        }
     }
 
     func stop() {
         endMeasurementIfNeeded()
         transport.stop()
+        openingObservation = nil
         viewer = nil
         pendingRequest = nil
-        lastMountedAsset = nil
-        lastMountedFamily = nil
+        mountedSurface = nil
+        exposure.bind(nil)
+        drawScheduled = false
+    }
+
+    func bindWindow(_ window: NSWindow) {
+        exposure.bind(window)
     }
 
     func presentationDidMount(asset: ImageAsset, presentation: PreparedPresentation) {
@@ -56,20 +88,40 @@ final class PresentationTraceNavigationChannel {
               visibleAsset.presentationSessionID == asset.presentationSessionID,
               visiblePresentation.sharesLifecycleOwner(with: presentation)
         else { return }
-        lastMountedAsset = asset
-        lastMountedFamily = presentation.traceFamily
+        mountedSurface = MountedSurface(asset: asset, presentation: presentation)
+        scheduleNativeDraw()
+    }
 
-        guard let pendingRequest,
-              pendingRequest.expectedAsset.map({ expected in
-                  expected.id == asset.id
-                      && expected.presentationSessionID == asset.presentationSessionID
-              }) ?? true
-        else { return }
-        complete(
-            pendingRequest.request,
-            acknowledgement: .mounted,
-            family: presentation.traceFamily
-        )
+    private func exposureDidChange() {
+        if !exposure.isExposed, measurementInterval != nil {
+            measurementInterrupted = true
+            endMeasurementIfNeeded()
+            if let pendingRequest { complete(pendingRequest.request, acknowledgement: .unavailable) }
+        }
+        if exposure.isExposed { scheduleNativeDraw() }
+    }
+
+    private func scheduleNativeDraw() {
+        guard !drawScheduled else { return }
+        drawScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            drawScheduled = false
+            guard let viewer, let mountedSurface,
+                  currentPresentationMatchesLastMount(in: viewer), exposure.drawIfExposed(),
+                  currentPresentationMatchesLastMount(in: viewer),
+                  self.mountedSurface?.asset.presentationSessionID == mountedSurface.asset.presentationSessionID,
+                  self.mountedSurface?.presentation.sharesLifecycleOwner(with: mountedSurface.presentation) == true
+            else { return }
+            self.mountedSurface?.didDraw = true
+            guard let pendingRequest,
+                  pendingRequest.expectedAsset.map({ expected in
+                      expected.id == mountedSurface.asset.id
+                          && expected.presentationSessionID == mountedSurface.asset.presentationSessionID
+                  }) ?? true
+            else { return }
+            complete(pendingRequest.request, acknowledgement: .mounted, family: mountedSurface.presentation.traceFamily)
+        }
     }
 
     private func receive(_ payload: String, responseSink: PresentationTraceResponseSink) {
@@ -127,20 +179,44 @@ final class PresentationTraceNavigationChannel {
         viewer: ViewerModel,
         responseSink: PresentationTraceResponseSink
     ) {
-        if currentPresentationMatchesLastMount(in: viewer) {
+        if currentPresentationIsDrawn(in: viewer) {
             respond(
                 to: request,
                 acknowledgement: .mounted,
-                family: lastMountedFamily,
+                family: mountedSurface?.presentation.traceFamily,
                 responseSinks: [responseSink]
             )
         } else {
             pendingRequest = PendingRequest(
                 request: request,
-                expectedAsset: nil,
+                expectedAsset: viewer.pendingAsset ?? viewer.selectedAsset,
                 responseSinks: [responseSink]
             )
+            completeUnavailableOpeningIfNeeded()
+            scheduleNativeDraw()
         }
+    }
+
+    private func completeUnavailableOpeningIfNeeded() {
+        guard let pendingRequest, let viewer,
+              viewer.pendingAsset == nil,
+              viewer.pendingCandidate == nil,
+              viewer.presentationHandoff == nil
+        else { return }
+        let openingUnavailable: Bool = switch viewer.state {
+        case .failed:
+            true
+        case .empty:
+            // A startup-ready request can precede the initial file intent.
+            pendingRequest.expectedAsset != nil
+        case let .presented(asset, _):
+            viewer.replacementFailure != nil
+                || pendingRequest.expectedAsset.map {
+                    $0.presentationSessionID != asset.presentationSessionID
+                } == true
+        }
+        guard openingUnavailable else { return }
+        complete(pendingRequest.request, acknowledgement: .unavailable)
     }
 
     private func receivePause(
@@ -156,48 +232,16 @@ final class PresentationTraceNavigationChannel {
         )
     }
 
-    private func receiveMeasurementStart(
-        _ request: PresentationTraceWireProtocol.Request,
-        responseSink: PresentationTraceResponseSink
-    ) {
-        guard measurementInterval == nil else {
-            respond(to: request, acknowledgement: .busy, responseSinks: [responseSink])
-            return
-        }
-        measurementInterval = PresentationInstrumentation.signposter.beginInterval(
-            "ProfilePresentationTransitions",
-            id: PresentationInstrumentation.signposter.makeSignpostID()
-        )
-        respond(to: request, acknowledgement: .applied, responseSinks: [responseSink])
-    }
-
-    private func receiveMeasurementEnd(
-        _ request: PresentationTraceWireProtocol.Request,
-        responseSink: PresentationTraceResponseSink
-    ) {
-        guard measurementInterval != nil else {
-            respond(to: request, acknowledgement: .unavailable, responseSinks: [responseSink])
-            return
-        }
-        endMeasurementIfNeeded()
-        respond(to: request, acknowledgement: .applied, responseSinks: [responseSink])
-    }
-
-    private func endMeasurementIfNeeded() {
-        guard let measurementInterval else { return }
-        PresentationInstrumentation.signposter.endInterval(
-            "ProfilePresentationTransitions",
-            measurementInterval
-        )
-        self.measurementInterval = nil
-    }
-
     private func navigate(
         _ request: PresentationTraceWireProtocol.Request,
         direction: Int,
         viewer: ViewerModel,
         responseSink: PresentationTraceResponseSink
     ) {
+        guard !measurementInterrupted else {
+            respond(to: request, acknowledgement: .unavailable, responseSinks: [responseSink])
+            return
+        }
         guard let selectedIndex = viewer.selectedIndex else {
             respond(
                 to: request,
@@ -228,11 +272,12 @@ final class PresentationTraceNavigationChannel {
     }
 
     private func currentPresentationMatchesLastMount(in viewer: ViewerModel) -> Bool {
-        guard let lastMountedAsset,
-              case let .presented(asset, _) = viewer.state
+        guard let mountedSurface,
+              case let .presented(asset, presentation) = viewer.state
         else { return false }
-        return asset.id == lastMountedAsset.id
-            && asset.presentationSessionID == lastMountedAsset.presentationSessionID
+        return asset.id == mountedSurface.asset.id
+            && asset.presentationSessionID == mountedSurface.asset.presentationSessionID
+            && presentation.sharesLifecycleOwner(with: mountedSurface.presentation)
             && viewer.pendingCandidate == nil
     }
 
@@ -287,6 +332,53 @@ final class PresentationTraceNavigationChannel {
         for responseSink in responseSinks {
             responseSink.send(payload)
         }
+    }
+}
+
+private extension PresentationTraceNavigationChannel {
+    private func currentPresentationIsDrawn(in viewer: ViewerModel) -> Bool {
+        currentPresentationMatchesLastMount(in: viewer)
+            && mountedSurface?.didDraw == true && exposure.isExposed
+    }
+
+    private func receiveMeasurementStart(
+        _ request: PresentationTraceWireProtocol.Request,
+        responseSink: PresentationTraceResponseSink
+    ) {
+        guard measurementInterval == nil else {
+            respond(to: request, acknowledgement: .busy, responseSinks: [responseSink])
+            return
+        }
+        guard !measurementInterrupted, let viewer, currentPresentationIsDrawn(in: viewer) else {
+            respond(to: request, acknowledgement: .unavailable, responseSinks: [responseSink])
+            return
+        }
+        measurementInterval = PresentationInstrumentation.signposter.beginInterval(
+            "ProfilePresentationTransitions",
+            id: PresentationInstrumentation.signposter.makeSignpostID()
+        )
+        respond(to: request, acknowledgement: .applied, responseSinks: [responseSink])
+    }
+
+    private func receiveMeasurementEnd(
+        _ request: PresentationTraceWireProtocol.Request,
+        responseSink: PresentationTraceResponseSink
+    ) {
+        guard measurementInterval != nil else {
+            respond(to: request, acknowledgement: .unavailable, responseSinks: [responseSink])
+            return
+        }
+        endMeasurementIfNeeded()
+        respond(to: request, acknowledgement: .applied, responseSinks: [responseSink])
+    }
+
+    private func endMeasurementIfNeeded() {
+        guard let measurementInterval else { return }
+        PresentationInstrumentation.signposter.endInterval(
+            "ProfilePresentationTransitions",
+            measurementInterval
+        )
+        self.measurementInterval = nil
     }
 }
 

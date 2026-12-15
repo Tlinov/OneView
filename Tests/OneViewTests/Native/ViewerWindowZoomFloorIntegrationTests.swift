@@ -9,7 +9,7 @@ struct ViewerWindowZoomFloorIntegrationTests {
         let fixture = RetinaPortraitWindowFixture()
         let fittedFrame = fixture.window.frame
 
-        #expect(fixture.scaler.plan(0.8) == nil)
+        #expect(fixture.scaler.plan(0.8, nil) == nil)
         #expect(fixture.window.frame == fittedFrame)
     }
 
@@ -19,7 +19,7 @@ struct ViewerWindowZoomFloorIntegrationTests {
         let fittedFrame = fixture.window.frame
         fixture.window.contentMinSize = .zero
 
-        #expect(fixture.scaler.plan(0.8) == nil)
+        #expect(fixture.scaler.plan(0.8, nil) == nil)
         #expect(fixture.window.frame == fittedFrame)
     }
 
@@ -86,7 +86,7 @@ private struct RetinaPortraitWindowFixture {
     }
 
     func scaleWindow(by factor: CGFloat) {
-        guard let plan = scaler.plan(factor) else { return }
+        guard let plan = scaler.plan(factor, nil) else { return }
         _ = scaler.commit(plan)
     }
 }

@@ -1,3 +1,5 @@
+export const bridgeVersion = 8;
+
 export function validateProfile(profile) {
   if (!profile || typeof profile !== "object") throw new TypeError("Document presentation profile is required");
   if (profile.kind === "markdown" || profile.kind === "mermaid") return { kind: profile.kind };
@@ -12,7 +14,7 @@ export function validateProfile(profile) {
 }
 
 export function validateViewportPayload(payload) {
-  if (!payload || payload.version !== 6) {
+  if (!payload || payload.version !== bridgeVersion) {
     throw new TypeError("Unsupported viewport protocol version");
   }
   const numbers = [
@@ -28,8 +30,14 @@ export function validateViewportPayload(payload) {
       || payload.pageWidth <= 0 || payload.viewportWidth <= 0 || payload.viewportHeight <= 0
       || payload.anchorX < 0 || payload.anchorX > 1
       || payload.anchorY < 0 || payload.anchorY > 1
+      || (payload.restoredScrollLeft !== undefined
+          && (!Number.isFinite(payload.restoredScrollLeft) || payload.restoredScrollLeft < 0))
       || (payload.restoredScrollTop !== undefined
-          && (!Number.isFinite(payload.restoredScrollTop) || payload.restoredScrollTop < 0))) {
+          && (!Number.isFinite(payload.restoredScrollTop) || payload.restoredScrollTop < 0))
+      || (payload.restoredCameraX !== undefined
+          && !Number.isFinite(payload.restoredCameraX))
+      || (payload.restoredCameraY !== undefined
+          && !Number.isFinite(payload.restoredCameraY))) {
     throw new TypeError("Viewport payload is invalid");
   }
   return {
@@ -40,12 +48,27 @@ export function validateViewportPayload(payload) {
     anchorX: payload.anchorX,
     anchorY: payload.anchorY,
     resetsCamera: payload.resetsCamera === true,
+    restoredScrollLeft: payload.restoredScrollLeft,
     restoredScrollTop: payload.restoredScrollTop,
+    restoredCameraX: payload.restoredCameraX,
+    restoredCameraY: payload.restoredCameraY,
   };
 }
 
 export function clamp(value, minimum, maximum) {
   return Math.min(Math.max(Number.isFinite(value) ? value : minimum, minimum), maximum);
+}
+
+export function plainProse(profile) {
+  return profile.kind === "source" && profile.language === "plain";
+}
+
+export function readsLatex(profile) {
+  return profile.kind === "source" && profile.language === "latex";
+}
+
+export function readsMarkdown(profile) {
+  return profile.kind === "markdown" || plainProse(profile);
 }
 
 export function profileWrapsLines(profile) {
@@ -56,12 +79,6 @@ export function bridgeError(code, message) {
   const error = new Error(message);
   error.code = code;
   return error;
-}
-
-export function preferredLineSeparator(source) {
-  const crlf = (source.match(/\r\n/gu) || []).length;
-  const lf = (source.match(/(?<!\r)\n/gu) || []).length;
-  return crlf > lf ? "\r\n" : "\n";
 }
 
 export function firstDiagramFailureCode(results) {

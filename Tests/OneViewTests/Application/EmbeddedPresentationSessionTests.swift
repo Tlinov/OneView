@@ -196,7 +196,9 @@ struct EmbeddedPresentationSessionTests {
         #expect(recorder.requested == ["first", "pending", "latest"])
         #expect(recorder.maximumPendingEngineCount == 1)
     }
+}
 
+extension EmbeddedPresentationSessionTests {
     @MainActor
     @Test func sameURLReloadUsesANewMountIdentityAndCompletesItsHandoff() async throws {
         var playbackSessions: [RasterPlaybackSession] = []
@@ -244,10 +246,11 @@ struct EmbeddedPresentationSessionTests {
         viewer.presentationDidMount(asset: reloaded.asset, presentation: reloaded.presentation)
 
         #expect(reloaded.asset.presentationSessionID != first.asset.presentationSessionID)
-        #expect(playbackSessions[0].isInvalidated)
+        #expect(!playbackSessions[0].isInvalidated)
         #expect(viewer.pendingCandidate == nil)
         #expect(viewer.presentationHandoff == nil)
         #expect(playbackSessions.count == 2)
+        try await waitUntil { playbackSessions[0].isInvalidated }
         playbackSessions.forEach { $0.invalidate() }
     }
 

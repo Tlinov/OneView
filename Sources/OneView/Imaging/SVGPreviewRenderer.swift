@@ -24,20 +24,10 @@ struct SVGPreviewRenderer: PassivePreviewRendering {
                 throw PresentationPreparationError.renderingFailed
             }
 
-            var rasterRect = CGRect(
-                origin: .zero,
-                size: Self.rasterSize(
-                    sourceSize: sourceSize,
-                    maxPixelSize: max(request.maxPixelSize, 1)
-                )
+            let image = try Self.rasterImage(
+                vector,
+                size: Self.rasterSize(sourceSize: sourceSize, maxPixelSize: max(request.maxPixelSize, 1))
             )
-            guard let image = vector.cgImage(
-                forProposedRect: &rasterRect,
-                context: nil,
-                hints: nil
-            ) else {
-                throw PresentationPreparationError.renderingFailed
-            }
 
             return PassivePreviewArtifact(
                 image: image,
@@ -47,6 +37,37 @@ struct SVGPreviewRenderer: PassivePreviewRendering {
                 itemCount: 1
             )
         }
+    }
+
+    /// The request is in physical pixels. An implicit AppKit graphics context
+    /// would multiply the proposed point rectangle by the current display scale.
+    private static func rasterImage(_ vector: NSImage, size: CGSize) throws -> CGImage {
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                  data: nil,
+                  width: Int(size.width),
+                  height: Int(size.height),
+                  bitsPerComponent: 8,
+                  bytesPerRow: 0,
+                  space: colorSpace,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              )
+        else { throw PresentationPreparationError.renderingFailed }
+        let rectangle = CGRect(origin: .zero, size: size)
+        context.clear(rectangle)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        vector.draw(
+            in: rectangle,
+            from: .zero,
+            operation: .copy,
+            fraction: 1,
+            respectFlipped: false,
+            hints: nil
+        )
+        guard let image = context.makeImage() else { throw PresentationPreparationError.renderingFailed }
+        return image
     }
 
     private static func rasterSize(sourceSize: CGSize, maxPixelSize: Int) -> CGSize {

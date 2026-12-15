@@ -12,6 +12,7 @@ package struct PresentationCandidateOptions {
         case reload
     }
 
+    package var requestPDFPassword: (@MainActor (_ retry: Bool) async throws -> String)?
     package var itemIndex = 0
     package var rasterMaxPixelSize = ImageRenderPolicy.prefetchMaxPixelSize
     package var rasterLoad = RasterLoad.navigation
@@ -21,6 +22,7 @@ package struct PresentationCandidateOptions {
     package var autoplayVideos = false
     package var svgScriptPolicy = SVGScriptPolicy.isolated
     package var textAllowsEditing = true
+    package var textViewMode = TextDocumentViewMode.automatic
     package var textPresentation: TextPresentationController?
     package var textViewportMemory = TextDocumentViewportMemory()
     package var reuseMatchingTextDocument = false
@@ -107,17 +109,29 @@ private extension PresentationCandidateFactory {
         for asset: ImageAsset,
         options: PresentationCandidateOptions
     ) async throws -> PresentationCandidate {
-        let source = try await sourceRepository.takePDF(asset.url)
-        try Task.checkCancellation()
-        let controller = try await PDFPresentationController.load(
-            source,
-            pageIndex: options.itemIndex
-        )
-        return PresentationCandidate(
-            asset: asset,
-            presentation: .pdf(controller),
-            preparation: { try await controller.prepare() }
-        )
+        var password: String?
+        var retry = false
+        while true {
+            try Task.checkCancellation()
+            do {
+                let source = try await sourceRepository.takePDF(asset.url, password: password)
+                try Task.checkCancellation()
+                let controller = try await PDFPresentationController.load(
+                    source, pageIndex: options.itemIndex, password: password
+                )
+                return PresentationCandidate(
+                    asset: asset,
+                    presentation: .pdf(controller),
+                    preparation: { try await controller.prepare() },
+                    commit: { controller.activate() }
+                )
+            } catch PresentationPreparationError.passwordProtected {
+                guard let request = options.requestPDFPassword
+                else { throw PresentationPreparationError.passwordProtected }
+                password = try await request(retry)
+                retry = true
+            }
+        }
     }
 
     func makeSVGCandidate(
@@ -340,7 +354,8 @@ private extension PresentationCandidateFactory {
             preparation: {
                 try await controller.prepareReplacement(
                     document,
-                    allowsEditing: options.textAllowsEditing
+                    allowsEditing: options.textAllowsEditing,
+                    viewMode: options.textViewMode
                 )
             },
             commitPreparation: {

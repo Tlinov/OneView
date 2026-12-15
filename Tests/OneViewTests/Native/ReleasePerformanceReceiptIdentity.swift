@@ -64,7 +64,6 @@ enum BenchmarkSourceRevision {
         "ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_COMMIT",
         "ONEVIEW_PRESENTATION_PARITY_COMMIT",
         "ONEVIEW_PRESENTATION_PROFILE_COMMIT",
-        "GITHUB_SHA",
     ]
 
     static var current: String {

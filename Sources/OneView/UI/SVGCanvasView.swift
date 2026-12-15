@@ -1,15 +1,22 @@
 import AppKit
 @preconcurrency import WebKit
 
-final class SVGCanvasView: NSView {
-    let inputSurface = CanvasImageView()
-    var windowTargetChanged: (Bool) -> Void = { _ in }
-    weak var viewportTransaction: SVGViewportTransaction?
+struct SVGNativeSurfaceGeometry: Equatable {
+    let rendererViewport: CGSize
+    let visibleFrame: CGRect
+}
 
+/// The outer scroll view owns the camera. Interactive documents follow it in WebKit.
+/// Static drawings can paint the visible region from the source at display resolution.
+final class SVGCanvasView: NSView {
+    typealias WindowFrameConfirmation = @MainActor (
+        ImageCanvasWindowFrameRequest
+    ) async throws -> Void
+
+    let inputSurface = CanvasImageView()
     private let webView: WKWebView
     let staticDrawing = SVGStaticDrawingSurface()
     private var fittedDrawingScale: CGFloat?
-    private(set) var intendedMagnification: CGFloat = 1
     private(set) var requiresAuthoredVector = false
     private(set) var viewportRevision: UInt64 = 0
 
@@ -17,8 +24,13 @@ final class SVGCanvasView: NSView {
         staticDrawing.isOpening
     }
 
+    var confirmWindowFrame: WindowFrameConfirmation?
+    private(set) var intendedMagnification: CGFloat = 1
     private(set) var presentsInteractiveDocument = false
     private var interactionMonitor: Any?
+    private var interactiveMouseDownLocation: CGPoint?
+    private var interactiveMouseDidDrag = false
+    private var interactiveSingleClickTask: Task<Void, Never>?
 
     init(webView: WKWebView) {
         self.webView = webView
@@ -28,10 +40,11 @@ final class SVGCanvasView: NSView {
         layer?.masksToBounds = true
         webView.frame = bounds
         webView.autoresizingMask = []
+        webView.setAccessibilityHidden(true)
         addSubview(webView)
         inputSurface.setAccessibilityRole(.image)
         inputSurface.frame = bounds
-        inputSurface.autoresizingMask = [.width, .height]
+        inputSurface.autoresizingMask = []
         addSubview(inputSurface)
     }
 
@@ -47,13 +60,13 @@ final class SVGCanvasView: NSView {
     override func setFrameSize(_ newSize: NSSize) {
         if frame.size != newSize { viewportRevision &+= 1 }
         super.setFrameSize(newSize)
-        synchronizeDrawingGeometry()
+        synchronizeNativeSurfaceGeometry()
     }
 
     override func setBoundsSize(_ newSize: NSSize) {
         if bounds.size != newSize { viewportRevision &+= 1 }
         super.setBoundsSize(newSize)
-        synchronizeDrawingGeometry()
+        synchronizeNativeSurfaceGeometry()
     }
 
     override func viewDidChangeBackingProperties() {
@@ -64,31 +77,31 @@ final class SVGCanvasView: NSView {
 
     override func layout() {
         super.layout()
-        synchronizeDrawingGeometry()
+        synchronizeNativeSurfaceGeometry()
     }
 
-    private func synchronizeDrawingGeometry() {
-        if !staticDrawing.presentsZoom, webView.frame != bounds { webView.frame = bounds }
-        if inputSurface.frame != bounds { inputSurface.frame = bounds }
-        viewportTransaction?.synchronizeTransitionViewFrame()
+    /// Canvas geometry and the remote renderer viewport are one synchronous
+    /// value. Relying on a later AppKit autoresizing pass leaves WKWebView one
+    /// gesture packet behind and exposes the previous surface at the edges.
+    private func synchronizeNativeSurfaceGeometry() {
+        // WebKit sends integer-point view sizes to its remote process. Rounding
+        // down a fractional canvas cuts off rendered pixels on Retina displays.
+        // The canvas is the exact visible clip; only the native drawable extent
+        // is rounded up. The fixed logical SVG size and page scale stay intact.
+        let drawable = CGRect(
+            origin: bounds.origin,
+            size: CGSize(width: ceil(bounds.width), height: ceil(bounds.height))
+        )
+        if !staticDrawing.presentsZoom, webView.frame != drawable {
+            webView.frame = drawable
+            webView.layoutSubtreeIfNeeded()
+        }
         staticDrawing.update(in: self)
-    }
-
-    var hasMagnificationTransitionBuffer: Bool {
-        viewportTransaction?.hasTransitionBuffer == true
-            || viewportTransaction?.hasRecoveryCover == true
-    }
-
-    var hasMagnificationRecoveryCover: Bool {
-        viewportTransaction?.hasRecoveryCover == true
-    }
-
-    var lastZoomRefinementUsedBuffer: Bool {
-        viewportTransaction?.lastRefinementUsedBuffer == true
+        if inputSurface.frame != bounds { inputSurface.frame = bounds }
     }
 
     func trackFittedDrawingScale() {
-        if fittedDrawingScale == nil { fittedDrawingScale = webView.magnification }
+        if fittedDrawingScale == nil { fittedDrawingScale = intendedMagnification }
     }
 
     private func requestDrawingScale(_ magnification: CGFloat) {
@@ -133,10 +146,21 @@ final class SVGCanvasView: NSView {
         webView
     }
 
+    var renderingScale: CGFloat {
+        webView.magnification
+    }
+
+    var nativeSurfaceGeometry: SVGNativeSurfaceGeometry {
+        SVGNativeSurfaceGeometry(
+            rendererViewport: webView.bounds.size,
+            visibleFrame: webView.frame.intersection(bounds)
+        )
+    }
+
     func setDocumentInteraction(_ isInteractive: Bool) {
         guard presentsInteractiveDocument != isInteractive else { return }
         presentsInteractiveDocument = isInteractive
-        inputSurface.isHidden = isInteractive
+        updateInputSurfaceVisibility()
         if isInteractive {
             installInteractionMonitor()
         } else {
@@ -150,12 +174,34 @@ final class SVGCanvasView: NSView {
     func invalidateInteractionRouting() {
         presentsInteractiveDocument = false
         removeInteractionMonitor()
+        updateInputSurfaceVisibility()
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+    }
+
+    private func updateInputSurfaceVisibility() {
+        let authoredDocumentOwnsInput = presentsInteractiveDocument
+        inputSurface.isHidden = authoredDocumentOwnsInput
+        // A passive SVG can contain hundreds of thousands of drawing nodes.
+        // Its native media surface is the accessibility owner; exposing the
+        // hidden WebKit subtree would make assistive traversal scale with DOM
+        // complexity even though none of those nodes accepts input.
+        webView.setAccessibilityHidden(!authoredDocumentOwnsInput)
     }
 
     private func installInteractionMonitor() {
         guard interactionMonitor == nil else { return }
         interactionMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.scrollWheel, .magnify, .keyDown]
+            matching: [
+                .scrollWheel,
+                .magnify,
+                .smartMagnify,
+                .rotate,
+                .keyDown,
+                .leftMouseDown,
+                .leftMouseDragged,
+                .leftMouseUp,
+            ]
         ) { [weak self] event in
             guard let self, let eventWindow = event.window else { return event }
             return routeInteractiveDocumentEvent(event, in: eventWindow)
@@ -163,6 +209,10 @@ final class SVGCanvasView: NSView {
     }
 
     private func removeInteractionMonitor() {
+        interactiveSingleClickTask?.cancel()
+        interactiveSingleClickTask = nil
+        interactiveMouseDownLocation = nil
+        interactiveMouseDidDrag = false
         guard let interactionMonitor else { return }
         NSEvent.removeMonitor(interactionMonitor)
         self.interactionMonitor = nil
@@ -177,34 +227,100 @@ final class SVGCanvasView: NSView {
               let window,
               eventWindow === window
         else { return event }
+        let eventLocation = locationInWindow ?? event.locationInWindow
         switch event.type {
-        case .scrollWheel, .magnify:
+        case .scrollWheel, .magnify, .smartMagnify, .rotate:
             guard eventTargetsWebDocument(
                 in: window,
-                locationInWindow: locationInWindow ?? event.locationInWindow
+                locationInWindow: eventLocation
             ),
                 let outerScrollView = enclosingImageCanvasScrollView
             else { return event }
-            if event.type == .scrollWheel {
-                outerScrollView.scrollWheel(with: event)
-            } else {
-                outerScrollView.magnify(with: event)
-            }
+            forwardPointerEvent(event, to: outerScrollView)
             return nil
+        case .leftMouseDown, .leftMouseDragged, .leftMouseUp:
+            handleInteractiveMouseEvent(event, in: window, locationInWindow: eventLocation)
+            return event
         case .keyDown:
-            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard modifiers == .command,
-                  event.charactersIgnoringModifiers?.lowercased() == "c",
-                  firstResponderBelongsToWebDocument(in: window)
-            else { return event }
-            inputSurface.copyContent(to: .general)
-            return nil
+            return routeInteractiveKeyDown(event, in: window)
         default:
             return event
         }
     }
+}
 
-    private func eventTargetsWebDocument(
+private extension SVGCanvasView {
+    func routeInteractiveKeyDown(_ event: NSEvent, in window: NSWindow) -> NSEvent? {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard modifiers == .command,
+              event.charactersIgnoringModifiers?.lowercased() == "c",
+              firstResponderBelongsToWebDocument(in: window)
+        else { return event }
+        inputSurface.copyContent(to: .general)
+        return nil
+    }
+
+    func handleInteractiveMouseEvent(
+        _ event: NSEvent,
+        in window: NSWindow,
+        locationInWindow: CGPoint
+    ) {
+        switch event.type {
+        case .leftMouseDown:
+            let targetsWeb = eventTargetsWebDocument(in: window, locationInWindow: locationInWindow)
+            interactiveMouseDownLocation = targetsWeb ? locationInWindow : nil
+            interactiveMouseDidDrag = false
+        case .leftMouseDragged:
+            guard let start = interactiveMouseDownLocation else { return }
+            if hypot(locationInWindow.x - start.x, locationInWindow.y - start.y) >= 3 {
+                interactiveMouseDidDrag = true
+            }
+        case .leftMouseUp:
+            handleInteractiveMouseUp(event, in: window, locationInWindow: locationInWindow)
+        default:
+            break
+        }
+    }
+
+    func handleInteractiveMouseUp(
+        _ event: NSEvent,
+        in window: NSWindow,
+        locationInWindow: CGPoint
+    ) {
+        let hadPress = interactiveMouseDownLocation != nil
+        let didDrag = interactiveMouseDidDrag
+        interactiveMouseDownLocation = nil
+        interactiveMouseDidDrag = false
+        guard hadPress,
+              !didDrag,
+              eventTargetsWebDocument(in: window, locationInWindow: locationInWindow)
+        else { return }
+        if event.clickCount >= 2 {
+            interactiveSingleClickTask?.cancel()
+            interactiveSingleClickTask = nil
+            let point = convert(locationInWindow, from: nil)
+            inputSurface.performClickAction(count: 2, location: point)
+        } else if event.clickCount == 1 {
+            interactiveSingleClickTask?.cancel()
+            interactiveSingleClickTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(220))
+                guard let self, !Task.isCancelled else { return }
+                inputSurface.performClickAction(count: 1)
+            }
+        }
+    }
+
+    func forwardPointerEvent(_ event: NSEvent, to outerScrollView: ImageCanvasScrollView) {
+        switch event.type {
+        case .scrollWheel: outerScrollView.scrollWheel(with: event)
+        case .magnify: outerScrollView.magnify(with: event)
+        case .smartMagnify: outerScrollView.smartMagnify(with: event)
+        case .rotate: outerScrollView.rotate(with: event)
+        default: break
+        }
+    }
+
+    func eventTargetsWebDocument(
         in window: NSWindow,
         locationInWindow: CGPoint
     ) -> Bool {
@@ -212,68 +328,44 @@ final class SVGCanvasView: NSView {
         return target === webView || target.isDescendant(of: webView)
     }
 
-    private func firstResponderBelongsToWebDocument(in window: NSWindow) -> Bool {
+    func firstResponderBelongsToWebDocument(in window: NSWindow) -> Bool {
         guard let responder = window.firstResponder as? NSView else { return false }
         return responder === webView || responder.isDescendant(of: webView)
     }
 }
 
-extension SVGCanvasView: ImageCanvasWindowTargetResponding {
-    func imageCanvasWindowTargetDidChange(isActive: Bool) {
-        windowTargetChanged(isActive)
-    }
-}
-
 extension SVGCanvasView: ImageCanvasDocumentScaling {
-    func imageCanvasSetMagnification(_ magnification: CGFloat, centeredAt point: CGPoint) {
+    func imageCanvasSetMagnification(
+        _ magnification: CGFloat,
+        centeredAt _: CGPoint
+    ) {
         guard magnification.isFinite, magnification > 0 else { return }
         requestDrawingScale(magnification)
-        if let viewportTransaction {
-            viewportTransaction.setImmediately(magnification, centeredAt: point)
-        } else if !staticDrawing.presentsZoom {
-            webView.setMagnification(magnification, centeredAt: point)
-        }
-        staticDrawing.update(in: self)
+        guard !staticDrawing.presentsZoom else { return }
+        let tolerance = max(0.000_001, magnification * 0.000_001)
+        guard abs(webView.magnification - magnification) > tolerance else { return }
+        // The outer scroll view is the sole camera owner. WebKit receives the
+        // same scale around its origin so its CSS viewport stays stable while
+        // the vector page is rerasterized directly at the requested scale.
+        webView.setMagnification(magnification, centeredAt: .zero)
     }
 
-    var renderingMagnification: CGFloat {
-        webView.magnification
+    func reapplyIntendedMagnification() {
+        guard !staticDrawing.presentsZoom else { return }
+        let magnification = intendedMagnification
+        webView.setMagnification(magnification, centeredAt: .zero)
     }
 }
 
-extension SVGCanvasView: ImageCanvasDeferredDocumentScaling {
-    var imageCanvasLayoutMagnification: CGFloat {
-        viewportTransaction?.layoutMagnification ?? webView.magnification
-    }
-
-    var imageCanvasNeedsMagnificationRefinement: Bool {
-        viewportTransaction?.needsRefinement == true
-    }
-
-    func imageCanvasRefineMagnification(
-        _ magnification: CGFloat,
-        applyGeometry: @escaping @MainActor (CGFloat) -> CGPoint?,
-        completion: @escaping @MainActor (SVGViewportTransaction.Outcome) -> Void
-    ) {
-        requestDrawingScale(magnification)
-        if staticDrawing.presentsZoom, let point = applyGeometry(magnification) {
-            imageCanvasSetMagnification(magnification, centeredAt: point)
-            completion(.committed(magnification: magnification))
-            return
+extension SVGCanvasView: ImageCanvasDeferredWindowZoomParticipant {
+    func imageCanvasConfirmWindowFrame(
+        _ request: ImageCanvasWindowFrameRequest
+    ) async throws {
+        // The native drawing already covers the entire proposed window at this scale.
+        if staticDrawing.presentsZoom { return }
+        guard let confirmWindowFrame else {
+            throw PresentationPreparationError.renderingFailed
         }
-        guard let viewportTransaction else {
-            if let point = applyGeometry(magnification) {
-                webView.setMagnification(magnification, centeredAt: point)
-                completion(.committed(magnification: magnification))
-            } else {
-                completion(.failed(magnification: webView.magnification))
-            }
-            return
-        }
-        viewportTransaction.refine(
-            to: magnification,
-            applyGeometry: applyGeometry,
-            completion: completion
-        )
+        try await confirmWindowFrame(request)
     }
 }

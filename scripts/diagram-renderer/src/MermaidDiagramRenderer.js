@@ -331,7 +331,8 @@ const OneViewDiagramTheme = Object.freeze({
       --oneview-diagram-paper:var(--paper,#f7f7f5); --oneview-diagram-ink:var(--ink,#202124);
       --oneview-diagram-muted:var(--muted,#6c7076); --oneview-diagram-line:var(--line,rgba(30,32,36,.12));
       --oneview-diagram-soft:var(--soft,rgba(30,32,36,.055)); --oneview-diagram-accent:var(--accent,#317d98); }
-    * { box-sizing:border-box; }
+    * { box-sizing:border-box; scrollbar-width:none; }
+    *::-webkit-scrollbar { display:none; width:0; height:0; }
     .diagram-canvas { width:100%; overflow:auto; padding:4px; }
     svg { display:block; width:max(100%,var(--oneview-svg-width,100%)); max-width:none; height:auto; margin:auto; overflow:visible;
       background:transparent !important; font-family:var(--diagram-font); }

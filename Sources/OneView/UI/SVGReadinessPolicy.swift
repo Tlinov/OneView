@@ -2,15 +2,14 @@ import Foundation
 
 struct SVGReadinessPolicy {
     let navigationTimeout: Duration
-    let firstFrameTimeout: Duration
-    let zoomTimeout: Duration
-    let rollbackTimeout: Duration
+    let documentReadyTimeout: Duration
 
     static let production = Self(
         navigationTimeout: .seconds(8),
-        firstFrameTimeout: .seconds(4),
-        zoomTimeout: .milliseconds(750),
-        rollbackTimeout: .milliseconds(750)
+        // This is a failure boundary, not a presentation delay. A dense but
+        // valid SVG may need more than two seconds for a cold WebContent frame;
+        // successful documents still commit as soon as their receipt arrives.
+        documentReadyTimeout: .seconds(4)
     )
 
     @MainActor
@@ -21,23 +20,9 @@ struct SVGReadinessPolicy {
     }
 
     @MainActor
-    func firstFrameDeadline(
+    func documentReadyDeadline(
         using clock: PresentationReadinessClock
     ) -> PresentationReadinessDeadline {
-        clock.deadline(after: firstFrameTimeout)
-    }
-
-    @MainActor
-    func zoomDeadline(
-        using clock: PresentationReadinessClock
-    ) -> PresentationReadinessDeadline {
-        clock.deadline(after: zoomTimeout)
-    }
-
-    @MainActor
-    func rollbackDeadline(
-        using clock: PresentationReadinessClock
-    ) -> PresentationReadinessDeadline {
-        clock.deadline(after: rollbackTimeout)
+        clock.deadline(after: documentReadyTimeout)
     }
 }

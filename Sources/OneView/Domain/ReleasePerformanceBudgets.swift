@@ -12,6 +12,8 @@ struct ReleasePerformanceBudgetManifest: Codable, Equatable {
     let folder: FolderReleasePerformanceBudget
     let text: TextReleasePerformanceBudget
     let diagram: DiagramReleasePerformanceBudget
+    let pdf: PDFReleasePerformanceBudget
+    let interaction: InteractionReleasePerformanceBudget
     let nativePresentation: NativePresentationReleaseBudget
     let mainThread: MainThreadReleasePerformanceBudget
     let profile: ProfileReleasePerformanceBudget
@@ -45,6 +47,22 @@ struct DiagramReleasePerformanceBudget: Codable, Equatable {
     let coldP95Milliseconds: Double
     let warmP95Milliseconds: Double
     let cacheP95Milliseconds: Double
+}
+
+struct PDFReleasePerformanceBudget: Codable, Equatable {
+    let ordinaryMaximumPages: Int
+    let ordinaryMaximumSourceBytes: Int
+    let coldSamples: Int
+    let coldP95Milliseconds: Double
+}
+
+struct InteractionReleasePerformanceBudget: Codable, Equatable {
+    let minimumEvents: Int
+    let responseP95DisplayPeriods: Double
+    let responseP99DisplayPeriods: Double
+    let maximumAnchorErrorPhysicalPixels: Double
+    let coldLoadingMaximumMilliseconds: Double
+    let replacementLoadingDelayMilliseconds: Double
 }
 
 struct NativePresentationReleaseBudget: Codable, Equatable {
@@ -109,6 +127,7 @@ enum ReleasePerformanceBudgets {
         }
 
         let durations = [
+            manifest.pdf.coldP95Milliseconds,
             manifest.raster.coldP95Milliseconds,
             manifest.raster.detailP95Milliseconds,
             manifest.raster.cacheP95Milliseconds,
@@ -127,7 +146,16 @@ enum ReleasePerformanceBudgets {
         guard durations.allSatisfy({ $0.isFinite && $0 > 0 }) else {
             throw ReleasePerformanceBudgetError.invalidDuration
         }
-        guard manifest.raster.viewportPixelDimension > 0,
+        guard manifest.pdf.ordinaryMaximumPages > 0,
+              manifest.pdf.ordinaryMaximumSourceBytes > 0,
+              manifest.pdf.coldSamples >= 20,
+              manifest.interaction.minimumEvents >= 200,
+              manifest.interaction.responseP95DisplayPeriods == 1,
+              manifest.interaction.responseP99DisplayPeriods == 2,
+              manifest.interaction.maximumAnchorErrorPhysicalPixels == 1,
+              manifest.interaction.coldLoadingMaximumMilliseconds == 100,
+              manifest.interaction.replacementLoadingDelayMilliseconds == 150,
+              manifest.raster.viewportPixelDimension > 0,
               manifest.raster.detailPixelDimension
               > manifest.raster.viewportPixelDimension,
               manifest.raster.viewportPeakResidentIncreaseBytes > 0,

@@ -55,11 +55,8 @@ extension RasterPipeline {
     ) async throws -> RasterDecode {
         if let cached = await cachedDecode(satisfying: retry.requestedKey) { return cached }
         let acquired = acquireDecode(
-            url: retry.url,
-            requestedKey: retry.requestedKey,
-            consumerID: retry.consumerID,
-            allowsDominatingFlight: allowsDominatingFlight,
-            priority: retry.priority
+            retry,
+            allowsDominatingFlight: allowsDominatingFlight
         )
         return try await withTaskCancellationHandler {
             let decoded: RasterDecode
@@ -97,8 +94,9 @@ extension RasterPipeline {
         acquired: AcquiredDecode,
         retry: DecodeRetry
     ) async throws -> RasterDecode {
-        let wasCancelled = Task.isCancelled || error is CancellationError
-        if wasCancelled {
+        let callerCancelled = Task.isCancelled
+        let wasCancelled = callerCancelled || error is CancellationError
+        if callerCancelled {
             releaseConsumer(
                 key: acquired.key,
                 decodeID: acquired.decode.id,
@@ -106,6 +104,16 @@ extension RasterPipeline {
             )
         } else {
             failDecode(key: acquired.key, decodeID: acquired.decode.id)
+        }
+        let retriesLowerPriorityFlight = !callerCancelled
+            && error is CancellationError
+            && retry.workToken == nil
+            && retry.priority > acquired.decode.priority
+        if retriesLowerPriorityFlight {
+            return try await resolveDecode(
+                retry,
+                allowsDominatingFlight: false
+            )
         }
         let isSourceChange = error as? PresentationPreparationError
             == .sourceChangedDuringPreparation
@@ -140,12 +148,14 @@ extension RasterPipeline {
     }
 
     func acquireDecode(
-        url: URL,
-        requestedKey: DecodeKey,
-        consumerID: UUID,
-        allowsDominatingFlight: Bool,
-        priority: TaskPriority
+        _ retry: DecodeRetry,
+        allowsDominatingFlight: Bool
     ) -> AcquiredDecode {
+        let url = retry.url
+        let requestedKey = retry.requestedKey
+        let consumerID = retry.consumerID
+        let priority = retry.priority
+        let workToken = retry.workToken
         if allowsDominatingFlight {
             let dominatingKey = inFlight.keys
                 .filter {
@@ -154,12 +164,12 @@ extension RasterPipeline {
                 }
                 .min { $0.maxPixelSize < $1.maxPixelSize }
             if let dominatingKey, var decode = inFlight[dominatingKey] {
-                decode.consumers.insert(consumerID)
+                decode.consumers[consumerID] = workToken
                 inFlight[dominatingKey] = decode
                 return AcquiredDecode(key: dominatingKey, decode: decode)
             }
         } else if var decode = inFlight[requestedKey] {
-            decode.consumers.insert(consumerID)
+            decode.consumers[consumerID] = workToken
             inFlight[requestedKey] = decode
             return AcquiredDecode(key: requestedKey, decode: decode)
         }
@@ -192,7 +202,8 @@ extension RasterPipeline {
             id: UUID(),
             task: task,
             pendingResult: pendingResult,
-            consumers: [consumerID]
+            priority: priority,
+            consumers: [consumerID: workToken]
         )
         inFlight[requestedKey] = decode
         return AcquiredDecode(key: requestedKey, decode: decode)
@@ -206,9 +217,11 @@ extension RasterPipeline {
         workToken: PresentationMemoryBudget.WorkToken?
     ) async {
         guard let decode = inFlight[key], decode.id == decodeID,
-              decode.consumers.contains(consumerID)
+              decode.consumers.keys.contains(consumerID)
         else { return }
         inFlight[key] = nil
+        let effectiveWorkToken: PresentationMemoryBudget.WorkToken? =
+            decode.consumers.values.contains(nil) ? nil : workToken
         let cost = decoded.image.bytesPerRow * decoded.image.height
         let admissionID = UUID()
         let artifactID = artifactID(for: key, admissionID: admissionID)
@@ -221,7 +234,7 @@ extension RasterPipeline {
             artifactID,
             cost: cost,
             retention: cacheRetention,
-            workToken: workToken
+            workToken: effectiveWorkToken
         ) { [weak self, admissionID] in
             await self?.evictFromBudget(key, admissionID: admissionID)
         }
@@ -241,7 +254,7 @@ extension RasterPipeline {
 
     func releaseConsumer(key: DecodeKey, decodeID: UUID, consumerID: UUID) {
         guard var decode = inFlight[key], decode.id == decodeID,
-              decode.consumers.remove(consumerID) != nil
+              decode.consumers.removeValue(forKey: consumerID) != nil
         else { return }
         if decode.consumers.isEmpty {
             inFlight[key] = nil

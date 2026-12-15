@@ -12,9 +12,14 @@ extension ViewerPresentationGeometryController {
         display: ViewerDisplayContext? = nil
     ) -> ViewerWindowScaler {
         ViewerWindowScaler(
-            plan: { [weak self, weak window] factor in
+            plan: { [weak self, weak window] factor, screenAnchor in
                 guard let self, let window else { return nil }
-                return planWindowZoom(window: window, factor: factor, display: display)
+                return planWindowZoom(
+                    window: window,
+                    factor: factor,
+                    screenAnchor: screenAnchor,
+                    display: display
+                )
             },
             commit: { [weak self, weak window] plan in
                 guard let self, let window else { return nil }
@@ -24,17 +29,34 @@ extension ViewerPresentationGeometryController {
     }
 
     var textWindowScaler: TextDocumentWindowScaler {
+        guard let window else { return .inert }
+        return textWindowScaler(for: window)
+    }
+
+    func textWindowScaler(
+        for window: NSWindow,
+        display: ViewerDisplayContext? = nil
+    ) -> TextDocumentWindowScaler {
         TextDocumentWindowScaler(
-            plan: { [weak self] magnification in
+            resolveMagnification: { [weak self, weak window] requestedMagnification in
                 guard let self, let window else { return nil }
-                return planTextDocumentScale(
+                return resolveWindowMagnification(
                     window: window,
-                    magnification: magnification
+                    requestedMagnification: requestedMagnification,
+                    display: display
                 )
             },
-            commit: { [weak self] plan in
+            plan: { [weak self, weak window] magnification in
                 guard let self, let window else { return nil }
-                return commitTextDocumentScale(window: window, plan: plan)
+                return planWindowScale(
+                    window: window,
+                    magnification: magnification,
+                    display: display
+                )
+            },
+            commit: { [weak self, weak window] plan in
+                guard let self, let window else { return nil }
+                return commitWindowZoom(window: window, plan: plan)
             }
         )
     }

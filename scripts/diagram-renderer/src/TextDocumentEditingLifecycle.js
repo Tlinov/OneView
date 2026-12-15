@@ -1,3 +1,5 @@
+import { sourceFocus } from "./TextDocumentSourceBlocks.js";
+import { editorPosition, literalDocument, sourcePosition, storedChanges, storedText } from "./TextDocumentProse.js";
 import { redo, undo } from "@codemirror/commands";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState } from "@codemirror/state";
@@ -29,19 +31,17 @@ class TextDocumentEditingMethods {
 
   receiveViewUpdate(update) {
     if (!update.docChanged || this.applyingNativeState || !this.context) return;
-    if (this.suppressedNativeSource !== null) {
-      const nativeSource = this.suppressedNativeSource;
-      this.suppressedNativeSource = null;
-      if (nativeSource === this.source) return;
-    }
+    const changes = storedChanges(update.startState, update.state, update.changes);
+    if (!changes.length) return;
+    this.suppressedNativeSource = null;
+    const baseRevision = this.committedRevision;
     this.pendingRevision = Math.max(this.pendingRevision, this.committedRevision) + 1;
     this.committedRevision = this.pendingRevision;
-    this.diagramRenderer.beginRevision(this.committedRevision);
     this.postMessage({
       kind: "sourceChanged",
       documentID: this.context.documentID,
       revision: this.committedRevision,
-      source: this.source,
+      baseRevision, changes, composing: this.view.composing,
       ...this.visibleState(),
     });
     this.scheduleLocalDiagramRender();
@@ -49,13 +49,18 @@ class TextDocumentEditingMethods {
 
   scheduleLocalDiagramRender() {
     const token = ++this.localRenderToken;
+    if (!this.isMarkdown && (this.profile.kind !== "mermaid" || this.displayMode === "source")) return;
     const revision = this.committedRevision;
     setTimeout(async () => {
       if (token !== this.localRenderToken || revision !== this.committedRevision) return;
-      if (this.profile.kind === "markdown") {
+      if (this.isMarkdown) {
         ensureSyntaxTree(this.view.state, this.view.state.doc.length, 100);
       }
-      const blocks = mermaidBlocks(this.view.state, this.profile);
+      const blocks = mermaidBlocks(this.view.state, this.isMarkdown ? { kind: "markdown" } : this.profile);
+      if (samePreparedDiagramBlocks(blocks, this.diagramBlocks, this.diagramResults)) {
+        this.diagramBlocks = blocks;
+        return;
+      }
       const results = await this.renderDiagrams(blocks, revision, this.vocabulary);
       if (token !== this.localRenderToken || revision !== this.committedRevision) return;
       this.diagramBlocks = blocks;
@@ -80,6 +85,16 @@ class TextDocumentEditingMethods {
         value: target.dataset.oneviewReferenceValue,
       });
     }
+    return true;
+  }
+
+  showReferenceMenu(event) {
+    const link = event.target.closest?.("[data-oneview-reference-kind]");
+    if (!link || !this.context) return false;
+    const { oneviewReferenceKind: kind, oneviewReferenceValue: value } = link.dataset;
+    if (kind !== "document" && kind !== "wiki" && !(kind === "url" && value.startsWith("file:"))) return false;
+    this.postMessage({ kind: "referenceMenu", documentID: this.context.documentID, reference: { kind, value } });
+    event.preventDefault();
     return true;
   }
 
@@ -125,20 +140,22 @@ class TextDocumentEditingMethods {
   }
 
   revealSource(position) {
-    if (this.profile.kind === "mermaid") this.standaloneMermaidSourceRevealed = true;
     const head = Math.max(0, Math.min(Number(position) || 0, this.view.state.doc.length));
-    this.view.focus();
     this.view.dispatch({
       selection: EditorSelection.cursor(head),
-      effects: [
-        EditorView.scrollIntoView(head, { y: "center" }),
-        this.refreshPreviewEffect.of(null),
-      ],
+      effects: EditorView.scrollIntoView(head, { y: "center" }),
     });
+    this.view.focus();
+    this.refreshPreview();
+  }
+
+  publishDocumentFocus() {
+    if (!this.context) return;
+    this.postMessage({ kind: "documentFocusChanged", documentID: this.context.documentID, focused: this.view.contentDOM.contains(this.view.contentDOM.ownerDocument.activeElement) });
   }
 
   refreshPreviewForFocusChange() {
-    queueMicrotask(() => this.refreshPreview());
+    queueMicrotask(() => { this.publishDocumentFocus(); this.refreshPreview(); });
     return false;
   }
 
@@ -157,8 +174,8 @@ class TextDocumentEditingMethods {
   }
 
   selectAll() {
-    this.view.dispatch({ selection: EditorSelection.range(0, this.view.state.doc.length) });
     this.view.focus();
+    this.view.dispatch({ selection: EditorSelection.range(0, this.view.state.doc.length) });
     return true;
   }
 
@@ -172,12 +189,40 @@ class TextDocumentEditingMethods {
 
   find(query, backwards = false) {
     if (typeof query !== "string" || query.length === 0) return false;
-    this.view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: query })) });
+    const state = this.view.state;
+    const search = new SearchQuery({ search: query, literal: this.displayMode === "source" });
+    const doc = this.displayMode === "source" ? literalDocument(state) : state.doc;
+    // A TXT that has already been formatted can carry inferred prefixes in
+    // editor coordinates. Search the file exactly as the source view displays it.
+    if (doc !== state.doc) {
+      const selected = state.selection.main;
+      const start = sourcePosition(state, backwards ? selected.from : selected.to);
+      const ranges = backwards
+        ? [[0, start], [Math.max(0, start - query.length), doc.length]]
+        : [[start, doc.length], [0, Math.min(doc.length, start + query.length)]];
+      for (const [from, to] of ranges) {
+        let match;
+        for (const result of search.getCursor(doc, from, to)) {
+          match = result;
+          if (!backwards) break;
+        }
+        if (match) {
+          this.view.dispatch({ selection: EditorSelection.range(editorPosition(state, match.from), editorPosition(state, match.to)),
+            scrollIntoView: true, userEvent: "select.search" });
+          return true;
+        }
+      }
+      return false;
+    }
+    this.view.dispatch({ effects: setSearchQuery.of(search) });
     return backwards ? findPrevious(this.view) : findNext(this.view);
   }
 
   refreshPreview() {
-    this.view.dispatch({ effects: this.refreshPreviewEffect.of(null) });
+    this.view.dispatch({ effects: [
+      sourceFocus.of(this.view.contentDOM === this.view.root.activeElement),
+      this.refreshPreviewEffect.of(null),
+    ] });
   }
 
   postVisibleDocument() {
@@ -211,9 +256,10 @@ class TextDocumentEditingMethods {
     return {
       status: this.context ? (this.isEditable ? "editing" : "disabled") : "idle",
       source: this.source,
-      sourceLength: this.view.state.doc.length,
-      selection: { from: selection.from, to: selection.to, head: selection.head },
-      selectedText: this.view.state.sliceDoc(selection.from, selection.to),
+      sourceLength: sourcePosition(this.view.state, this.view.state.doc.length),
+      selection: Object.fromEntries(["from", "to", "head"].map(key => [key, sourcePosition(this.view.state, selection[key])])),
+      selectedText: this.displayMode === "source" ? storedText(this.view.state, selection.from, selection.to)
+        : this.view.state.sliceDoc(selection.from, selection.to),
       editorCount: this.parent.querySelectorAll(".cm-editor").length,
       editable: this.isEditable,
       profile: this.profile,
@@ -223,6 +269,18 @@ class TextDocumentEditingMethods {
 }
 
 export const textDocumentEditingMethods = extensionMethods(TextDocumentEditingMethods);
+
+function samePreparedDiagramBlocks(nextBlocks, currentBlocks, currentResults) {
+  if (nextBlocks.length !== currentBlocks.length) return false;
+  return nextBlocks.every((block, index) => {
+    const current = currentBlocks[index];
+    return current
+      && block.from === current.from
+      && block.to === current.to
+      && block.source === current.source
+      && currentResults.has(`${block.from}:${block.to}`);
+  });
+}
 
 function extensionMethods(type) {
   const descriptors = Object.getOwnPropertyDescriptors(type.prototype);

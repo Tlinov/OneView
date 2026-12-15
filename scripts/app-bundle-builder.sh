@@ -213,7 +213,6 @@ build_bundle() {
     swiftpm_build_arguments "$configuration" "$architecture" "$policy"
     swiftpm_arguments=("${reply[@]}")
     /usr/bin/swift "${swiftpm_arguments[@]}"
-    /usr/bin/swift "$ROOT/scripts/generate-app-icon.swift"
     bin_path="$(/usr/bin/swift "${swiftpm_arguments[@]}" --show-bin-path)"
     package_resources="$bin_path/OneView_OneView.bundle"
     validate_compiled_resources "$package_resources" "$ROOT/Sources/OneView/Resources"
@@ -227,6 +226,8 @@ build_bundle() {
 
     /bin/rm -rf "$staging"
     /bin/mkdir -p "$macos" "$resources" "$frameworks" "$module_resources"
+    /usr/bin/swift "$ROOT/scripts/generate-app-icon.swift" \
+        "$resources/AppIcon.icns"
     /usr/bin/ditto "$bin_path/OneView" "$macos/OneView"
     /usr/bin/ditto "$package_resource_root/DocumentRenderer" \
         "$module_resources/DocumentRenderer"
@@ -251,8 +252,6 @@ build_bundle() {
         "$ROOT/Sources/OneView/Resources/Localizable.xcstrings" \
         "$contents/Info.plist" \
         "$resources"
-    /usr/bin/ditto "$ROOT/Resources/AppIcon.icns" "$resources/AppIcon.icns"
-
     local plist="$contents/Info.plist"
     plist_set_string "$plist" CFBundleShortVersionString "$(manifest_value marketingVersion string)"
     plist_set_string "$plist" CFBundleVersion "$(manifest_value buildNumber integer)"
@@ -290,6 +289,18 @@ expect_failure() {
         print -u2 "AppBundleBuilder self-test failed: $message"
         return 1
     fi
+}
+
+validate_release_manifest_file() {
+    local path="$1"
+    ONEVIEW_RELEASE_MANIFEST="$path" validate_release_manifest
+}
+
+expect_manifest_string_rejection() {
+    local source="$1" destination="$2" key="$3" value="$4" message="$5"
+    /usr/bin/ditto "$source" "$destination"
+    /usr/bin/plutil -replace "$key" -string "$value" "$destination"
+    expect_failure "$message" validate_release_manifest_file "$destination"
 }
 
 self_test() {
@@ -350,12 +361,30 @@ self_test() {
     expect_failure "stale nested localization was accepted" \
         validate_compiled_resources "$nested" "$source"
 
-    /usr/bin/ditto "$ONEVIEW_RELEASE_MANIFEST" "$wrong_manifest"
-    /usr/bin/plutil -replace bundleIdentifier -string com.oneview.wrong "$wrong_manifest"
-    if ONEVIEW_RELEASE_MANIFEST="$wrong_manifest" validate_release_manifest >/dev/null 2>&1; then
-        print -u2 "AppBundleBuilder self-test failed: wrong release manifest was accepted"
-        return 1
-    fi
+    expect_manifest_string_rejection \
+        "$ONEVIEW_RELEASE_MANIFEST" "$wrong_manifest" \
+        bundleIdentifier com.oneview.wrong \
+        "wrong release manifest was accepted"
+    expect_manifest_string_rejection \
+        "$ONEVIEW_RELEASE_MANIFEST" "$wrong_manifest" \
+        svgSecurityContract.distributionBoundary appSandbox \
+        "another SVG distribution boundary was accepted"
+    expect_manifest_string_rejection \
+        "$ONEVIEW_RELEASE_MANIFEST" "$wrong_manifest" \
+        svgSecurityContract.authoredJavaScriptPolicy disabled \
+        "another authored SVG JavaScript policy was accepted"
+    expect_manifest_string_rejection \
+        "$ONEVIEW_RELEASE_MANIFEST" "$wrong_manifest" \
+        svgSecurityContract.networkRequestPolicy allowed \
+        "another SVG network policy was accepted"
+    expect_manifest_string_rejection \
+        "$ONEVIEW_RELEASE_MANIFEST" "$wrong_manifest" \
+        svgSecurityContract.webKitBackgroundCompatibility publicAPI \
+        "an unproved WebKit background path was accepted"
+    expect_manifest_string_rejection \
+        "$ONEVIEW_RELEASE_MANIFEST" "$wrong_manifest" \
+        svgSecurityContract.reviewTriggers.4 unownedTrigger \
+        "another SVG security review trigger was accepted"
     trap - EXIT
     /bin/rm -rf "$directory"
     print "AppBundleBuilder self-test passed"

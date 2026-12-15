@@ -17,14 +17,18 @@ struct VideoPresentationIntegrationTests {
             duration: 1
         )
         let playback = VideoPlaybackController.load(source) { _, _ in }
-        let pasteboard = RecordingMovedVideoPasteboard()
+        let pasteboard = NSPasteboard(
+            name: NSPasteboard.Name("oneview-moved-video-\(UUID().uuidString)")
+        )
         defer { playback.invalidate() }
+        defer { pasteboard.releaseGlobally() }
 
         playback.move(to: movedURL)
-        playback.canvasView.copyContent(to: pasteboard)
+        playback.canvasView.inputSurface.copyContent(to: pasteboard)
 
         #expect(playback.sourceURL == movedURL)
-        #expect(pasteboard.urls == [movedURL])
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL]
+        #expect(urls == [movedURL])
     }
 
     @MainActor
@@ -44,11 +48,14 @@ struct VideoPresentationIntegrationTests {
             for: ImageAsset(url: url),
             options: PresentationCandidateOptions()
         )
-        guard case .video = candidate.presentation else {
+        guard let presentation = candidate.presentation,
+              case .video = presentation
+        else {
             Issue.record("Shared candidate factory did not build video")
             await candidate.discard()
             return
         }
+        #expect(presentation.capabilities.zoom == .pixel)
         await candidate.discard()
     }
 
@@ -113,7 +120,7 @@ struct VideoPresentationIntegrationTests {
     }
 
     @MainActor
-    @Test func pendingVideoWaitsForOneExactPlayerLayerFrame() async throws {
+    @Test func pendingVideoWaitsForTheExactNativePlayerViewFrame() async throws {
         let url = try #require(
             Bundle.module.url(
                 forResource: "video-playback",
@@ -167,26 +174,5 @@ struct VideoPresentationIntegrationTests {
 
         #expect(playback.canvasView.superview == nil)
         #expect(playback.canvasView.player == nil)
-    }
-}
-
-private final class RecordingMovedVideoPasteboard: OneViewPasteboardWriting {
-    private(set) var urls: [URL] = []
-
-    func clearContents() -> Int {
-        1
-    }
-
-    func writeObjects(_ objects: [NSPasteboardWriting]) -> Bool {
-        urls = objects.compactMap { ($0 as? NSURL).map { $0 as URL } }
-        return true
-    }
-
-    func setData(_: Data?, forType _: NSPasteboard.PasteboardType) -> Bool {
-        true
-    }
-
-    func setString(_: String, forType _: NSPasteboard.PasteboardType) -> Bool {
-        true
     }
 }

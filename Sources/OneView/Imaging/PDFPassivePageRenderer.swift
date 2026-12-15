@@ -14,7 +14,7 @@ enum PDFPassivePageRenderer {
             throw PresentationPreparationError.unreadable
         }
 
-        let bounds = page.bounds(for: .mediaBox)
+        let bounds = page.bounds(for: .cropBox)
         let sourceSize = displayedSize(of: bounds.size, rotation: page.rotation)
         let target = ImageRenderPolicy.constrainedSize(
             source: sourceSize,
@@ -27,7 +27,7 @@ enum PDFPassivePageRenderer {
         let renderedSize = scale > 1
             ? CGSize(width: sourceSize.width * scale, height: sourceSize.height * scale)
             : target
-        let thumbnail = page.thumbnail(of: renderedSize, for: .mediaBox)
+        let thumbnail = page.thumbnail(of: renderedSize, for: .cropBox)
         guard let image = thumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             throw PresentationPreparationError.renderingFailed
         }
@@ -41,15 +41,11 @@ enum PDFPassivePageRenderer {
         )
     }
 
-    private static func displayedSize(of mediaBoxSize: CGSize, rotation: Int) -> CGSize {
+    private static func displayedSize(of cropBoxSize: CGSize, rotation: Int) -> CGSize {
         let normalizedRotation = ((rotation % 360) + 360) % 360
         guard normalizedRotation == 90 || normalizedRotation == 270 else {
-            return mediaBoxSize
+            return cropBoxSize
         }
-        return CGSize(width: mediaBoxSize.height, height: mediaBoxSize.width)
+        return CGSize(width: cropBoxSize.height, height: cropBoxSize.width)
     }
 }
-
-// One dedicated executor domain for passive PDFKit work. A document is
-// created, queried, rendered, and cleared only on this serial queue. The
-// wrapper may travel between async coordinators, but the PDFKit object itself

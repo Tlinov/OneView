@@ -18,7 +18,7 @@ struct PresentationReadinessDeadlineTests {
         }
     }
 
-    @Test func svgPolicyCreatesOneBudgetPerSemanticPhase() throws {
+    @Test func svgPolicyBudgetsOnlyNavigationAndDocumentReadiness() throws {
         let manualClock = ManualPresentationReadinessClock()
         let policy = SVGReadinessPolicy.production
         let navigation = policy.navigationDeadline(using: manualClock.clock)
@@ -26,15 +26,10 @@ struct PresentationReadinessDeadlineTests {
         manualClock.advance(by: .seconds(6))
         #expect(try navigation.remaining() == .seconds(2))
 
-        let firstFrame = policy.firstFrameDeadline(using: manualClock.clock)
-        #expect(try firstFrame.remaining() == .seconds(4))
-
-        let zoom = policy.zoomDeadline(using: manualClock.clock)
+        let documentReady = policy.documentReadyDeadline(using: manualClock.clock)
+        #expect(try documentReady.remaining() == .seconds(4))
         manualClock.advance(by: .milliseconds(500))
-        #expect(try zoom.remaining() == .milliseconds(250))
-
-        let rollback = policy.rollbackDeadline(using: manualClock.clock)
-        #expect(try rollback.remaining() == .milliseconds(750))
+        #expect(try documentReady.remaining() == .milliseconds(3500))
     }
 
     @Test func textPolicyUsesShrinkingPrepareInstallAndRollbackBudgets() throws {
@@ -71,6 +66,48 @@ struct PresentationReadinessDeadlineTests {
         #expect(throws: TextDocumentBridgeError.timedOut) {
             _ = try deadline.remaining(timedOutAs: TextDocumentBridgeError.timedOut)
         }
+    }
+
+    @Test func viewportPolicyReservesRecoveryInsideOneTerminalBudget() throws {
+        let manualClock = ManualPresentationReadinessClock()
+        let policy = TextDocumentViewportTimingPolicy(
+            forwardTimeout: .milliseconds(2250),
+            recoveryTimeout: .milliseconds(750)
+        )
+        let deadlines = policy.deadlines(using: manualClock.clock)
+
+        #expect(try deadlines.forward.remaining() == .milliseconds(2250))
+        #expect(try deadlines.terminal.remaining() == .seconds(3))
+        manualClock.advance(by: .milliseconds(2250))
+        #expect(throws: PresentationPreparationError.timedOut) {
+            _ = try deadlines.forward.remaining()
+        }
+        #expect(try deadlines.terminal.remaining() == .milliseconds(750))
+        manualClock.advance(by: .milliseconds(750))
+        #expect(throws: PresentationPreparationError.timedOut) {
+            _ = try deadlines.terminal.remaining()
+        }
+    }
+
+    @Test func viewportPolicyReservesRecoveryWithinAnOuterDeadline() throws {
+        let manualClock = ManualPresentationReadinessClock()
+        let policy = TextDocumentViewportTimingPolicy(
+            forwardTimeout: .milliseconds(2250),
+            recoveryTimeout: .milliseconds(750)
+        )
+        let outerDeadline = manualClock.clock.deadline(after: .seconds(2))
+        let deadlines = try policy.deadlines(
+            using: manualClock.clock,
+            boundedBy: outerDeadline
+        )
+
+        #expect(try deadlines.forward.remaining() == .milliseconds(1250))
+        #expect(try deadlines.terminal.remaining() == .seconds(2))
+        manualClock.advance(by: .milliseconds(1250))
+        #expect(throws: PresentationPreparationError.timedOut) {
+            _ = try deadlines.forward.remaining()
+        }
+        #expect(try deadlines.terminal.remaining() == .milliseconds(750))
     }
 }
 

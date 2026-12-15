@@ -24,9 +24,12 @@ struct TextDocumentSurfaceUpdate {
     let source: String
     let sourceRevision: Int
     let presentationProfile: TextDocumentPresentationProfile
+    let viewMode: TextDocumentViewMode
     let documentURL: URL
     let isEditable: Bool
-    let replaceSource: @MainActor (String) -> Bool
+    let applyEdits: @MainActor ([TextDocumentEdit], Bool) -> Bool
+    let compositionEnded: @MainActor () -> Void
+    let replaceSource: @MainActor (String, Bool) -> Bool
 
     func prepareResourceRoot() async -> EmbeddedDocumentResourceRoot? {
         if case .source = presentationProfile { return nil }
@@ -39,16 +42,24 @@ struct TextDocumentSurfaceUpdate {
     init(
         _ document: EditableTextDocument,
         allowsEditing: Bool,
+        viewMode: TextDocumentViewMode = .automatic,
         replaceSourceOverride: (@MainActor (String) -> Bool)? = nil
     ) {
         source = document.source
         sourceRevision = document.sourceRevision
         presentationProfile = document.format.presentationProfile
+        self.viewMode = viewMode
         documentURL = document.url
         isEditable = allowsEditing
-        replaceSource = { source in
+        applyEdits = { edits, composing in
+            guard let next = TextDocumentEdit.apply(edits, to: document.source),
+                  replaceSourceOverride?(next) ?? true else { return false }
+            return document.replaceSource(next, composing: composing)
+        }
+        compositionEnded = { document.scheduleAutosave() }
+        replaceSource = { source, composing in
             guard replaceSourceOverride?(source) ?? true else { return false }
-            return document.replaceSource(source)
+            return document.replaceSource(source, composing: composing)
         }
     }
 }
@@ -86,6 +97,13 @@ struct TextPresentationReadinessPolicy {
     }
 
     @MainActor
+    func cleanupDeadline(
+        using clock: PresentationReadinessClock
+    ) -> PresentationReadinessDeadline {
+        clock.deadline(after: rollbackTimeout)
+    }
+
+    @MainActor
     func rollbackDeadline(
         using clock: PresentationReadinessClock
     ) -> PresentationReadinessDeadline {
@@ -113,11 +131,13 @@ final class TextDocumentPresentationSurface {
     let readinessPolicy: TextPresentationReadinessPolicy
     let readinessClock: PresentationReadinessClock
     let injectedFirstFrameProof: FirstFrameProof?
+    let failureReporter: PresentationFailureReporter
     var coverView: NSImageView?
     var commitFinalizationTask: Task<Void, Never>?
     var viewHierarchyLease: UUID?
     var seededZoomInput = false
     var isInvalidated = false
+    var terminalRuntimeFailureWasReported = false
 
     init(
         viewportMemory: TextDocumentViewportMemory = TextDocumentViewportMemory(),
@@ -127,16 +147,18 @@ final class TextDocumentPresentationSurface {
         firstFrameProof: FirstFrameProof? = nil,
         referenceNavigator: DocumentReferenceNavigator = DocumentReferenceNavigator(),
         shellProvider: @escaping () throws -> String = TextDocumentHTML.shell,
-        webEnvironment: TextDocumentWebEnvironment = TextDocumentWebEnvironment()
+        webEnvironment: TextDocumentWebEnvironment = TextDocumentWebEnvironment(),
+        failureReporter: @escaping PresentationFailureReporter = PresentationInstrumentation
+            .recordFailure
     ) {
         self.frameProbe = frameProbe
         self.readinessPolicy = readinessPolicy
         self.readinessClock = readinessClock
         injectedFirstFrameProof = firstFrameProof
         self.webEnvironment = webEnvironment
+        self.failureReporter = failureReporter
 
         let coordinator = TextDocumentBridgeCoordinator(
-            replaceSource: { _ in false },
             viewportMemory: viewportMemory,
             shellProvider: shellProvider,
             referenceNavigator: referenceNavigator,
@@ -150,13 +172,16 @@ final class TextDocumentPresentationSurface {
         )
         self.webView = webView
         webView.navigationDelegate = coordinator
+        webView.onDocumentViewportFailure { [weak coordinator] error in
+            coordinator?.finishRuntimeFailure(error)
+        }
         webView.allowsMagnification = true
-        webView.setValue(false, forKey: "drawsBackground")
+        webView.revealHostWindowMaterial()
 
         let canvasView = NSView(frame: .zero)
         self.canvasView = canvasView
         canvasView.wantsLayer = true
-        canvasView.layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+        canvasView.layer?.backgroundColor = NSColor.clear.cgColor
         canvasView.addSubview(webView)
         webView.frame = canvasView.bounds
         webView.autoresizingMask = [.width, .height]
@@ -168,10 +193,6 @@ final class TextDocumentPresentationSurface {
 
     var hasTransitionCover: Bool {
         coverView != nil
-    }
-
-    func onRuntimeFailure(_ handler: @escaping @MainActor (Error) -> Void) {
-        coordinator.onRuntimeFailure(handler)
     }
 
     func prepareCandidate(
@@ -194,8 +215,9 @@ final class TextDocumentPresentationSurface {
         guard !isInvalidated else { throw CancellationError() }
         _ = try preparationDeadline.remaining(timedOutAs: TextDocumentBridgeError.timedOut)
         ensureRenderableBounds()
-        let candidate = coordinator.makeCandidate(update, resourceRoot: resourceRoot, in: webView)
+        var candidate = coordinator.makeCandidate(update, resourceRoot: resourceRoot)
         var installed = false
+        var failurePhase = PresentationFailurePhase.prepare
         do {
             _ = try await coordinator.prepare(
                 candidate,
@@ -203,8 +225,13 @@ final class TextDocumentPresentationSurface {
                 deadline: preparationDeadline
             )
             try Task.checkCancellation()
+            failurePhase = .firstFrame
             let firstFrameDeadline = readinessPolicy.firstExactFrameDeadline(
                 using: readinessClock
+            )
+            candidate = try await checkpointCandidateViewport(
+                candidate,
+                deadline: firstFrameDeadline
             )
             if protectsCommittedFrame {
                 try await installExactCover(deadline: firstFrameDeadline)
@@ -215,6 +242,7 @@ final class TextDocumentPresentationSurface {
                 deadline: firstFrameDeadline
             )
             installed = true
+            try await stageCandidateViewport(candidate, deadline: firstFrameDeadline)
             try await proveFirstExactFrame(
                 matching: receipt,
                 deadline: firstFrameDeadline
@@ -222,13 +250,13 @@ final class TextDocumentPresentationSurface {
             try Task.checkCancellation()
             return candidate
         } catch {
-            do {
-                try await restoreAfterFailedPreparation(candidate, installed: installed)
-            } catch {
-                retireCover()
-                throw TextDocumentBridgeError.failed(code: "rollback_failed")
-            }
-            throw error
+            throw await resolvePreparationFailure(
+                error,
+                candidate: candidate,
+                installed: installed,
+                protectsCommittedFrame: protectsCommittedFrame,
+                phase: failurePhase
+            )
         }
     }
 
@@ -245,13 +273,7 @@ final class TextDocumentPresentationSurface {
             )
             try Task.checkCancellation()
         } catch {
-            let commitError = error
-            do {
-                try await rollbackCandidate(candidate)
-            } catch {
-                throw TextDocumentBridgeError.failed(code: "rollback_failed")
-            }
-            throw commitError
+            throw await resolveCommitFailure(error, candidate: candidate)
         }
     }
 
@@ -265,14 +287,26 @@ final class TextDocumentPresentationSurface {
         retireCover()
         let coordinator = coordinator
         let webView = webView
+        let readinessPolicy = readinessPolicy
+        let readinessClock = readinessClock
         let deadline = readinessPolicy.acknowledgementDeadline(using: readinessClock)
         commitFinalizationTask?.cancel()
         commitFinalizationTask = Task { @MainActor [weak self] in
-            _ = try? await coordinator.finalizeInstalled(
-                candidate,
-                in: webView,
-                deadline: deadline
-            )
+            do {
+                try await coordinator.finalizeInstalled(
+                    candidate,
+                    in: webView,
+                    deadline: deadline
+                )
+            } catch {
+                guard !Task.isCancelled else { return }
+                let retryDeadline = readinessPolicy.cleanupDeadline(using: readinessClock)
+                _ = try? await coordinator.finalizeInstalled(
+                    candidate,
+                    in: webView,
+                    deadline: retryDeadline
+                )
+            }
             guard let self, !Task.isCancelled else { return }
             commitFinalizationTask = nil
         }
@@ -294,6 +328,12 @@ final class TextDocumentPresentationSurface {
             in: webView,
             deadline: deadline
         )
+        if let checkpoint = candidate.viewportCheckpoint {
+            try await webView.restoreDocumentViewport(
+                checkpoint,
+                deadline: deadline
+            )
+        }
         try await proveExactFrame(
             documentID: receipt.visibleDocumentID,
             generation: receipt.visibleGeneration,
@@ -307,6 +347,9 @@ final class TextDocumentPresentationSurface {
         behavior: TextDocumentSurfaceBehavior
     ) -> Bool {
         guard !isInvalidated else { return false }
+        if webView.frame != canvasView.bounds {
+            webView.frame = canvasView.bounds
+        }
         finder.attach(to: webView)
         webView.textFinder = finder
         let requiresRendererUpdate = coordinator.updateActive(
@@ -321,6 +364,11 @@ final class TextDocumentPresentationSurface {
             seededZoomInput = true
         }
         return requiresRendererUpdate
+    }
+
+    func acceptRenamedURL(from previousURL: URL, to renamedURL: URL) {
+        guard !isInvalidated else { return }
+        coordinator.acceptRenamedURL(from: previousURL, to: renamedURL)
     }
 
     func retireCover() {

@@ -2,6 +2,112 @@ import AppKit
 import OneView
 
 extension OneViewMenuController {
+    func validateDocumentCommand(_ action: Selector?) -> Bool? {
+        switch action {
+        case #selector(printPDF): pdfPresentation?.allowsPrinting == true
+        case #selector(fitWidth),
+             #selector(fitTextColumn),
+             #selector(goToPDFPageOrSection): pdfPresentation != nil
+        case #selector(rotateLeft), #selector(rotateRight): canRotatePresentation
+        case #selector(findNext),
+             #selector(findPrevious): pdfPresentation != nil || viewer.currentTextPresentation != nil
+        case #selector(pdfBack): !viewer.readingHistory.back.isEmpty || pdfPresentation?.canGoBack == true
+        case #selector(pdfForward): !viewer.readingHistory.forward.isEmpty || pdfPresentation?.canGoForward == true
+        case #selector(revealInFinder): viewer.visibleFileContext != nil
+        case #selector(renameFile), #selector(moveFileToTrash): viewer.visibleFileContext?.allowsMutation == true
+        default: nil
+        }
+    }
+
+    var canRotatePresentation: Bool {
+        guard !activeInputOwnsKeys else { return false }
+        return switch viewer.committedPresentation {
+        case .raster?, .pdf?, .svg?, .video?, .systemPreview?:
+            true
+        case .text?, nil:
+            false
+        }
+    }
+
+    var pdfPresentation: PDFPresentationController? {
+        if case let .pdf(pdf) = viewer.committedPresentation { return pdf }
+        return nil
+    }
+
+    func validateReadingCommand(_ item: NSMenuItem) -> Bool? {
+        let text = viewer.currentTextPresentation
+        switch item.action {
+        case #selector(copyDisplayedText): return text != nil
+        case #selector(toggleTextSource):
+            item.state = text?.viewMode == .source ? .on : .off
+            return viewer.canToggleTextViewMode
+        default: return nil
+        }
+    }
+
+    @objc func fitWidth() {
+        pdfPresentation?.fitWidth()
+    }
+
+    @objc func fitTextColumn() {
+        pdfPresentation?.fitTextColumn()
+    }
+
+    @objc func goToPDFPageOrSection() {
+        pdfPresentation?.toggleNavigator()
+    }
+
+    @objc func printPDF() {
+        pdfPresentation?.printDocument()
+    }
+
+    @objc func pdfBack() {
+        if viewer.readingHistory.back.isEmpty {
+            pdfPresentation?.goBack()
+        } else {
+            viewer.moveInReadingHistory(backwards: true)
+        }
+    }
+
+    @objc func pdfForward() {
+        if viewer.readingHistory.forward.isEmpty {
+            pdfPresentation?.goForward()
+        } else {
+            viewer.moveInReadingHistory(backwards: false)
+        }
+    }
+
+    @objc func copyDisplayedText() {
+        guard let text = viewer.currentTextPresentation else { return }
+        Task { await text.copyDisplayedSelection() }
+    }
+
+    @objc func toggleTextSource() {
+        viewer.toggleTextViewMode()
+    }
+
+    @objc func findNext() {
+        if let pdfPresentation {
+            pdfPresentation.nextSearchResult()
+        } else {
+            viewer.currentTextPresentation?.findNext()
+        }
+    }
+
+    @objc func findPrevious() {
+        if let pdfPresentation {
+            pdfPresentation.nextSearchResult(forward: false)
+        } else {
+            viewer.currentTextPresentation?.findNext(forward: false)
+        }
+    }
+
+    @objc func findInDocument(_ sender: Any?) {
+        if let pdfPresentation { pdfPresentation.openSearch(); return }
+        if let text = viewer.currentTextPresentation { text.openFind(); return }
+        _ = sendApplicationAction(#selector(NSResponder.performTextFinderAction(_:)), nil, sender)
+    }
+
     @objc func showAbout() {
         NSApp.orderFrontStandardAboutPanel(nil)
     }
@@ -48,7 +154,7 @@ extension OneViewMenuController {
 
     @objc func selectAll(_ sender: Any?) {
         let responder = NSApp.keyWindow?.firstResponder
-        guard let webView = Self.textDocumentWebView(containing: responder) else {
+        guard let webView = ViewerInputFocus.editor(containing: responder) else {
             NSApp.sendAction(#selector(NSText.selectAll(_:)), to: responder, from: sender)
             return
         }
@@ -84,23 +190,23 @@ extension OneViewMenuController {
     }
 
     @objc func revealInFinder() {
-        guard let asset = viewer.selectedAsset else { return }
+        guard let asset = viewer.visibleFileContext?.asset else { return }
         MediaFileActionController.shared.reveal(asset)
     }
 
     @objc func renameFile() {
-        guard let asset = viewer.selectedAsset else { return }
+        guard let asset = viewer.visibleFileContext?.asset else { return }
         MediaFileActionController.shared.requestRename(asset, viewer: viewer)
     }
 
     @objc func moveFileToTrash() {
-        guard let asset = viewer.selectedAsset else { return }
+        guard let asset = viewer.visibleFileContext?.asset else { return }
         MediaFileActionController.shared.moveToTrash(asset, viewer: viewer)
     }
 
     @objc func openRecentDocument(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? URL else { return }
-        viewer.open(url)
+        viewer.openFromUserInterface([url])
     }
 
     @objc func previous() {
@@ -139,6 +245,14 @@ extension OneViewMenuController {
         controls.perform(.zoomOut)
     }
 
+    @objc func rotateLeft() {
+        controls.perform(.rotateLeft)
+    }
+
+    @objc func rotateRight() {
+        controls.perform(.rotateRight)
+    }
+
     @objc func toggleChrome() {
         viewer.toggleChrome()
     }
@@ -161,7 +275,7 @@ extension OneViewMenuController {
         command: (TextDocumentWebView, @escaping @MainActor (Bool) -> Void) -> Void
     ) {
         let responder = NSApp.keyWindow?.firstResponder
-        guard let webView = Self.textDocumentWebView(containing: responder) else {
+        guard let webView = ViewerInputFocus.editor(containing: responder) else {
             NSApp.sendAction(fallback, to: responder, from: sender)
             return
         }
@@ -170,13 +284,6 @@ extension OneViewMenuController {
                 NSApp.sendAction(fallback, to: responder, from: sender)
             }
         }
-    }
-
-    static func textDocumentWebView(containing responder: NSResponder?) -> TextDocumentWebView? {
-        guard let view = responder as? NSView else { return nil }
-        return sequence(first: view, next: \.superview)
-            .compactMap { $0 as? TextDocumentWebView }
-            .first
     }
 
     private static func responder(_ responder: NSResponder?, belongsTo ancestor: NSView) -> Bool {

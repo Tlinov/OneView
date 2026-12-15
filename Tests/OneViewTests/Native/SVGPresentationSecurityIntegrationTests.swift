@@ -7,6 +7,40 @@ import UniformTypeIdentifiers
 
 extension SVGPresentationIntegrationTests {
     @MainActor
+    @Test func directDocumentPreservesForeignObjectRelativeCSSAndAuthoredScript() async throws {
+        let fixture = try AuthoredContentSVGFixture()
+        defer { fixture.cleanUp() }
+        let presentation = try SVGPresentationController(
+            source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
+            autoplay: false
+        )
+        let window = mountedWindow(for: presentation)
+        defer {
+            presentation.invalidate()
+            window.orderOut(nil)
+        }
+
+        try await presentation.prepare()
+        let value = try await presentation.evaluateInSVGDocument(
+            """
+            (() => ({
+              root: document.documentElement.localName,
+              protocol: window.location.protocol,
+              foreignObject: Boolean(document.querySelector('foreignObject')),
+              labelColor: getComputedStyle(document.getElementById('label')).color,
+              script: document.documentElement.getAttribute('data-script')
+            }))()
+            """
+        )
+        let payload = try #require(value as? [String: Any])
+        #expect(payload["root"] as? String == "svg")
+        #expect(payload["protocol"] as? String == "oneview-svg:")
+        #expect(payload["foreignObject"] as? Bool == true)
+        #expect(payload["labelColor"] as? String == "rgb(17, 101, 203)")
+        #expect(payload["script"] as? String == "executed")
+    }
+
+    @MainActor
     @Test func legacyNamespacedLinkReceivesNativePointerInteraction() async throws {
         let fixture = try LegacyLinkSVGFixture()
         defer { fixture.cleanUp() }
@@ -33,6 +67,24 @@ extension SVGPresentationIntegrationTests {
         #expect(
             target === presentation.canvasView.renderingView
                 || target?.isDescendant(of: presentation.canvasView.renderingView) == true
+        )
+
+        presentation.canvasView.frame.size = CGSize(width: 800, height: 400)
+        presentation.canvasView.layoutSubtreeIfNeeded()
+        #expect(presentation.canvasView.inputSurface.isHidden)
+        #expect(
+            presentation.canvasView.hitTest(
+                CGPoint(
+                    x: presentation.canvasView.bounds.midX,
+                    y: presentation.canvasView.bounds.midY
+                )
+            ) === presentation.canvasView.renderingView
+                || presentation.canvasView.hitTest(
+                    CGPoint(
+                        x: presentation.canvasView.bounds.midX,
+                        y: presentation.canvasView.bounds.midY
+                    )
+                )?.isDescendant(of: presentation.canvasView.renderingView) == true
         )
     }
 
@@ -97,18 +149,26 @@ extension SVGPresentationIntegrationTests {
     }
 
     @MainActor
-    @Test func firstCompositorFrameCannotWaitForever() async throws {
+    @Test(arguments: [false, true])
+    func firstFrameReusesOnlyAReportedDocumentPaint(hasPaint: Bool) async throws {
         let fixture = try StaticStyledSVGFixture()
         defer { fixture.cleanUp() }
+        var snapshotCount = 0
         let probe = WebKitFrameProbe(
-            snapshotStarter: { _, _, _ in },
-            javaScriptStarter: { _, _, complete in complete(.success(["ready": true, "hasLoadedContentPaint": false])) }
+            snapshotStarter: { webView, _, completion in
+                snapshotCount += 1
+                completion(.success(NSImage(size: webView.bounds.size)))
+            },
+            javaScriptStarter: { _, _, completion in
+                completion(.success([
+                    "ready": true, "hasAnimation": false, "hasInteraction": false,
+                    "hasLoadedContentPaint": hasPaint,
+                ]))
+            }
         )
         let policy = SVGReadinessPolicy(
             navigationTimeout: .seconds(2),
-            firstFrameTimeout: .milliseconds(200),
-            zoomTimeout: .milliseconds(20),
-            rollbackTimeout: .milliseconds(20)
+            documentReadyTimeout: .seconds(2)
         )
         let presentation = try SVGPresentationController(
             source: SVGPreparedSourceLoader.loadSynchronously(fixture.url),
@@ -124,14 +184,14 @@ extension SVGPresentationIntegrationTests {
         let clock = ContinuousClock()
         let started = clock.now
 
-        await #expect(throws: PresentationPreparationError.timedOut) {
-            try await presentation.prepare()
-        }
+        try await presentation.prepare()
+        #expect(snapshotCount == (hasPaint ? 0 : 1))
+        #expect(presentation.canvasView.subviews.compactMap { $0 as? NSImageView }.isEmpty)
         #expect(started.duration(to: clock.now) < .seconds(3))
     }
 
     @MainActor
-    @Test func vectorZoomResizesTheSurfaceAndUsesWebKitMagnification() async throws {
+    @Test func vectorZoomAppliesOneCanvasAndDirectWebKitScaleWithoutALayerTransform() async throws {
         let fixture = try LiveSVGFixture()
         defer { fixture.cleanUp() }
         let presentation = try SVGPresentationController(
@@ -156,18 +216,25 @@ extension SVGPresentationIntegrationTests {
         scrollView.changeMagnification(by: 1.5)
 
         let expectedMagnification = fittedMagnification * 1.5
-        for subview in presentation.canvasView.subviews {
-            #expect(abs(subview.frame.width - presentation.canvasView.bounds.width) < 0.001)
-            #expect(abs(subview.frame.height - presentation.canvasView.bounds.height) < 0.001)
-        }
+        let canvas = presentation.canvasView
+        let nativeDrawable = CGRect(
+            origin: canvas.bounds.origin,
+            size: CGSize(width: ceil(canvas.bounds.width), height: ceil(canvas.bounds.height))
+        )
+        #expect(canvas.renderingView.frame == nativeDrawable)
+        #expect(canvas.inputSurface.frame == canvas.bounds)
+        #expect(canvas.nativeSurfaceGeometry.visibleFrame == canvas.bounds)
+        #expect(canvas.layer?.masksToBounds == true)
         let enlargedEdge = CGPoint(
             x: presentation.canvasView.bounds.maxX - 1,
             y: presentation.canvasView.bounds.midY
         )
         #expect(presentation.canvasView.hitTest(enlargedEdge) === presentation.canvasView.inputSurface)
         #expect(
-            abs(presentation.canvasView.renderingMagnification - expectedMagnification) < 0.001
+            abs(presentation.canvasView.renderingScale - expectedMagnification)
+                < 0.001
         )
+        #expect(presentation.canvasView.renderingView.layer?.affineTransform().isIdentity == true)
         #expect(
             presentation.canvasView.frame.size == CGSize(
                 width: 400 * expectedMagnification,

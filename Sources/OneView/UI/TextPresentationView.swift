@@ -5,6 +5,7 @@ import SwiftUI
 /// `TextPresentationController`, not to this view adapter.
 struct TextPresentationView: NSViewRepresentable {
     let presentation: TextPresentationController
+    let sourceRevision: Int
     let allowsEditing: Bool
     let behavior: TextDocumentSurfaceBehavior
     var presentationDidMount: () -> Void = {}

@@ -8,6 +8,7 @@ import Testing
 @Suite(.serialized)
 struct TextPresentationCommitFaultTests {
     @Test func acknowledgementTimeoutRollsBackBeforeCoverRetirementAndIgnoresLateReceipt() async throws {
+        let diagnostics = PresentationFailureRecorder()
         let faults = TextAsyncJavaScriptFaults(
             withheld: .init(operation: "acknowledgeCommit", occurrence: 2)
         )
@@ -19,7 +20,8 @@ struct TextPresentationCommitFaultTests {
                 firstExactFrameTimeout: .seconds(5),
                 rollbackTimeout: .milliseconds(750)
             ),
-            firstFrameProof: { _ in }
+            firstFrameProof: { _ in },
+            failureReporter: diagnostics.record
         )
         let window = mount(presentation)
         defer {
@@ -58,15 +60,24 @@ struct TextPresentationCommitFaultTests {
         #expect(presentation.document === first)
         #expect(afterLateReceipt.source == "# Exact A")
         #expect(afterLateReceipt.commitCount == 1)
+        #expect(diagnostics.values == [
+            PresentationFailureDiagnostic(
+                code: "bridge_timed_out",
+                family: .text,
+                phase: .commit,
+                recoveryOutcome: .restored
+            ),
+        ])
     }
 
     @Test func preparationTimeoutDiscardsBAndIgnoresItsLateReceipt() async throws {
+        let diagnostics = PresentationFailureRecorder()
         let faults = TextAsyncJavaScriptFaults(
             withheld: .init(operation: "prepareDocument", occurrence: 2)
         )
         let presentation = makePresentation(frameProbe: WebKitFrameProbe(
             asyncJavaScriptStarter: faults.start
-        ))
+        ), failureReporter: diagnostics.record)
         let window = mount(presentation)
         defer {
             presentation.invalidate()
@@ -90,15 +101,26 @@ struct TextPresentationCommitFaultTests {
         #expect(state.source == "# Exact A")
         #expect(!state.pending)
         #expect(!presentation.surface.hasTransitionCover)
+        #expect(diagnostics.values == [
+            PresentationFailureDiagnostic(
+                code: "bridge_timed_out",
+                family: .text,
+                phase: .prepare,
+                recoveryOutcome: .restored
+            ),
+        ])
+        #expect(!diagnostics.renderedFields.contains(rejected.url.path))
+        #expect(!diagnostics.renderedFields.contains(rejected.source))
     }
 
     @Test func firstFrameTimeoutProvesRollbackBeforeIgnoringTheLateFrameReceipt() async throws {
+        let diagnostics = PresentationFailureRecorder()
         let faults = TextAsyncJavaScriptFaults(
             withheld: .init(operation: nil, occurrence: 2)
         )
         let presentation = makePresentation(frameProbe: WebKitFrameProbe(
             asyncJavaScriptStarter: faults.start
-        ))
+        ), failureReporter: diagnostics.record)
         let window = mount(presentation)
         defer {
             presentation.invalidate()
@@ -122,9 +144,18 @@ struct TextPresentationCommitFaultTests {
         #expect(state.source == "# Exact A")
         #expect(!state.pending)
         #expect(!presentation.surface.hasTransitionCover)
+        #expect(diagnostics.values == [
+            PresentationFailureDiagnostic(
+                code: "presentation_timed_out",
+                family: .text,
+                phase: .firstFrame,
+                recoveryOutcome: .restored
+            ),
+        ])
     }
 
     @Test func rollbackFailureRetiresTheCoverAndReportsOneTerminalSessionFailure() async throws {
+        let diagnostics = PresentationFailureRecorder()
         let faults = TextAsyncJavaScriptFaults(
             withheld: .init(operation: "acknowledgeCommit", occurrence: 2),
             failures: [
@@ -133,7 +164,7 @@ struct TextPresentationCommitFaultTests {
         )
         let presentation = makePresentation(frameProbe: WebKitFrameProbe(
             asyncJavaScriptStarter: faults.start
-        ))
+        ), failureReporter: diagnostics.record)
         var failures: [Error] = []
         presentation.onSessionFailure { failures.append($0) }
         let window = mount(presentation)
@@ -163,10 +194,19 @@ struct TextPresentationCommitFaultTests {
         try await Task.sleep(for: .milliseconds(30))
         #expect(failures.count == 1)
         #expect(!presentation.surface.hasTransitionCover)
+        #expect(diagnostics.values == [
+            PresentationFailureDiagnostic(
+                code: "bridge_timed_out",
+                family: .text,
+                phase: .commit,
+                recoveryOutcome: .terminal
+            ),
+        ])
     }
 
     @Test func processTerminationDuringPendingCommitRetiresOneCoverAndFailsOnce() async throws {
-        let presentation = makePresentation()
+        let diagnostics = PresentationFailureRecorder()
+        let presentation = makePresentation(failureReporter: diagnostics.record)
         var failures: [Error] = []
         presentation.onSessionFailure { failures.append($0) }
         let window = mount(presentation)
@@ -194,6 +234,14 @@ struct TextPresentationCommitFaultTests {
         }
         #expect(failures.count == 1)
         #expect(!presentation.surface.hasTransitionCover)
+        #expect(diagnostics.values == [
+            PresentationFailureDiagnostic(
+                code: "web_process_terminated",
+                family: .text,
+                phase: .recovery,
+                recoveryOutcome: .terminal
+            ),
+        ])
     }
 
     private func makeDocument(name: String, source: String) -> EditableTextDocument {
@@ -206,16 +254,35 @@ struct TextPresentationCommitFaultTests {
     }
 
     private func makePresentation(
-        frameProbe: WebKitFrameProbe = WebKitFrameProbe()
+        frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
+        rollbackTimeout: Duration = .seconds(3),
+        failureReporter: @escaping PresentationFailureReporter = PresentationInstrumentation
+            .recordFailure
     ) -> TextPresentationController {
         TextPresentationController(
             frameProbe: frameProbe,
             readinessPolicy: TextPresentationReadinessPolicy(
                 preparationTimeout: .seconds(5),
                 firstExactFrameTimeout: .seconds(5),
-                rollbackTimeout: .seconds(3)
-            )
+                rollbackTimeout: rollbackTimeout
+            ),
+            failureReporter: failureReporter
         )
+    }
+
+    private func waitUntil(
+        _ description: String,
+        condition: @escaping @MainActor () -> Bool
+    ) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(1))
+        while !condition(), clock.now < deadline {
+            await Task.yield()
+        }
+        guard condition() else {
+            Issue.record("Timed out waiting for \(description)")
+            throw CancellationError()
+        }
     }
 
     private func rendererState(
@@ -239,71 +306,119 @@ struct TextPresentationCommitFaultTests {
             defer: false
         )
         window.contentView = host
-        NativeEvidenceApplication.present(window)
+        NativeTestApplication.present(window)
         return window
     }
 }
 
 @MainActor
-private final class TextAsyncJavaScriptFaults {
-    struct Trigger: Hashable {
-        let operation: String?
-        let occurrence: Int
+private final class PresentationFailureRecorder {
+    private(set) var values: [PresentationFailureDiagnostic] = []
+
+    var renderedFields: String {
+        values.map {
+            [$0.code, $0.family.rawValue, $0.phase.rawValue, $0.recoveryOutcome.rawValue]
+                .joined(separator: "|")
+        }.joined(separator: "\n")
     }
 
-    private let withheld: Trigger?
-    private let failures: [Trigger: String]
-    private var counts: [String: Int] = [:]
-    private var lateReceipt: (
-        completion: WebKitFrameProbe.JavaScriptCompletion,
-        result: Result<Any?, Error>
-    )?
-
-    init(
-        withheld: Trigger? = nil,
-        failures: [Trigger: String] = [:]
-    ) {
-        self.withheld = withheld
-        self.failures = failures
+    func record(_ diagnostic: PresentationFailureDiagnostic) {
+        values.append(diagnostic)
     }
+}
 
-    func start(
-        _ webView: WKWebView,
-        _ script: String,
-        _ arguments: [String: Any],
-        _ completion: @escaping WebKitFrameProbe.JavaScriptCompletion
-    ) {
-        let operation = arguments["operation"] as? String
-        let key = operation ?? "<first-exact-frame>"
-        let occurrence = (counts[key] ?? 0) + 1
-        counts[key] = occurrence
-        let trigger = Trigger(operation: operation, occurrence: occurrence)
-        if let code = failures[trigger] {
-            completion(.success([
-                "ok": false,
-                "errorCode": code,
-            ]))
-            return
+extension TextPresentationCommitFaultTests {
+    @Test func failedFinalizeRetriesOnceAndReleasesThePreviousEditorState() async throws {
+        let failedFinalize = TextAsyncJavaScriptFaults.Trigger(
+            operation: "finalizeCommit",
+            occurrence: 2
+        )
+        let retryFinalize = TextAsyncJavaScriptFaults.Trigger(
+            operation: "finalizeCommit",
+            occurrence: 3
+        )
+        let faults = TextAsyncJavaScriptFaults(
+            failures: [failedFinalize: "forced_finalize_failure"]
+        )
+        let presentation = makePresentation(
+            frameProbe: WebKitFrameProbe(asyncJavaScriptStarter: faults.start),
+            rollbackTimeout: .milliseconds(250)
+        )
+        let window = mount(presentation)
+        defer {
+            presentation.invalidate()
+            window.orderOut(nil)
         }
-        let shouldWithhold = trigger == withheld
-        webView.callAsyncJavaScript(
-            script,
-            arguments: arguments,
-            in: nil,
-            in: .page
-        ) { [weak self] result in
-            let result = result.map(Optional.some)
-            guard shouldWithhold else {
-                completion(result)
-                return
-            }
-            self?.lateReceipt = (completion, result)
+        let first = makeDocument(name: "finalize-failure-A.md", source: "# Exact A")
+        let committed = makeDocument(name: "finalize-failure-B.md", source: "# Committed B")
+        let next = makeDocument(name: "finalize-failure-C.md", source: "# Next C")
+        try await presentation.prepareReplacement(first)
+        try await presentation.commitPreparedReplacement(first)
+        try await presentation.prepareReplacement(committed)
+        try await presentation.commitPreparedReplacement(committed)
+
+        try await faults.waitUntilObserved(retryFinalize)
+        try await waitUntil("finalize retry settlement") {
+            presentation.surface.commitFinalizationTask == nil
         }
+        let settled = try await rendererState(of: presentation)
+        #expect(faults.invocationCount(for: "finalizeCommit") == 3)
+        #expect(presentation.document === committed)
+        #expect(settled.source == "# Committed B")
+        #expect(settled.installedDocumentID.isEmpty)
+
+        try await presentation.prepareReplacement(next)
+        try await presentation.commitPreparedReplacement(next)
+        #expect(presentation.document === next)
     }
 
-    func deliverLateReceipt() throws {
-        let lateReceipt = try #require(lateReceipt)
-        self.lateReceipt = nil
-        lateReceipt.completion(lateReceipt.result)
+    @Test func heldFinalizeUsesANewDeadlineAndIgnoresItsLateReceipt() async throws {
+        let heldFinalize = TextAsyncJavaScriptFaults.Trigger(
+            operation: "finalizeCommit",
+            occurrence: 2
+        )
+        let retryFinalize = TextAsyncJavaScriptFaults.Trigger(
+            operation: "finalizeCommit",
+            occurrence: 3
+        )
+        let faults = TextAsyncJavaScriptFaults(withheld: heldFinalize)
+        let presentation = makePresentation(
+            frameProbe: WebKitFrameProbe(asyncJavaScriptStarter: faults.start),
+            rollbackTimeout: .milliseconds(250)
+        )
+        let window = mount(presentation)
+        defer {
+            presentation.invalidate()
+            window.orderOut(nil)
+        }
+        let first = makeDocument(name: "finalize-held-A.md", source: "# Exact A")
+        let committed = makeDocument(name: "finalize-held-B.md", source: "# Committed B")
+        let next = makeDocument(name: "finalize-held-C.md", source: "# Next C")
+        try await presentation.prepareReplacement(first)
+        try await presentation.commitPreparedReplacement(first)
+        try await presentation.prepareReplacement(committed)
+        try await presentation.commitPreparedReplacement(committed)
+
+        try await faults.waitUntilLateReceipt()
+        #expect(presentation.surface.commitFinalizationTask != nil)
+        let whileHeld = try await rendererState(of: presentation)
+        #expect(presentation.document === committed)
+        #expect(whileHeld.source == "# Committed B")
+        #expect(whileHeld.installedDocumentID.isEmpty)
+
+        try await faults.waitUntilObserved(retryFinalize)
+        try await waitUntil("held finalize retry settlement") {
+            presentation.surface.commitFinalizationTask == nil
+        }
+        #expect(faults.invocationCount(for: "finalizeCommit") == 3)
+        try faults.deliverLateReceipt()
+        await Task.yield()
+        let afterLateReceipt = try await rendererState(of: presentation)
+        #expect(afterLateReceipt.source == "# Committed B")
+        #expect(afterLateReceipt.installedDocumentID.isEmpty)
+
+        try await presentation.prepareReplacement(next)
+        try await presentation.commitPreparedReplacement(next)
+        #expect(presentation.document === next)
     }
 }

@@ -89,32 +89,115 @@ struct TextDocumentPersistenceTests {
     }
 
     @MainActor
-    @Test func externallyChangedDocumentIsNotOverwritten() async throws {
+    @Test func finderMetadataAfterOpeningDoesNotBlockSave() async throws {
+        let url = temporaryFile(named: "finder-metadata.md")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("# Before".utf8).write(to: url)
+        let document = try await loadEditable(url)
+        let fingerprint = FileContentFingerprint.make(for: url)
+        let modificationDate = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+
+        try runXattr(["-w", "com.oneview.finder-test", "opened", url.path])
+        #expect(FileContentFingerprint.make(for: url) != fingerprint)
+        let currentDate = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        #expect(currentDate == modificationDate)
+        document.replaceSource("# After")
+
+        #expect(await document.flush())
+        #expect(try String(contentsOf: url, encoding: .utf8) == "# After")
+        #expect(try runXattr(["-p", "com.oneview.finder-test", url.path]) == "opened\n")
+    }
+
+    @MainActor
+    @Test func sameSizeExternalEditWithRestoredTimestampIsNotOverwritten() async throws {
         let url = temporaryFile(named: "external-change.md")
         defer { try? FileManager.default.removeItem(at: url) }
         try Data("# Loaded".utf8).write(to: url)
-        let loaded = try await TextDocumentLoader.loadDocument(url)
-        let document = EditableTextDocument(
-            url: url,
-            format: loaded.format,
-            source: loaded.source,
-            fileSnapshot: loaded.fileSnapshot
+        let document = try await loadEditable(url)
+        let modificationDate = try #require(
+            url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         )
-
-        try Data("# External".utf8).write(to: url, options: .atomic)
+        try Data("# Editor".utf8).write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: modificationDate], ofItemAtPath: url.path)
         document.replaceSource("# OneView")
-        document.save()
-        try await waitUntil {
-            if case .failed = document.saveState { return true }
-            return false
-        }
 
-        #expect(try String(contentsOf: url, encoding: .utf8) == "# External")
-        if case let .failed(message) = document.saveState {
-            #expect(message == OneViewL10n.string("error.file_changed_save"))
-        } else {
-            Issue.record("Expected an external-change conflict")
+        #expect(await !document.flush())
+        #expect(document.source == "# OneView")
+        #expect(try String(contentsOf: url, encoding: .utf8) == "# Editor")
+        #expect(document.saveState == .failed(OneViewL10n.string("error.file_changed_save")))
+    }
+
+    @MainActor
+    @Test func recoveryCopyLeavesTheOriginalAndExistingDestinationsIntact() async throws {
+        let original = temporaryFile(named: "original.md")
+        let copy = temporaryFile(named: "copy.md")
+        defer {
+            try? FileManager.default.removeItem(at: original)
+            try? FileManager.default.removeItem(at: copy)
         }
+        let encoding = TextDocumentLoader.TextEncoding.utf16LittleEndian(hasBOM: true)
+        try encoding.encode("# Before").write(to: original)
+        let document = try await loadEditable(original)
+        let external = try encoding.encode("# External")
+        try external.write(to: original, options: .atomic)
+        document.replaceSource("# My edits")
+        #expect(await !document.flush())
+
+        await #expect(throws: CocoaError.self) { try await document.saveCopy(to: original) }
+        #expect(try await document.saveCopy(to: copy))
+        #expect(try Data(contentsOf: original) == external)
+        #expect(try Data(contentsOf: copy) == encoding.encode("# My edits"))
+        #expect(document.isModified)
+        #expect(await document.hasSavedCopyOfCurrentEdits())
+        try FileManager.default.removeItem(at: copy)
+        #expect(await !document.hasSavedCopyOfCurrentEdits())
+        #expect(try await document.saveCopy(to: copy))
+        document.replaceSource("# More edits")
+        #expect(await !document.hasSavedCopyOfCurrentEdits())
+    }
+
+    @MainActor
+    @Test func openingThroughTwoPathsDoesNotAllowBothEditsToReplaceTheFile() async throws {
+        let directory = temporaryFile(named: "aliases")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let target = directory.appendingPathComponent("target.md")
+        let link = directory.appendingPathComponent("link.md")
+        try Data("# Before".utf8).write(to: target)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        let first = try await loadEditable(target)
+        let second = try await loadEditable(link)
+        first.replaceSource("# First")
+        second.replaceSource("# Second")
+
+        async let firstSaved = first.flush()
+        async let secondSaved = second.flush()
+        let (firstWon, secondWon) = await (firstSaved, secondSaved)
+        #expect(firstWon != secondWon)
+        #expect(try String(contentsOf: target, encoding: .utf8) == (firstWon ? "# First" : "# Second"))
+    }
+
+    @MainActor
+    @Test func acceptingARenameDoesNotAdoptUnseenBytes() async throws {
+        let original = temporaryFile(named: "before.md")
+        let renamed = temporaryFile(named: "renamed.md")
+        defer {
+            try? FileManager.default.removeItem(at: original)
+            try? FileManager.default.removeItem(at: renamed)
+        }
+        try Data("# Opened".utf8).write(to: original)
+        let document = try await loadEditable(original)
+        try FileManager.default.moveItem(at: original, to: renamed)
+        document.acceptRenamedURL(renamed)
+        document.replaceSource("# First edit")
+        #expect(await document.flush())
+
+        try Data("# External".utf8).write(to: renamed)
+        try FileManager.default.moveItem(at: renamed, to: original)
+        document.acceptRenamedURL(original)
+        document.replaceSource("# Second edit")
+        #expect(await !document.flush())
+        #expect(try String(contentsOf: original, encoding: .utf8) == "# External")
     }
 
     @MainActor
@@ -141,36 +224,47 @@ struct TextDocumentPersistenceTests {
     }
 
     @MainActor
-    private func edit(_ replacement: String, at url: URL) async throws -> Data {
+    @Test func autosaveWaitsForCompositionAndProtectsAnExternalEdit() async throws {
+        let url = temporaryFile(named: "composition.txt")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("original".utf8).write(to: url)
+        let document = try await loadEditable(url)
+        #expect(document.replaceSource("変", composing: true))
+        try await Task.sleep(for: .milliseconds(900))
+        #expect(try String(contentsOf: url, encoding: .utf8) == "original")
+        try Data("external".utf8).write(to: url, options: .atomic)
+        document.scheduleAutosave()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while case .modified = document.saveState, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        while case .saving = document.saveState, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        guard case .failed = document.saveState else { Issue.record("Expected a save conflict"); return }
+        #expect(document.source == "変")
+        #expect(try String(contentsOf: url, encoding: .utf8) == "external")
+    }
+
+    @MainActor
+    private func loadEditable(_ url: URL) async throws -> EditableTextDocument {
         let loaded = try await TextDocumentLoader.loadDocument(url)
-        let document = EditableTextDocument(
-            url: url,
-            format: loaded.format,
-            source: loaded.source,
-            fileSnapshot: loaded.fileSnapshot
+        return EditableTextDocument(
+            url: url, format: loaded.format, source: loaded.source, fileSnapshot: loaded.fileSnapshot
         )
+    }
+
+    @MainActor
+    private func edit(_ replacement: String, at url: URL) async throws -> Data {
+        let document = try await loadEditable(url)
         document.replaceSource(replacement)
-        document.save()
-        try await waitUntil { document.saveState == .saved }
+        #expect(await document.flush())
         return try Data(contentsOf: url)
     }
 
     private func temporaryFile(named name: String) -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-text-\(UUID().uuidString)-\(name)")
-    }
-
-    @MainActor
-    private func waitUntil(
-        timeout: Duration = .seconds(1),
-        _ condition: @escaping @MainActor () -> Bool
-    ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while !condition(), clock.now < deadline {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(condition())
     }
 
     @discardableResult

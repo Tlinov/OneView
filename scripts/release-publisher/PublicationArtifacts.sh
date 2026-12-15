@@ -76,20 +76,82 @@ classify_site_tag() {
 
 validate_bootstrap_inventory() {
     local current_tag="$1" release_tags="$2" site_tags="$3" version_tags="$4"
-    local value
-    for value in ${(f)release_tags} ${(f)site_tags} ${(f)version_tags}; do
-        [[ -z "$value" || "$value" == "$current_tag" ]] || {
-            print -u2 "bootstrap predecessor requires an empty public release history; found $value"
+    local current_number value number
+    current_number="$(bootstrap_number_from_tag "$current_tag")" || return 1
+    local -a releases sites versions
+    releases=("${(@f)release_tags}")
+    sites=("${(@f)site_tags}")
+    versions=("${(@f)version_tags}")
+    typeset -A release_set site_set version_set all_previous
+
+    local label index
+    for index in 1 2 3; do
+        local -a selected
+        case "$index" in
+            1) label=release; selected=("${releases[@]}") ;;
+            2) label=site; selected=("${sites[@]}") ;;
+            3) label=version; selected=("${versions[@]}") ;;
+        esac
+        for value in "${selected[@]}"; do
+            [[ -n "$value" ]] || continue
+            if [[ "$value" != "$current_tag" ]]; then
+                number="$(bootstrap_number_from_tag "$value")" || {
+                    print -u2 "bootstrap inventory has an invalid $label identity: $value"
+                    return 1
+                }
+                [[ "$number" -lt "$current_number" ]] || {
+                    print -u2 \
+                        "bootstrap inventory cannot precede $current_tag with $value"
+                    return 1
+                }
+                all_previous[$value]=1
+            fi
+            case "$label" in
+                release) release_set[$value]=1 ;;
+                site) site_set[$value]=1 ;;
+                version) version_set[$value]=1 ;;
+            esac
+        done
+    done
+
+    for value in ${(k)all_previous}; do
+        [[ -n "${release_set[$value]:-}" && -n "${site_set[$value]:-}" && \
+           -n "${version_set[$value]:-}" ]] || {
+            print -u2 \
+                "previous bootstrap $value is not immutable on every publication surface"
             return 1
         }
     done
 }
 
+validate_bootstrap_release_records() {
+    local current_tag="$1" records="$2"
+    local tag draft prerelease immutable
+    while IFS=$'\t' read -r tag draft prerelease immutable; do
+        [[ -n "$tag" ]] || continue
+        [[ "$prerelease" == true ]] || {
+            print -u2 "bootstrap release is not marked as a prerelease: $tag"
+            return 1
+        }
+        if [[ "$tag" == "$current_tag" && "$draft" == true && \
+              "$immutable" == false ]]; then
+            continue
+        fi
+        [[ "$draft" == false && "$immutable" == true ]] || {
+            print -u2 "previous bootstrap release is not immutable: $tag"
+            return 1
+        }
+    done <<< "$records"
+}
+
 assert_bootstrap_release_history() {
     local site="$1"
-    local release_tags site_tags version_tags
-    release_tags="$(gh api --paginate \
-        "repos/$REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+    local release_records release_tags site_tags version_tags
+    release_records="$(gh api -H 'X-GitHub-Api-Version: 2026-03-10' --paginate \
+        "repos/$REPOSITORY/releases?per_page=100" \
+        --jq '.[] | [.tag_name, (.draft | tostring), (.prerelease | tostring), (.immutable | tostring)] | @tsv')"
+    validate_bootstrap_release_records "$TAG" "$release_records"
+    release_tags="$(print -r -- "$release_records" | /usr/bin/awk -F '\t' 'NF { print $1 }')"
     site_tags="$(git -C "$site" ls-remote --tags --refs origin | \
         /usr/bin/awk '{ sub("refs/tags/", "", $2); print $2 }')"
     version_tags="$(/usr/bin/find "$site/releases" -mindepth 1 -maxdepth 1 \

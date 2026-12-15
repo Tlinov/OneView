@@ -1,7 +1,8 @@
 import AppKit
+import Combine
 import WebKit
 
-package final class TextDocumentWebView: WKWebView {
+package final class TextDocumentWebView: WKWebView, ObservableObject {
     private struct PendingArbitration {
         let id: UInt64
         let representationGeneration: UInt64
@@ -13,7 +14,7 @@ package final class TextDocumentWebView: WKWebView {
 
     weak var textFinder: TextDocumentFinder?
     var windowScaler: TextDocumentWindowScaler = .inert
-    private var didClaimInitialFocus = false
+    @Published package private(set) var isEditingDocument = false
     private var representedDocumentID = ""
     private var representedDocumentURL: URL?
     private var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
@@ -21,12 +22,34 @@ package final class TextDocumentWebView: WKWebView {
     private var horizontalNavigationEnabled = true
     private let commandScrollZoom = CommandScrollZoom()
     private var mediaNavigationGesture = MediaNavigationGesture()
+    var gutterStepper = GutterLineScrollStepper()
+    var lineNumbersBounds: CGRect?
+    var isSmoothWheelScrolling = false
     private var representationGeneration: UInt64 = 0
     private var arbitrationSequence: UInt64 = 0
     private var pendingArbitration: PendingArbitration?
     private var suppressesNavigatedGestureTail = false
-    private var viewportController = TextDocumentViewportController()
+    private(set) var viewportController = TextDocumentViewportController()
+    private var documentViewportFailureHandler: (@MainActor (Error) -> Void)?
     package var navigationArbitrationTimeout: TimeInterval = 0.25
+
+    override package var isOpaque: Bool {
+        false
+    }
+
+    package var revealsHostWindowMaterial: Bool {
+        underPageBackgroundColor.alphaComponent == 0
+            && layer?.backgroundColor?.alpha == 0
+            && (value(forKey: "drawsBackground") as? Bool) == false
+    }
+
+    func revealHostWindowMaterial() {
+        underPageBackgroundColor = .clear
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+        // WKWebView otherwise keeps an opaque compositor backing even when the page is clear.
+        setValue(false, forKey: "drawsBackground")
+    }
 
     func seedZoomCommand(_ commandID: UUID?) {
         viewportController.seedCommandID(commandID)
@@ -34,6 +57,19 @@ package final class TextDocumentWebView: WKWebView {
 
     func invalidateDocumentViewport() {
         viewportController.invalidate()
+        windowScaler = .inert
+        documentViewportFailureHandler = nil
+        lineNumbersBounds = nil
+        gutterStepper.reset()
+        cancelSmoothWheelScroll()
+    }
+
+    func onDocumentViewportFailure(_ handler: @escaping @MainActor (Error) -> Void) {
+        documentViewportFailureHandler = handler
+    }
+
+    func reportDocumentViewportFailure(_ error: Error) {
+        documentViewportFailureHandler?(error)
     }
 
     override package func setFrameSize(_ newSize: NSSize) {
@@ -59,6 +95,7 @@ package final class TextDocumentWebView: WKWebView {
         guard representedDocumentID != documentID
             || representedDocumentURL != normalizedURL
         else { return }
+        if isEditingDocument { isEditingDocument = false }
         representedDocumentID = documentID
         representedDocumentURL = normalizedURL
         representationGeneration &+= 1
@@ -69,20 +106,18 @@ package final class TextDocumentWebView: WKWebView {
         !documentID.isEmpty && representedDocumentID == documentID
     }
 
-    func acceptDocumentViewportCommit(scrollOffset: CGFloat) {
-        viewportController.reset(in: self, restoredScrollTop: scrollOffset)
+    func updateDocumentFocus(_ focused: Bool, documentID: String) {
+        guard represents(documentID: documentID), isEditingDocument != focused else { return }
+        isEditingDocument = focused
+    }
+
+    override package func performTextFinderAction(_: Any?) {
+        textFinder?.open()
     }
 
     override package func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         commandScrollZoom.observe(self)
-        guard let window, !didClaimInitialFocus else { return }
-        didClaimInitialFocus = true
-        window.makeFirstResponder(self)
-    }
-
-    override package func performTextFinderAction(_: Any?) {
-        textFinder?.open()
     }
 
     override package func magnify(with event: NSEvent) {
@@ -101,10 +136,9 @@ package final class TextDocumentWebView: WKWebView {
         viewportController.isSettled
     }
 
-    func zoomDocument(by factor: CGFloat, viewportAnchor: CGPoint = CGPoint(x: 0.5, y: 0.5)) {
+    func zoomDocument(by factor: CGFloat) {
         viewportController.zoom(
             by: factor,
-            viewportAnchor: viewportAnchor,
             in: self,
             windowScaler: windowScaler
         )
@@ -123,7 +157,30 @@ package final class TextDocumentWebView: WKWebView {
     }
 
     override package func scrollWheel(with event: NSEvent) {
-        if consumeCommandScroll(event) { return }
+        if consumeCommandScroll(event) {
+            cancelSmoothWheelScroll()
+            return
+        }
+        if let factor = MouseWheelZoomPolicy.factor(
+            for: event,
+            allowsUnmodifiedDiscreteWheel: false
+        ) {
+            cancelSmoothWheelScroll()
+            mediaNavigationGesture.reset()
+            gutterStepper.reset()
+            zoomDocument(by: factor)
+            return
+        }
+        if consumeGutterLineScroll(event) {
+            cancelSmoothWheelScroll()
+            mediaNavigationGesture.reset()
+            return
+        }
+        if consumeSmoothDiscreteWheel(event) {
+            mediaNavigationGesture.reset()
+            return
+        }
+        cancelSmoothWheelScroll()
         guard horizontalNavigationEnabled else {
             forwardPendingArbitrationToWebContent()
             suppressesNavigatedGestureTail = false
@@ -260,7 +317,7 @@ package final class TextDocumentWebView: WKWebView {
         }
     }
 
-    private func cssClientPoint(for event: NSEvent) -> CGPoint {
+    func cssClientPoint(for event: NSEvent) -> CGPoint {
         let point: CGPoint
         if event.window == nil, let window {
             let windowPoint = window.convertPoint(fromScreen: event.locationInWindow)
@@ -272,7 +329,9 @@ package final class TextDocumentWebView: WKWebView {
         let top = isFlipped ? point.y : bounds.height - point.y
         return CGPoint(x: point.x / scale, y: top / scale)
     }
+}
 
+extension TextDocumentWebView {
     private static func horizontalScrollQuery(
         clientX: CGFloat,
         clientY: CGFloat,
@@ -310,36 +369,43 @@ package final class TextDocumentWebView: WKWebView {
         })()
         """
     }
-}
 
-extension TextDocumentWebView {
-    func prepareViewport(_ update: TextDocumentViewportUpdate) async -> Bool {
+    func prepareViewport(
+        _ update: TextDocumentViewportUpdate,
+        frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
+        timeout: Duration = TextDocumentViewportTimingPolicy.production.forwardTimeout
+    ) async -> TextDocumentViewportSnapshot? {
         do {
             try Task.checkCancellation()
-            let value = try await callAsyncJavaScript(
+            let value = try await frameProbe.callAsyncJavaScript(
                 TextDocumentViewportUpdate.prepareScript,
                 arguments: ["payload": update.bridgePayload],
-                in: nil,
-                contentWorld: .page
+                in: self,
+                timeout: timeout
             )
             try Task.checkCancellation()
             guard let result = value as? [String: Any],
                   let status = result["status"] as? String
-            else { return false }
-            return status == "prepared" || status == "applied"
+            else { return nil }
+            guard status == "prepared" || status == "applied" else { return nil }
+            return TextDocumentViewportSnapshot(bridgeValue: result)
         } catch {
-            return false
+            return nil
         }
     }
 
-    func commitViewport(revision: Int) async -> TextDocumentViewportSnapshot? {
+    func commitViewport(
+        revision: Int,
+        frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
+        timeout: Duration = TextDocumentViewportTimingPolicy.production.forwardTimeout
+    ) async -> TextDocumentViewportSnapshot? {
         do {
             try Task.checkCancellation()
-            let value = try await callAsyncJavaScript(
+            let value = try await frameProbe.callAsyncJavaScript(
                 TextDocumentViewportUpdate.commitScript,
                 arguments: ["revision": revision],
-                in: nil,
-                contentWorld: .page
+                in: self,
+                timeout: timeout
             )
             try Task.checkCancellation()
             guard (value as? [String: Any])?["status"] as? String == "applied" else {
@@ -351,14 +417,17 @@ extension TextDocumentWebView {
         }
     }
 
-    func captureViewport() async -> TextDocumentViewportSnapshot? {
+    func captureViewport(
+        frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
+        timeout: Duration = TextDocumentViewportTimingPolicy.production.forwardTimeout
+    ) async -> TextDocumentViewportSnapshot? {
         do {
             try Task.checkCancellation()
-            let value = try await callAsyncJavaScript(
+            let value = try await frameProbe.callAsyncJavaScript(
                 TextDocumentViewportUpdate.stateScript,
                 arguments: [:],
-                in: nil,
-                contentWorld: .page
+                in: self,
+                timeout: timeout
             )
             try Task.checkCancellation()
             return TextDocumentViewportSnapshot(bridgeValue: value)
@@ -370,9 +439,7 @@ extension TextDocumentWebView {
 
 extension TextDocumentWebView: CommandScrollZoomTarget {
     func consumeCommandScroll(_ event: NSEvent) -> Bool {
-        if commandScrollZoom.consume(event, zoom: { factor in
-            zoomDocument(by: factor, viewportAnchor: viewportController.anchor(for: event, in: self))
-        }) {
+        if commandScrollZoom.consume(event, zoom: { zoomDocument(by: $0) }) {
             pendingArbitration = nil
             suppressesNavigatedGestureTail = false
             mediaNavigationGesture.reset()

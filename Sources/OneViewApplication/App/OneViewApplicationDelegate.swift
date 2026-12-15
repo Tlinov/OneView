@@ -16,20 +16,58 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
     private var menuController: OneViewMenuController?
     private var pendingOpenURLs: [URL] = []
     private var terminationTask: Task<Void, Never>?
+    private var secondaryWindowCoordinators: [ViewerWindowCoordinator] = []
+    private weak var lastActiveWindowCoordinator: ViewerWindowCoordinator?
 
-    private lazy var windowCoordinator = ViewerWindowCoordinator(
+    private lazy var windowCoordinator = makeCoordinator(
         viewer: viewer,
         controls: controls,
-        presentationTraceChannel: presentationTraceChannel
+        isPrimary: true
     )
     private lazy var settingsWindowController = OneViewSettingsWindowController(
         preferences: viewer.preferences,
         associations: associations,
         associationsDidChange: { [weak self] in
-            self?.viewer.refreshFolderCatalog()
+            guard let self else { return }
+            for coordinator in allWindowCoordinators {
+                coordinator.viewer.refreshFolderCatalog()
+            }
         }
     )
     private lazy var helpWindowController = OneViewHelpWindowController()
+
+    var allWindowCoordinators: [ViewerWindowCoordinator] {
+        [windowCoordinator] + secondaryWindowCoordinators
+    }
+
+    var activeWindowCoordinator: ViewerWindowCoordinator {
+        let coordinators = allWindowCoordinators
+        if let keyWindow = NSApp.keyWindow {
+            if let match = coordinators.first(where: { $0.window === keyWindow }) {
+                return match
+            }
+        }
+        if let mainWindow = NSApp.mainWindow {
+            if let match = coordinators.first(where: { $0.window === mainWindow }) {
+                return match
+            }
+        }
+        if let lastActive = lastActiveWindowCoordinator, isRetainedActive(lastActive, in: coordinators) {
+            return lastActive
+        }
+        if let visible = coordinators.last(where: { $0.window?.isVisible == true }) {
+            return visible
+        }
+        return windowCoordinator
+    }
+
+    private func isRetainedActive(
+        _ coordinator: ViewerWindowCoordinator,
+        in coordinators: [ViewerWindowCoordinator]
+    ) -> Bool {
+        guard coordinators.contains(where: { $0 === coordinator }) else { return false }
+        return coordinator.window?.isVisible == true || coordinator.window?.isMiniaturized == true
+    }
 
     init(
         viewer: ViewerModel? = nil,
@@ -64,12 +102,24 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
                 }
             )
         }
+        super.init()
+        self.viewer.openFilesHandler = { [weak self] urls in
+            self?.openFiles(urls)
+        }
     }
 
     func applicationWillFinishLaunching(_: Notification) {
+        let fallbackViewer = viewer
+        let fallbackControls = controls
         let menuController = OneViewMenuController(
             viewer: viewer,
             controls: controls,
+            activeViewer: { [weak self] in
+                self?.activeWindowCoordinator.viewer ?? fallbackViewer
+            },
+            activeControls: { [weak self] in
+                self?.activeWindowCoordinator.controls ?? fallbackControls
+            },
             updates: updates,
             presentSettings: { [weak self] in
                 self?.settingsWindowController.present()
@@ -98,32 +148,40 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
 
     func application(_: NSApplication, open urls: [URL]) {
         guard !urls.isEmpty else { return }
-        pendingOpenURLs = urls
-        guard windowCoordinator.hasWindow else { return }
-        _ = windowCoordinator.viewerWindow()
-        let openedAssetID = openPendingFile()
-        windowCoordinator.requestPresentation(awaiting: openedAssetID)
+        guard windowCoordinator.hasWindow else {
+            for url in urls where !pendingOpenURLs.contains(url) {
+                pendingOpenURLs.append(url)
+            }
+            return
+        }
+        openFiles(urls)
     }
 
     func applicationShouldHandleReopen(
         _: NSApplication,
         hasVisibleWindows _: Bool
     ) -> Bool {
-        windowCoordinator.presentViewer()
+        activeWindowCoordinator.presentViewer()
         return true
     }
 
     func applicationDidHide(_: Notification) {
-        viewer.suspendPlayback()
+        for coordinator in allWindowCoordinators {
+            coordinator.viewer.suspendPlayback()
+        }
     }
 
     func applicationDidBecomeActive(_: Notification) {
         guard viewer.preferences.folderNavigationMode == .systemAssignments else { return }
-        viewer.refreshFolderCatalog()
+        for coordinator in allWindowCoordinators {
+            coordinator.viewer.refreshFolderCatalog()
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard viewer.requiresTerminationPreparation else { return .terminateNow }
+        let documentWindows = allWindowCoordinators
+            .filter(\.viewer.requiresTerminationPreparation)
+        guard !documentWindows.isEmpty else { return .terminateNow }
         guard terminationTask == nil else { return .terminateLater }
 
         terminationTask = Task { [weak self] in
@@ -131,12 +189,82 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
                 sender.reply(toApplicationShouldTerminate: false)
                 return
             }
-            let saved = await viewer.prepareForTermination()
-            terminationTask = nil
-            if !saved { NSSound.beep() }
-            sender.reply(toApplicationShouldTerminate: saved)
+            defer { terminationTask = nil }
+            var preparedViewers: [ViewerModel] = []
+            for coordinator in documentWindows {
+                guard await coordinator.viewer.prepareForTermination(in: coordinator.window) else {
+                    for viewer in preparedViewers {
+                        viewer.cancelTerminationPreparation()
+                    }
+                    sender.reply(toApplicationShouldTerminate: false)
+                    return
+                }
+                preparedViewers.append(coordinator.viewer)
+            }
+            sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+
+    func openFiles(_ urls: [URL]) {
+        let fileURLs = urls.filter(\.isFileURL)
+        guard let first = fileURLs.first else { return }
+        let referenceWindow = activeWindowCoordinator.window
+        let coordinator = targetCoordinator(for: fileURLs, referenceWindow: referenceWindow)
+        _ = coordinator.viewerWindow()
+        coordinator.viewer.open(fileURLs)
+        coordinator.requestPresentation(awaiting: first.standardizedFileURL)
+    }
+
+    private func targetCoordinator(
+        for fileURLs: [URL],
+        referenceWindow: NSWindow?
+    ) -> ViewerWindowCoordinator {
+        if fileURLs.count == 1 {
+            if let existing = allWindowCoordinators.first(where: { $0.matchesOpenFile(fileURLs[0]) }) {
+                return existing
+            }
+        }
+        let active = activeWindowCoordinator
+        if active.canAcceptOpenInPlace {
+            return active
+        }
+        if let idle = allWindowCoordinators.first(where: \.canAcceptOpenInPlace) {
+            return idle
+        }
+        let siblingViewer = viewer.makeSiblingViewer()
+        let siblingControls = ViewerControls()
+        let coordinator = makeCoordinator(
+            viewer: siblingViewer,
+            controls: siblingControls,
+            isPrimary: false
+        )
+        secondaryWindowCoordinators.append(coordinator)
+        coordinator.cascadeWindow(from: referenceWindow ?? windowCoordinator.window)
+        return coordinator
+    }
+
+    private func makeCoordinator(
+        viewer: ViewerModel,
+        controls: ViewerControls,
+        isPrimary: Bool
+    ) -> ViewerWindowCoordinator {
+        let coordinator = ViewerWindowCoordinator(
+            viewer: viewer,
+            controls: controls,
+            presentationTraceChannel: isPrimary ? presentationTraceChannel : nil
+        )
+        coordinator.windowDidBecomeActive = { [weak self] activeCoordinator in
+            self?.lastActiveWindowCoordinator = activeCoordinator
+        }
+        coordinator.windowDidClose = { [weak self] closedCoordinator in
+            guard let self else { return }
+            secondaryWindowCoordinators.removeAll { $0 === closedCoordinator }
+            if lastActiveWindowCoordinator === closedCoordinator {
+                lastActiveWindowCoordinator = nil
+            }
+        }
+        return coordinator
     }
 
     private func openPendingFile() -> URL? {

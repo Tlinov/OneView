@@ -39,7 +39,7 @@ struct PresentationSourceAdmissionPolicyTests {
             actualBytes: 6,
             maximumBytes: 5
         )) {
-            _ = try await TextDocumentLoader.load(
+            _ = try await TextDocumentLoader.loadDocument(
                 url,
                 readSource: reader.read,
                 admissionPolicy: policy,
@@ -158,6 +158,7 @@ private actor SourceAdmissionReaderProbe {
     ) async throws -> StableFileContentRead {
         readCount += 1
         return try .snapshot(StableFileContentSnapshot(
+            url: url,
             data: Data(contentsOf: url),
             fingerprint: FileContentFingerprint.make(for: url)
         ))

@@ -1,10 +1,15 @@
 self_test_manifest_contract() {
-    local fixture original_manifest stable_manifest bootstrap_manifest missing_notes_manifest
+    local fixture original_manifest stable_manifest stable_recovery_manifest version_regression_manifest
+    local bootstrap_manifest
+    local bootstrap_recovery_manifest missing_notes_manifest
     local predecessor_archive predecessor_receipt predecessor_sha
     fixture="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/oneview-release-manifest.XXXXXX")"
     original_manifest="$ONEVIEW_RELEASE_MANIFEST"
     stable_manifest="$fixture/stable.json"
+    stable_recovery_manifest="$fixture/stable-recovery.json"
+    version_regression_manifest="$fixture/version-regression.json"
     bootstrap_manifest="$fixture/bootstrap.json"
+    bootstrap_recovery_manifest="$fixture/bootstrap-recovery.json"
     missing_notes_manifest="$fixture/missing-notes.json"
     /usr/bin/python3 - "$original_manifest" "$stable_manifest" <<'PYTHON'
 import json
@@ -37,6 +42,37 @@ PYTHON
     /usr/bin/plutil -insert requiredPredecessor.archiveSHA256 -string \
         "$predecessor_sha" "$stable_manifest"
     validate_release_publication_contract
+    semantic_version_is_greater 1.10.0 1.9.9
+    if semantic_version_is_greater 1.9.9 1.10.0; then
+        print -u2 "manifest self-test accepted a decreasing semantic version"
+        return 1
+    fi
+    if canonical_semantic_version 1.01.0; then
+        print -u2 "manifest self-test accepted a non-canonical semantic version"
+        return 1
+    fi
+    /bin/cp "$stable_manifest" "$version_regression_manifest"
+    /usr/bin/plutil -replace requiredPredecessor.tag -string \
+        v1.1.0 "$version_regression_manifest"
+    /usr/bin/plutil -replace requiredPredecessor.releaseRole -string stable \
+        "$version_regression_manifest"
+    /usr/bin/plutil -replace requiredPredecessor.marketingVersion -string 1.1.0 \
+        "$version_regression_manifest"
+    ONEVIEW_RELEASE_MANIFEST="$version_regression_manifest"
+    if validate_release_manifest >/dev/null 2>&1; then
+        print -u2 "manifest self-test accepted a stable marketingVersion regression"
+        return 1
+    fi
+    ONEVIEW_RELEASE_MANIFEST="$stable_manifest"
+    /bin/cp "$stable_manifest" "$stable_recovery_manifest"
+    /usr/bin/plutil -replace buildNumber -integer 3 "$stable_recovery_manifest"
+    /usr/bin/plutil -replace requiredPredecessor.tag -string \
+        v0.9.0-bootstrap.2 "$stable_recovery_manifest"
+    /usr/bin/plutil -replace requiredPredecessor.buildNumber -integer 2 \
+        "$stable_recovery_manifest"
+    ONEVIEW_RELEASE_MANIFEST="$stable_recovery_manifest"
+    validate_release_publication_contract
+    ONEVIEW_RELEASE_MANIFEST="$stable_manifest"
     cat > "$predecessor_receipt" <<JSON
 {"schemaVersion":2,"releaseTag":"v0.9.0-bootstrap.1","releaseRole":"bootstrapPredecessor","version":"0.9.0","buildNumber":1,"archiveName":"OneView-arm64.zip","archiveBytes":11,"archiveSHA256":"$predecessor_sha","minimumSystemVersion":"26.0","architectures":["arm64"],"notaryStatus":"Accepted","signingTeamIdentifier":"M94V58FCVP"}
 JSON
@@ -74,11 +110,25 @@ json.dump(manifest, open(destination, "w", encoding="utf-8"))
 PY
     ONEVIEW_RELEASE_MANIFEST="$bootstrap_manifest"
     validate_release_publication_contract
-    /usr/bin/plutil -replace buildNumber -integer 2 "$bootstrap_manifest"
+    /bin/cp "$bootstrap_manifest" "$bootstrap_recovery_manifest"
+    /usr/bin/plutil -replace buildNumber -integer 2 "$bootstrap_recovery_manifest"
+    /usr/bin/plutil -replace releaseTag -string \
+        v0.9.0-bootstrap.2 "$bootstrap_recovery_manifest"
+    local original_release_notes_function
+    original_release_notes_function="${functions[release_notes_path]}"
+    print -rn recovery > "$fixture/bootstrap-recovery-notes.md"
+    release_notes_path() {
+        print -r -- "$fixture/bootstrap-recovery-notes.md"
+    }
+    ONEVIEW_RELEASE_MANIFEST="$bootstrap_recovery_manifest"
+    validate_release_publication_contract
+    /usr/bin/plutil -replace releaseTag -string \
+        v0.9.0-bootstrap.1 "$bootstrap_recovery_manifest"
     if validate_release_manifest >/dev/null 2>&1; then
-        print -u2 "manifest self-test accepted a reusable bootstrap identity"
+        print -u2 "manifest self-test accepted a bootstrap tag outside its build identity"
         return 1
     fi
+    functions[release_notes_path]="$original_release_notes_function"
     ONEVIEW_RELEASE_MANIFEST="$original_manifest"
     /bin/rm -rf "$fixture"
 }
@@ -213,18 +263,52 @@ PY
     validate_bootstrap_inventory v0.9.0-bootstrap.1 '' '' ''
     validate_bootstrap_inventory v0.9.0-bootstrap.1 \
         v0.9.0-bootstrap.1 v0.9.0-bootstrap.1 v0.9.0-bootstrap.1
-    if validate_bootstrap_inventory v0.9.0-bootstrap.1 \
-        v0.9.0-bootstrap.1 v1.0.0 '' >/dev/null 2>&1; then
-        print -u2 "publication self-test accepted bootstrap over existing history"
+    validate_bootstrap_inventory v0.9.0-bootstrap.2 \
+        $'v0.9.0-bootstrap.1\nv0.9.0-bootstrap.2' \
+        $'v0.9.0-bootstrap.1\nv0.9.0-bootstrap.2' \
+        $'v0.9.0-bootstrap.1\nv0.9.0-bootstrap.2'
+    validate_bootstrap_release_records v0.9.0-bootstrap.2 \
+        $'v0.9.0-bootstrap.1\tfalse\ttrue\ttrue\nv0.9.0-bootstrap.2\ttrue\ttrue\tfalse'
+    if validate_bootstrap_release_records v0.9.0-bootstrap.2 \
+        $'v0.9.0-bootstrap.1\tfalse\ttrue\tfalse' >/dev/null 2>&1; then
+        print -u2 "publication self-test accepted a mutable previous bootstrap"
+        return 1
+    fi
+    if validate_bootstrap_inventory v0.9.0-bootstrap.2 \
+        v0.9.0-bootstrap.1 '' v0.9.0-bootstrap.1 >/dev/null 2>&1; then
+        print -u2 "publication self-test accepted a bootstrap missing from one surface"
+        return 1
+    fi
+    if validate_bootstrap_inventory v0.9.0-bootstrap.2 \
+        v0.9.0-bootstrap.3 v0.9.0-bootstrap.3 v0.9.0-bootstrap.3 \
+        >/dev/null 2>&1; then
+        print -u2 "publication self-test accepted a later bootstrap as history"
+        return 1
+    fi
+    if validate_bootstrap_inventory v0.9.0-bootstrap.2 \
+        v1.0.0 v1.0.0 v1.0.0 >/dev/null 2>&1; then
+        print -u2 "publication self-test accepted a stable release before bootstrap"
         return 1
     fi
     /bin/mkdir -p "$fixture/site"
     TAG=v0.9.0-bootstrap.1
     stage_bootstrap_version \
         "$fixture/site" "$fixture/site/releases/$TAG"
+    local first_bootstrap_sha
+    first_bootstrap_sha="$(sha256_file \
+        "$fixture/site/releases/$TAG/${ARCHIVE:t}")"
     [[ -d "$fixture/site/releases/$TAG" && \
        ! -e "$fixture/site/releases/latest" && ! -e "$fixture/site/appcast.xml" ]] || {
         print -u2 "publication self-test staged bootstrap into the stable channel"
+        return 1
+    }
+    TAG=v0.9.0-bootstrap.2
+    stage_bootstrap_version \
+        "$fixture/site" "$fixture/site/releases/$TAG"
+    [[ "$(sha256_file \
+        "$fixture/site/releases/v0.9.0-bootstrap.1/${ARCHIVE:t}")" == \
+        "$first_bootstrap_sha" && -d "$fixture/site/releases/$TAG" ]] || {
+        print -u2 "publication self-test replaced the previous bootstrap attempt"
         return 1
     }
     /usr/bin/touch "$fixture/site/appcast.xml"

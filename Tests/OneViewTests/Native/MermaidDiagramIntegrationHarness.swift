@@ -13,7 +13,10 @@ enum MermaidDiagramIntegrationHarness {
     )
 
     @MainActor
-    static func hostedWindow(for document: EditableTextDocument) async throws -> (NSWindow, WKWebView) {
+    static func hostedWindow(
+        for document: EditableTextDocument,
+        viewMode: TextDocumentViewMode = .automatic
+    ) async throws -> (NSWindow, WKWebView) {
         let presentation = TextPresentationController(
             readinessPolicy: rendererTestReadinessPolicy
         )
@@ -26,7 +29,7 @@ enum MermaidDiagramIntegrationHarness {
         presentation.canvasView.frame = window.contentLayoutRect
         window.contentView = presentation.canvasView
         window.orderFrontRegardless()
-        try await presentation.prepareReplacement(document)
+        try await presentation.prepareReplacement(document, viewMode: viewMode)
         try await presentation.commitPreparedReplacement(document)
         let controller = NSHostingController(
             rootView: TextDocumentCanvas(presentation: presentation)

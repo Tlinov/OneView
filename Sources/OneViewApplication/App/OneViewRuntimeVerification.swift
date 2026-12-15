@@ -11,9 +11,11 @@ final class OneViewRuntimeVerification {
 
     private static let requestEnvironmentKey = "ONEVIEW_RUNTIME_VERIFICATION"
     private static let outputEnvironmentKey = "ONEVIEW_RUNTIME_VERIFICATION_OUTPUT"
+    private static let networkEnvironmentKey = "ONEVIEW_RUNTIME_VERIFICATION_NETWORK_URL"
     private static let emptyViewerSize = ViewerPresentationGeometryController.emptyContentSize
 
     private let outputURL: URL
+    private let networkProbeURL: URL
     private let fixtures: FixtureSet
     private let decoder: RuntimeVerificationRasterDecoder
     private var task: Task<Void, Never>?
@@ -33,22 +35,31 @@ final class OneViewRuntimeVerification {
         else {
             throw OneViewRuntimeVerificationError.incompleteLaunchIntent
         }
-        return try OneViewRuntimeVerification(outputURL: URL(fileURLWithPath: outputPath))
+        return try OneViewRuntimeVerification(
+            outputURL: URL(fileURLWithPath: outputPath),
+            networkProbeURL: validatedNetworkProbeURL(
+                environment[networkEnvironmentKey]
+            )
+        )
     }
 
     static func applicationArguments(removingLaunchIntentFrom arguments: [String]) -> [String] {
         arguments.filter { $0 != launchArgument }
     }
 
-    private init(outputURL: URL) throws {
+    private init(outputURL: URL, networkProbeURL: URL) throws {
         self.outputURL = outputURL.standardizedFileURL
+        self.networkProbeURL = networkProbeURL
         fixtures = try FixtureSet.create(beside: self.outputURL)
         decoder = RuntimeVerificationRasterDecoder(fixtures: fixtures)
     }
 
     func makeViewer() -> ViewerModel {
         let pipeline = RasterPipeline(decoder: decoder)
-        let resolver = PresentationResolver(resolutionOverride: { _ in .raster })
+        let svgURL = fixtures.svg.standardizedFileURL
+        let resolver = PresentationResolver(resolutionOverride: { url in
+            url.standardizedFileURL == svgURL ? .svg : .raster
+        })
         let sourceRepository = PresentationSourceRepository.isolated()
         let catalogDiscovery = FolderCatalogDiscovery(buildCatalog: { selectedURL, _ in
             FolderCatalog(
@@ -97,6 +108,23 @@ final class OneViewRuntimeVerification {
             }
         }
     }
+
+    func waitUntil<Value>(
+        description: String,
+        operation: @escaping @MainActor () -> Value?
+    ) async throws -> Value {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(8))
+        repeat {
+            for window in NSApp.windows {
+                window.contentView?.layoutSubtreeIfNeeded()
+                window.contentView?.displayIfNeeded()
+            }
+            if let value = operation() { return value }
+            try await Task.sleep(for: .milliseconds(25))
+        } while clock.now < deadline
+        throw OneViewRuntimeVerificationError.timedOut(description)
+    }
 }
 
 private extension OneViewRuntimeVerification {
@@ -110,6 +138,12 @@ private extension OneViewRuntimeVerification {
             viewer: viewer,
             window: viewerWindow
         )
+        let svgSecurity = try await exerciseSVGJourney(
+            fixtureURL: fixtures.svg,
+            networkProbeURL: networkProbeURL,
+            viewer: viewer,
+            window: viewerWindow
+        )
         let auxiliary = try await exerciseAuxiliaryWindows(
             settingsController: settingsController,
             helpController: helpController
@@ -118,10 +152,11 @@ private extension OneViewRuntimeVerification {
             throw OneViewRuntimeVerificationError.missingInterface("main menu")
         }
         return Receipt(
-            schemaVersion: 3,
+            schemaVersion: 4,
             language: Self.activeLanguage(),
             menuTitles: Self.menuTitles(in: mainMenu),
             viewerStages: viewerStages,
+            svgSecurity: svgSecurity,
             settingsTabs: auxiliary.settingsTabs,
             help: auxiliary.help
         )
@@ -393,23 +428,6 @@ private extension OneViewRuntimeVerification {
                 accessibility: element
             )
         }
-    }
-
-    func waitUntil<Value>(
-        description: String,
-        operation: @escaping @MainActor () -> Value?
-    ) async throws -> Value {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(8))
-        repeat {
-            for window in NSApp.windows {
-                window.contentView?.layoutSubtreeIfNeeded()
-                window.contentView?.displayIfNeeded()
-            }
-            if let value = operation() { return value }
-            try await Task.sleep(for: .milliseconds(25))
-        } while clock.now < deadline
-        throw OneViewRuntimeVerificationError.timedOut(description)
     }
 
     func write(_ receipt: Receipt) throws {

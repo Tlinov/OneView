@@ -11,11 +11,26 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var pendingCandidate: PresentationCandidate?
     @Published private(set) var replacementFailure: ReplacementFailure?
     @Published private(set) var catalog: [ImageAsset] = []
-    @Published var selectedIndex: Int?
+    @Published private(set) var selectedIndex: Int?
     @Published var pageTargetIndex = 0
-    @Published var showsChrome = true
+    @Published var chromeState = ViewerChromeState()
+    var pendingNavigationHeaderHint = false
+    var navigationHeaderHintTask: Task<Void, Never>?
+    var chromeHoverDidSuppress: (@MainActor () -> Void)?
+    @Published private(set) var showsOpeningStatus = false
+    private var openingStatusTask: Task<Void, Never>?
+    struct OpeningOrigin {
+        let catalog: [ImageAsset]
+        let selectedIndex: Int?
+        let browsingSessionID: UUID
+        let catalogScope: CatalogScope
+        let rasterFrameIndex: Int?
+    }
+
+    var openingOrigin: OpeningOrigin?
     @Published private(set) var browsingSessionID = UUID()
 
+    let readingHistory = TextReadingHistory()
     let preferences: OneViewPreferences
 
     var isAnimationPlaying: Bool {
@@ -35,19 +50,20 @@ final class ViewerModel: ObservableObject {
     let presentationResolver: PresentationResolver
     let sourceRepository: PresentationSourceRepository
     let candidateFactory: PresentationCandidateFactory
-    private let catalogDiscovery: any FolderCatalogDiscovering
-    private let documentOpened: DocumentOpened
+    let catalogDiscovery: any FolderCatalogDiscovering
+    let documentOpened: DocumentOpened
+    var openFilesHandler: (@MainActor ([URL]) -> Void)?
     let neighborPrefetch: NeighborPrefetchController
     let documentPagePrefetch: DocumentPagePrefetchController
-    private enum CatalogScope {
+    enum CatalogScope {
         case folder
         case explicitSelection
     }
 
-    private var catalogScope = CatalogScope.folder
+    var catalogScope = CatalogScope.folder
     var loadingTask: Task<Void, Never>?
     var operationEpoch: UInt64 = 0
-    var presentationHandoff: PresentationHandoff?
+    @Published private(set) var presentationHandoff: PresentationHandoff?
     let presentationRetirement = PresentationRetirementBarrier()
     var presentationMountReceiptsRequired = false
     private var catalogTask: Task<Void, Never>?
@@ -59,6 +75,7 @@ final class ViewerModel: ObservableObject {
     var failedImageRequest: ImageRequest?
     var completedImageDemand: CompletedImageDemand?
     var prefetchedAssetID: URL?
+    let pdfPasswordPrompt = PDFPasswordPrompt()
     let pageMemory = SessionPageMemory()
     let textDocumentViewportMemory = TextDocumentViewportMemory()
     var frameTargetIndex = 0
@@ -97,10 +114,38 @@ final class ViewerModel: ObservableObject {
 
     func publishState(_ state: State) {
         self.state = state
+        if case let .presented(asset, presentation) = state {
+            bindReadingNavigation(to: asset, presentation: presentation)
+        }
     }
 
     func publishPendingAsset(_ asset: ImageAsset?) {
+        openingStatusTask?.cancel()
+        // Pending-asset observers can synchronously mount and fit the successor.
+        // Its final chrome geometry must already exclude the completed status.
+        let isColdOpening = if case .empty = state { true } else { false }
+        showsOpeningStatus = asset != nil && isColdOpening
         pendingAsset = asset
+        guard let asset, !showsOpeningStatus else { return }
+        openingStatusTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            guard let self, pendingAsset?.presentationSessionID == asset.presentationSessionID else { return }
+            showsOpeningStatus = true
+        }
+    }
+
+    func restoreOpeningOrigin() {
+        guard let origin = openingOrigin else { return }
+        catalog = origin.catalog
+        selectedIndex = origin.selectedIndex
+        browsingSessionID = origin.browsingSessionID
+        catalogScope = origin.catalogScope
+        if let index = origin.rasterFrameIndex {
+            frameTargetIndex = index
+            pageTargetIndex = index
+        }
+        openingOrigin = nil
+        refreshFolderCatalog()
     }
 
     func publishPendingCandidate(_ candidate: PresentationCandidate?) {
@@ -109,6 +154,26 @@ final class ViewerModel: ObservableObject {
 
     func publishReplacementFailure(_ failure: ReplacementFailure?) {
         replacementFailure = failure
+        if let failure, readingHistory.pending?.destination.url == failure.asset.url.standardizedFileURL {
+            readingHistory.pending = nil
+        }
+    }
+
+    func publishSelectedIndex(_ index: Int?) {
+        selectedIndex = index
+    }
+
+    func publishPresentationHandoff(_ handoff: PresentationHandoff?) {
+        presentationHandoff = handoff
+    }
+
+    func publishCatalog(_ catalog: [ImageAsset]) {
+        self.catalog = catalog
+    }
+
+    func cancelCatalogDiscovery() {
+        catalogTask?.cancel()
+        catalogTask = nil
     }
 
     func open(_ url: URL) {
@@ -136,6 +201,7 @@ final class ViewerModel: ObservableObject {
         transitionAfterSavingCurrentDocument { [weak self] in
             guard let self else { return }
             documentOpened(fileURLs)
+            rememberOpeningOrigin()
             rememberCurrentPage()
             catalogTask?.cancel()
             beginBrowsingSession()
@@ -145,40 +211,7 @@ final class ViewerModel: ObservableObject {
         }
     }
 
-    /// Переименование не перезапускает сессию: каталог, выбор и уже показанное
-    /// содержимое остаются на месте, меняется только адрес файла.
-    func acceptSelectedAssetMoved(to destinationURL: URL) -> Bool {
-        guard let selectedIndex, catalog.indices.contains(selectedIndex) else { return false }
-        let previous = catalog[selectedIndex]
-        let movedAsset = previous.moved(to: destinationURL.standardizedFileURL)
-        catalog[selectedIndex] = movedAsset
-        pageMemory.rename(from: previous.id, to: movedAsset.id)
-        switch state {
-        case let .presented(current, presentation) where current.id == previous.id:
-            switch presentation {
-            case let .svg(svg):
-                svg.move(to: movedAsset.url)
-            case let .pdf(pdf):
-                pdf.move(to: movedAsset.url)
-            case let .text(textPresentation):
-                textPresentation.document?.acceptRenamedURL(movedAsset.url)
-            case let .systemPreview(systemPreview):
-                systemPreview.move(to: movedAsset.url)
-            case let .video(video):
-                video.move(to: movedAsset.url)
-            case .raster:
-                break
-            }
-            state = .presented(movedAsset, presentation)
-        case let .failed(current, message) where current.id == previous.id:
-            state = .failed(movedAsset, message)
-        default:
-            open(movedAsset.url)
-        }
-        return true
-    }
-
-    private var committedAssetURL: URL? {
+    var committedAssetURL: URL? {
         switch state {
         case let .presented(asset, _):
             selectedAsset?.id == asset.id ? asset.url : nil
@@ -187,7 +220,8 @@ final class ViewerModel: ObservableObject {
         }
     }
 
-    private func openImmediately(_ normalizedURL: URL) {
+    func openImmediately(_ normalizedURL: URL) {
+        rememberOpeningOrigin()
         rememberCurrentPage()
         beginBrowsingSession()
         catalogScope = .folder
@@ -199,6 +233,7 @@ final class ViewerModel: ObservableObject {
 
     private func reloadSelected() {
         guard let selectedIndex, let selectedAsset else { return }
+        rememberOpeningOrigin()
         rememberCurrentPage()
         catalog[selectedIndex] = ImageAsset(url: selectedAsset.url)
         activateSelection(at: selectedIndex, presentation: .reload)
@@ -206,26 +241,8 @@ final class ViewerModel: ObservableObject {
 
     private func beginBrowsingSession() {
         browsingSessionID = UUID()
-    }
-
-    @discardableResult
-    func acceptRemovedFile(_ asset: ImageAsset) -> Bool {
-        guard canManageFile(asset), let removedIndex = selectedIndex else { return false }
-        currentTextPresentation?.beginEditTransition()
-        rememberCurrentPage()
-        catalogTask?.cancel()
-        catalog.remove(at: removedIndex)
-        pageMemory.forget(asset.id)
-
-        guard !catalog.isEmpty else {
-            selectedIndex = nil
-            resetFrames()
-            loadSelected(presentation: .navigation)
-            return true
-        }
-
-        activateSelection(at: min(removedIndex, catalog.count - 1))
-        return true
+        pendingNavigationHeaderHint = false
+        dismissNavigationHeaderHint()
     }
 
     func togglePlayback() {
@@ -255,6 +272,7 @@ final class ViewerModel: ObservableObject {
     }
 
     func suspendPlayback() {
+        if case let .presented(_, .pdf(pdf)) = state { pdf.saveReadingPosition() }
         if case let .presented(_, .video(playback)) = state {
             playback.pause()
         }

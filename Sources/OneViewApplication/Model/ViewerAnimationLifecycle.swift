@@ -85,9 +85,6 @@ extension ViewerModel {
         documentPagePrefetch.cancel()
         if case let .presented(_, .pdf(presentation)) = state {
             guard presentation.selectPage(at: index) else { return }
-            frameTargetIndex = index
-            pageTargetIndex = index
-            pageMemory.remember(index, for: presentation.url)
             return
         }
         if let presentation = currentAnimatedRasterPresentation {

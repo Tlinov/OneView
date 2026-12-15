@@ -9,6 +9,7 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
     private let messageSink: BenchmarkScriptMessageSink
     private let webView: TextDocumentWebView
     private let window: NSWindow
+    private let windowSizer: ViewerPresentationGeometryController
     private var shellContinuation: CheckedContinuation<Void, Error>?
 
     override init() {
@@ -30,6 +31,8 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
         webView.setValue(false, forKey: "drawsBackground")
         self.messageSink = messageSink
         self.webView = webView
+        let windowSizer = ViewerPresentationGeometryController()
+        self.windowSizer = windowSizer
         let benchmarkWindow = NSWindow(
             contentRect: frame,
             styleMask: [.titled, .resizable, .fullSizeContentView],
@@ -44,30 +47,17 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
             visibleFrame: CGRect(x: 0, y: 25, width: 1800, height: 1400),
             backingScale: 2
         )
-        let windowSizer = ViewerPresentationGeometryController()
         windowSizer.fitTextDocument(
             window: benchmarkWindow,
             assetID: URL(fileURLWithPath: "/tmp/oneview-text-benchmark.md"),
             display: display,
             force: true
         )
-        webView.windowScaler = TextDocumentWindowScaler(
-            plan: { magnification in
-                windowSizer.planTextDocumentScale(
-                    window: benchmarkWindow,
-                    magnification: magnification,
-                    display: display
-                )
-            },
-            commit: { plan in
-                windowSizer.commitTextDocumentScale(
-                    window: benchmarkWindow,
-                    plan: plan,
-                    display: display
-                )
-            }
+        webView.windowScaler = windowSizer.textWindowScaler(
+            for: benchmarkWindow,
+            display: display
         )
-        NativeEvidenceApplication.present(benchmarkWindow)
+        NativeTestApplication.present(benchmarkWindow)
     }
 
     func close() {
@@ -183,15 +173,17 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
 
     func prepareViewportBenchmark() async throws {
         webView.prepareDocumentViewport()
-        try await waitForViewport(after: -1, magnification: webView.magnification)
+        try await waitForViewport(after: -1, operation: "initial preparation")
     }
 
     func zoomDocument(by factor: CGFloat) async throws -> Double {
         let before = await webView.captureViewport()?.appliedRevision ?? 0
-        let expectedMagnification = webView.magnification * factor
         let started = DispatchTime.now().uptimeNanoseconds
-        webView.zoomDocument(by: factor, viewportAnchor: CGPoint(x: 0.43, y: 0.47))
-        try await waitForViewport(after: before, magnification: expectedMagnification)
+        webView.zoomDocument(by: factor)
+        try await waitForViewport(
+            after: before,
+            operation: "zoom by \(factor)"
+        )
         return Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
     }
 
@@ -250,19 +242,26 @@ final class WebViewBenchmarkHost: NSObject, WKNavigationDelegate {
         throw DiagramBenchmarkError.runtimeDidNotBecomeReady
     }
 
-    private func waitForViewport(after revision: Int, magnification: CGFloat) async throws {
+    private func waitForViewport(after revision: Int, operation: String) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(2))
         while clock.now < deadline {
-            let magnificationMatches = abs(webView.magnification - magnification) < 0.000_01
-            if magnificationMatches, webView.isDocumentViewportSettled {
+            // Text zoom changes the native window and reflows CodeMirror. The
+            // renderer itself must stay at true 1x scale for every sample.
+            let rendererIsAtTrueScale = abs(webView.magnification - 1) < 0.000_01
+            if rendererIsAtTrueScale, webView.isDocumentViewportSettled {
                 if let viewport = await webView.captureViewport(), viewport.appliedRevision > revision {
                     return
                 }
             }
             try await Task.sleep(for: .milliseconds(1))
         }
-        throw DiagramBenchmarkError.viewportDidNotCommit
+        let viewport = await webView.captureViewport()
+        throw DiagramBenchmarkError.viewportDidNotCommit(
+            "\(operation); after=\(revision); applied=\(viewport?.appliedRevision ?? -1); "
+                + "settled=\(webView.isDocumentViewportSettled); "
+                + "rendererMagnification=\(webView.magnification)"
+        )
     }
 
     private func requireEvent(_ text: String) throws -> NSEvent {
@@ -335,7 +334,7 @@ enum DiagramBenchmarkError: LocalizedError {
     case inputDidNotCommit
     case keyEventCreationFailed
     case runtimeDidNotBecomeReady
-    case viewportDidNotCommit
+    case viewportDidNotCommit(String)
 
     var errorDescription: String? {
         switch self {
@@ -353,8 +352,8 @@ enum DiagramBenchmarkError: LocalizedError {
             "Could not create the CodeMirror input benchmark key event."
         case .runtimeDidNotBecomeReady:
             "The versioned text runtime did not become ready before the benchmark timeout."
-        case .viewportDidNotCommit:
-            "The warm CodeMirror viewport transaction did not commit."
+        case let .viewportDidNotCommit(context):
+            "The warm CodeMirror viewport transaction did not commit: \(context)."
         }
     }
 }

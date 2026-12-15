@@ -21,6 +21,18 @@ release_role() {
     manifest_value releaseRole string
 }
 
+bootstrap_number_from_tag() {
+    local tag="$1"
+    local prefix="v0.9.0-bootstrap."
+    local number="${tag#$prefix}"
+    [[ "$tag" == "$prefix"* && "$number" == <-> && "$number" -gt 0 && \
+       "$number" == "$(( 10#$number ))" ]] || {
+        print -u2 "invalid bootstrap tag: $tag"
+        return 1
+    }
+    print -r -- "$number"
+}
+
 release_notes_path() {
     print -r -- "$ONEVIEW_ROOT/Resources/ReleaseNotes/$(release_tag).md"
 }
@@ -31,6 +43,100 @@ required_predecessor_value() {
 
 is_sha256() {
     [[ ${#1} == 64 && "$1" != *[^0-9a-f]* ]]
+}
+
+require_git_commit_sha() {
+    local commit="$1"
+    [[ ${#commit} == 40 && "$commit" != *[^0-9a-f]* ]] || {
+        print -u2 "promotion SHA must be a full lowercase Git commit SHA"
+        return 1
+    }
+}
+
+canonical_semantic_version() {
+    local version="$1" part
+    local -a parts
+    parts=("${(@s:.:)version}")
+    [[ ${#parts} == 3 ]] || return 1
+    for part in "${parts[@]}"; do
+        [[ "$part" == <-> && "$part" == "$(( 10#$part ))" ]] || return 1
+    done
+}
+
+semantic_version_is_greater() {
+    local candidate="$1" predecessor="$2" index
+    local -a candidate_parts predecessor_parts
+    canonical_semantic_version "$candidate" || return 1
+    canonical_semantic_version "$predecessor" || return 1
+    candidate_parts=("${(@s:.:)candidate}")
+    predecessor_parts=("${(@s:.:)predecessor}")
+    for index in {1..3}; do
+        if (( 10#${candidate_parts[$index]} > 10#${predecessor_parts[$index]} )); then
+            return 0
+        fi
+        if (( 10#${candidate_parts[$index]} < 10#${predecessor_parts[$index]} )); then
+            return 1
+        fi
+    done
+    return 1
+}
+
+validate_svg_security_contract() {
+    local distribution javascript network navigation data_store background
+    distribution="$(manifest_value svgSecurityContract.distributionBoundary string)"
+    javascript="$(manifest_value svgSecurityContract.authoredJavaScriptPolicy string)"
+    network="$(manifest_value svgSecurityContract.networkRequestPolicy string)"
+    navigation="$(manifest_value svgSecurityContract.topLevelNavigationPolicy string)"
+    data_store="$(manifest_value svgSecurityContract.websiteDataStore string)"
+    background="$(manifest_value svgSecurityContract.webKitBackgroundCompatibility string)"
+
+    [[ "$distribution" == developerIDWithoutAppSandbox ]] || {
+        print -u2 "unsupported SVG distribution boundary: $distribution"
+        return 1
+    }
+    [[ "$javascript" == enabled ]] || {
+        print -u2 "unsupported authored SVG JavaScript policy: $javascript"
+        return 1
+    }
+    [[ "$network" == blocked ]] || {
+        print -u2 "unsupported SVG network policy: $network"
+        return 1
+    }
+    [[ "$navigation" == isolatedDocumentOnly ]] || {
+        print -u2 "unsupported SVG top-level navigation policy: $navigation"
+        return 1
+    }
+    [[ "$data_store" == nonPersistent ]] || {
+        print -u2 "unsupported SVG website data store: $data_store"
+        return 1
+    }
+    [[ "$background" == drawsBackgroundKVC ]] || {
+        print -u2 "unsupported WebKit background compatibility path: $background"
+        return 1
+    }
+
+    local -a expected_triggers=(
+        minimumSystemVersionChanged
+        webKitSDKChanged
+        appSandboxRequired
+        authoredSVGJavaScriptPolicyChanged
+        releaseTrustBoundaryChanged
+    )
+    local index=0 trigger actual
+    for trigger in "${expected_triggers[@]}"; do
+        actual="$(manifest_value "svgSecurityContract.reviewTriggers.$index" string)"
+        [[ "$actual" == "$trigger" ]] || {
+            print -u2 "unexpected SVG security review trigger at $index: $actual"
+            return 1
+        }
+        index=$((index + 1))
+    done
+    if /usr/bin/plutil -extract "svgSecurityContract.reviewTriggers.$index" raw \
+        "$ONEVIEW_RELEASE_MANIFEST" >/dev/null 2>&1; then
+        print -u2 "SVG security review triggers contain an unowned value"
+        return 1
+    fi
+    return 0
 }
 
 validate_release_manifest() {
@@ -62,7 +168,10 @@ validate_release_manifest() {
         print -u2 "unexpected bundleIdentifier: $bundle"
         return 1
     }
-    [[ "$version" == <->.<->.<-> ]] || { print -u2 "invalid marketingVersion: $version"; return 1; }
+    canonical_semantic_version "$version" || {
+        print -u2 "invalid marketingVersion: $version"
+        return 1
+    }
     [[ "$build" == <-> && "$build" -gt 0 ]] || { print -u2 "invalid buildNumber: $build"; return 1; }
     [[ "$minimum" == 26.0 ]] || {
         print -u2 "unsupported minimumSystemVersion: $minimum"
@@ -79,6 +188,7 @@ validate_release_manifest() {
         print -u2 "unexpected release repository: $repository"
         return 1
     }
+    validate_svg_security_contract || return 1
     [[ -f "$notes" && -s "$notes" ]] || {
         print -u2 "release notes are missing for $tag: $notes"
         return 1
@@ -86,9 +196,11 @@ validate_release_manifest() {
 
     case "$role" in
         bootstrapPredecessor)
-            [[ "$version" == 0.9.0 && "$build" == 1 && \
-               "$tag" == v0.9.0-bootstrap.1 ]] || {
-                print -u2 "bootstrap predecessor must be v0.9.0 build 1 at tag v0.9.0-bootstrap.1"
+            local bootstrap_number
+            bootstrap_number="$(bootstrap_number_from_tag "$tag")" || return 1
+            [[ "$version" == 0.9.0 && "$build" == "$bootstrap_number" ]] || {
+                print -u2 \
+                    "bootstrap predecessor must use 0.9.0 and build N at v0.9.0-bootstrap.N"
                 return 1
             }
             if /usr/bin/plutil -extract requiredPredecessor json -o - \
@@ -127,11 +239,22 @@ validate_release_manifest() {
                 print -u2 "stable release has an invalid predecessor identity"
                 return 1
             }
-            if [[ "$predecessor_role" == bootstrapPredecessor && \
-                  ( "$predecessor_tag" != v0.9.0-bootstrap.1 || \
-                    "$predecessor_version" != 0.9.0 || "$predecessor_build" != 1 ) ]]; then
-                print -u2 "stable release points to an invalid bootstrap predecessor"
+            semantic_version_is_greater "$version" "$predecessor_version" || {
+                print -u2 "stable marketingVersion must advance past its predecessor"
                 return 1
+            }
+            if [[ "$predecessor_role" == bootstrapPredecessor ]]; then
+                local predecessor_bootstrap_number
+                predecessor_bootstrap_number="$(bootstrap_number_from_tag \
+                    "$predecessor_tag")" || {
+                    print -u2 "stable release points to an invalid bootstrap predecessor"
+                    return 1
+                }
+                [[ "$predecessor_version" == 0.9.0 && \
+                   "$predecessor_build" == "$predecessor_bootstrap_number" ]] || {
+                    print -u2 "stable release points to an invalid bootstrap predecessor"
+                    return 1
+                }
             fi
             predecessor_sha="$(manifest_optional_value \
                 requiredPredecessor.archiveSHA256 string || true)"
@@ -158,14 +281,6 @@ validate_release_publication_contract() {
             return 1
         }
     fi
-}
-
-assert_release_tag() {
-    local actual="$1"
-    [[ "$actual" == "$(release_tag)" ]] || {
-        print -u2 "release commit must carry exact tag $(release_tag), got ${actual:-none}"
-        return 1
-    }
 }
 
 validate_distribution_signature_output() {

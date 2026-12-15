@@ -3,7 +3,7 @@ import Foundation
 import Testing
 
 struct TextDocumentBridgeTests {
-    @Test func versionSixSendsExactSourceAsStructuredData() throws {
+    @Test func sendsExactSourceAsStructuredData() throws {
         let source = String(repeating: "large </script> document 📄\n", count: 20000)
         let document = try TextDocumentBridgeDocument(
             documentID: "document-id",
@@ -17,7 +17,7 @@ struct TextDocumentBridgeTests {
             isEditable: true
         )
 
-        #expect(TextDocumentBridge.protocolVersion == 6)
+        #expect(TextDocumentBridge.protocolVersion == 8)
         #expect(!TextDocumentBridge.operationScript.contains(source))
         #expect(document.bridgePayload["source"] as? String == source)
         #expect(document.bridgePayload["documentID"] as? String == "document-id")

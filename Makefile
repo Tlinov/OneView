@@ -1,27 +1,39 @@
-.PHONY: format lint architecture-verify concurrency-verify test test-all test-tsan build app \
+.PHONY: format lint source-preflight architecture-verify concurrency-verify test test-all test-tsan build app \
 	distribution-app install default benchmark diagram-benchmark text-benchmark \
 	native-presentation-benchmark presentation-parity presentation-fidelity \
 	presentation-trace presentation-trace-evidence release-evidence-gates \
 	trace-tools-verify diagram-renderer-build diagram-renderer-verify \
-	release-tools-verify verify release-dry-run notarize release release-verify
+	diagram-renderer-reproducibility \
+	release-tools-verify verify verify-product release-dry-run notarize release release-verify
 
 RELEASE_EVIDENCE_GATES := benchmark diagram-benchmark text-benchmark \
 	native-presentation-benchmark presentation-parity presentation-fidelity \
 	presentation-trace-evidence
 RELEASE_EVIDENCE_MAKE ?= $(MAKE)
+# Formatting and lint verdicts belong to the pinned tool versions, never to
+# whatever newer swiftformat/swiftlint happens to be first on a host PATH.
+SOURCE_TOOLS_PATH = PATH="$$(./scripts/install-source-check-tools.sh):$$PATH"
+
+FORMAT_INPUTS := --swift-version $(shell cat .swift-version) Sources Tests scripts/*.swift \
+	scripts/idle-cpu-sampler/*.swift scripts/presentation-trace-analyzer/*.swift Package.swift
 
 format:
-	swiftformat --swift-version 6.0 Sources Tests scripts/*.swift scripts/idle-cpu-sampler/*.swift scripts/presentation-trace-analyzer/*.swift Package.swift
+	$(SOURCE_TOOLS_PATH) swiftformat $(FORMAT_INPUTS)
 
 lint:
-	swiftformat --lint --swift-version 6.0 Sources Tests scripts/*.swift scripts/idle-cpu-sampler/*.swift scripts/presentation-trace-analyzer/*.swift Package.swift
-	swiftlint lint --strict --quiet --cache-path .build/swiftlint-cache Sources Tests
+	$(SOURCE_TOOLS_PATH) swiftformat --lint $(FORMAT_INPUTS)
+	$(SOURCE_TOOLS_PATH) swiftlint lint --strict --quiet --cache-path .build/swiftlint-cache Sources Tests
 
 architecture-verify:
+	./scripts/run-test-gates.py --self-test
 	/usr/bin/python3 scripts/verify-architecture-boundaries.py --self-test
 	/usr/bin/python3 scripts/verify-architecture-boundaries.py
-	/usr/bin/python3 scripts/run-isolated-swift-test.py --self-test
+	/usr/bin/python3 scripts/run_isolated_swift_test.py --self-test
 	zsh -n scripts/publish-release.sh scripts/release-publisher/*.sh
+
+source-preflight:
+	./scripts/verify-build-host.sh
+	/usr/bin/env python3 scripts/verify-source-preflight.py
 
 concurrency-verify:
 	mkdir -p .build/ModuleCache .build/ConcurrencyHome
@@ -58,7 +70,7 @@ benchmark:
 	ONEVIEW_BENCHMARK_CORPUS="$(CURDIR)/Build/Benchmarks/ExternalCorpus" \
 	ONEVIEW_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/latest.json" \
 	ONEVIEW_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
-	./scripts/run-isolated-swift-test.py --label performance-benchmark -- \
+	./scripts/run_isolated_swift_test.py --label performance-benchmark -- \
 		swift test -c release --filter PerformanceBenchmarkTests
 
 
@@ -70,21 +82,21 @@ diagram-benchmark:
 	ONEVIEW_DIAGRAM_BENCHMARK_LANE=official \
 	ONEVIEW_DIAGRAM_BENCHMARK_LANE_OUTPUT="$$partial" \
 	ONEVIEW_DIAGRAM_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
-		./scripts/run-isolated-swift-test.py --label diagram-official -- \
+		./scripts/run_isolated_swift_test.py --label diagram-official -- \
 			swift test -c release --filter DiagramRendererBenchmarkTests; \
 	ONEVIEW_DIAGRAM_BENCHMARK=1 \
 	ONEVIEW_DIAGRAM_BENCHMARK_LANE=hybrid \
 	ONEVIEW_DIAGRAM_BENCHMARK_OFFICIAL_INPUT="$$partial" \
 	ONEVIEW_DIAGRAM_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/diagram-renderer-latest.json" \
 	ONEVIEW_DIAGRAM_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
-		./scripts/run-isolated-swift-test.py --label diagram-hybrid -- \
+		./scripts/run_isolated_swift_test.py --label diagram-hybrid -- \
 			swift test -c release --filter DiagramRendererBenchmarkTests
 
 text-benchmark:
 	ONEVIEW_TEXT_BENCHMARK=1 \
 	ONEVIEW_TEXT_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/text-document-latest.json" \
 	ONEVIEW_TEXT_BENCHMARK_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
-	./scripts/run-isolated-swift-test.py --label text-benchmark -- \
+	./scripts/run_isolated_swift_test.py --label text-benchmark -- \
 		swift test -c release --filter TextDocumentBenchmarkTests
 
 native-presentation-benchmark:
@@ -97,7 +109,7 @@ native-presentation-benchmark:
 		ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_MODE="$$family" \
 		ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_PARTIAL_DIRECTORY="$$partial_dir" \
 		ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_COMMIT="$$commit" \
-		./scripts/run-isolated-swift-test.py --label "native-presentation-$$family" -- \
+		./scripts/run_isolated_swift_test.py --label "native-presentation-$$family" -- \
 			swift test -c release --filter NativePresentationBenchmarkTests; \
 	done; \
 	ONEVIEW_NATIVE_PRESENTATION_BENCHMARK=1 \
@@ -105,14 +117,14 @@ native-presentation-benchmark:
 	ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_PARTIAL_DIRECTORY="$$partial_dir" \
 	ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_OUTPUT="$(CURDIR)/Build/Benchmarks/native-presentations-latest.json" \
 	ONEVIEW_NATIVE_PRESENTATION_BENCHMARK_COMMIT="$$commit" \
-	./scripts/run-isolated-swift-test.py --label native-presentation-aggregate -- \
+	./scripts/run_isolated_swift_test.py --label native-presentation-aggregate -- \
 		swift test -c release --filter NativePresentationBenchmarkTests
 
 presentation-parity:
 	ONEVIEW_PRESENTATION_PARITY=1 \
 	ONEVIEW_PRESENTATION_PARITY_OUTPUT="$(CURDIR)/Build/Benchmarks/presentation-parity-latest.json" \
 	ONEVIEW_PRESENTATION_PARITY_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
-	./scripts/run-isolated-swift-test.py --label presentation-parity -- \
+	./scripts/run_isolated_swift_test.py --label presentation-parity -- \
 		swift test -c release --filter PresentationParityReleaseTests
 
 presentation-fidelity:
@@ -122,8 +134,8 @@ presentation-fidelity:
 	ONEVIEW_FIDELITY_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
 	./scripts/run-presentation-fidelity-corpus.sh --run
 
-presentation-trace: install
-	./scripts/profile-presentations.sh
+presentation-trace: app
+	ONEVIEW_PRESENTATION_PROFILE_APP="$(CURDIR)/Build/OneView.app" ./scripts/profile-presentations.sh
 
 presentation-trace-evidence:
 	rm -rf "$(CURDIR)/Build/Benchmarks/presentation-trace"
@@ -131,6 +143,7 @@ presentation-trace-evidence:
 	$(MAKE) presentation-trace
 
 release-evidence-gates:
+	./scripts/verify-build-host.sh --performance
 	@set -u; failures=""; \
 	for gate in $(RELEASE_EVIDENCE_GATES); do \
 		echo "=== release evidence gate: $$gate ==="; \
@@ -160,9 +173,14 @@ diagram-renderer-build:
 	cd scripts/diagram-renderer && npm ci && npm run build && npm run verify
 
 diagram-renderer-verify:
-	cd scripts/diagram-renderer && npm run verify
+	cd scripts/diagram-renderer && npm ci && npm run verify
 
-verify: lint architecture-verify concurrency-verify trace-tools-verify release-tools-verify test-all app diagram-renderer-verify
+diagram-renderer-reproducibility:
+	./scripts/verify-diagram-renderer-provenance.sh
+
+verify: verify-product diagram-renderer-verify
+
+verify-product: source-preflight lint architecture-verify concurrency-verify trace-tools-verify release-tools-verify test-all app
 	./scripts/verify-app-runtime.sh Build/OneView.app
 
 release-dry-run: verify
@@ -174,5 +192,5 @@ notarize:
 release: notarize
 	./scripts/publish-release.sh --dry-run
 
-release-verify: verify release-evidence-gates
-	./scripts/package-release-evidence.sh collect
+release-verify: diagram-renderer-reproducibility verify-product release-evidence-gates
+	./scripts/package_release_evidence.py collect

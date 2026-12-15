@@ -93,7 +93,7 @@ private extension ViewerPlaceholderNavigationTests {
             defer: false
         )
         window.contentViewController = NSHostingController(rootView: rootView)
-        NativeEvidenceApplication.present(window)
+        NativeTestApplication.present(window)
         return window
     }
 
@@ -169,6 +169,7 @@ private extension ViewerPlaceholderNavigationTests {
             wheel2: delta,
             wheel3: 0
         ) else { return nil }
+        event.flags = []
         return NSEvent(cgEvent: event)
     }
 }

@@ -1,6 +1,7 @@
 import { ensureSyntaxTree } from "@codemirror/language";
 import { mermaidBlocks } from "./TextDocumentLivePreview.js";
-import { bridgeError, firstDiagramFailureCode, validateProfile } from "./TextDocumentEditorSupport.js";
+import { ensureMathEngine } from "./TextDocumentMath.js";
+import { bridgeError, firstDiagramFailureCode, readsLatex, readsMarkdown, validateProfile } from "./TextDocumentEditorSupport.js";
 
 class TextDocumentTransactionMethods {
   async prepareDocument(payload) {
@@ -11,22 +12,28 @@ class TextDocumentTransactionMethods {
     this.preparationRevision = payload.revision;
     this.pendingRevision = Math.max(this.pendingRevision, payload.revision);
     const profile = validateProfile(payload.presentationProfile);
+    const mode = payload.viewMode;
     const vocabulary = payload.vocabulary;
     const requestRevision = payload.revision;
-    const languageExtension = await this.languageExtension(profile);
+    const languageExtension = await this.languageExtension(profile, mode);
     if (requestRevision !== this.preparationRevision) return this.result("stale");
+    if (mode !== "source" && (readsMarkdown(profile) || readsLatex(profile))) {
+      await ensureMathEngine(payload.source);
+      if (requestRevision !== this.preparationRevision) return this.result("stale");
+    }
 
     const nextState = this.createState(
       payload.source,
       profile,
       languageExtension,
       false,
-      vocabulary
+      vocabulary,
+      mode
     );
-    if (profile.kind === "markdown") {
+    if (mode === "automatic" && readsMarkdown(profile)) {
       ensureSyntaxTree(nextState, nextState.doc.length, 250);
     }
-    const blocks = mermaidBlocks(nextState, profile);
+    const blocks = mode === "source" ? [] : mermaidBlocks(nextState, readsMarkdown(profile) ? { kind: "markdown" } : profile);
     const diagramResults = await this.renderDiagrams(blocks, requestRevision, vocabulary);
     if (requestRevision !== this.preparationRevision) return this.result("stale");
 
@@ -75,7 +82,14 @@ class TextDocumentTransactionMethods {
   }
 
   finalizeCommit(revision) {
-    const installed = this.requireInstalled(revision);
+    const installed = this.installedDocument;
+    if (!installed) {
+      if (revision === this.committedRevision) return this.result("finalized");
+      throw bridgeError("install_missing", "Installed document is unavailable");
+    }
+    if (installed.candidate.payload.revision !== revision) {
+      throw bridgeError("install_missing", "Installed document is unavailable");
+    }
     if (!installed.acknowledged) {
       throw bridgeError("commit_unacknowledged", "Installed document has no commit receipt");
     }
@@ -152,13 +166,13 @@ class TextDocumentTransactionMethods {
     return {
       context: this.context,
       profile: this.profile,
+      displayMode: this.displayMode,
       vocabulary: this.vocabulary,
       state: this.view.state,
       diagramBlocks: this.diagramBlocks,
       diagramResults: this.diagramResults,
       lastError: this.lastError,
       isEditable: this.isEditable,
-      standaloneMermaidSourceRevealed: this.standaloneMermaidSourceRevealed,
       visibleGeneration: this.visibleGeneration,
       pendingRevision: this.pendingRevision,
       committedRevision: this.committedRevision,
@@ -167,10 +181,11 @@ class TextDocumentTransactionMethods {
   }
 
   applyCandidate(candidate) {
+    if (this.context?.documentID !== candidate.payload.documentID) this.view.contentDOM.blur();
     this.context = candidate.payload;
     this.profile = candidate.profile;
+    this.displayMode = candidate.payload.viewMode;
     this.vocabulary = candidate.vocabulary;
-    this.standaloneMermaidSourceRevealed = false;
     this.diagramBlocks = candidate.blocks;
     this.diagramResults = candidate.diagramResults;
     this.lastError = candidate.lastError;
@@ -186,12 +201,12 @@ class TextDocumentTransactionMethods {
   restorePresentation(previous) {
     this.context = previous.context;
     this.profile = previous.profile;
+    this.displayMode = previous.displayMode;
     this.vocabulary = previous.vocabulary;
     this.diagramBlocks = previous.diagramBlocks;
     this.diagramResults = previous.diagramResults;
     this.lastError = previous.lastError;
     this.isEditable = previous.isEditable;
-    this.standaloneMermaidSourceRevealed = previous.standaloneMermaidSourceRevealed;
     this.visibleGeneration = previous.visibleGeneration;
     this.pendingRevision = previous.pendingRevision;
     this.committedRevision = previous.committedRevision;

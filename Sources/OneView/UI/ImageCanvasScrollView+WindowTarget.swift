@@ -18,28 +18,34 @@ extension ImageCanvasScrollView {
         _ viewport: CGSize?,
         kind: ImageCanvasWindowTargetKind = .animatedSurfaceDeformation
     ) {
-        let wasDeformingSurface = windowTarget?.kind.deformsNativeSurface == true
+        let previousTransition = windowTarget?.surfaceTransition
+        windowTargetRevision &+= 1
         windowTarget = viewport.map {
             ImageCanvasWindowTarget(
+                revision: windowTargetRevision,
                 viewport: $0,
                 visibleFrame: window?.screen?.visibleFrame,
                 kind: kind
             )
         }
-        let deformsSurface = windowTarget?.kind.deformsNativeSurface == true
-        if wasDeformingSurface != deformsSurface {
-            (documentView as? ImageCanvasWindowTargetResponding)?
-                .imageCanvasWindowTargetDidChange(isActive: deformsSurface)
+        let transition = windowTarget?.surfaceTransition
+        guard previousTransition != transition,
+              let responder = documentView as? ImageCanvasWindowTargetResponding
+        else { return }
+        if let transition {
+            responder.imageCanvasWindowSurfaceTransitionDidChange(.active(transition))
+        } else if let previousTransition {
+            responder.imageCanvasWindowSurfaceTransitionDidChange(
+                .retired(revision: previousTransition.revision)
+            )
         }
     }
 
     func updateDocumentFrameForWindowTransition() {
         guard let documentView, imagePointSize.width > 0, imagePointSize.height > 0 else { return }
-        synchronizeDeferredLayoutOwner()
         let frameSize: CGSize
         if contentScalingMode == .documentResize {
             let followsWindowTarget = windowTarget != nil
-                && !deferredMagnificationState.isLiveTransformActive
                 && contentSize.width > 0
                 && contentSize.height > 0
             if followsWindowTarget {
@@ -50,14 +56,9 @@ extension ImageCanvasScrollView {
                     contentSize
                 }
             } else {
-                let layoutMagnification = deferredDocumentScaling == nil
-                    ? presentationMagnification
-                    : deferredMagnificationState.layoutMagnification
-                    ?? deferredDocumentScaling?.imageCanvasLayoutMagnification
-                    ?? presentationMagnification
                 frameSize = CGSize(
-                    width: imagePointSize.width * layoutMagnification,
-                    height: imagePointSize.height * layoutMagnification
+                    width: imagePointSize.width * presentationMagnification,
+                    height: imagePointSize.height * presentationMagnification
                 )
             }
         } else if windowTarget != nil, contentSize.width > 0, contentSize.height > 0 {

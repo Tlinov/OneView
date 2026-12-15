@@ -1,43 +1,126 @@
 import AppKit
 import WebKit
 
+@MainActor
+struct TextDocumentViewportTimingPolicy {
+    let forwardTimeout: Duration
+    let recoveryTimeout: Duration
+
+    static let production = Self(
+        forwardTimeout: .milliseconds(2250),
+        recoveryTimeout: .milliseconds(750)
+    )
+
+    func deadlines(using clock: PresentationReadinessClock) -> TextDocumentViewportDeadlines {
+        TextDocumentViewportDeadlines(
+            forward: clock.deadline(after: forwardTimeout),
+            terminal: clock.deadline(after: forwardTimeout + recoveryTimeout)
+        )
+    }
+
+    func deadlines(
+        using clock: PresentationReadinessClock,
+        boundedBy terminalDeadline: PresentationReadinessDeadline
+    ) throws -> TextDocumentViewportDeadlines {
+        let remaining = try terminalDeadline.remaining()
+        let reservedRecovery = min(
+            recoveryTimeout,
+            max(remaining - .milliseconds(1), .zero)
+        )
+        return TextDocumentViewportDeadlines(
+            forward: clock.deadline(
+                after: min(forwardTimeout, max(remaining - reservedRecovery, .zero))
+            ),
+            terminal: terminalDeadline
+        )
+    }
+}
+
+struct TextDocumentViewportDeadlines {
+    let forward: PresentationReadinessDeadline
+    let terminal: PresentationReadinessDeadline
+}
+
+@MainActor
+struct TextDocumentViewportBridge {
+    typealias Prepare = @MainActor (
+        TextDocumentWebView,
+        TextDocumentViewportUpdate,
+        Duration
+    ) async -> TextDocumentViewportSnapshot?
+    typealias Commit = @MainActor (
+        TextDocumentWebView,
+        Int,
+        Duration
+    ) async -> TextDocumentViewportSnapshot?
+    typealias Capture = @MainActor (
+        TextDocumentWebView,
+        Duration
+    ) async -> TextDocumentViewportSnapshot?
+
+    let prepare: Prepare
+    let commit: Commit
+    let capture: Capture
+
+    static func live(frameProbe: WebKitFrameProbe = WebKitFrameProbe()) -> Self {
+        Self(
+            prepare: { webView, update, timeout in
+                await webView.prepareViewport(update, frameProbe: frameProbe, timeout: timeout)
+            },
+            commit: { webView, revision, timeout in
+                await webView.commitViewport(
+                    revision: revision,
+                    frameProbe: frameProbe,
+                    timeout: timeout
+                )
+            },
+            capture: { webView, timeout in
+                await webView.captureViewport(frameProbe: frameProbe, timeout: timeout)
+            }
+        )
+    }
+}
+
 /// Owns the ordered native transaction for one text viewport. The window sizer
 /// plans and commits only NSWindow geometry; CodeMirror applies the prepared
-/// logical viewport and is the only owner of document scroll offsets.
+/// logical viewport and is the only owner of document scroll offsets. Document
+/// replacement checkpoints this transaction, stages the arriving camera under
+/// the exact cover, and restores the checkpoint if that candidate is rejected.
 @MainActor
 final class TextDocumentViewportController {
-    typealias PrepareViewportOperation = @MainActor (
-        _ webView: TextDocumentWebView,
-        _ update: TextDocumentViewportUpdate
-    ) async -> Bool
-
     struct Camera {
-        let anchor: CGPoint
         let resetsCamera: Bool
+        let restoredScrollLeft: CGFloat?
         let restoredScrollTop: CGFloat?
+        let restoredCameraRemainder: CGPoint?
     }
 
     struct Request {
         let revision: Int
-        let magnification: CGFloat
+        let windowMagnification: CGFloat
         let camera: Camera
         let windowScaler: TextDocumentWindowScaler
         let retryCount: Int
+        let deadlines: TextDocumentViewportDeadlines
     }
 
     struct PreparedTransaction {
         let request: Request
-        let plan: TextDocumentWindowScalePlan?
+        let plan: ViewerWindowZoomPlan?
         let projectedViewportSize: CGSize
         let projectedFrameSize: CGSize?
-        let documentMagnification: CGFloat
         let logicalViewport: CGSize
         let update: TextDocumentViewportUpdate
+        let baselineViewport: TextDocumentViewportSnapshot
+        let baselineWindowMagnification: CGFloat
+        let sourceWebViewFrameSize: CGSize
     }
 
     let input: TextZoomInputController
     let viewportState = TextDocumentViewportState()
-    let prepareViewportOperation: PrepareViewportOperation
+    let bridge: TextDocumentViewportBridge
+    let timingPolicy: TextDocumentViewportTimingPolicy
+    let readinessClock: PresentationReadinessClock
     var transitionRevision = 0
     var pendingRequest: Request?
     var transitionTask: Task<Void, Never>?
@@ -45,6 +128,7 @@ final class TextDocumentViewportController {
     var needsFrameReconciliation = false
     var isActive = false
     var isInvalidated = false
+    var settlementWaiters: [UUID: TextDocumentViewportSettlementWaiter] = [:]
 
     var isApplyingZoom: Bool {
         viewportState.isApplyingZoom
@@ -59,12 +143,14 @@ final class TextDocumentViewportController {
 
     init(
         lastCommandID: UUID? = nil,
-        prepareViewport: @escaping PrepareViewportOperation = { webView, update in
-            await webView.prepareViewport(update)
-        }
+        bridge: TextDocumentViewportBridge = .live(),
+        timingPolicy: TextDocumentViewportTimingPolicy = .production,
+        readinessClock: PresentationReadinessClock = .continuous
     ) {
         input = TextZoomInputController(lastCommandID: lastCommandID)
-        prepareViewportOperation = prepareViewport
+        self.bridge = bridge
+        self.timingPolicy = timingPolicy
+        self.readinessClock = readinessClock
     }
 
     func seedCommandID(_ commandID: UUID?) {
@@ -83,43 +169,35 @@ final class TextDocumentViewportController {
         managedFrameSize = nil
         needsFrameReconciliation = false
         viewportState.reset()
+        resolveSettlementWaiters(.failure(CancellationError()))
     }
 
-    func reset(in webView: TextDocumentWebView, restoredScrollTop: CGFloat = 0) {
-        guard isActive, !isInvalidated else { return }
-        input.reset()
+    func failTerminally(_ error: Error, in webView: TextDocumentWebView) {
+        guard !isInvalidated else { return }
+        isInvalidated = true
+        isActive = false
+        transitionRevision += 1
         transitionTask?.cancel()
+        transitionTask = nil
         pendingRequest = nil
         managedFrameSize = nil
         needsFrameReconciliation = false
         viewportState.reset()
-        _ = viewportState.prepare(viewportWidth: webView.bounds.width, magnification: 1)
-        guard let magnification = viewportState.requestMagnification(1) else { return }
-        enqueue(
-            magnification: magnification,
-            camera: Camera(
-                anchor: CGPoint(x: 0.5, y: 0.5),
-                resetsCamera: true,
-                restoredScrollTop: restoredScrollTop
-            ),
-            windowScaler: webView.windowScaler,
-            in: webView
-        )
+        resolveSettlementWaiters(.failure(error))
+        webView.reportDocumentViewportFailure(error)
     }
 
     func prepareDocumentLayout(in webView: TextDocumentWebView) {
         guard !isInvalidated else { return }
         isActive = true
-        viewportState.prepare(
-            viewportWidth: webView.bounds.width,
-            magnification: webView.magnification
-        )
+        viewportState.prepare(windowMagnification: 1)
         enqueue(
-            magnification: webView.magnification,
+            windowMagnification: 1,
             camera: Camera(
-                anchor: CGPoint(x: 0.5, y: 0.5),
                 resetsCamera: transitionRevision == 0,
-                restoredScrollTop: transitionRevision == 0 ? 0 : nil
+                restoredScrollLeft: nil,
+                restoredScrollTop: transitionRevision == 0 ? 0 : nil,
+                restoredCameraRemainder: nil
             ),
             windowScaler: .inert,
             in: webView
@@ -144,24 +222,17 @@ final class TextDocumentViewportController {
         in webView: TextDocumentWebView,
         enqueuesTransaction: Bool = true
     ) {
-        viewportState.rebaseAfterExternalResize(
-            viewportWidth: webView.bounds.width,
-            magnification: webView.magnification
-        )
-        viewportState.prepare(
-            viewportWidth: webView.bounds.width,
-            magnification: webView.magnification
-        )
-        let intendedMagnification = viewportState.intendedMagnification(
-            fallback: webView.magnification
-        )
+        viewportState.rebaseAfterExternalResize()
+        viewportState.prepare(windowMagnification: 1)
+        let intendedMagnification = viewportState.intendedWindowMagnification(fallback: 1)
         guard enqueuesTransaction else { return }
         enqueue(
-            magnification: intendedMagnification,
+            windowMagnification: intendedMagnification,
             camera: Camera(
-                anchor: CGPoint(x: 0.5, y: 0.5),
                 resetsCamera: false,
-                restoredScrollTop: nil
+                restoredScrollLeft: nil,
+                restoredScrollTop: nil,
+                restoredCameraRemainder: nil
             ),
             windowScaler: .inert,
             in: webView
@@ -177,9 +248,8 @@ final class TextDocumentViewportController {
         guard let command = input.command(for: event) else { return }
         switch command {
         case .fit, .actualSize:
-            setMagnification(
+            setWindowMagnification(
                 1,
-                viewportAnchor: CGPoint(x: 0.5, y: 0.5),
                 in: webView,
                 windowScaler: windowScaler
             )
@@ -187,18 +257,12 @@ final class TextDocumentViewportController {
             guard let factor = command.zoomFactor else { return }
             zoom(
                 by: factor,
-                viewportAnchor: CGPoint(x: 0.5, y: 0.5),
                 in: webView,
                 windowScaler: windowScaler
             )
+        case .rotateLeft, .rotateRight:
+            break
         }
-    }
-
-    func anchor(for event: NSEvent, in webView: TextDocumentWebView) -> CGPoint {
-        let localPoint = event.window == nil
-            ? CGPoint(x: webView.bounds.midX, y: webView.bounds.midY)
-            : webView.convert(event.locationInWindow, from: nil)
-        return normalized(localPoint, in: webView.bounds)
     }
 
     func magnify(
@@ -207,15 +271,12 @@ final class TextDocumentViewportController {
         windowScaler: TextDocumentWindowScaler
     ) {
         guard isActive, !isInvalidated else { return }
-        let anchor = anchor(for: event, in: webView)
         guard let step = input.step(
             phase: event.phase,
-            magnification: event.magnification,
-            viewportAnchor: anchor
+            magnification: event.magnification
         ) else { return }
         zoom(
             by: step.factor,
-            viewportAnchor: step.viewportAnchor,
             in: webView,
             windowScaler: windowScaler
         )
@@ -223,48 +284,49 @@ final class TextDocumentViewportController {
 
     func zoom(
         by factor: CGFloat,
-        viewportAnchor: CGPoint = CGPoint(x: 0.5, y: 0.5),
         in webView: TextDocumentWebView,
         windowScaler: TextDocumentWindowScaler
     ) {
         guard isActive, !isInvalidated else { return }
-        viewportState.prepare(
-            viewportWidth: webView.bounds.width,
-            magnification: webView.magnification
-        )
-        guard let requested = viewportState.requestZoom(
-            currentMagnification: webView.magnification,
+        viewportState.prepare(windowMagnification: 1)
+        guard let proposed = viewportState.proposedWindowMagnification(
+            currentWindowMagnification: 1,
             factor: factor
-        ) else { return }
+        ), let resolved = windowScaler.resolveMagnification(proposed)
+        else { return }
+        let intended = viewportState.intendedWindowMagnification(fallback: 1)
+        guard abs(resolved - intended) > 0.000_001,
+              let requested = viewportState.requestWindowMagnification(resolved)
+        else { return }
         enqueue(
-            magnification: requested,
+            windowMagnification: requested,
             camera: Camera(
-                anchor: viewportAnchor,
                 resetsCamera: false,
-                restoredScrollTop: nil
+                restoredScrollLeft: nil,
+                restoredScrollTop: nil,
+                restoredCameraRemainder: nil
             ),
             windowScaler: windowScaler,
             in: webView
         )
     }
 
-    private func setMagnification(
+    private func setWindowMagnification(
         _ magnification: CGFloat,
-        viewportAnchor: CGPoint,
         in webView: TextDocumentWebView,
         windowScaler: TextDocumentWindowScaler
     ) {
-        viewportState.prepare(
-            viewportWidth: webView.bounds.width,
-            magnification: webView.magnification
-        )
-        guard let requested = viewportState.requestMagnification(magnification) else { return }
+        viewportState.prepare(windowMagnification: 1)
+        guard let resolved = windowScaler.resolveMagnification(magnification),
+              let requested = viewportState.requestWindowMagnification(resolved)
+        else { return }
         enqueue(
-            magnification: requested,
+            windowMagnification: requested,
             camera: Camera(
-                anchor: viewportAnchor,
                 resetsCamera: false,
-                restoredScrollTop: nil
+                restoredScrollLeft: nil,
+                restoredScrollTop: nil,
+                restoredCameraRemainder: nil
             ),
             windowScaler: windowScaler,
             in: webView

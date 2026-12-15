@@ -3,6 +3,9 @@ import { readFile, readdir } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { compactReferenceLabel } from './src/MarkdownReferencePresentation.js'
+import { verifyProseEditing } from './verify-prose.mjs'
+import { verifyFormattingCommands } from './verify-formatting.mjs'
+import { verifyMathRendering } from './verify-math.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '../..')
@@ -33,13 +36,25 @@ const expectedSources = [
   'scripts/diagram-renderer/src/TextDocumentEditorConfiguration.js',
   'scripts/diagram-renderer/src/TextDocumentEditorSupport.js',
   'scripts/diagram-renderer/src/TextDocumentEditingLifecycle.js',
+  'scripts/diagram-renderer/src/TextDocumentFormatting.js',
+  'scripts/diagram-renderer/src/TextDocumentGutterNavigation.js',
+  'scripts/diagram-renderer/src/TextDocumentHighlighting.js',
   'scripts/diagram-renderer/src/TextDocumentLivePreview.js',
+  'scripts/diagram-renderer/src/TextDocumentMath.js',
   'scripts/diagram-renderer/src/TextDocumentPreviewWidgets.js',
+  'scripts/diagram-renderer/src/MarkdownWikiLinks.js',
+  'scripts/diagram-renderer/src/TextDocumentLineEndings.js',
+  'scripts/diagram-renderer/src/TextDocumentProse.js',
+  'scripts/diagram-renderer/src/TextDocumentReading.js',
+  'scripts/diagram-renderer/src/TextDocumentScrolling.js',
+  'scripts/diagram-renderer/src/TextDocumentSelection.js',
+  'scripts/diagram-renderer/src/TextDocumentTables.js',
   'scripts/diagram-renderer/src/TextDocumentRuntime.js',
   'scripts/diagram-renderer/src/TextDocumentShell.html',
   'scripts/diagram-renderer/src/TextDocumentTransactionLifecycle.js',
   'scripts/diagram-renderer/src/TextDocumentViewportLifecycle.js',
   'scripts/diagram-renderer/src/TextLanguageRegistry.js',
+  'scripts/diagram-renderer/src/TextStructuredLanguages.js',
 ]
 
 requireValue(metadata.schemaVersion === 2, 'document renderer metadata schema is not version 2')
@@ -47,7 +62,7 @@ requireValue(metadata.upstream?.version === expectedUpstream.version, 'beautiful
 requireValue(metadata.upstream?.commit === expectedUpstream.commit, 'beautiful-mermaid commit drifted')
 requireValue(metadata.upstream?.resolved?.includes(expectedUpstream.commit), 'pinned upstream URL drifted')
 requireValue(Boolean(metadata.upstream?.integrity), 'pinned upstream integrity is missing')
-requireValue(metadata.runtime?.protocolVersion === 6, 'text bridge protocol is not version 6')
+requireValue(metadata.runtime?.protocolVersion === 8, 'text bridge protocol is not version 8')
 requireValue(metadata.runtime?.entry === 'text-document-runtime.min.js', 'runtime entry is wrong')
 requireValue(metadata.runtime?.format === 'esm' && metadata.runtime?.splitting === true, 'runtime is not split ESM')
 requireValue(metadata.runtime?.target === 'es2022', 'runtime browser target drifted')
@@ -92,6 +107,9 @@ await verifyVocabularyBoundary()
 await verifyEditorModuleBindings()
 await verifyViewportSchedulingBoundary()
 verifyReferenceLabels()
+verifyFormattingCommands()
+verifyProseEditing()
+await verifyMathRendering()
 
 const rendererText = await readFile(resolve(outDir, 'mermaid-diagram-renderer.min.js'), 'utf8')
 ;(0, eval)(rendererText)

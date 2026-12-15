@@ -31,7 +31,29 @@ struct TextDocumentViewportUpdate: Equatable {
     let viewportSize: CGSize
     let anchor: CGPoint
     let resetsCamera: Bool
+    let restoredScrollLeft: CGFloat?
     let restoredScrollTop: CGFloat?
+    let restoredCameraRemainder: CGPoint?
+
+    init(
+        revision: Int,
+        pageWidth: CGFloat,
+        viewportSize: CGSize,
+        anchor: CGPoint,
+        resetsCamera: Bool,
+        restoredScrollLeft: CGFloat? = nil,
+        restoredScrollTop: CGFloat?,
+        restoredCameraRemainder: CGPoint? = nil
+    ) {
+        self.revision = revision
+        self.pageWidth = pageWidth
+        self.viewportSize = viewportSize
+        self.anchor = anchor
+        self.resetsCamera = resetsCamera
+        self.restoredScrollLeft = restoredScrollLeft
+        self.restoredScrollTop = restoredScrollTop
+        self.restoredCameraRemainder = restoredCameraRemainder
+    }
 
     var bridgePayload: [String: Any] {
         var payload: [String: Any] = [
@@ -47,6 +69,13 @@ struct TextDocumentViewportUpdate: Equatable {
         if let restoredScrollTop {
             payload["restoredScrollTop"] = Double(restoredScrollTop)
         }
+        if let restoredScrollLeft {
+            payload["restoredScrollLeft"] = Double(restoredScrollLeft)
+        }
+        if let restoredCameraRemainder {
+            payload["restoredCameraX"] = Double(restoredCameraRemainder.x)
+            payload["restoredCameraY"] = Double(restoredCameraRemainder.y)
+        }
         return payload
     }
 }
@@ -56,6 +85,7 @@ struct TextDocumentViewportSnapshot: Equatable {
     let scrollOffset: CGPoint
     let editorViewportSize: CGSize
     let visualViewportSize: CGSize
+    let cameraRemainder: CGPoint
 
     init?(bridgeValue: Any?) {
         guard let value = bridgeValue as? [String: Any],
@@ -71,5 +101,16 @@ struct TextDocumentViewportSnapshot: Equatable {
         scrollOffset = CGPoint(x: scrollLeft, y: scrollTop)
         editorViewportSize = CGSize(width: viewportWidth, height: viewportHeight)
         visualViewportSize = CGSize(width: visualWidth, height: visualHeight)
+        cameraRemainder = CGPoint(
+            x: (value["scrollRemainderX"] as? NSNumber)?.doubleValue ?? 0,
+            y: (value["scrollRemainderY"] as? NSNumber)?.doubleValue ?? 0
+        )
     }
+}
+
+/// Exact native and CodeMirror camera state owned by the visible document.
+/// A staged replacement carries it until commit or proves its restoration.
+struct TextDocumentViewportCheckpoint {
+    let renderer: TextDocumentViewportSnapshot
+    let controller: TextDocumentViewportState.Checkpoint
 }

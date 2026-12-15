@@ -56,6 +56,26 @@ func runSelfTest() throws {
           !receipt.memory.monotonicallyIncreasing
     else { throw TraceAnalysisError.selfTest("valid receipt changed") }
 
+    let receiptURL = directory.appendingPathComponent("receipt.json")
+    try write(receipt, to: receiptURL)
+    try verifyPresentationTraceReceipt(
+        at: receiptURL,
+        budgetURL: budgetURL,
+        corpusDirectory: fixtures.corpus,
+        currentCommit: commit
+    )
+    let corpusFixture = fixtures.corpus.appendingPathComponent("fixture.txt")
+    try Data("tampered".utf8).write(to: corpusFixture, options: .atomic)
+    try expectFailure("trace receipt accepted another packaged corpus") {
+        try verifyPresentationTraceReceipt(
+            at: receiptURL,
+            budgetURL: budgetURL,
+            corpusDirectory: fixtures.corpus,
+            currentCommit: commit
+        )
+    }
+    try Data("fixture".utf8).write(to: corpusFixture, options: .atomic)
+
     let noRefinementDirectory = directory.appendingPathComponent(
         "no-owner-refinement",
         isDirectory: true

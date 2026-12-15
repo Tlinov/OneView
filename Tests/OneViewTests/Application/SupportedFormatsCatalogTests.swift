@@ -23,6 +23,11 @@ struct SupportedFormatsCatalogTests {
         #expect(MediaFormatPolicy.explicitImageExtensions.contains("pdf"))
         #expect(MediaFormatPolicy.explicitVideoExtensions.contains("mov"))
         #expect(TextDocumentFormat.explicitFilenameExtensions.contains("swift"))
+        #expect(TextDocumentFormat.explicitFilenameExtensions.isSuperset(of: ["tex", "ltx", "bib", "sty", "cls"]))
+        #expect(TextDocumentFormat.detectExplicit(filenameExtension: "tex") == .source(.latex))
+        #expect(TextDocumentFormat.detectExplicit(filenameExtension: "bib") == .source(.bibtex))
+        #expect(TextDocumentSyntax.latex.wrapsLines)
+        #expect(TextDocumentSyntax.bibtex.wrapsLines)
 
         for format in manifest.formats {
             let url = URL(fileURLWithPath: "/tmp/file.\(format.extension)")

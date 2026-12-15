@@ -1,6 +1,5 @@
 import AppKit
 import OneView
-import SwiftUI
 
 @MainActor
 final class ViewerPresentationGeometryController {
@@ -17,6 +16,7 @@ final class ViewerPresentationGeometryController {
     var minimumContentSize: CGSize = .zero
     var fittedDisplayContext: ViewerDisplayContext?
     var zoomState: ViewerWindowZoomState?
+    var windowMorphOperation: WindowMorphOperation?
 
     init(
         preferences: OneViewPreferences = OneViewPreferences(),
@@ -33,13 +33,19 @@ final class ViewerPresentationGeometryController {
     }
 
     func attach(to window: NSWindow) {
+        stopWindowMorph()
         self.window = window
+    }
+
+    isolated deinit {
+        stopWindowMorph()
     }
 
     func fitPresentedImage(
         _ presentationID: MediaPresentationID,
         sourceGeometry: ImageSourceGeometry,
-        browsingSessionID: UUID
+        browsingSessionID: UUID,
+        animatesWindowTransition: Bool = true
     ) -> CGSize? {
         guard let window else { return nil }
         return fit(
@@ -51,7 +57,8 @@ final class ViewerPresentationGeometryController {
                 sourceGeometry: sourceGeometry,
                 display: fittedDisplayContext,
                 force: false,
-                intent: .visibleImageChange
+                intent: animatesWindowTransition ? .visibleImageChange : .immediate,
+                quarterTurns: presentationID.quarterTurns
             )
         )
     }

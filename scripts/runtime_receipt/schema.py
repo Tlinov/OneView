@@ -37,6 +37,7 @@ LOCALIZED_KEYS = MENU_KEYS | HELP_KEYS | {
 COLD_FAILURE = "runtime-cold-failure.png"
 COMMITTED = "runtime-committed.png"
 HOT_FAILURE = "runtime-hot-failure.png"
+SVG_SECURITY = "runtime-interactive.svg"
 GENERIC_ROLES = {"AXGroup", "AXGenericElement", "AXScrollArea"}
 
 
@@ -57,9 +58,12 @@ def require_committed_size(value: dict) -> None:
     if not isinstance(value, dict):
         raise ValueError("committed Viewer has no observed size")
     width = value.get("width", -1)
-    height = value.get("height", -1)
-    if not 360 <= width <= 640 or not 240 <= height <= 360:
-        raise ValueError("committed Viewer is outside its fixture geometry bounds")
+    # File controls overlay the full-window fixture without reserving a strip.
+    media_height = value.get("height", -1)
+    if not 360 <= width <= 640 or not 240 <= media_height <= 360:
+        raise ValueError(f"committed Viewer has invalid fixture viewport: {width}x{media_height}")
+    if not math.isclose(media_height, width * 360 / 640, abs_tol=1):
+        raise ValueError("committed Viewer does not preserve the full-window fixture aspect ratio")
 
 
 def require_accessibility(

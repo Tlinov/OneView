@@ -23,8 +23,10 @@
     "@codemirror/search": "6.7.1",
     "@codemirror/state": "6.7.1",
     "@codemirror/view": "6.43.6",
+    "@lezer/highlight": "1.2.3",
     "@lezer/markdown": "1.7.2",
     "beautiful-mermaid": "https://github.com/lukilabs/beautiful-mermaid/archive/65f4e0ab8c289e9691a9e5bc4f9eac7108cf449b.tar.gz",
-    "esbuild": "0.28.1"
+    "esbuild": "0.28.1",
+    "temml": "0.14.0"
   }
 }

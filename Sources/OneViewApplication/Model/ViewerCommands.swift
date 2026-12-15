@@ -8,9 +8,13 @@ extension ViewerModel {
     }
 
     var navigableFrameCount: Int {
-        guard case let .presented(asset, presentation) = state,
-              selectedAsset?.id == asset.id
-        else { return 1 }
+        guard case let .presented(asset, presentation) = state else { return 1 }
+        // A pending file must not disable commands on the still-visible PDF.
+        // Unlike raster frames, its page changes never load the selected asset.
+        if case let .pdf(pdf) = presentation {
+            return pdf.pageCount
+        }
+        guard selectedAsset?.id == asset.id else { return 1 }
         if let pagination = presentation.capabilities.pagination {
             return pagination.count
         }
@@ -21,7 +25,9 @@ extension ViewerModel {
     }
 
     var frameIndex: Int {
-        if case let .presented(_, .pdf(pdf)) = state { return pdf.pageIndex }
+        if case let .presented(_, .pdf(pdf)) = state {
+            return pdf.pageIndex
+        }
         guard case let .presented(_, .raster(presentation)) = state else { return 0 }
         if case .animation = presentation.container.temporalModel {
             return presentation.playbackSession.frameIndex
@@ -33,7 +39,7 @@ extension ViewerModel {
         navigableFrameCount
     }
 
-    func presentOpenPanel() {
+    func presentOpenPanel(inCurrentWindow: Bool = false) {
         let panel = NSOpenPanel()
         panel.title = OneViewL10n.string("viewer.open.title")
         panel.prompt = OneViewL10n.string("viewer.open.prompt")
@@ -41,7 +47,11 @@ extension ViewerModel {
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = true
         if panel.runModal() == .OK {
-            open(panel.urls)
+            if inCurrentWindow {
+                open(panel.urls)
+            } else {
+                openFromUserInterface(panel.urls)
+            }
         }
     }
 
@@ -57,21 +67,16 @@ extension ViewerModel {
 
     func showPreviousFrame() {
         guard canShowPreviousFrame else { return }
-        selectFrame(rasterTargetFrameIndex - 1, pausesAnimation: true)
+        selectFrame(navigationFrameIndex - 1, pausesAnimation: true)
     }
 
     func showNextFrame() {
         guard canShowNextFrame else { return }
-        selectFrame(rasterTargetFrameIndex + 1, pausesAnimation: true)
+        selectFrame(navigationFrameIndex + 1, pausesAnimation: true)
     }
 
     func showFrame(at index: Int) {
         selectFrame(index, pausesAnimation: true)
-    }
-
-    func saveTextDocument() {
-        guard case let .presented(_, .text(presentation)) = state else { return }
-        presentation.document?.save()
     }
 
     var canShowPrevious: Bool {
@@ -84,16 +89,19 @@ extension ViewerModel {
         return selectedIndex + 1 < catalog.count
     }
 
-    var allowsMediaArrowShortcuts: Bool {
-        committedPresentation?.capabilities.interaction != .editableDocument
+    var navigationFrameIndex: Int {
+        if case let .pdf(pdf) = committedPresentation {
+            return pdf.pageIndex
+        }
+        return rasterTargetFrameIndex
     }
 
     var canShowPreviousFrame: Bool {
-        rasterTargetFrameIndex > 0
+        navigationFrameIndex > 0
     }
 
     var canShowNextFrame: Bool {
-        rasterTargetFrameIndex + 1 < navigableFrameCount
+        navigationFrameIndex + 1 < navigableFrameCount
     }
 
     var canTogglePlayback: Bool {
@@ -101,17 +109,13 @@ extension ViewerModel {
     }
 
     var canSaveTextDocument: Bool {
-        guard case let .presented(_, .text(presentation)) = state else { return false }
-        return presentation.document?.isModified == true
+        guard let presentation = currentTextPresentation, let document = presentation.document else { return false }
+        return document.isModified || presentation.inputState.isEditingDocument
     }
 
     var committedPresentation: PreparedPresentation? {
         guard case let .presented(_, presentation) = state else { return nil }
         return presentation
-    }
-
-    func toggleChrome() {
-        showsChrome.toggle()
     }
 
     func handlePrimaryMediaClick() {
@@ -127,6 +131,7 @@ extension ViewerModel {
                   let targetIndex = catalog.firstIndex(where: { $0.id == targetID })
             else { return }
             rememberCurrentPage()
+            pendingNavigationHeaderHint = true
             activateSelection(at: targetIndex)
         }
     }
@@ -136,7 +141,8 @@ extension ViewerModel {
         presentation: LoadPresentation = .navigation
     ) {
         guard catalog.indices.contains(index) else { return }
-        selectedIndex = index
+        rememberOpeningOrigin()
+        publishSelectedIndex(index)
         neighborPrefetch.prepareVisibleLoad(of: catalog[index].id)
         resetFrames()
         restoreRememberedPage(for: catalog[index].id)
@@ -147,7 +153,11 @@ extension ViewerModel {
         guard case let .presented(asset, presentation) = state,
               presentation.capabilities.pagination != nil
         else { return }
-        pageMemory.remember(frameTargetIndex, for: asset.id)
+        if case let .pdf(pdf) = presentation {
+            pdf.saveReadingPosition()
+        } else {
+            pageMemory.remember(frameTargetIndex, for: asset.id)
+        }
     }
 
     func restoreRememberedPage(for assetID: URL) {

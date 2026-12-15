@@ -73,7 +73,9 @@ final class SVGStaticDrawingSurface {
         } else {
             display(preview, in: canvas.bounds, on: canvas)
         }
-        guard documentIsReady, zoomed, let window = canvas.window, !visible.isEmpty else {
+        guard documentIsReady, zoomed, let window = canvas.window, !visible.isEmpty,
+              canvas.enclosingImageCanvasScrollView?.magnificationGestureIsActive != true
+        else {
             target = nil
             return
         }

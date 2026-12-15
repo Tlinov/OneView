@@ -11,7 +11,7 @@ import Testing
 struct PresentationFidelityCorpusTests {
     @MainActor
     @Test func staticSVGMatchesAnIndependentWebKitReferenceAtOneTwoAndFourX() async throws {
-        NativeEvidenceApplication.activate()
+        NativeTestApplication.prepareForVisibleEvidence()
         let fixture = try StaticVectorFidelityFixture()
         defer { fixture.remove() }
         let presentation = try SVGPresentationController(
@@ -42,32 +42,64 @@ struct PresentationFidelityCorpusTests {
             in: reference,
             timeout: .seconds(2)
         )
-
+        _ = try await frameProbe.evaluateJavaScript(
+            """
+            const viewportStyle = new CSSStyleSheet();
+            viewportStyle.replaceSync(`
+              :root { overflow: hidden !important; }
+              ::-webkit-scrollbar { width: 0; height: 0; display: none; }
+            `);
+            document.adoptedStyleSheets = [viewportStyle];
+            true;
+            """,
+            in: reference,
+            timeout: .seconds(2)
+        )
         for scale in [CGFloat(1), 2, 4] {
-            let size = CGSize(width: 320 * scale, height: 180 * scale)
-            presentationWindow.setContentSize(size)
-            presentation.canvasView.frame.size = size
-            presentation.canvasView.layoutSubtreeIfNeeded()
-            presentation.canvasView.imageCanvasSetMagnification(scale, centeredAt: .zero)
-
-            referenceWindow.setContentSize(size)
-            reference.frame.size = size
-            reference.layoutSubtreeIfNeeded()
-            reference.setMagnification(scale, centeredAt: .zero)
-            _ = try await frameProbe.animationFrameViewportReceipt(
-                in: reference,
-                timeout: .seconds(2)
+            try await compareVectorPixels(
+                scale: scale, presentation: presentation,
+                reference: reference, referenceWindow: referenceWindow, probe: frameProbe
             )
-
-            let actual = try await snapshot(
-                findWebView(in: presentation.canvasView),
-                probe: frameProbe
-            )
-            let expected = try await snapshot(reference, probe: frameProbe)
-            #expect(actual.width == expected.width)
-            #expect(actual.height == expected.height)
-            #expect(rgba(actual) == rgba(expected))
         }
+    }
+
+    @MainActor
+    private func compareVectorPixels(
+        scale: CGFloat, presentation: SVGPresentationController,
+        reference: WKWebView, referenceWindow: NSWindow, probe: WebKitFrameProbe
+    ) async throws {
+        let window = try #require(presentation.canvasView.window)
+        let size = CGSize(width: 320 * scale, height: 180 * scale)
+        window.setContentSize(size)
+        presentation.canvasView.frame.size = size
+        presentation.canvasView.layoutSubtreeIfNeeded()
+        // The live canvas couples its viewport with WebKit page scale;
+        // resizing a bare view alone is not the application's zoom path.
+        presentation.canvasView.imageCanvasSetMagnification(scale, centeredAt: .zero)
+        try await presentation.canvasView.imageCanvasConfirmWindowFrame(
+            ImageCanvasWindowFrameRequest(rendererSize: size, documentRect: CGRect(origin: .zero, size: size))
+        )
+        #expect(abs(presentation.canvasView.renderingScale - scale) < 0.001)
+
+        referenceWindow.setContentSize(size)
+        reference.frame.size = size
+        reference.layoutSubtreeIfNeeded()
+        // Keep the authored SVG viewport in the independent reference too.
+        // Changing CSS width instead would compare reflow against zoom.
+        reference.setMagnification(scale, centeredAt: .zero)
+        let referenceViewport = try await probe.animationFrameViewportReceipt(
+            in: reference,
+            timeout: .seconds(2)
+        )
+        #expect(abs(reference.magnification - scale) < 0.001)
+        #expect(referenceViewport.width == 320)
+        #expect(referenceViewport.height == 180)
+
+        let actual = try await snapshot(findWebView(in: presentation.canvasView), probe: probe)
+        let expected = try await snapshot(reference, probe: probe)
+        #expect(actual.width == expected.width)
+        #expect(actual.height == expected.height)
+        #expect(rgba(actual) == rgba(expected))
     }
 
     @MainActor

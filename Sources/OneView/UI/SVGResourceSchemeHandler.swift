@@ -1,17 +1,18 @@
 import Foundation
 @preconcurrency import WebKit
 
-/// Serves one SVG presentation. The root response always comes from the exact
-/// prepared bytes; authored relative resources may only resolve inside the
-/// sibling directory captured by that same prepared source.
+/// Serves one isolated SVG document from the exact admitted bytes. The SVG is
+/// WebKit's main document, so responsive layout, paint, and authored behavior
+/// have one frame owner. Relative resources may only resolve inside the sibling
+/// directory captured by that same prepared source.
 final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     nonisolated static let scheme = "oneview-svg"
 
-    let presentationURL: URL
+    let sourceURL: URL
     @MainActor var drawingPixels: SVGDrawingPixels?
 
     private let sourceData: Data
-    private let documentPath: String
+    private let sourcePath: String
     private let activeLoads = URLSchemeLoadRegistry()
     private let queue: DispatchQueue
     private let streamer: URLSchemeResourceStreamer
@@ -29,19 +30,19 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     ) {
         sourceData = source.sourceData
         resourceRoot = source.resourceRoot
-        presentationURL = Self.makePresentationURL(
+        sourceURL = Self.makeURL(
             presentationID: presentationID,
-            filename: source.sourceURL.lastPathComponent
+            path: "/document.svg"
         )
-        documentPath = presentationURL.path
+        sourcePath = sourceURL.path
         streamer = URLSchemeResourceStreamer(chunkSize: chunkSize)
         self.queue = queue
     }
 
-    func isPresentationURL(_ url: URL) -> Bool {
+    func isSourceDocumentURL(_ url: URL) -> Bool {
         url.scheme == Self.scheme
-            && url.host == presentationURL.host
-            && url.path == documentPath
+            && url.host == sourceURL.host
+            && url.path == sourcePath
     }
 
     func webView(_: WKWebView, start task: WKURLSchemeTask) {
@@ -91,11 +92,11 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
 
     private nonisolated func resource(for requestURL: URL) throws -> URLSchemeResource {
         guard requestURL.scheme == Self.scheme,
-              requestURL.host == presentationURL.host
+              requestURL.host == sourceURL.host
         else { throw URLError(.badURL) }
 
         let path = requestURL.path
-        if path == documentPath {
+        if path == sourcePath {
             return URLSchemeResource(data: sourceData, mimeType: "image/svg+xml")
         }
 
@@ -126,14 +127,14 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         }
     }
 
-    private nonisolated static func makePresentationURL(
+    private nonisolated static func makeURL(
         presentationID: UUID,
-        filename: String
+        path: String
     ) -> URL {
         var components = URLComponents()
         components.scheme = scheme
         components.host = "document-\(presentationID.uuidString.lowercased())"
-        components.path = "/\(filename.isEmpty ? "source.svg" : filename)"
+        components.path = path
         return components.url!
     }
 }

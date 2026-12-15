@@ -33,6 +33,26 @@ package final class PresentationRetirementBarrier {
         return task
     }
 
+    /// Lets the accepted surface and its chrome finish their display handoff
+    /// before tearing down the native engine that has just left the screen.
+    /// The retirement remains part of this barrier, so a later load cannot
+    /// create another engine until teardown has finished.
+    @discardableResult
+    package func retireAfterDisplayHandoff(
+        _ presentation: PreparedPresentation
+    ) -> Task<Void, Never> {
+        let predecessor = tail?.task
+        let id = UUID()
+        let task = Task { @MainActor [weak self] in
+            if let predecessor { await predecessor.value }
+            try? await Task.sleep(for: .milliseconds(1))
+            presentation.invalidate()
+            self?.finish(id: id)
+        }
+        tail = Flight(id: id, task: task)
+        return task
+    }
+
     package func wait() async {
         guard let tail else { return }
         await tail.task.value
@@ -40,6 +60,10 @@ package final class PresentationRetirementBarrier {
 
     private func finish(key: ObjectIdentifier, id: UUID) {
         if candidates[key]?.id == id { candidates[key] = nil }
+        finish(id: id)
+    }
+
+    private func finish(id: UUID) {
         if tail?.id == id { tail = nil }
     }
 }

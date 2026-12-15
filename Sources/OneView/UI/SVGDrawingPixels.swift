@@ -39,7 +39,7 @@ final class SVGDrawingPixels {
               let height = Int(exactly: (rect.height * backing).rounded()),
               width > 0, height > 0, width <= Int.max / height / 4
         else { throw PresentationPreparationError.renderingFailed }
-        let reply = SVGDrawingPixels(documentURL: handler.presentationURL, width: width, height: height)
+        let reply = SVGDrawingPixels(documentURL: handler.sourceURL, width: width, height: height)
         handler.drawingPixels = reply
         defer { if handler.drawingPixels === reply { handler.drawingPixels = nil } }
         _ = try await webView.callAsyncJavaScript(

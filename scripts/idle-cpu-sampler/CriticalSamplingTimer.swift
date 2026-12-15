@@ -1,6 +1,8 @@
 import Darwin
 
 final class CriticalSamplingTimer {
+    static let schedulingFlags = UInt32(NOTE_CRITICAL)
+
     private let descriptor: Int32
     private let identifier: UInt = 1
 
@@ -16,7 +18,7 @@ final class CriticalSamplingTimer {
             ident: identifier,
             filter: Int16(EVFILT_TIMER),
             flags: UInt16(EV_ADD | EV_ENABLE),
-            fflags: UInt32(NOTE_CRITICAL),
+            fflags: Self.schedulingFlags,
             data: Int(intervalMilliseconds),
             udata: nil
         )
@@ -31,7 +33,8 @@ final class CriticalSamplingTimer {
         close(descriptor)
     }
 
-    func waitForNextTick() throws {
+    @discardableResult
+    func waitForNextTick() throws -> UInt64 {
         var event = kevent()
         guard kevent(descriptor, nil, 0, &event, 1, nil) == 1,
               event.ident == identifier,
@@ -39,5 +42,6 @@ final class CriticalSamplingTimer {
               event.flags & UInt16(EV_ERROR) == 0,
               event.data > 0
         else { throw PresentationProcessSamplerError.samplingClock }
+        return UInt64(event.data)
     }
 }

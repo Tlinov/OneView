@@ -98,6 +98,7 @@ struct TextDocumentFindBar: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .glassEffect(.regular.interactive(), in: Capsule())
+            .environment(\.colorScheme, .light)
             .allowsWindowActivationEvents()
             .onAppear { isFieldFocused = true }
             .onChange(of: finder.focusRequest) { _, _ in isFieldFocused = true }

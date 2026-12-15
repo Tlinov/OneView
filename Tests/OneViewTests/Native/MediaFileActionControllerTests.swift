@@ -63,17 +63,25 @@ struct MediaFileActionControllerTests {
         let viewer = textViewer()
         viewer.open(sourceURL)
         try await waitUntil { viewer.visibleAssetID == sourceURL }
-        let asset = ImageAsset(url: sourceURL)
+        let asset = try #require(viewer.visibleFileContext?.asset)
         let fileManager = RecordingMediaFileManager()
+        var mutations: [FileMutation] = []
         let controller = MediaFileActionController(
             workspace: RecordingMediaFileWorkspace(),
-            fileManager: fileManager
+            fileManager: fileManager,
+            fileMutationSink: { mutations.append($0) }
         )
 
         controller.rename(asset, to: destinationURL.lastPathComponent, viewer: viewer)
         try await waitUntil { viewer.visibleAssetID == destinationURL }
 
         #expect(fileManager.move == FileMove(source: sourceURL, destination: destinationURL))
+        guard case let .moved(target, movedURL) = try #require(mutations.first) else {
+            Issue.record("Expected one moved outcome")
+            return
+        }
+        #expect(target.asset.presentationSessionID == asset.presentationSessionID)
+        #expect(movedURL == destinationURL)
     }
 
     @Test func trashRemovalLeavesNoDeadSelectedAsset() async throws {
@@ -83,7 +91,7 @@ struct MediaFileActionControllerTests {
         let viewer = textViewer()
         viewer.open(sourceURL)
         try await waitUntil { viewer.visibleAssetID == sourceURL }
-        let asset = ImageAsset(url: sourceURL)
+        let asset = try #require(viewer.visibleFileContext?.asset)
         let fileManager = RecordingMediaFileManager()
         let controller = MediaFileActionController(
             workspace: RecordingMediaFileWorkspace(),
@@ -96,6 +104,37 @@ struct MediaFileActionControllerTests {
         #expect(fileManager.trashedURL == sourceURL)
         #expect(viewer.catalog.isEmpty)
         #expect(viewer.selectedIndex == nil)
+    }
+
+    @Test func filesystemFailureLeavesEveryViewerOwnerAndMutationSinkUntouched() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sourceURL = directory.appendingPathComponent("source.txt")
+        let destinationURL = directory.appendingPathComponent("destination.txt")
+        let viewer = textViewer()
+        viewer.open(sourceURL)
+        try await waitUntil { viewer.visibleAssetID == sourceURL }
+        let asset = try #require(viewer.visibleFileContext?.asset)
+        let initialSessionID = asset.presentationSessionID
+        let fileManager = RecordingMediaFileManager(failure: .denied)
+        var mutations: [FileMutation] = []
+        var presentedErrors: [(String, String)] = []
+        let controller = MediaFileActionController(
+            workspace: RecordingMediaFileWorkspace(),
+            fileManager: fileManager,
+            fileMutationSink: { mutations.append($0) },
+            errorPresenter: { presentedErrors.append(($0, $1)) }
+        )
+
+        controller.rename(asset, to: destinationURL.lastPathComponent, viewer: viewer)
+        try await waitUntil { !presentedErrors.isEmpty }
+
+        #expect(fileManager.move == FileMove(source: sourceURL, destination: destinationURL))
+        #expect(mutations.isEmpty)
+        #expect(viewer.catalog.map(\.url) == [sourceURL])
+        #expect(viewer.visibleFileContext?.asset.url == sourceURL)
+        #expect(viewer.visibleFileContext?.asset.presentationSessionID == initialSessionID)
+        #expect(viewer.replacementFailure == nil)
     }
 
     private func application(in directory: URL, name: String, bundleID: String) throws -> URL {
@@ -130,7 +169,10 @@ struct MediaFileActionControllerTests {
                     source: "content",
                     fileSnapshot: TextDocumentLoader.FileSnapshot(
                         encoding: .utf8(hasBOM: false),
-                        fingerprint: FileContentFingerprint.make(for: url)
+                        snapshot: StableFileContentSnapshot(
+                            url: url, data: Data("content".utf8),
+                            fingerprint: FileContentFingerprint.make(for: url)
+                        )
                     )
                 )
             }
@@ -171,8 +213,17 @@ private struct FileMove: Equatable {
 }
 
 private final class RecordingMediaFileManager: MediaFileManaging {
+    enum Failure: Error {
+        case denied
+    }
+
     var move: FileMove?
     var trashedURL: URL?
+    let failure: Failure?
+
+    init(failure: Failure? = nil) {
+        self.failure = failure
+    }
 
     func fileExists(atPath _: String) -> Bool {
         false
@@ -180,6 +231,7 @@ private final class RecordingMediaFileManager: MediaFileManaging {
 
     func moveItem(at sourceURL: URL, to destinationURL: URL) throws {
         move = FileMove(source: sourceURL, destination: destinationURL)
+        if let failure { throw failure }
     }
 
     func trashItem(
@@ -187,6 +239,7 @@ private final class RecordingMediaFileManager: MediaFileManaging {
         resultingItemURL _: AutoreleasingUnsafeMutablePointer<NSURL?>?
     ) throws {
         trashedURL = url
+        if let failure { throw failure }
     }
 }
 

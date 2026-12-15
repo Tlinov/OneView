@@ -121,6 +121,7 @@ private extension ViewerTextNavigationTests {
             wheel2: delta,
             wheel3: 0
         ) else { return nil }
+        event.flags = []
         return NSEvent(cgEvent: event)
     }
 

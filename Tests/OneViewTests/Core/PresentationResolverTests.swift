@@ -48,7 +48,7 @@ struct PresentationResolverTests {
         )
         defer { fixture.cleanUp() }
 
-        #expect(try await PresentationResolver().resolve(fixture.url) == .systemPreview)
+        #expect(try await PresentationResolver().resolve(fixture.url) == .text(.source(.plain)))
     }
 
     @Test func aCorruptImageHintFallsThroughToTheSystemPresentation() async throws {
@@ -81,6 +81,22 @@ struct PresentationResolverTests {
         #expect(try await resolver.resolve(binary.url) == .systemPreview)
         #expect(try await resolver.resolve(cp1251.url) == .text(.source(.plain)))
         #expect(try await resolver.resolve(utf16.url) == .text(.source(.plain)))
+    }
+
+    @Test func extensionlessTextUsesReversibleDecodingAndKeepsBinaryOrRichTextInQuickLook() async throws {
+        let source = "A note with several lines\r\n"
+        let bytes = try #require(source.data(using: .utf16LittleEndian))
+        let plain = try ResolverFixture(name: "README", data: bytes)
+        let binary = try ResolverFixture(name: "data.unknown", data: Data([0, 1, 2, 3, 4]))
+        let rich = try ResolverFixture(name: "rich.unknown", data: Data(#"{\rtf1 Reading}"#.utf8))
+        defer { plain.cleanUp(); binary.cleanUp(); rich.cleanUp() }
+        let resolver = PresentationResolver()
+        #expect(try await resolver.resolve(plain.url) == .text(.source(.plain)))
+        #expect(try await resolver.resolve(binary.url) == .systemPreview)
+        #expect(try await resolver.resolve(rich.url) == .systemPreview)
+        let loaded = try await TextDocumentLoader.loadDocument(plain.url)
+        #expect(try loaded.fileSnapshot.encoding.encode(loaded.source) == bytes)
+        #expect(loaded.source == source)
     }
 
     @Test func truncatedUTF8PrefixStillCarriesTextEvidence() async throws {

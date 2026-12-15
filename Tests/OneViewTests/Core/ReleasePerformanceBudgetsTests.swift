@@ -8,6 +8,14 @@ struct ReleasePerformanceBudgetsTests {
         let budgets = snapshot.manifest
 
         #expect(budgets.schemaVersion == 1)
+        #expect(budgets.pdf.coldP95Milliseconds == 1000)
+        #expect(budgets.pdf.ordinaryMaximumPages == 50)
+        #expect(budgets.pdf.ordinaryMaximumSourceBytes == 25 * 1024 * 1024)
+        #expect(budgets.pdf.coldSamples == 20)
+        #expect(budgets.interaction.minimumEvents == 200)
+        #expect(budgets.interaction.responseP95DisplayPeriods == 1)
+        #expect(budgets.interaction.responseP99DisplayPeriods == 2)
+        #expect(budgets.interaction.maximumAnchorErrorPhysicalPixels == 1)
         #expect(snapshot.contentHash.count == 64)
         #expect(budgets.raster.viewportPixelDimension == 3072)
         #expect(budgets.raster.detailPixelDimension == 12000)
@@ -63,6 +71,8 @@ struct ReleasePerformanceBudgetsTests {
             folder: valid.folder,
             text: valid.text,
             diagram: valid.diagram,
+            pdf: valid.pdf,
+            interaction: valid.interaction,
             nativePresentation: valid.nativePresentation,
             mainThread: valid.mainThread,
             profile: valid.profile,
@@ -86,6 +96,8 @@ struct ReleasePerformanceBudgetsTests {
             folder: valid.folder,
             text: valid.text,
             diagram: valid.diagram,
+            pdf: valid.pdf,
+            interaction: valid.interaction,
             nativePresentation: valid.nativePresentation,
             mainThread: valid.mainThread,
             profile: valid.profile,

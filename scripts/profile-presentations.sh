@@ -3,7 +3,7 @@ set -euo pipefail
 setopt NO_BG_NICE
 
 ROOT="${0:A:h:h}"
-APP="${ONEVIEW_PRESENTATION_PROFILE_APP:-/Applications/OneView.app}"
+APP="${ONEVIEW_PRESENTATION_PROFILE_APP:-$ROOT/Build/OneView.app}"
 APP_EXECUTABLE="$APP/Contents/MacOS/OneView"
 TRANSITIONS="${ONEVIEW_PRESENTATION_PROFILE_TRANSITIONS:-20}"
 OUTPUT_ROOT="${ONEVIEW_PRESENTATION_PROFILE_OUTPUT_DIR:-$ROOT/Build/Profiles/presentation-$(date +%Y%m%d-%H%M%S)}"
@@ -96,11 +96,6 @@ build_trace_client() {
     "$PROCESS_SAMPLER" --self-test > "$OUTPUT_ROOT/process-sampler-self-test.txt"
 }
 
-terminate_installer_launch() {
-    /usr/bin/swift "$ROOT/scripts/atomic-app-replacer.swift" \
-        terminate com.oneview.viewer
-}
-
 launch_oneview() {
     local label="$1"
     shift
@@ -116,6 +111,7 @@ launch_oneview() {
         > "$OUTPUT_ROOT/$label.stdout.txt" \
         2> "$OUTPUT_ROOT/$label.stderr.txt" &
     pid=$!
+    print "Waiting for the exposed OneView window: $label (pid $pid)"
     if ! "$TRACE_CLIENT" "$trace_channel" ready 20 \
         > "$OUTPUT_ROOT/$label.ready.txt" \
         2>> "$OUTPUT_ROOT/$label.stderr.txt"
@@ -234,7 +230,6 @@ swift "$ROOT/scripts/generate-presentation-trace-corpus.swift" "$CORPUS"
     "$CORPUS/06-system-preview.rtf"
 /usr/bin/ditto "$CORPUS/04-video.mov" "$IDLE_VIDEO"
 
-terminate_installer_launch
 "$PROCESS_SAMPLER" --write-baseline "$PROCESS_BASELINE"
 
 launch_oneview transitions \

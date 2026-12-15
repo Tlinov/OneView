@@ -91,7 +91,8 @@ fi
     print -u2 "release source tree must be clean"
     exit 2
 }
-assert_release_tag "$(git -C "$ROOT" describe --tags --exact-match HEAD 2>/dev/null || true)"
+PROMOTION_SHA="${ONEVIEW_EXPECT_SOURCE_COMMIT:-$CURRENT_COMMIT}"
+"$ROOT/scripts/reserve-release-tag.sh" verify "$PROMOTION_SHA"
 : "${GH_TOKEN:?GH_TOKEN must be scoped only to the public release repository}"
 : "${SPARKLE_GENERATE_APPCAST:?path to Sparkle 2.9.6 generate_appcast is required}"
 : "${ONEVIEW_SPARKLE_PRIVATE_KEY:?Sparkle EdDSA private key is required}"
@@ -112,15 +113,6 @@ SITE_REMOTE="$(git -C "$ONEVIEW_RELEASE_SITE_CHECKOUT" remote get-url origin)"
 SITE="$TEMPORARY_ROOT/public-release-site"
 git clone --quiet --no-hardlinks "$ONEVIEW_RELEASE_SITE_CHECKOUT" "$SITE"
 git -C "$SITE" remote set-url origin "$SITE_REMOTE"
-# actions/checkout keeps its fine-grained token in repository-local HTTP
-# configuration. The isolated publication clone must inherit that credential
-# transport without copying any credential into files or command output.
-while IFS= read -r credential_entry; do
-    credential_key="${credential_entry%% *}"
-    credential_value="${credential_entry#* }"
-    git -C "$SITE" config --local "$credential_key" "$credential_value"
-done < <(git -C "$ONEVIEW_RELEASE_SITE_CHECKOUT" config --local --get-regexp \
-    '^http\..*\.extraheader$' || true)
 git -C "$SITE" fetch --quiet origin main --tags
 
 if [[ "$RELEASE_ROLE" == bootstrapPredecessor ]]; then

@@ -3,7 +3,9 @@ import { EditorView } from "@codemirror/view";
 import { TextLanguageRegistry } from "./TextLanguageRegistry.js";
 import { textDocumentConfigurationMethods } from "./TextDocumentEditorConfiguration.js";
 import { textDocumentEditingMethods } from "./TextDocumentEditingLifecycle.js";
-import { emptyVocabulary } from "./TextDocumentEditorSupport.js";
+import { storedText } from "./TextDocumentProse.js";
+import { emptyVocabulary, readsMarkdown } from "./TextDocumentEditorSupport.js";
+import { textDocumentFormattingMethods } from "./TextDocumentFormatting.js";
 import { textDocumentTransactionMethods } from "./TextDocumentTransactionLifecycle.js";
 import { textDocumentViewportMethods } from "./TextDocumentViewportLifecycle.js";
 
@@ -16,6 +18,10 @@ export class TextDocumentEditor {
     this.editableCompartment = new Compartment();
     this.readOnlyCompartment = new Compartment();
     this.wrapCompartment = new Compartment();
+    this.presentationCompartment = new Compartment();
+    this.displayMode = "automatic";
+    this.viewModeRequest = 0;
+    this.readingScrollRequest = 0;
     this.refreshPreviewEffect = StateEffect.define();
     this.profile = { kind: "markdown" };
     this.vocabulary = emptyVocabulary;
@@ -34,7 +40,6 @@ export class TextDocumentEditor {
     this.visibleGeneration = 0;
     this.localRenderToken = 0;
     this.lastError = null;
-    this.standaloneMermaidSourceRevealed = false;
     this.view = new EditorView({
       parent,
       state: this.createState("", this.profile, [], false, this.vocabulary),
@@ -45,7 +50,11 @@ export class TextDocumentEditor {
     this.initializeViewport();
   }
   get source() {
-    return this.view.state.sliceDoc(0, this.view.state.doc.length);
+    return storedText(this.view.state);
+  }
+
+  get isMarkdown() {
+    return this.displayMode !== "source" && readsMarkdown(this.profile);
   }
 
   get engines() {
@@ -61,4 +70,5 @@ Object.defineProperties(TextDocumentEditor.prototype, {
   ...textDocumentTransactionMethods,
   ...textDocumentViewportMethods,
   ...textDocumentEditingMethods,
+  ...textDocumentFormattingMethods,
 });

@@ -11,6 +11,7 @@ from .schema import (
     HOT_FAILURE,
     LOCALIZED_KEYS,
     MENU_KEYS,
+    SVG_SECURITY,
     localized,
 )
 from .validator import validate
@@ -73,7 +74,7 @@ def self_test() -> None:
         expected = {key: localized(strings, key, "ru") for key in LOCALIZED_KEYS}
         failure = expected["error.prepare_image"]
         receipt = {
-            "schemaVersion": 3,
+            "schemaVersion": 4,
             "language": "ru",
             "menuTitles": [expected[key] for key in MENU_KEYS],
             "viewerStages": [
@@ -131,6 +132,19 @@ def self_test() -> None:
                     ),
                 },
             ],
+            "svgSecurity": {
+                "fileName": SVG_SECURITY,
+                "model": model("presented", visible=SVG_SECURITY),
+                "siblingStyle": "rgb(17, 101, 203)",
+                "authoredScript": "executed",
+                "interactionCount": 1,
+                "networkControlResult": "loaded",
+                "networkResult": "blocked",
+                "topLevelProtocol": "oneview-svg:",
+                "windowAccessibility": element(
+                    "viewer.window", "AXWindow", {SVG_SECURITY}
+                ),
+            },
             "settingsTabs": [
                 {
                     "name": "viewing",
@@ -217,6 +231,12 @@ def self_test() -> None:
                     viewerContentSize={"width": 1, "height": 1}
                 ),
             ),
+            (
+                "a reserved header shrinking the fixture viewport",
+                lambda value: value["viewerStages"][2].update(
+                    viewerContentSize={"width": 640, "height": 404}
+                ),
+            ),
             ("a missing Settings tab", lambda value: value["settingsTabs"].pop()),
             (
                 "another Settings value",
@@ -235,6 +255,28 @@ def self_test() -> None:
                 lambda value: value["viewerStages"][3].update(
                     viewerContentSize={"width": 600, "height": 300}
                 ),
+            ),
+            (
+                "missing SVG security evidence",
+                lambda value: value.update(svgSecurity={}),
+            ),
+            (
+                "an unreachable SVG network control",
+                lambda value: value["svgSecurity"].update(
+                    networkControlResult="blocked"
+                ),
+            ),
+            (
+                "an allowed SVG network request",
+                lambda value: value["svgSecurity"].update(networkResult="loaded"),
+            ),
+            (
+                "a missing SVG sibling style",
+                lambda value: value["svgSecurity"].update(siblingStyle=""),
+            ),
+            (
+                "a successful SVG top-level escape",
+                lambda value: value["svgSecurity"].update(topLevelProtocol="https:"),
             ),
             (
                 "missing Help evidence",

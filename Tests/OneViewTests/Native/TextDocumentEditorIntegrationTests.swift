@@ -199,4 +199,49 @@ struct TextDocumentEditorIntegrationTests {
         }
         #expect(try await currentSource(in: webView) == checkedSource)
     }
+
+    @Test("Typing above a rendered Mermaid block keeps its live preview widget without re-rendering")
+    func typingAboveMermaidDiagramPreservesLiveWidgetAndSkipsRedundantRender() async throws {
+        let source = "# Notes\n\nParagraph\n\n```mermaid\nflowchart LR\n A[Start] --> B[Done]\n```\n"
+        let document = EditableTextDocument(
+            url: temporaryURL(extension: "md"),
+            format: .markdown,
+            source: source
+        )
+        let (window, webView) = try await MermaidDiagramIntegrationHarness.hostedWindow(for: document)
+        defer { window.orderOut(nil) }
+        _ = try await MermaidDiagramIntegrationHarness.waitForState(
+            webView,
+            description: "initial Mermaid render"
+        ) { $0.source == source && $0.engines == ["beautiful"] }
+
+        let before = try await MermaidDiagramIntegrationHarness.callAsync(
+            webView,
+            """
+            const state = window.OneViewDocumentBridge.inspect();
+            window.OneViewDocumentBridge.revealSource(0);
+            return String(state.renderer.renderCount);
+            """
+        )
+        try focusEditor(in: webView)
+        try sendKey("!", keyCode: 0, to: webView)
+        let edited = "!# Notes\n\nParagraph\n\n```mermaid\nflowchart LR\n A[Start] --> B[Done]\n```\n"
+        try await waitUntil("Swift source receives heading prefix edit") {
+            document.source == edited
+        }
+
+        let afterImmediate = try await MermaidDiagramIntegrationHarness.callAsync(
+            webView,
+            """
+            const diagram = document.querySelector('.oneview-diagram');
+            const svg = diagram?.shadowRoot?.querySelector('svg');
+            const state = window.OneViewDocumentBridge.inspect();
+            return JSON.stringify({
+              hasDiagram: Boolean(diagram && svg),
+              renderCount: String(state.renderer.renderCount),
+            });
+            """
+        )
+        #expect(afterImmediate == #"{"hasDiagram":true,"renderCount":"\#(before)"}"#)
+    }
 }

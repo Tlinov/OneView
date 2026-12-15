@@ -11,5 +11,20 @@
   "signingTeamIdentifier": "M94V58FCVP",
   "sparkleVersion": "2.9.6",
   "sparkleFeedURL": "https://amirtlinov.github.io/OneView-Releases/appcast.xml",
-  "releaseRepository": "AmirTlinov/OneView-Releases"
+  "releaseRepository": "AmirTlinov/OneView-Releases",
+  "svgSecurityContract": {
+    "distributionBoundary": "developerIDWithoutAppSandbox",
+    "authoredJavaScriptPolicy": "enabled",
+    "networkRequestPolicy": "blocked",
+    "topLevelNavigationPolicy": "isolatedDocumentOnly",
+    "websiteDataStore": "nonPersistent",
+    "webKitBackgroundCompatibility": "drawsBackgroundKVC",
+    "reviewTriggers": [
+      "minimumSystemVersionChanged",
+      "webKitSDKChanged",
+      "appSandboxRequired",
+      "authoredSVGJavaScriptPolicyChanged",
+      "releaseTrustBoundaryChanged"
+    ]
+  }
 }

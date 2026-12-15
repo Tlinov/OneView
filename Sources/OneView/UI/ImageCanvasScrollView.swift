@@ -1,13 +1,38 @@
 import AppKit
+import QuartzCore
+
+@MainActor
+private final class MagnificationDisplayLinkTarget: NSObject {
+    weak var owner: ImageCanvasScrollView?
+
+    init(owner: ImageCanvasScrollView) {
+        self.owner = owner
+    }
+
+    @objc func displayLinkDidFire(_ displayLink: CADisplayLink) {
+        guard let owner else {
+            displayLink.invalidate()
+            return
+        }
+        owner.flushMagnificationGesture()
+    }
+}
 
 @MainActor
 protocol ImageCanvasWindowTargetResponding: AnyObject {
-    func imageCanvasWindowTargetDidChange(isActive: Bool)
+    func imageCanvasWindowSurfaceTransitionDidChange(
+        _ change: ImageCanvasWindowSurfaceTransitionChange
+    )
 }
 
 @MainActor
 protocol ImageCanvasDocumentScaling: AnyObject {
     func imageCanvasSetMagnification(_ magnification: CGFloat, centeredAt point: CGPoint)
+}
+
+@MainActor
+protocol ImageCanvasRotatable: AnyObject {
+    func imageCanvasSetQuarterTurns(_ quarterTurns: Int)
 }
 
 enum CanvasContentScalingMode {
@@ -21,7 +46,19 @@ package final class ImageCanvasScrollView: NSScrollView, CommandScrollZoomTarget
         case custom
     }
 
-    var imagePointSize: CGSize = .zero
+    var baseImagePointSize: CGSize = .zero
+    var isApplyingInternalPointSize = false
+    var imagePointSize: CGSize = .zero {
+        didSet {
+            if !isApplyingInternalPointSize {
+                baseImagePointSize = imagePointSize
+            }
+        }
+    }
+
+    package internal(set) var quarterTurns: Int = 0
+    var rotationChanged: ((Int) -> Void)?
+    var rotationGesture = RotationGestureAccumulator()
     var contentScalingMode = CanvasContentScalingMode.scrollViewMagnification {
         didSet {
             guard contentScalingMode != oldValue else { return }
@@ -35,6 +72,7 @@ package final class ImageCanvasScrollView: NSScrollView, CommandScrollZoomTarget
     }
 
     var windowScaler = ViewerWindowScaler.inert
+    var singleClick: () -> Void = {}
     var magnificationChanged: (CGFloat) -> Void = { _ in }
     var backingScaleChanged: (CGFloat) -> Void = { _ in }
     var navigateHorizontally: (NavigationDirection) -> Void = { _ in }
@@ -49,11 +87,20 @@ package final class ImageCanvasScrollView: NSScrollView, CommandScrollZoomTarget
     var presentationMagnification: CGFloat = 1
     var magnificationMode: MagnificationMode = .fitted
     var windowTarget: ImageCanvasWindowTarget?
+    var windowTargetRevision: UInt64 = 0
     var magnificationGesture = MagnificationGestureAccumulator()
+    var pendingMagnificationGestureFactor: CGFloat = 1
+    var pendingMagnificationGestureCenter: CGPoint?
+    var magnificationDisplayLink: CADisplayLink?
+    var magnificationGestureIsActive = false
+    var deferredWindowZoomState: ImageCanvasDeferredWindowZoomState?
+    var deferredWindowZoomRevision: UInt64 = 0
+    var deferredWindowCommitTask: Task<Void, Never>?
+    private lazy var magnificationDisplayLinkTarget =
+        MagnificationDisplayLinkTarget(owner: self)
     private let commandScrollZoom = CommandScrollZoom()
     var scrollGestureRouter = MediaScrollGestureRouter()
     var pendingMagnificationNotification = false
-    var deferredMagnificationState = ImageCanvasDeferredMagnificationState()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -84,7 +131,11 @@ package final class ImageCanvasScrollView: NSScrollView, CommandScrollZoomTarget
 
     override package func layout() {
         super.layout()
-        synchronizeDeferredLayoutOwner()
+        if let state = deferredWindowZoomState {
+            if documentView.map(ObjectIdentifier.init) != state.owner {
+                cancelDeferredWindowZoom()
+            }
+        }
         reconcileWindowTargetViewport()
         if magnificationMode == .fitted, imagePointSize != .zero {
             applyFittedMagnification(viewport: windowTargetViewport)
@@ -104,12 +155,47 @@ package final class ImageCanvasScrollView: NSScrollView, CommandScrollZoomTarget
     }
 
     override package func magnify(with event: NSEvent) {
-        let center = documentView?.convert(event.locationInWindow, from: nil)
+        let center = documentPoint(for: event)
         handleMagnificationGesture(
             phase: event.phase,
             magnification: event.magnification,
             centeredAt: center
         )
+    }
+
+    override package func smartMagnify(with event: NSEvent) {
+        toggleActualSize(centeredAt: documentPoint(for: event))
+    }
+
+    override package func rotate(with event: NSEvent) {
+        handleRotationGesture(
+            phase: event.phase,
+            rotation: CGFloat(event.rotation)
+        )
+    }
+
+    func handleRotationGesture(
+        phase: NSEvent.Phase,
+        rotation: CGFloat
+    ) {
+        guard let direction = rotationGesture.consume(
+            phase: phase,
+            rotation: rotation
+        ) else { return }
+        switch direction {
+        case .counterClockwise:
+            rotateLeft()
+        case .clockwise:
+            rotateRight()
+        }
+    }
+
+    func documentPoint(for event: NSEvent) -> CGPoint? {
+        guard let documentView,
+              event.window != nil || event.locationInWindow != .zero
+        else { return nil }
+        let point = documentView.convert(event.locationInWindow, from: nil)
+        return documentView.bounds.contains(point) ? point : nil
     }
 
     func handleMagnificationGesture(
@@ -118,18 +204,70 @@ package final class ImageCanvasScrollView: NSScrollView, CommandScrollZoomTarget
         centeredAt point: CGPoint?
     ) {
         if phase.contains(.began) {
-            beginDeferredDocumentMagnification()
+            magnificationGestureIsActive = true
+            resumeDeferredWindowZoom()
+            beginMagnificationDisplayPacing()
         }
         let factor = magnificationGesture.consume(
             phase: phase,
             magnification: magnification
         )
         if let factor {
-            zoom(by: factor, centeredAt: point)
+            if phase.contains(.began) {
+                // Commit the first useful packet immediately. Subsequent raw
+                // packets are collapsed to one geometry commit per display so
+                // WebKit never accumulates invisible resize work behind the
+                // user's fingers.
+                zoom(by: factor, centeredAt: point)
+            } else {
+                enqueueMagnificationGesture(factor: factor, centeredAt: point)
+            }
         }
         if phase.contains(.ended) || phase.contains(.cancelled) {
-            endDeferredDocumentMagnification()
+            flushMagnificationGesture()
+            endMagnificationDisplayPacing()
+            magnificationGestureIsActive = false
+            confirmAndCommitDeferredWindowZoom()
+            if let canvas = documentView as? SVGCanvasView { canvas.staticDrawing.update(in: canvas) }
         }
+    }
+
+    private func beginMagnificationDisplayPacing() {
+        pendingMagnificationGestureFactor = 1
+        pendingMagnificationGestureCenter = nil
+        guard magnificationDisplayLink == nil else { return }
+        let link = displayLink(
+            target: magnificationDisplayLinkTarget,
+            selector: #selector(MagnificationDisplayLinkTarget.displayLinkDidFire(_:))
+        )
+        link.add(to: .main, forMode: .common)
+        magnificationDisplayLink = link
+    }
+
+    private func enqueueMagnificationGesture(factor: CGFloat, centeredAt point: CGPoint?) {
+        pendingMagnificationGestureFactor = min(
+            max(pendingMagnificationGestureFactor * factor, 0.1),
+            10
+        )
+        if let point {
+            pendingMagnificationGestureCenter = point
+        }
+    }
+
+    func flushMagnificationGesture() {
+        let factor = pendingMagnificationGestureFactor
+        guard abs(factor - 1) >= 0.002 else { return }
+        let center = pendingMagnificationGestureCenter
+        pendingMagnificationGestureFactor = 1
+        pendingMagnificationGestureCenter = nil
+        zoom(by: factor, centeredAt: center)
+    }
+
+    private func endMagnificationDisplayPacing() {
+        magnificationDisplayLink?.invalidate()
+        magnificationDisplayLink = nil
+        pendingMagnificationGestureFactor = 1
+        pendingMagnificationGestureCenter = nil
     }
 
     func consumeCommandScroll(_ event: NSEvent) -> Bool {
@@ -143,6 +281,14 @@ package final class ImageCanvasScrollView: NSScrollView, CommandScrollZoomTarget
 
     override package func scrollWheel(with event: NSEvent) {
         if consumeCommandScroll(event) { return }
+        if let factor = MouseWheelZoomPolicy.factor(
+            for: event,
+            allowsUnmodifiedDiscreteWheel: navigatePagesVertically == nil
+        ) {
+            scrollGestureRouter.reset()
+            zoom(by: factor, centeredAt: documentPoint(for: event))
+            return
+        }
         switch routeScrollGesture(event) {
         case .viewport:
             super.scrollWheel(with: event)

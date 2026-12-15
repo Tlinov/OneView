@@ -37,7 +37,19 @@ struct ViewerWindowSizingPolicy {
         )
     }
 
-    func fittedTextDocumentContentSize(availableContentSize: CGSize) -> CGSize {
+    func fittedTextDocumentContentSize(
+        availableContentSize: CGSize,
+        viewMode: TextDocumentViewMode = .automatic,
+        sourceWindowSize: CGSize? = nil
+    ) -> CGSize {
+        if viewMode == .source {
+            // About 96 monospaced columns at 15 pt, including space for line numbers.
+            let size = sourceWindowSize ?? CGSize(width: 944, height: Self.preferredTextPageHeight)
+            return CGSize(
+                width: min(size.width, max(1, availableContentSize.width)),
+                height: min(size.height, max(1, availableContentSize.height))
+            )
+        }
         let preferredSize = CGSize(
             width: Self.preferredTextPageHeight * Self.a4PortraitRatio,
             height: Self.preferredTextPageHeight
@@ -67,13 +79,11 @@ struct ViewerWindowSizingPolicy {
 
         let minimumWidth = min(max(1, minimumFrameSize.width), visibleFrame.width)
         let minimumHeight = min(max(1, minimumFrameSize.height), visibleFrame.height)
-        let effectiveMagnification = max(
-            magnification,
-            minimumMagnification(
-                fittedFrameSize: fittedFrameSize,
-                minimumFrameSize: CGSize(width: minimumWidth, height: minimumHeight)
-            )
+        let minimumWindowMagnification = minimumMagnification(
+            fittedFrameSize: fittedFrameSize,
+            minimumFrameSize: CGSize(width: minimumWidth, height: minimumHeight)
         )
+        let effectiveMagnification = max(magnification, minimumWindowMagnification)
         return constrainedFrame(
             size: CGSize(
                 width: fittedFrameSize.width * effectiveMagnification,
@@ -97,16 +107,6 @@ struct ViewerWindowSizingPolicy {
               maximumFrameSize.width > 0, maximumFrameSize.height > 0
         else { return 1 }
         return max(
-            maximumFrameSize.width / fittedFrameSize.width,
-            maximumFrameSize.height / fittedFrameSize.height
-        )
-    }
-
-    func maximumContainedMagnification(fittedFrameSize: CGSize, maximumFrameSize: CGSize) -> CGFloat {
-        guard fittedFrameSize.width > 0, fittedFrameSize.height > 0,
-              maximumFrameSize.width > 0, maximumFrameSize.height > 0
-        else { return 1 }
-        return min(
             maximumFrameSize.width / fittedFrameSize.width,
             maximumFrameSize.height / fittedFrameSize.height
         )
@@ -162,7 +162,7 @@ struct ViewerWindowSizingPolicy {
         return magnification
     }
 
-    private func constrainedFrame(_ frame: CGRect, visibleFrame: CGRect) -> CGRect {
+    func constrainedFrame(_ frame: CGRect, visibleFrame: CGRect) -> CGRect {
         let origin = CGPoint(
             x: min(
                 max(frame.minX, visibleFrame.minX),

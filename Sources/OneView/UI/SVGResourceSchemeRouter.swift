@@ -9,12 +9,12 @@ final class SVGResourceSchemeRouter: NSObject, WKURLSchemeHandler, @unchecked Se
     private var handlers: [String: SVGResourceSchemeHandler] = [:]
 
     func register(_ handler: SVGResourceSchemeHandler) {
-        guard let host = handler.presentationURL.host else { return }
+        guard let host = handler.sourceURL.host else { return }
         lock.withLock { handlers[host] = handler }
     }
 
     func retire(_ handler: SVGResourceSchemeHandler) {
-        guard let host = handler.presentationURL.host else { return }
+        guard let host = handler.sourceURL.host else { return }
         let removed = lock.withLock {
             guard handlers[host] === handler else { return false }
             handlers.removeValue(forKey: host)
@@ -26,7 +26,7 @@ final class SVGResourceSchemeRouter: NSObject, WKURLSchemeHandler, @unchecked Se
     }
 
     func containsRoute(for handler: SVGResourceSchemeHandler) -> Bool {
-        guard let host = handler.presentationURL.host else { return false }
+        guard let host = handler.sourceURL.host else { return false }
         return lock.withLock { handlers[host] === handler }
     }
 

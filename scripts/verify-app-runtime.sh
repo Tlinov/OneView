@@ -7,6 +7,8 @@ APP="${1:?path to OneView.app is required}"
 EXPECTED="${APP:A}/Contents/MacOS/OneView"
 PRODUCTION_HOME="${HOME:A}"
 TEMPORARY_ROOT="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/oneview-runtime.XXXXXX")"
+NETWORK_PROBE_PID=""
+NETWORK_PROBE_URL=""
 
 path_fingerprint() {
     local path="$1"
@@ -58,8 +60,45 @@ terminate_candidate() {
     /bin/kill -KILL "${pids[@]}" 2>/dev/null || true
 }
 
+stop_network_probe() {
+    [[ -z "$NETWORK_PROBE_PID" ]] || {
+        /bin/kill -TERM "$NETWORK_PROBE_PID" 2>/dev/null || true
+        wait "$NETWORK_PROBE_PID" 2>/dev/null || true
+        NETWORK_PROBE_PID=""
+    }
+}
+
+start_network_probe() {
+    local port_file="$TEMPORARY_ROOT/network-probe.port"
+    local log_file="$TEMPORARY_ROOT/network-probe.log"
+    /usr/bin/python3 "$ROOT/scripts/runtime-network-probe.py" \
+        "$port_file" >"$log_file" 2>&1 &
+    NETWORK_PROBE_PID="$!"
+    for _ in {1..100}; do
+        [[ ! -s "$port_file" ]] || break
+        /bin/kill -0 "$NETWORK_PROBE_PID"
+        /bin/sleep 0.02
+    done
+    [[ -s "$port_file" ]] || {
+        print -u2 "runtime network probe did not start: $(<"$log_file")"
+        return 1
+    }
+    local port="$(<"$port_file")"
+    [[ "$port" == <-> && "$port" -gt 0 && "$port" -le 65535 ]] || {
+        print -u2 "runtime network probe returned an invalid port: $port"
+        return 1
+    }
+    NETWORK_PROBE_URL="http://127.0.0.1:$port/oneview-runtime-network-probe"
+    [[ "$(/usr/bin/curl --fail --silent --show-error "$NETWORK_PROBE_URL")" \
+        == oneview-network-probe ]] || {
+        print -u2 "runtime network probe is not reachable"
+        return 1
+    }
+}
+
 cleanup() {
     terminate_candidate
+    stop_network_probe
     /bin/rm -rf "$TEMPORARY_ROOT"
 }
 trap cleanup EXIT HUP INT TERM
@@ -95,6 +134,7 @@ verify_isolated_launch() {
         --env "CFFIXED_USER_HOME=$temporary_home" \
         --env "ONEVIEW_RUNTIME_VERIFICATION=1" \
         --env "ONEVIEW_RUNTIME_VERIFICATION_OUTPUT=$receipt" \
+        --env "ONEVIEW_RUNTIME_VERIFICATION_NETWORK_URL=$NETWORK_PROBE_URL" \
         "$APP" --args --verify-installed-runtime \
         -AppleLanguages "($language)" -AppleLocale "$locale"
 
@@ -149,6 +189,11 @@ verify_isolated_launch() {
         print -u2 "runtime verification did not receive its environment intent for $language"
         return 1
     }
+    print -r -- "$environment" | /usr/bin/grep -Fq \
+        "ONEVIEW_RUNTIME_VERIFICATION_NETWORK_URL=$NETWORK_PROBE_URL" || {
+        print -u2 "runtime verification did not receive its loopback probe for $language"
+        return 1
+    }
     print -r -- "$actual" | /usr/bin/grep -Fq -- "--verify-installed-runtime" || {
         print -u2 "runtime verification did not receive its explicit launch intent for $language"
         return 1
@@ -168,9 +213,11 @@ verify_isolated_launch() {
     print "Runtime interface verified for AppleLanguages=$language in isolated state"
 }
 
+start_network_probe
 verify_isolated_launch en en_US
 verify_isolated_launch ru ru_RU
 
+stop_network_probe
 trap - EXIT HUP INT TERM
 /bin/rm -rf "$TEMPORARY_ROOT"
 print "Runtime launch verified in English and Russian isolated states: $APP"

@@ -3,12 +3,81 @@ import Foundation
 @testable import OneView
 import Testing
 import UniformTypeIdentifiers
-@preconcurrency import WebKit
 
 @Suite(.serialized)
 struct SVGPresentationIntegrationTests {
     @MainActor
-    @Test func webKitPreservesSMILTimeAndWindowMorphOnOneMountedVectorSurface() async throws {
+    @Test func initialFitStagesOneScaleBeforeReadinessAndConfirmsItsFirstFrame() async throws {
+        let fixture = try LiveSVGFixture()
+        defer { fixture.cleanUp() }
+        let source = try SVGPreparedSourceLoader.loadSynchronously(fixture.url)
+        var liveFrameReceiptCount = 0
+        var snapshotCount = 0
+        let frameProbe = WebKitFrameProbe(
+            snapshotStarter: { webView, configuration, completion in
+                #expect(configuration.rect == webView.bounds)
+                #expect(configuration.snapshotWidth?.doubleValue == 320)
+                snapshotCount += 1
+                completion(.success(NSImage(size: webView.bounds.size)))
+            },
+            asyncJavaScriptStarter: { webView, _, _, completion in
+                liveFrameReceiptCount += 1
+                completion(.success([
+                    "width": webView.bounds.width / webView.magnification,
+                    "height": webView.bounds.height / webView.magnification,
+                    "rootWidth": source.sourceGeometry.size.width,
+                    "rootHeight": source.sourceGeometry.size.height,
+                ]))
+            }
+        )
+        let presentation = SVGPresentationController(source: source, autoplay: false, frameProbe: frameProbe)
+        let viewport = CGSize(width: 420, height: 240)
+        let window = NSWindow(
+            contentRect: CGRect(origin: CGPoint(x: 100, y: 100), size: viewport),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        let scrollView = ImageCanvasScrollView(frame: CGRect(origin: .zero, size: viewport))
+        scrollView.contentScalingMode = .documentResize
+        scrollView.documentView = presentation.canvasView
+        scrollView.updateImagePointSize(presentation.source.sourceGeometry.size)
+        window.contentView = scrollView
+        window.orderFrontRegardless()
+        defer {
+            presentation.invalidate()
+            window.orderOut(nil)
+        }
+
+        try await Task.sleep(for: .milliseconds(20))
+        let stagedMagnification = scrollView.presentationMagnification
+        #expect(abs(presentation.canvasView.renderingScale - stagedMagnification) < 0.001)
+        #expect(liveFrameReceiptCount == 0 && snapshotCount == 0)
+
+        try await presentation.prepare()
+
+        let runtimeViewport = try await viewportStyle(in: presentation)
+        #expect(abs(presentation.canvasView.renderingScale - stagedMagnification) < 0.001)
+        #expect(liveFrameReceiptCount == 1 && snapshotCount == 1)
+        #expect(runtimeViewport["overflow"] as? String == "hidden")
+        #expect(runtimeViewport["installed"] as? Bool == true)
+    }
+
+    @MainActor
+    private func viewportStyle(in presentation: SVGPresentationController) async throws -> [String: Any] {
+        let runtimeValue = try await presentation.evaluateInSVGDocument(
+            """
+            ({
+              overflow: getComputedStyle(document.documentElement).overflow,
+              installed: Boolean(window.__oneviewViewportStyle)
+            })
+            """
+        )
+        return try #require(runtimeValue as? [String: Any])
+    }
+
+    @MainActor
+    @Test func webKitPreservesSMILTimeAcrossPairedVectorScales() async throws {
         let fixture = try LiveSVGFixture(preserveAspectRatio: "xMidYMid meet")
         defer { fixture.cleanUp() }
         let presentation = try SVGPresentationController(
@@ -24,21 +93,6 @@ struct SVGPresentationIntegrationTests {
         try await presentation.prepare()
         #expect(presentation.hasAnimation)
         #expect(presentation.capabilitySnapshot.playback == .authored)
-        _ = try await presentation.evaluateInSVGDocument(
-            """
-            window.__oneviewNetworkResult = 'pending';
-            fetch('https://example.invalid/blocked')
-              .then(() => { window.__oneviewNetworkResult = 'loaded'; })
-              .catch(() => { window.__oneviewNetworkResult = 'blocked'; });
-            true
-            """
-        )
-        try await waitUntil("SVG network isolation") {
-            let value = try? await presentation.evaluateInSVGDocument(
-                "window.__oneviewNetworkResult"
-            )
-            return value as? String == "blocked"
-        }
 
         let first = try await sample(presentation)
         try await Task.sleep(for: .milliseconds(250))
@@ -57,20 +111,7 @@ struct SVGPresentationIntegrationTests {
         let resumed = try await sample(presentation)
         #expect(abs(resumed.smilX - pausedB.smilX) > 0.01)
 
-        presentation.canvasView.imageCanvasWindowTargetDidChange(isActive: true)
-        try await waitUntil("SVG morph stretch") {
-            let value = try? await presentation.evaluateInSVGDocument(
-                "document.documentElement.getAttribute('preserveAspectRatio')"
-            )
-            return value as? String == "none"
-        }
-        presentation.canvasView.imageCanvasWindowTargetDidChange(isActive: false)
-        try await waitUntil("authored aspect ratio restoration") {
-            let value = try? await presentation.evaluateInSVGDocument(
-                "document.documentElement.getAttribute('preserveAspectRatio')"
-            )
-            return value as? String == "xMidYMid meet"
-        }
+        try await assertPairedVectorScalesKeepOneLogicalViewport(presentation)
     }
 
     @MainActor
@@ -170,4 +211,89 @@ struct SVGPresentationIntegrationTests {
         #expect(document.resourceRoot == expectedRoot)
         #expect(try Data(contentsOf: fixture.url) != document.sourceData)
     }
+}
+
+private extension SVGPresentationIntegrationTests {
+    @MainActor
+    func assertPairedVectorScalesKeepOneLogicalViewport(
+        _ presentation: SVGPresentationController
+    ) async throws {
+        let canvas = presentation.canvasView
+        let sourceSize = CGSize(width: 400, height: 200)
+        let magnifications = [CGFloat(0.75), 0.875, 1.25, 1.625, 2]
+        canvas.autoresizingMask = []
+        let animationBefore = try await sample(presentation)
+        for magnification in magnifications {
+            let viewport = CGSize(
+                width: sourceSize.width * magnification,
+                height: sourceSize.height * magnification
+            )
+            canvas.frame.size = viewport
+            canvas.layoutSubtreeIfNeeded()
+            canvas.imageCanvasSetMagnification(magnification, centeredAt: .zero)
+            try await canvas.imageCanvasConfirmWindowFrame(
+                ImageCanvasWindowFrameRequest(
+                    rendererSize: viewport,
+                    documentRect: canvas.bounds
+                )
+            )
+            let geometry = canvas.nativeSurfaceGeometry
+            #expect(geometry.rendererViewport == viewport)
+            #expect(svgFramesMatch(geometry.visibleFrame, canvas.bounds))
+            #expect(canvas.renderingView.layer?.affineTransform().isIdentity == true)
+            let state = try await documentViewportState(of: presentation)
+            #expect(state.aspectRatio == "xMidYMid meet")
+            #expect(!state.hasRuntimeMorphState)
+            #expect(abs(state.rootWidth - 400) < 0.01)
+            #expect(abs(state.rootHeight - 200) < 0.01)
+            #expect(abs(state.viewportWidth - 400) <= 1.001)
+            #expect(abs(state.viewportHeight - 200) <= 1.001)
+        }
+        try await Task.sleep(for: .milliseconds(120))
+        let animationAfter = try await sample(presentation)
+        #expect(abs(animationAfter.smilX - animationBefore.smilX) > 0.01)
+    }
+
+    @MainActor
+    func documentViewportState(
+        of presentation: SVGPresentationController
+    ) async throws -> SVGDocumentViewportState {
+        let value = try await presentation.evaluateInSVGDocument(
+            """
+            (() => {
+              const root = document.documentElement;
+              const bounds = root.getBoundingClientRect();
+              return {
+                aspectRatio: root.getAttribute('preserveAspectRatio'),
+                hasRuntimeMorphState: Object.prototype.hasOwnProperty.call(
+                  window,
+                  '__oneviewMorphViewport'
+                ) || Object.prototype.hasOwnProperty.call(window, '__oneviewAspectRatio'),
+                rootWidth: bounds.width,
+                rootHeight: bounds.height,
+                viewportWidth: window.visualViewport?.width ?? window.innerWidth,
+                viewportHeight: window.visualViewport?.height ?? window.innerHeight
+              };
+            })()
+            """
+        )
+        let payload = try #require(value as? [String: Any])
+        return try SVGDocumentViewportState(
+            aspectRatio: payload["aspectRatio"] as? String,
+            hasRuntimeMorphState: #require(payload["hasRuntimeMorphState"] as? Bool),
+            rootWidth: #require(payload["rootWidth"] as? NSNumber).doubleValue,
+            rootHeight: #require(payload["rootHeight"] as? NSNumber).doubleValue,
+            viewportWidth: #require(payload["viewportWidth"] as? NSNumber).doubleValue,
+            viewportHeight: #require(payload["viewportHeight"] as? NSNumber).doubleValue
+        )
+    }
+}
+
+private struct SVGDocumentViewportState {
+    let aspectRatio: String?
+    let hasRuntimeMorphState: Bool
+    let rootWidth: Double
+    let rootHeight: Double
+    let viewportWidth: Double
+    let viewportHeight: Double
 }

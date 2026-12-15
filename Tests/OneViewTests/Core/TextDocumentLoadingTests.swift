@@ -11,10 +11,10 @@ struct TextDocumentLoadingTests {
         try Data("# Placeholder".utf8).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
         let task = Task {
-            try await TextDocumentLoader.load(
+            try await TextDocumentLoader.loadDocument(
                 url,
                 readSource: reader.read,
-                decodeSource: decoder.decode
+                decodeText: decoder.decode
             )
         }
         try await waitUntil { await reader.hasStarted }
@@ -36,7 +36,7 @@ struct TextDocumentLoadingTests {
         try Data([0x00, 0x01, 0x02, 0x03, 0x7F, 0x80]).write(to: url)
 
         await #expect(throws: CocoaError.self) {
-            try await TextDocumentLoader.load(url)
+            try await TextDocumentLoader.loadDocument(url)
         }
     }
 
@@ -121,6 +121,7 @@ private actor GatedTextDataReader {
         }
         try Task.checkCancellation()
         return .snapshot(StableFileContentSnapshot(
+            url: url,
             data: data,
             fingerprint: FileContentFingerprint.make(for: url)
         ))
@@ -154,10 +155,10 @@ private final class DecodeSourceProbe: @unchecked Sendable {
         return count
     }
 
-    func decode(_ data: Data) throws -> String {
+    func decode(_ data: Data) throws -> TextDocumentLoader.DecodedText {
         lock.lock()
         count += 1
         lock.unlock()
-        return String(bytes: data, encoding: .utf8) ?? ""
+        return try TextDocumentLoader.decodedText(from: data)
     }
 }

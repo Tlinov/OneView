@@ -47,7 +47,7 @@ struct OneViewHotFailureAccessibilityTests {
                 && imageView.assetURL == committedURL
                 && imageView.layer?.contents != nil
         }
-        delegate.application(application, open: [failingURL])
+        viewer.open(failingURL)
         try await waitUntil {
             guard case let .presented(asset, .raster) = viewer.state else { return false }
             return asset.url == committedURL

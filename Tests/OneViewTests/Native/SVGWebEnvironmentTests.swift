@@ -31,7 +31,7 @@ struct SVGWebEnvironmentTests {
 
         #expect(firstView.configuration.websiteDataStore === secondView.configuration.websiteDataStore)
         #expect(firstView.configuration.userContentController !== secondView.configuration.userContentController)
-        #expect(first.handler.presentationURL.host != second.handler.presentationURL.host)
+        #expect(first.handler.sourceURL.host != second.handler.sourceURL.host)
         #expect(firstView.configuration.defaultWebpagePreferences.allowsContentJavaScript)
         #expect(!secondView.configuration.defaultWebpagePreferences.allowsContentJavaScript)
         #expect(environment.containsRoute(for: first.handler))
@@ -56,7 +56,7 @@ struct SVGWebEnvironmentTests {
             defer: false
         )
         window.contentView = host
-        NativeEvidenceApplication.present(window)
+        NativeTestApplication.present(window)
         defer {
             host.mount(nil)
             window.orderOut(nil)

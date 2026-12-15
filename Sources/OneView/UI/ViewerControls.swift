@@ -2,17 +2,19 @@ import Foundation
 
 @MainActor
 package final class ViewerControls: ObservableObject {
-    package enum Command {
+    package enum Command: Equatable {
         case fit
         case actualSize
         case zoomIn
         case zoomOut
+        case rotateLeft
+        case rotateRight
 
         package var zoomFactor: CGFloat? {
             switch self {
             case .zoomIn: 1.25
             case .zoomOut: 0.8
-            case .fit, .actualSize: nil
+            case .fit, .actualSize, .rotateLeft, .rotateRight: nil
             }
         }
     }

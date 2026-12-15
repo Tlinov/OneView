@@ -3,8 +3,8 @@ import OneView
 
 @MainActor
 final class OneViewMenuController: NSObject, NSMenuItemValidation {
-    let viewer: ViewerModel
-    let controls: ViewerControls
+    private let resolveViewer: @MainActor () -> ViewerModel
+    private let resolveControls: @MainActor () -> ViewerControls
     let recentDocuments: RecentDocumentsStore
     let updates: any OneViewUpdateChecking
     let presentSettings: @MainActor () -> Void
@@ -14,9 +14,19 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
     let sendApplicationAction: @MainActor (Selector, Any?, Any?) -> Bool
     var recentMenuItem: NSMenuItem?
 
+    var viewer: ViewerModel {
+        resolveViewer()
+    }
+
+    var controls: ViewerControls {
+        resolveControls()
+    }
+
     init(
         viewer: ViewerModel,
         controls: ViewerControls,
+        activeViewer: (@MainActor () -> ViewerModel)? = nil,
+        activeControls: (@MainActor () -> ViewerControls)? = nil,
         recentDocuments: RecentDocumentsStore = .shared,
         updates: (any OneViewUpdateChecking)? = nil,
         presentSettings: @escaping @MainActor () -> Void = {},
@@ -27,8 +37,8 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
             NSApp.sendAction($0, to: $1, from: $2)
         }
     ) {
-        self.viewer = viewer
-        self.controls = controls
+        resolveViewer = activeViewer ?? { viewer }
+        resolveControls = activeControls ?? { controls }
         self.recentDocuments = recentDocuments
         self.updates = updates ?? UnavailableUpdateChecker.shared
         self.presentSettings = presentSettings
@@ -53,18 +63,23 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         if menuItem === recentMenuItem {
             return !recentDocuments.urls.isEmpty
         }
+        if let validation = validateReadingCommand(menuItem) ?? validateDocumentCommand(menuItem.action) {
+            return validation
+        }
         return switch menuItem.action {
-        case #selector(previous): viewer.canShowPrevious && viewer.allowsMediaArrowShortcuts
-        case #selector(next): viewer.canShowNext && viewer.allowsMediaArrowShortcuts
-        case #selector(previousFrame): viewer.canShowPreviousFrame
-        case #selector(nextFrame): viewer.canShowNextFrame
+        case #selector(previous): viewer.canShowPrevious && !activeInputOwnsKeys
+        case #selector(next): viewer.canShowNext && !activeInputOwnsKeys
+        case #selector(previousFrame): viewer.canShowPreviousFrame && !activeInputOwnsKeys
+        case #selector(nextFrame): viewer.canShowNextFrame && !activeInputOwnsKeys
         case #selector(togglePlayback): viewer.canTogglePlayback
         case #selector(save): viewer.canSaveTextDocument
         case #selector(checkForUpdates): updates.canCheckForUpdates
-        case #selector(revealInFinder), #selector(renameFile), #selector(moveFileToTrash):
-            viewer.selectedAsset != nil
         default: true
         }
+    }
+
+    var activeInputOwnsKeys: Bool {
+        ViewerInputFocus.ownsKeys(applicationKeyWindow()?.firstResponder)
     }
 
     private func applicationMenu() -> NSMenu {
@@ -120,6 +135,7 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         )
         menu.addItem(trash)
         menu.addItem(.separator())
+        menu.addItem(item(OneViewL10n.string("pdf.print"), action: #selector(printPDF), key: "p"))
         menu.addItem(item(OneViewL10n.string("menu.file.close"), action: #selector(closeWindow), key: "w"))
         return menu
     }
@@ -151,13 +167,21 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         controlSelectAll.isAlternate = true
         menu.addItem(controlSelectAll)
         menu.addItem(.separator())
-        let find = responderItem(
+        let find = item(
             OneViewL10n.string("menu.edit.find"),
-            action: #selector(NSResponder.performTextFinderAction(_:)),
+            action: #selector(findInDocument),
             key: "f"
         )
         find.tag = NSTextFinder.Action.showFindInterface.rawValue
         menu.addItem(find)
+        menu.addItem(item(OneViewL10n.string("pdf.next_match"), action: #selector(findNext), key: "g"))
+        menu.addItem(item(
+            OneViewL10n.string("pdf.previous_match"),
+            action: #selector(findPrevious),
+            key: "g",
+            modifiers: [.command, .shift]
+        ))
+        menu.addItem(item(OneViewL10n.string("text.copy_displayed"), action: #selector(copyDisplayedText)))
         return menu
     }
 
@@ -179,13 +203,13 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
             OneViewL10n.string("menu.view.previous_page_frame"),
             action: #selector(previousFrame),
             key: arrowKey(NSUpArrowFunctionKey),
-            modifiers: [.option]
+            modifiers: []
         ))
         menu.addItem(item(
             OneViewL10n.string("menu.view.next_page_frame"),
             action: #selector(nextFrame),
             key: arrowKey(NSDownArrowFunctionKey),
-            modifiers: [.option]
+            modifiers: []
         ))
         menu.addItem(item(
             OneViewL10n.string("menu.view.play_pause"),
@@ -202,7 +226,17 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         optionSpacePlayback.isAlternate = true
         menu.addItem(optionSpacePlayback)
         menu.addItem(.separator())
+        menu.addItem(item(OneViewL10n.string("text.view_source"), action: #selector(toggleTextSource)))
         addZoomItems(to: menu)
+        menu.addItem(item(OneViewL10n.string("pdf.fit_width"), action: #selector(fitWidth), key: "2"))
+        menu.addItem(item(OneViewL10n.string("pdf.fit_text"), action: #selector(fitTextColumn), key: "3"))
+        menu.addItem(item(
+            OneViewL10n.string("pdf.go_to_page_or_section"),
+            action: #selector(goToPDFPageOrSection),
+            key: "j"
+        ))
+        menu.addItem(item(OneViewL10n.string("pdf.back"), action: #selector(pdfBack), key: "["))
+        menu.addItem(item(OneViewL10n.string("pdf.forward"), action: #selector(pdfForward), key: "]"))
         menu.addItem(.separator())
         menu.addItem(item(OneViewL10n.string("menu.view.toggle_chrome"), action: #selector(toggleChrome), key: "i"))
         menu.addItem(item(
@@ -227,12 +261,15 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         shiftedZoomIn.isAlternate = true
         menu.addItem(shiftedZoomIn)
         menu.addItem(item(OneViewL10n.string("menu.view.zoom_out"), action: #selector(zoomOut), key: "-"))
+        menu.addItem(item(OneViewL10n.string("menu.view.rotate_left"), action: #selector(rotateLeft), key: "l"))
+        menu.addItem(item(OneViewL10n.string("menu.view.rotate_right"), action: #selector(rotateRight), key: "r"))
     }
 
     private func windowMenu() -> NSMenu {
         let menu = NSMenu(title: OneViewL10n.string("menu.window"))
         menu.addItem(item(OneViewL10n.string("menu.window.minimize"), action: #selector(minimize), key: "m"))
         menu.addItem(item(OneViewL10n.string("menu.window.zoom"), action: #selector(zoomWindow)))
+        NSApp?.windowsMenu = menu
         return menu
     }
 
@@ -245,14 +282,16 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         ))
         return menu
     }
+}
 
-    private func menuItem(title: String, submenu: NSMenu) -> NSMenuItem {
+private extension OneViewMenuController {
+    func menuItem(title: String, submenu: NSMenu) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.submenu = submenu
         return item
     }
 
-    private func item(
+    func item(
         _ title: String,
         action: Selector,
         key: String = "",
@@ -264,7 +303,7 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         return item
     }
 
-    private func responderItem(
+    func responderItem(
         _ title: String,
         action: Selector,
         key: String,
@@ -276,7 +315,7 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         return item
     }
 
-    private func actionBelongsToApplication(_ action: Selector) -> Bool {
+    func actionBelongsToApplication(_ action: Selector) -> Bool {
         [
             #selector(NSApplication.hide(_:)),
             #selector(NSApplication.hideOtherApplications(_:)),
@@ -285,7 +324,7 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         ].contains(action)
     }
 
-    private func arrowKey(_ functionKey: Int) -> String {
+    func arrowKey(_ functionKey: Int) -> String {
         UnicodeScalar(functionKey).map(String.init) ?? ""
     }
 }

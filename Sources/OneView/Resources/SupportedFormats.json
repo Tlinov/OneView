@@ -105,6 +105,16 @@
       "systemDependent": true
     },
     {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "bib",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "bibtex"
+    },
+    {
       "category": "images",
       "contentType": "public.image",
       "defaultAssociation": true,
@@ -141,6 +151,16 @@
       "runtimeHint": "text",
       "systemDependent": false,
       "textSyntax": "cpp"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "cls",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "latex"
     },
     {
       "category": "text",
@@ -616,6 +636,16 @@
       "runtimeHint": "text",
       "systemDependent": false,
       "textSyntax": "log"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "ltx",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "latex"
     },
     {
       "category": "text",
@@ -1154,6 +1184,16 @@
       "systemDependent": true
     },
     {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "sty",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "latex"
+    },
+    {
       "category": "images",
       "contentType": "public.svg-image",
       "defaultAssociation": true,
@@ -1171,6 +1211,16 @@
       "runtimeHint": "text",
       "systemDependent": false,
       "textSyntax": "swift"
+    },
+    {
+      "category": "text",
+      "contentType": "public.text",
+      "defaultAssociation": true,
+      "extension": "tex",
+      "launchServicesRole": "Editor",
+      "runtimeHint": "text",
+      "systemDependent": false,
+      "textSyntax": "latex"
     },
     {
       "category": "images",

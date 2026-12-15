@@ -34,4 +34,19 @@ package enum ImageSourceGeometry: Equatable {
             return size
         }
     }
+
+    package func rotated(quarterTurns: Int) -> ImageSourceGeometry {
+        let rotated = Self.rotatedSize(size, quarterTurns: quarterTurns)
+        return switch self {
+        case .pixels: .pixels(rotated)
+        case .points: .points(rotated)
+        case .inferredPoints: .inferredPoints(rotated)
+        }
+    }
+
+    package static func rotatedSize(_ size: CGSize, quarterTurns: Int) -> CGSize {
+        let turns = ((quarterTurns % 4) + 4) % 4
+        guard turns % 2 == 1 else { return size }
+        return CGSize(width: size.height, height: size.width)
+    }
 }

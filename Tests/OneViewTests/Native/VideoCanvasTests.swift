@@ -1,5 +1,6 @@
 import AppKit
 @preconcurrency import AVFoundation
+@preconcurrency import AVKit
 @testable import OneView
 @testable import OneViewApplication
 import SwiftUI
@@ -7,59 +8,171 @@ import Testing
 
 struct VideoCanvasTests {
     @MainActor
-    @Test func singleClickIsOwnedByTheVideoSurface() throws {
-        let surface = VideoSurfaceView()
-        var clickCount = 0
-        surface.singleClick = { clickCount += 1 }
+    @Test func videoFrameDelegatesRenderingToAVKitAndInputToTheMediaSurface() {
+        let canvas = VideoCanvasView()
+        let playerView: AVPlayerView = canvas.playbackView
 
-        try surface.mouseUp(with: #require(mouseEvent(type: .leftMouseUp)))
+        #expect(playerView.controlsStyle == .none)
+        #expect(!playerView.allowsMagnification)
+        #expect(!playerView.showsSharingServiceButton)
+        #expect(!playerView.showsFullScreenToggleButton)
+        #expect(!playerView.allowsPictureInPicturePlayback)
+        #expect(!playerView.allowsVideoFrameAnalysis)
+        #expect(playerView.speeds.isEmpty)
+        #expect(playerView.superview === canvas)
+        #expect(canvas.inputSurface.superview === canvas)
+        #expect(canvas.subviews.last === canvas.inputSurface)
+    }
+
+    @MainActor
+    @Test func singleClickIsOwnedByTheSharedMediaInputSurface() {
+        let canvas = VideoCanvasView()
+        var clickCount = 0
+        canvas.singleClick = { clickCount += 1 }
+
+        canvas.inputSurface.performClickAction(count: 1)
 
         #expect(clickCount == 1)
     }
 
-    // Жест горизонтальной навигации принадлежит единой
-    // HorizontalMediaNavigationSurface (контракт — в тестах плейсхолдера);
-    // видео-поверхность больше не несёт собственной копии.
+    @MainActor
+    @Test func videoFrameCoversTheWindowWhileItsShapeMorphs() {
+        let canvas = VideoCanvasView()
+        canvas.imageCanvasWindowSurfaceTransitionDidChange(.active(
+            ImageCanvasWindowSurfaceTransition(
+                revision: 1,
+                targetViewport: CGSize(width: 900, height: 500)
+            )
+        ))
+
+        #expect(canvas.playbackView.videoGravity == .resize)
+
+        canvas.imageCanvasWindowSurfaceTransitionDidChange(.retired(revision: 2))
+        #expect(canvas.playbackView.videoGravity == .resize)
+
+        canvas.imageCanvasWindowSurfaceTransitionDidChange(.retired(revision: 1))
+        #expect(canvas.playbackView.videoGravity == .resizeAspect)
+    }
 
     @MainActor
     @Test func copyPutsTheVideoFileOnThePasteboard() {
-        let surface = VideoSurfaceView()
+        let canvas = VideoCanvasView()
         let url = URL(fileURLWithPath: "/tmp/oneview-copy-video.mov")
-        surface.representedURL = url
-        let pasteboard = RecordingVideoPasteboard()
-
-        surface.copyContent(to: pasteboard)
-
-        #expect(pasteboard.clearCount == 1)
-        #expect(pasteboard.urls == [url])
-    }
-
-    @MainActor
-    @Test func mainVideoCanvasPublishesTheVisibleAssetName() {
-        let surface = VideoSurfaceView()
-        let hosting = NSHostingController(rootView: VideoCanvas(
-            surface: surface,
-            accessibilityName: "main-video.mov",
-            singleClick: {}
-        ))
-        hosting.view.frame = CGRect(x: 0, y: 0, width: 640, height: 360)
-        hosting.view.layoutSubtreeIfNeeded()
-
-        #expect(surface.accessibilityRole() == .image)
-        #expect(surface.accessibilityLabel() == "main-video.mov")
-    }
-
-    @MainActor
-    @Test func embeddedVideoRendererPublishesTheVisibleAssetName() {
-        let url = URL(fileURLWithPath: "/tmp/embedded-video.mov")
-        let source = VideoPreparedSource(
-            url: url,
-            asset: AVURLAsset(url: url),
-            sourceFingerprint: "fixture",
-            pixelSize: CGSize(width: 640, height: 360),
-            duration: 1
+        canvas.representedURL = url
+        let pasteboard = NSPasteboard(
+            name: NSPasteboard.Name("oneview-copy-video-\(UUID().uuidString)")
         )
-        let playback = VideoPlaybackController.load(source) { _, _ in }
+        defer { pasteboard.releaseGlobally() }
+
+        canvas.inputSurface.copyContent(to: pasteboard)
+
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL]
+        #expect(urls == [url])
+    }
+
+    @MainActor
+    @Test func mainVideoUsesTheSharedZoomAndNavigationViewport() async throws {
+        let url = URL(fileURLWithPath: "/tmp/main-video.mov")
+        let playback = makePlayback(url: url, size: CGSize(width: 640, height: 360))
+        defer { playback.invalidate() }
+        let canvas = ZoomableVideoCanvas(
+            presentation: playback,
+            presentationID: MediaPresentationID(asset: ImageAsset(url: url)),
+            command: nil,
+            windowScaler: .inert,
+            fitWindow: { _, _ in nil },
+            navigateHorizontally: { _ in },
+            canNavigateHorizontally: { _ in true },
+            horizontalNavigationEnabled: true,
+            singleClick: {},
+            accessibilityName: "main-video.mov"
+        )
+        let hosting = NSHostingController(rootView: canvas)
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 640, height: 360),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = hosting
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(30))
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        let scrollView = try #require(window.contentView.flatMap(findScrollView))
+        let expectedPointSize = ImageSourceGeometry.pixels(playback.pixelSize).naturalPointSize(
+            backingScale: window.backingScaleFactor
+        )
+        #expect(scrollView.documentView === playback.canvasView)
+        #expect(scrollView.imagePointSize == expectedPointSize)
+        #expect(scrollView.contentScalingMode == .documentResize)
+        #expect(abs(scrollView.magnification - 1) < 0.001)
+        #expect(scrollView.allowsMagnification)
+        #expect(scrollView.horizontalNavigationEnabled)
+        #expect(!scrollView.verticalPageNavigationEnabled)
+        #expect(playback.canvasView.accessibilityLabel() == "main-video.mov")
+
+        let fitted = scrollView.presentationMagnification
+        scrollView.changeMagnification(by: 1.25)
+        #expect(scrollView.presentationMagnification > fitted)
+        #expect(scrollView.allowsScrollPanning)
+    }
+
+    @MainActor
+    @Test func tinyVideoFitsALargeViewportByResizingItsNativeSurface() async throws {
+        let url = URL(fileURLWithPath: "/tmp/tiny-video.mov")
+        let playback = makePlayback(url: url, size: CGSize(width: 64, height: 48))
+        defer { playback.invalidate() }
+        let canvas = ZoomableVideoCanvas(
+            presentation: playback,
+            presentationID: MediaPresentationID(asset: ImageAsset(url: url)),
+            command: nil,
+            windowScaler: .inert,
+            fitWindow: { _, _ in nil },
+            navigateHorizontally: { _ in },
+            canNavigateHorizontally: { _ in true },
+            horizontalNavigationEnabled: true,
+            singleClick: {},
+            accessibilityName: "tiny-video.mov"
+        )
+        let hosting = NSHostingController(rootView: canvas)
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = hosting
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(30))
+        window.setContentSize(CGSize(width: 2400, height: 1350))
+        try await Task.sleep(for: .milliseconds(30))
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        let scrollView = try #require(window.contentView.flatMap(findScrollView))
+        let nativeSize = playback.canvasView.frame.size
+
+        #expect(scrollView.contentScalingMode == .documentResize)
+        #expect(scrollView.presentationMagnification > 16)
+        #expect(abs(scrollView.magnification - 1) < 0.001)
+        #expect(abs(
+            nativeSize.width
+                - scrollView.imagePointSize.width * scrollView.presentationMagnification
+        ) < 0.5)
+        #expect(abs(
+            nativeSize.height
+                - scrollView.imagePointSize.height * scrollView.presentationMagnification
+        ) < 0.5)
+        #expect(playback.canvasView.playbackView.frame == playback.canvasView.bounds)
+        #expect(playback.canvasView.inputSurface.frame == playback.canvasView.bounds)
+    }
+
+    @MainActor
+    @Test func embeddedVideoUsesTheSharedMediaViewport() throws {
+        let url = URL(fileURLWithPath: "/tmp/embedded-video.mov")
+        let playback = makePlayback(url: url, size: CGSize(width: 640, height: 360))
         let parent = NSViewController()
         let renderer = EmbeddedPresentationRenderer(parentController: parent)
         parent.view = renderer.view
@@ -74,44 +187,26 @@ struct VideoCanvasTests {
             allowsEditing: false
         )
 
-        #expect(playback.canvasView.accessibilityRole() == .image)
+        let scrollView = try #require(findScrollView(in: renderer.view))
+        #expect(scrollView.documentView === playback.canvasView)
+        #expect(playback.canvasView.accessibilityRole() == .group)
         #expect(playback.canvasView.accessibilityLabel() == "embedded-video.mov")
     }
 
-    private func mouseEvent(type: NSEvent.EventType) -> NSEvent? {
-        NSEvent.mouseEvent(
-            with: type,
-            location: .zero,
-            modifierFlags: [],
-            timestamp: 0,
-            windowNumber: 0,
-            context: nil,
-            eventNumber: 0,
-            clickCount: 1,
-            pressure: 0
-        )
-    }
-}
-
-private final class RecordingVideoPasteboard: OneViewPasteboardWriting {
-    private(set) var clearCount = 0
-    private(set) var urls: [URL] = []
-
-    func clearContents() -> Int {
-        clearCount += 1
-        return clearCount
+    @MainActor
+    private func makePlayback(url: URL, size: CGSize) -> VideoPlaybackController {
+        VideoPlaybackController.load(VideoPreparedSource(
+            url: url,
+            asset: AVURLAsset(url: url),
+            sourceFingerprint: "fixture",
+            pixelSize: size,
+            duration: 1
+        )) { _, _ in }
     }
 
-    func writeObjects(_ objects: [NSPasteboardWriting]) -> Bool {
-        urls = objects.compactMap { ($0 as? NSURL).map { $0 as URL } }
-        return true
-    }
-
-    func setData(_: Data?, forType _: NSPasteboard.PasteboardType) -> Bool {
-        true
-    }
-
-    func setString(_: String, forType _: NSPasteboard.PasteboardType) -> Bool {
-        true
+    @MainActor
+    private func findScrollView(in view: NSView) -> ImageCanvasScrollView? {
+        if let scrollView = view as? ImageCanvasScrollView { return scrollView }
+        return view.subviews.lazy.compactMap(findScrollView).first
     }
 }

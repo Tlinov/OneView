@@ -7,39 +7,6 @@ import UniformTypeIdentifiers
 @MainActor
 @Suite(.serialized)
 struct OneViewMenuControllerTests {
-    @Test func mainMenuContainsNativeEditMenu() throws {
-        let menu = makeMainMenu()
-        let editItem = try #require(menu.item(withTitle: OneViewL10n.string("menu.edit")))
-        let editMenu = try #require(editItem.submenu)
-
-        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.undo")) != nil)
-        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.redo")) != nil)
-        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.cut")) != nil)
-        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.copy")) != nil)
-        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.paste")) != nil)
-        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.select_all")) != nil)
-    }
-
-    @Test func settingsUsesTheStandardShortcutAndOnePresentationOwner() throws {
-        var presentationCount = 0
-        let controller = OneViewMenuController(
-            viewer: ViewerModel(),
-            controls: ViewerControls(),
-            presentSettings: { presentationCount += 1 }
-        )
-        let mainMenu = controller.makeMainMenu()
-        let applicationMenu = try #require(mainMenu.item(withTitle: "OneView")?.submenu)
-        let settings = try #require(applicationMenu.item(withTitle: OneViewL10n.string("menu.application.settings")))
-
-        #expect(settings.keyEquivalent == ",")
-        #expect(settings.keyEquivalentModifierMask == .command)
-        #expect(settings.target === controller)
-
-        controller.perform(settings.action, with: nil)
-        controller.perform(settings.action, with: nil)
-        #expect(presentationCount == 2)
-    }
-
     @Test func helpUsesTheStandardShortcutAndOnePresentationOwner() throws {
         var presentationCount = 0
         let controller = OneViewMenuController(
@@ -260,7 +227,7 @@ struct OneViewMenuControllerTests {
         #expect(textResponder.copyCount == 1)
     }
 
-    @Test func unmodifiedArrowShortcutsNeverStealTextEditingNavigation() async throws {
+    @Test func unmodifiedArrowsNavigateTextFilesUntilAnInputActuallyOwnsFocus() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-menu-text-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -271,14 +238,32 @@ struct OneViewMenuControllerTests {
         try Data("# Second".utf8).write(to: secondURL)
 
         let viewer = ViewerModel()
-        let controller = OneViewMenuController(viewer: viewer, controls: ViewerControls())
+        let inputWindow = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 600, height: 400),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        defer { inputWindow.orderOut(nil) }
+        let controller = OneViewMenuController(
+            viewer: viewer,
+            controls: ViewerControls(),
+            applicationKeyWindow: { inputWindow }
+        )
+
         viewer.open(firstURL)
         try await waitUntil { viewer.canShowNext && viewer.isShowingTextDocument }
         let viewMenu = try #require(controller.makeMainMenu().item(withTitle: OneViewL10n.string("menu.view"))?.submenu)
         let next = try #require(viewMenu.item(withTitle: OneViewL10n.string("menu.view.next_file")))
 
         #expect(viewer.canShowNext)
+        #expect(controller.validateMenuItem(next))
+        let field = NSTextField(frame: CGRect(x: 10, y: 10, width: 200, height: 30))
+        inputWindow.contentView?.addSubview(field)
+        inputWindow.makeFirstResponder(field)
         #expect(!controller.validateMenuItem(next))
+        inputWindow.makeFirstResponder(nil)
+        #expect(controller.validateMenuItem(next))
     }
 
     @Test func recentMenuIsDisabledWhenEmptyAndBuiltOnlyWhenItsSubmenuOpens() throws {
@@ -363,5 +348,72 @@ private extension ViewerModel {
     var isShowingTextDocument: Bool {
         if case .presented(_, .text) = state { return true }
         return false
+    }
+}
+
+extension OneViewMenuControllerTests {
+    @Test func mainMenuContainsNativeEditMenu() throws {
+        let menu = makeMainMenu()
+        let editItem = try #require(menu.item(withTitle: OneViewL10n.string("menu.edit")))
+        let editMenu = try #require(editItem.submenu)
+
+        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.undo")) != nil)
+        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.redo")) != nil)
+        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.cut")) != nil)
+        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.copy")) != nil)
+        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.paste")) != nil)
+        #expect(editMenu.item(withTitle: OneViewL10n.string("menu.edit.select_all")) != nil)
+    }
+}
+
+extension OneViewMenuControllerTests {
+    @Test func settingsUsesTheStandardShortcutAndOnePresentationOwner() throws {
+        var presentationCount = 0
+        let controller = OneViewMenuController(
+            viewer: ViewerModel(),
+            controls: ViewerControls(),
+            presentSettings: { presentationCount += 1 }
+        )
+        let mainMenu = controller.makeMainMenu()
+        let applicationMenu = try #require(mainMenu.item(withTitle: "OneView")?.submenu)
+        let settings = try #require(applicationMenu.item(withTitle: OneViewL10n.string("menu.application.settings")))
+
+        #expect(settings.keyEquivalent == ",")
+        #expect(settings.keyEquivalentModifierMask == .command)
+        #expect(settings.target === controller)
+
+        controller.perform(settings.action, with: nil)
+        controller.perform(settings.action, with: nil)
+        #expect(presentationCount == 2)
+    }
+
+    @Test func viewMenuExposesRotateLeftAndRightWithPreviewShortcuts() throws {
+        let controls = ViewerControls()
+        let controller = OneViewMenuController(
+            viewer: ViewerModel(),
+            controls: controls
+        )
+        let viewMenu = try #require(
+            controller.makeMainMenu()
+                .item(withTitle: OneViewL10n.string("menu.view"))?.submenu
+        )
+        let rotateLeft = try #require(
+            viewMenu.item(withTitle: OneViewL10n.string("menu.view.rotate_left"))
+        )
+        let rotateRight = try #require(
+            viewMenu.item(withTitle: OneViewL10n.string("menu.view.rotate_right"))
+        )
+
+        #expect(rotateLeft.keyEquivalent == "l")
+        #expect(rotateLeft.keyEquivalentModifierMask == .command)
+        #expect(rotateRight.keyEquivalent == "r")
+        #expect(rotateRight.keyEquivalentModifierMask == .command)
+        #expect(!controller.validateMenuItem(rotateLeft))
+        #expect(!controller.validateMenuItem(rotateRight))
+
+        controller.perform(rotateLeft.action, with: rotateLeft)
+        #expect(controls.command?.command == .rotateLeft)
+        controller.perform(rotateRight.action, with: rotateRight)
+        #expect(controls.command?.command == .rotateRight)
     }
 }

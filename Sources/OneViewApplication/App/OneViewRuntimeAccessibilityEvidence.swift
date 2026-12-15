@@ -52,11 +52,19 @@ extension OneViewRuntimeVerification {
         return AccessibilityElementEvidence(
             identifier: element.accessibilityIdentifier() ?? "",
             role: role,
-            label: element.accessibilityLabel(),
-            title: element.accessibilityTitle(),
+            label: accessibilityText(element, selector: #selector(NSAccessibilityProtocol.accessibilityLabel)),
+            title: accessibilityText(element, selector: #selector(NSAccessibilityProtocol.accessibilityTitle)),
             value: accessibilityString(element.accessibilityValue()),
             treeValues: values.sorted()
         )
+    }
+
+    /// WebKit accessibility elements can return attributed titles even though
+    /// AppKit declares NSString. Read the Objective-C value before bridging it;
+    /// an unconditional Swift String bridge throws outside Swift error handling.
+    static func accessibilityText(_ element: AnyObject, selector: Selector) -> String? {
+        guard let object = element as? NSObject, object.responds(to: selector) else { return nil }
+        return accessibilityString(object.perform(selector)?.takeUnretainedValue())
     }
 
     static func menuTitles(in menu: NSMenu) -> [String] {
@@ -107,8 +115,8 @@ private extension OneViewRuntimeVerification {
         let object = root as AnyObject
         guard visited.insert(ObjectIdentifier(object)).inserted else { return }
         for value in [
-            root.accessibilityTitle(),
-            root.accessibilityLabel(),
+            accessibilityText(root, selector: #selector(NSAccessibilityProtocol.accessibilityTitle)),
+            accessibilityText(root, selector: #selector(NSAccessibilityProtocol.accessibilityLabel)),
             accessibilityString(root.accessibilityValue()),
         ].compactMap(\.self) where !value.isEmpty {
             values.insert(value)
@@ -166,8 +174,21 @@ extension OneViewRuntimeVerification {
         let language: String
         let menuTitles: [String]
         let viewerStages: [ViewerStageEvidence]
+        let svgSecurity: SVGSecurityEvidence
         let settingsTabs: [SettingsTabEvidence]
         let help: InterfaceEvidence
+    }
+
+    struct SVGSecurityEvidence: Encodable {
+        let fileName: String
+        let model: ModelEvidence
+        let siblingStyle: String
+        let authoredScript: String
+        let interactionCount: Int
+        let networkControlResult: String
+        let networkResult: String
+        let topLevelProtocol: String
+        let windowAccessibility: AccessibilityElementEvidence
     }
 
     struct ViewerStageEvidence: Encodable {

@@ -24,8 +24,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
     private let runtimeBridge: SVGRuntimeBridge
     private var preparationTask: Task<Void, Error>?
     private var recoveryTask: Task<Void, Never>?
-    private var viewportRecoveryTask: Task<Void, Never>?
-    private var viewportRecoveryRevision: UInt64 = 0
+    private var recoveryRevision: UInt64 = 0
     private var sessionFailureHandler: SessionFailureHandler?
     private var terminalSessionFailure: Error?
     private(set) var navigationReceipt: WebKitFrameProbe.NavigationReceipt?
@@ -35,17 +34,6 @@ package final class SVGPresentationController: NSObject, ObservableObject {
     private var hasMounted = false
     private var refinementTask: Task<Void, Never>?
     private var isInvalidated = false
-    private var isWindowMorphing = false
-    private lazy var viewportTransaction = SVGViewportTransaction(
-        webView: webView,
-        canvasView: canvasView,
-        frameProbe: frameProbe,
-        readinessPolicy: readinessPolicy,
-        readinessClock: readinessClock,
-        recoveryRequest: { [weak self] magnification in
-            self?.beginViewportRecovery(at: magnification)
-        }
-    )
 
     init(
         source: SVGPreparedSource,
@@ -90,16 +78,28 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         if source.usesOpeningImage { canvasView.staticDrawing.resourceHandler = resourceHandler }
         if let openingImage { canvasView.showOpeningImage(openingImage) }
 
+        canvasView.confirmWindowFrame = { [weak self] request in
+            guard let self, !isInvalidated else { throw CancellationError() }
+            try Task.checkCancellation()
+            if canvasView.showsOpeningImage {
+                let revision = canvasView.viewportRevision
+                try await prepareLiveDocument()
+                try Task.checkCancellation()
+                // Opening confirmed the entire canvas, including the requested window region.
+                guard revision == canvasView.viewportRevision,
+                      dimensionsMatch(canvasView.nativeSurfaceGeometry.visibleFrame.size, request.rendererSize)
+                else { throw CancellationError() }
+                return
+            }
+            try await proveWindowFrame(request, deadline: readinessPolicy.documentReadyDeadline(using: readinessClock))
+        }
+
         canvasView.frame.size = source.sourceGeometry.size
         canvasView.layoutSubtreeIfNeeded()
 
         webView.navigationDelegate = self
         webView.allowsMagnification = false
         webView.underPageBackgroundColor = .clear
-        canvasView.windowTargetChanged = { [weak self] isActive in
-            self?.setWindowMorphing(isActive)
-        }
-        canvasView.viewportTransaction = viewportTransaction
         canvasView.inputSurface.assetURL = fileURL
         canvasView.inputSurface.copyToPasteboard = { [weak self] pasteboard in
             self?.copyContent(to: pasteboard) == true
@@ -122,7 +122,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
 
         let task = Task { @MainActor [weak self] in
             guard let self else { throw CancellationError() }
-            try await loadUntilFirstFrame()
+            try await loadUntilReady()
         }
         preparationTask = task
         defer { preparationTask = nil }
@@ -163,12 +163,10 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         preparationTask = nil
         recoveryTask?.cancel()
         recoveryTask = nil
-        viewportRecoveryRevision &+= 1
-        viewportRecoveryTask?.cancel()
-        viewportRecoveryTask = nil
+        recoveryRevision &+= 1
         navigationReceipt?.cancel()
         navigationReceipt = nil
-        viewportTransaction.invalidate()
+        canvasView.confirmWindowFrame = nil
         canvasView.invalidateInteractionRouting()
         webView.stopLoading()
         webView.navigationDelegate = nil
@@ -198,14 +196,39 @@ package final class SVGPresentationController: NSObject, ObservableObject {
     func runtimeState() async throws -> SVGRuntimeState {
         if canvasView.showsOpeningImage { try await prepareLiveDocument() }
         return try await runtimeBridge.state(
-            deadline: readinessPolicy.firstFrameDeadline(using: readinessClock)
+            deadline: readinessPolicy.documentReadyDeadline(using: readinessClock)
         )
     }
 
-    func evaluateInSVGDocument(_ expression: String) async throws -> Any? {
+    /// Sets the one canvas/page-scale pair before WebKit starts loading. The
+    /// same pair is reused when SwiftUI accepts the prepared surface, so the
+    /// first remote layer tree already has the shape the window will reveal.
+    @discardableResult
+    package func stageInitialViewport(
+        _ viewport: CGSize,
+        backingScale: CGFloat
+    ) -> CGSize {
+        guard !isPrepared, !isInvalidated,
+              viewport.width > 0, viewport.height > 0
+        else { return canvasView.bounds.size }
+        let sourceSize = source.sourceGeometry.naturalPointSize(backingScale: backingScale)
+        let magnification = ImageDisplayGeometry.coveringMagnification(
+            imageSize: sourceSize,
+            viewport: viewport
+        )
+        canvasView.frame.size = CGSize(
+            width: sourceSize.width * magnification,
+            height: sourceSize.height * magnification
+        )
+        canvasView.layoutSubtreeIfNeeded()
+        canvasView.imageCanvasSetMagnification(magnification, centeredAt: .zero)
+        return canvasView.bounds.size
+    }
+
+    package func evaluateInSVGDocument(_ expression: String) async throws -> Any? {
         if canvasView.showsOpeningImage { try await prepareLiveDocument() }
         return try await runtimeBridge.evaluateInDocument(
-            expression, timeout: readinessPolicy.firstFrameTimeout,
+            expression, timeout: readinessPolicy.documentReadyTimeout,
             drawingChanged: canvasView.staticDrawing.presentsZoom ? { [canvasView] in
                 canvasView.staticDrawing.refresh(in: canvasView)
             } : nil
@@ -214,7 +237,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
 }
 
 private extension SVGPresentationController {
-    private func loadUntilFirstFrame() async throws {
+    private func loadUntilReady() async throws {
         let signposter = PresentationInstrumentation.signposter
         let interval = signposter.beginInterval(
             "PrepareSurface",
@@ -235,18 +258,24 @@ private extension SVGPresentationController {
         webView.configuration.userContentController.removeAllContentRuleLists()
         webView.configuration.userContentController.add(networkIsolationRule)
         try navigationDeadline.check()
-        let stagedBounds = webView.bounds
+        let stagedSize = webView.bounds.size
         let stagedScale = webView.magnification
         let stagedRevision = canvasView.viewportRevision
-        guard let navigation = webView.load(URLRequest(url: resourceHandler.presentationURL)) else {
+        guard let navigation = webView.load(URLRequest(url: resourceHandler.sourceURL)) else {
             throw PresentationPreparationError.renderingFailed
         }
         try await waitForNavigation(navigation, deadline: navigationDeadline)
         try navigationDeadline.check()
         try Task.checkCancellation()
-        let firstFrameDeadline = readinessPolicy.firstFrameDeadline(using: readinessClock)
+        // Main-frame navigation may reset page scale. Restore the staged value
+        // before runtime inspection so both authored layout and the first
+        // accepted paint are produced for the final logical viewport.
+        let preservedViewport = stagedSize == webView.bounds.size
+            && stagedScale == 1 && canvasView.intendedMagnification == 1 && webView.magnification == 1
+        if !preservedViewport { canvasView.reapplyIntendedMagnification() }
+        let documentReadyDeadline = readinessPolicy.documentReadyDeadline(using: readinessClock)
         let state = try await runtimeBridge.initialState(
-            deadline: firstFrameDeadline,
+            deadline: documentReadyDeadline,
             restoringAuthoredDrawing: canvasView.requiresAuthoredVector && !canvasView.staticDrawing.presentsZoom
         )
         guard state.ready else { throw PresentationPreparationError.renderingFailed }
@@ -257,38 +286,27 @@ private extension SVGPresentationController {
         try await runtimeBridge.synchronizeInitialState(
             hasAnimation: hasAnimation,
             isPlaying: isPlaying,
-            isWindowMorphing: isWindowMorphing,
-            deadline: firstFrameDeadline
+            deadline: documentReadyDeadline
         )
-        let alreadyPainted = state.hasLoadedContentPaint && !hasAnimation && !hasInteractiveDocument
-            && !source.hasAuthoredScript && !isWindowMorphing && webView.bounds == stagedBounds
-            && stagedScale == 1 && webView.magnification == 1
-        try await confirmOpeningFrame(
-            stagedRevision: stagedRevision, deadline: firstFrameDeadline, alreadyPainted: alreadyPainted
-        )
+        let alreadyPainted = state.hasLoadedContentPaint && preservedViewport
+            && !state.hasAnimation && !state.hasInteraction && !source.hasAuthoredScript
+        try await canvasView.revealCurrentOpeningFrame { revision in
+            // The complete native drawing already covers the window. Its refinement paints
+            // the latest visible rectangle directly from this document after navigation.
+            if canvasView.staticDrawing.presentsZoom { return }
+            let bounds = canvasView.bounds
+            try await proveWindowFrame(
+                ImageCanvasWindowFrameRequest(rendererSize: bounds.size, documentRect: bounds),
+                deadline: readinessPolicy.documentReadyDeadline(using: readinessClock),
+                alreadyPainted: alreadyPainted && revision == stagedRevision,
+                needsZoomPreview: openingCacheKey != nil && !canvasView.staticDrawing.hasPreview
+            )
+        }
         isPrepared = true
         if hasMounted { cacheOpeningImage() }
     }
 
-    private func confirmOpeningFrame(
-        stagedRevision: UInt64, deadline firstFrameDeadline: PresentationReadinessDeadline, alreadyPainted: Bool
-    ) async throws {
-        try await canvasView.revealCurrentOpeningFrame { revision in
-            if canvasView.staticDrawing.presentsZoom { return }
-            let deadline = revision == stagedRevision
-                ? firstFrameDeadline
-                : readinessPolicy.firstFrameDeadline(using: readinessClock)
-            let needsPreview = openingCacheKey != nil && !canvasView.staticDrawing.hasPreview
-            try await runtimeBridge.prepareFirstCompositorFrame(
-                deadline: deadline, alreadyPainted: alreadyPainted && revision == stagedRevision,
-                didPaint: needsPreview ? { image in
-                    if revision == self.canvasView.viewportRevision { self.canvasView.staticDrawing.remember(image) }
-                } : nil
-            )
-        }
-    }
-
-    private func cacheOpeningImage() {
+    func cacheOpeningImage() {
         guard let openingCacheKey else { return }
         SVGOpeningImage.revealAndCache(
             in: webView, key: openingCacheKey, cache: openingImageCache
@@ -298,65 +316,74 @@ private extension SVGPresentationController {
         }
     }
 
-    private func setWindowMorphing(_ isActive: Bool) {
-        guard isWindowMorphing != isActive else { return }
-        isWindowMorphing = isActive
-        applyMorphState()
-    }
+    func proveWindowFrame(
+        _ request: ImageCanvasWindowFrameRequest,
+        deadline: PresentationReadinessDeadline,
+        alreadyPainted: Bool = false,
+        needsZoomPreview: Bool = false
+    ) async throws {
+        guard !isInvalidated,
+              request.rendererSize.width > 0, request.rendererSize.height > 0,
+              dimensionsMatch(canvasView.nativeSurfaceGeometry.visibleFrame.size, request.rendererSize)
+        else { throw PresentationPreparationError.renderingFailed }
 
-    private func beginViewportRecovery(at magnification: CGFloat) {
-        guard !isInvalidated, terminalSessionFailure == nil else { return }
-        viewportRecoveryRevision &+= 1
-        let revision = viewportRecoveryRevision
-        viewportRecoveryTask?.cancel()
-        viewportRecoveryTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                if canvasView.showsOpeningImage {
-                    try await prepareLiveDocument()
-                } else {
-                    isPrepared = false
-                    try await loadUntilFirstFrame()
-                }
-                try Task.checkCancellation()
-                guard viewportRecoveryRevision == revision, !isInvalidated else { return }
-                canvasView.layoutSubtreeIfNeeded()
-                let center = CGPoint(
-                    x: canvasView.bounds.midX,
-                    y: canvasView.bounds.midY
-                )
-                try await viewportTransaction.completeRecovery(
-                    at: magnification,
-                    centeredAt: center
-                )
-            } catch {
-                guard viewportRecoveryRevision == revision,
-                      !Task.isCancelled,
-                      !isInvalidated
-                else { return }
-                reportTerminalSessionFailure(error)
-            }
-            if viewportRecoveryRevision == revision {
-                viewportRecoveryTask = nil
+        async let receipt = frameProbe.animationFrameViewportReceipt(
+            in: webView,
+            timeout: deadline.remaining()
+        )
+        var zoomPreview: NSImage?
+        if !alreadyPainted || needsZoomPreview {
+            var rect = webView.convert(request.documentRect, from: canvasView).intersection(webView.bounds)
+            if rect.isEmpty { rect = webView.bounds }
+            try await frameProbe.confirmCompositorFrame(
+                in: webView, rect: rect, timeout: deadline.remaining()
+            ) { image in
+                if needsZoomPreview { zoomPreview = image }
             }
         }
+        let metrics = try await receipt
+        try deadline.check()
+        try Task.checkCancellation()
+        guard dimensionsMatch(canvasView.nativeSurfaceGeometry.visibleFrame.size, request.rendererSize) else {
+            throw PresentationPreparationError.renderingFailed
+        }
+        let magnification = max(webView.magnification, 0.001)
+        let expectedViewport = CGSize(
+            width: webView.bounds.width / magnification,
+            height: webView.bounds.height / magnification
+        )
+        guard dimensionsMatch(
+            CGSize(width: metrics.width, height: metrics.height),
+            expectedViewport,
+            magnification: magnification
+        ), dimensionsMatch(
+            CGSize(width: metrics.rootWidth, height: metrics.rootHeight),
+            source.sourceGeometry.naturalPointSize(backingScale: 1),
+            magnification: magnification
+        ) else { throw PresentationPreparationError.renderingFailed }
+        if let zoomPreview { canvasView.staticDrawing.remember(zoomPreview) }
+    }
+
+    func dimensionsMatch(
+        _ lhs: CGSize,
+        _ rhs: CGSize,
+        magnification: CGFloat = 1
+    ) -> Bool {
+        let backingScale = max(webView.window?.backingScaleFactor ?? 1, 1)
+        let tolerance = 1 / (max(magnification, 0.001) * backingScale) + 0.001
+        return abs(lhs.width - rhs.width) <= tolerance
+            && abs(lhs.height - rhs.height) <= tolerance
     }
 
     private func reportTerminalSessionFailure(_ error: Error) {
         guard terminalSessionFailure == nil else { return }
         terminalSessionFailure = error
         isPrepared = false
-        viewportRecoveryRevision &+= 1
+        recoveryRevision &+= 1
         preparationTask?.cancel()
         preparationTask = nil
         recoveryTask?.cancel()
         recoveryTask = nil
-        viewportRecoveryTask?.cancel()
-        viewportRecoveryTask = nil
-        // A terminal session outcome retires the compositor transaction it
-        // owns. Leaving its bitmap cover mounted would create a third,
-        // ownerless presentation after ViewerModel publishes the failure.
-        viewportTransaction.invalidate()
         webView.stopLoading()
         sessionFailureHandler?(error)
     }
@@ -386,11 +413,6 @@ private extension SVGPresentationController {
         guard isPrepared, !isInvalidated else { return }
         runtimeBridge.applyPlayback(isPlaying: isPlaying)
     }
-
-    private func applyMorphState() {
-        guard isPrepared, !isInvalidated else { return }
-        runtimeBridge.applyMorph(isWindowMorphing: isWindowMorphing)
-    }
 }
 
 package extension SVGPresentationController {
@@ -399,39 +421,24 @@ package extension SVGPresentationController {
         guard isPrepared, !isInvalidated else { return }
         isPrepared = false
         preparationTask = nil
-        viewportRecoveryRevision &+= 1
-        let revision = viewportRecoveryRevision
-        let recoveryMagnification = viewportTransaction.hasRecoveryCover
-            ? viewportTransaction.layoutMagnification
-            : nil
-        viewportRecoveryTask?.cancel()
-        viewportRecoveryTask = nil
+        recoveryRevision &+= 1
+        let revision = recoveryRevision
         recoveryTask?.cancel()
         recoveryTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
-                if viewportRecoveryRevision == revision {
+                if recoveryRevision == revision {
                     recoveryTask = nil
                 }
             }
             do {
                 try await prepare()
                 try Task.checkCancellation()
-                guard viewportRecoveryRevision == revision, !isInvalidated else {
+                guard recoveryRevision == revision, !isInvalidated else {
                     return
                 }
-                if let recoveryMagnification {
-                    canvasView.layoutSubtreeIfNeeded()
-                    try await viewportTransaction.completeRecovery(
-                        at: recoveryMagnification,
-                        centeredAt: CGPoint(
-                            x: canvasView.bounds.midX,
-                            y: canvasView.bounds.midY
-                        )
-                    )
-                }
             } catch {
-                guard viewportRecoveryRevision == revision,
+                guard recoveryRevision == revision,
                       !Task.isCancelled,
                       !isInvalidated
                 else { return }

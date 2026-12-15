@@ -1,19 +1,12 @@
-import Darwin
 import Foundation
 
 enum TextDocumentLoader {
     typealias SourceReader = StableSourcePreparation.SourceReader
-    typealias SourceDecoder = @Sendable (_ data: Data) throws -> String
 
     struct LoadedDocument: Equatable {
         let format: TextDocumentFormat
         let source: String
         let fileSnapshot: FileSnapshot
-    }
-
-    struct FileSnapshot: Equatable {
-        let encoding: TextEncoding
-        let fingerprint: String
     }
 
     struct DecodedText: Equatable {
@@ -90,10 +83,6 @@ enum TextDocumentLoader {
             )
         }
 
-        if let utf8 = try? decode(data, as: .utf8(hasBOM: false), stringEncoding: .utf8) {
-            return utf8
-        }
-
         if looksLikeUTF16(data, littleEndian: true) {
             if let utf16 = try? decode(
                 data,
@@ -114,6 +103,10 @@ enum TextDocumentLoader {
             }
         }
 
+        if let utf8 = try? decode(data, as: .utf8(hasBOM: false), stringEncoding: .utf8) {
+            return utf8
+        }
+
         if let legacy = legacyDecodedText(from: data) {
             return legacy
         }
@@ -129,10 +122,32 @@ enum TextDocumentLoader {
         mayEndMidCharacter: Bool
     ) -> Bool {
         if (try? decodedText(from: prefix)) != nil { return true }
-        guard mayEndMidCharacter else { return false }
+        guard mayEndMidCharacter, !prefix.isEmpty else { return false }
         return (1 ... min(3, prefix.count)).contains { suffixByteCount in
             (try? decodedText(from: prefix.dropLast(suffixByteCount))) != nil
         }
+    }
+
+    static func isReadableProse(_ source: String) -> Bool {
+        source.unicodeScalars.allSatisfy { scalar in
+            switch scalar.value {
+            case 0x09, 0x0A, 0x0D: true
+            case 0 ..< 0x20, 0x7F ... 0x9F: false
+            default: true
+            }
+        }
+    }
+
+    static func recognizesUnclassifiedText(_ prefix: Data, truncated: Bool) -> Bool {
+        if prefix.isEmpty { return true }
+        if prefix.starts(with: Data(#"{\rtf"#.utf8)) { return false }
+        let maximumTrim = truncated ? min(3, prefix.count - 1) : 0
+        for trim in 0 ... maximumTrim {
+            if let decoded = try? decodedText(from: prefix.dropLast(trim)), isReadableProse(decoded.source) {
+                return true
+            }
+        }
+        return false
     }
 
     /// Однобайтовые кодировки принимаются по тому же инварианту, что и UTF:
@@ -168,26 +183,6 @@ enum TextDocumentLoader {
         return try? decode(data, as: .other(encoding), stringEncoding: encoding)
     }
 
-    static func save(
-        _ source: String,
-        to url: URL,
-        replacing expected: FileSnapshot
-    ) async throws -> FileSnapshot {
-        let targetURL = url.resolvingSymlinksInPath()
-        guard FileContentFingerprint.make(for: targetURL) == expected.fingerprint else {
-            throw TextDocumentPersistenceError.externalChange
-        }
-        try write(
-            expected.encoding.encode(source),
-            replacing: targetURL,
-            preservingMetadataFrom: targetURL
-        )
-        return FileSnapshot(
-            encoding: expected.encoding,
-            fingerprint: FileContentFingerprint.make(for: targetURL)
-        )
-    }
-
     private static func decode(
         _ data: Data,
         as encoding: TextEncoding,
@@ -221,71 +216,5 @@ enum TextDocumentLoader {
 
         return expectedZeroBytes > max(1, data.count / 8)
             && expectedZeroBytes >= unexpectedZeroBytes * 4
-    }
-
-    private static func write(
-        _ data: Data,
-        replacing targetURL: URL,
-        preservingMetadataFrom existingURL: URL
-    ) throws {
-        let directory = targetURL.deletingLastPathComponent()
-        let temporaryURL = directory
-            .appendingPathComponent(".oneview-text-\(UUID().uuidString).tmp")
-        let fileManager = FileManager.default
-        var wroteTemporaryFile = false
-
-        defer {
-            if wroteTemporaryFile {
-                try? fileManager.removeItem(at: temporaryURL)
-            }
-        }
-
-        try data.write(to: temporaryURL, options: [])
-        wroteTemporaryFile = true
-
-        if fileManager.fileExists(atPath: existingURL.path) {
-            try copyExtendedAttributes(from: existingURL, to: temporaryURL)
-            try copyPOSIXPermissions(from: existingURL, to: temporaryURL)
-            _ = try fileManager.replaceItemAt(
-                targetURL,
-                withItemAt: temporaryURL,
-                backupItemName: nil,
-                options: []
-            )
-            wroteTemporaryFile = false
-        } else {
-            try fileManager.moveItem(at: temporaryURL, to: targetURL)
-            wroteTemporaryFile = false
-        }
-    }
-
-    private static func copyExtendedAttributes(from sourceURL: URL, to targetURL: URL) throws {
-        let result = copyfile(sourceURL.path, targetURL.path, nil, copyfile_flags_t(COPYFILE_XATTR))
-        guard result == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-    }
-
-    private static func copyPOSIXPermissions(from sourceURL: URL, to targetURL: URL) throws {
-        let attributes = try FileManager.default.attributesOfItem(atPath: sourceURL.path)
-        guard let permissions = attributes[.posixPermissions] as? NSNumber else { return }
-        try FileManager.default.setAttributes(
-            [.posixPermissions: permissions],
-            ofItemAtPath: targetURL.path
-        )
-    }
-}
-
-enum TextDocumentPersistenceError: LocalizedError {
-    case externalChange
-    case missingFileSnapshot
-
-    var errorDescription: String? {
-        switch self {
-        case .externalChange:
-            OneViewL10n.string("error.file_changed_save")
-        case .missingFileSnapshot:
-            OneViewL10n.string("error.file_unverified_save")
-        }
     }
 }

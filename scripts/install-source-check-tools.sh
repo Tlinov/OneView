@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="${0:A:h:h}"
-DESTINATION="${ONEVIEW_SOURCE_TOOLS_DIR:-${RUNNER_TEMP:-$ROOT/.build}/OneViewSourceTools}"
+DESTINATION="${ONEVIEW_SOURCE_TOOLS_DIR:-$ROOT/.build/OneViewSourceTools}"
 SWIFTFORMAT_VERSION="0.60.1"
 SWIFTFORMAT_SHA256="23b50c75f4223c477e822833c4cf819a1c9abbb6d00e892900bda1c3a8231afd"
 SWIFTLINT_VERSION="0.63.2"
@@ -42,7 +42,6 @@ download_verified \
     "https://github.com/realm/SwiftLint/releases/download/$SWIFTLINT_VERSION/portable_swiftlint.zip" \
     "$SWIFTLINT_SHA256" \
     "$STAGING/swiftlint.zip"
-
 /usr/bin/ditto -x -k "$STAGING/swiftformat.zip" "$STAGING/swiftformat"
 /usr/bin/ditto -x -k "$STAGING/swiftlint.zip" "$STAGING/swiftlint"
 /bin/chmod 755 "$STAGING/swiftformat/swiftformat" "$STAGING/swiftlint/swiftlint"
@@ -51,7 +50,6 @@ download_verified \
 /bin/mkdir -p "$DESTINATION"
 /bin/mv "$STAGING/swiftformat/swiftformat" "$DESTINATION/swiftformat"
 /bin/mv "$STAGING/swiftlint/swiftlint" "$DESTINATION/swiftlint"
-
 [[ "$(tool_version "$DESTINATION/swiftformat")" == "$SWIFTFORMAT_VERSION" ]]
 [[ "$(tool_version "$DESTINATION/swiftlint")" == "$SWIFTLINT_VERSION" ]]
 print -r -- "$DESTINATION"

@@ -39,14 +39,20 @@ extension OneViewApplicationLaunchIntegrationTests {
         ) { $0.commitCount >= 1 }
         _ = try await waitForAppliedViewport(in: webView)
 
-        for _ in 0 ..< 2 {
-            let previousMagnification = webView.magnification
-            delegate.controls.perform(.zoomOut)
-            try await waitUntil {
-                webView.isDocumentViewportSettled
-                    && webView.magnification < previousMagnification - 0.001
-            }
+        let initialFrame = window.frame
+        for _ in 0 ..< 20 {
+            webView.zoomDocument(by: 0.8)
         }
+        try await waitUntil(timeout: .seconds(10)) {
+            webView.isDocumentViewportSettled
+        }
+        #expect(window.frame.width <= initialFrame.width)
+        #expect(window.frame.height <= initialFrame.height)
+        let settledRevision = webView.viewportController.transitionRevision
+        webView.zoomDocument(by: 0.8)
+        await Task.yield()
+        #expect(webView.viewportController.transitionRevision == settledRevision)
+        #expect(abs(webView.magnification - 1) < 0.000_001)
         try await expectViewportFillsWindow(webView, window: window)
     }
 
@@ -92,14 +98,18 @@ extension OneViewApplicationLaunchIntegrationTests {
         ) { $0.commitCount >= 1 }
         _ = try await waitForAppliedViewport(in: webView)
 
-        delegate.application(application, open: [secondURL])
+        viewer.open(secondURL)
         _ = try await MermaidDiagramIntegrationHarness.waitForState(
             webView,
             description: "warm plain-text switch"
         ) { $0.commitCount > firstState.commitCount && $0.source == secondSource }
         _ = try await waitForAppliedViewport(in: webView)
 
-        try await performZoomRoundTrip(in: webView, controls: delegate.controls)
+        try await performZoomRoundTrip(
+            in: webView,
+            window: window,
+            controls: delegate.controls
+        )
         #expect(abs(webView.magnification - 1) < 0.000_01)
         try await expectViewportFillsWindow(webView, window: window)
     }
@@ -152,12 +162,8 @@ extension OneViewApplicationLaunchIntegrationTests {
     ) async throws {
         try await Task.sleep(for: .milliseconds(250))
         let viewport = try #require(await webView.captureViewport())
-        let physicalScale = webView.magnification * window.backingScaleFactor
-        let insets = webView.safeAreaInsets
-        let nativeViewport = CGSize(
-            width: (webView.bounds.width - insets.left - insets.right) / webView.magnification,
-            height: (webView.bounds.height - insets.top - insets.bottom) / webView.magnification
-        )
+        let physicalScale = window.backingScaleFactor
+        let nativeViewport = webView.bounds.size
         let webViewFrame = webView.convert(webView.bounds, to: window.contentView)
         let contentBounds = try #require(window.contentView?.bounds)
         let surface = try await viewportSurfaceGeometry(in: webView)
@@ -176,27 +182,28 @@ extension OneViewApplicationLaunchIntegrationTests {
         #expect(abs(webViewFrame.height - contentBounds.height) * window.backingScaleFactor <= 1)
         #expect(abs(surface.width - surface.editorWidth) * physicalScale <= 1)
         #expect(abs(surface.height - surface.editorHeight) * physicalScale <= 1)
-        #expect(surface.backgroundColor == surface.bodyBackgroundColor)
-        #expect(surface.backgroundColor != "rgba(0, 0, 0, 0)")
+        #expect(abs(webView.magnification - 1) < 0.000_001)
+        #expect(surface.rootCoversSurface)
+        #expect(surface.bodyCoversSurface)
+        #expect(surface.backgroundColor == "rgba(0, 0, 0, 0)")
+        #expect(surface.bodyBackgroundColor == "rgba(0, 0, 0, 0)")
+        #expect(surface.backgroundImage == "none")
     }
 
     @MainActor
     func performZoomRoundTrip(
         in webView: TextDocumentWebView,
+        window: NSWindow,
         controls: ViewerControls
     ) async throws {
-        var expectedMagnification: CGFloat = 1
-        let steps: [(ViewerControls.Command, CGFloat)] = [(.zoomIn, 1.25), (.zoomOut, 0.8)]
-        for (command, factor) in steps {
-            for _ in 0 ..< 8 {
-                expectedMagnification *= factor
-                controls.perform(command)
-                let expected = expectedMagnification
-                try await waitUntil {
-                    webView.isDocumentViewportSettled
-                        && abs(webView.magnification - expected) < 0.000_01
-                }
-            }
+        let fittedFrame = window.frame
+        controls.perform(.zoomIn)
+        try await waitUntil {
+            webView.isDocumentViewportSettled && window.frame != fittedFrame
+        }
+        controls.perform(.zoomOut)
+        try await waitUntil {
+            webView.isDocumentViewportSettled && window.frame == fittedFrame
         }
     }
 

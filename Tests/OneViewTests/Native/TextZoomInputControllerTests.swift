@@ -15,33 +15,28 @@ struct TextZoomInputControllerTests {
         #expect(controller.command(for: controls.command) == .zoomOut)
     }
 
-    @Test func magnificationGestureKeepsOneScreenAnchorUntilItEnds() throws {
+    @Test func magnificationGestureEmitsFactorsUntilTheGestureEnds() throws {
         let controller = TextZoomInputController()
-        let initialAnchor = CGPoint(x: 320, y: 480)
         let began = try #require(controller.step(
             phase: .began,
-            magnification: 0.1,
-            viewportAnchor: initialAnchor
+            magnification: 0.1
         ))
         let changed = try #require(controller.step(
             phase: .changed,
-            magnification: 0.1,
-            viewportAnchor: CGPoint(x: 410, y: 570)
+            magnification: 0.1
         ))
 
-        #expect(began.viewportAnchor == initialAnchor)
-        #expect(changed.viewportAnchor == initialAnchor)
+        #expect(began.factor > 1)
+        #expect(changed.factor > 1)
         #expect(controller.step(
             phase: .ended,
-            magnification: 0,
-            viewportAnchor: CGPoint(x: 410, y: 570)
+            magnification: 0
         ) == nil)
 
         let nextGesture = try #require(controller.step(
             phase: .changed,
-            magnification: 0.1,
-            viewportAnchor: CGPoint(x: 600, y: 700)
+            magnification: 0.1
         ))
-        #expect(nextGesture.viewportAnchor == CGPoint(x: 600, y: 700))
+        #expect(nextGesture.factor > 1)
     }
 }

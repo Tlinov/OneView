@@ -13,6 +13,7 @@ package final class TextPresentationController: ObservableObject {
     typealias SessionFailureHandler = @MainActor (Error) -> Void
 
     @Published package private(set) var document: EditableTextDocument?
+    @Published package internal(set) var viewMode: TextDocumentViewMode = .automatic
     let surface: TextDocumentPresentationSurface
 
     var acceptsUserEdits: Bool {
@@ -45,6 +46,9 @@ package final class TextPresentationController: ObservableObject {
     private var activeReplaceSourceOverride: (@MainActor (String) -> Bool)?
     private var sourceSyncTask: Task<Void, Never>?
     private var sourceSyncRevision: UInt64 = 0
+    var formattingTasks: [UUID: Task<Void, Never>] = [:]
+    var formattingTail: Task<Void, Never>?
+    var formattingTailID: UUID?
     private var isInvalidated = false
 
     init(
@@ -55,7 +59,9 @@ package final class TextPresentationController: ObservableObject {
         firstFrameProof: TextDocumentPresentationSurface.FirstFrameProof? = nil,
         referenceNavigator: DocumentReferenceNavigator = DocumentReferenceNavigator(),
         shellProvider: @escaping () throws -> String = TextDocumentHTML.shell,
-        webEnvironment: TextDocumentWebEnvironment = TextDocumentWebEnvironment()
+        webEnvironment: TextDocumentWebEnvironment = TextDocumentWebEnvironment(),
+        failureReporter: @escaping PresentationFailureReporter = PresentationInstrumentation
+            .recordFailure
     ) {
         document = nil
         surface = TextDocumentPresentationSurface(
@@ -66,7 +72,8 @@ package final class TextPresentationController: ObservableObject {
             firstFrameProof: firstFrameProof,
             referenceNavigator: referenceNavigator,
             shellProvider: shellProvider,
-            webEnvironment: webEnvironment
+            webEnvironment: webEnvironment,
+            failureReporter: failureReporter
         )
         surface.onRuntimeFailure { [weak self] error in
             self?.reportTerminalFailure(error)
@@ -85,6 +92,7 @@ package final class TextPresentationController: ObservableObject {
     func prepareReplacement(
         _ nextDocument: EditableTextDocument,
         allowsEditing: Bool = true,
+        viewMode: TextDocumentViewMode = .automatic,
         replaceSourceOverride: (@MainActor (String) -> Bool)? = nil
     ) async throws {
         guard !isInvalidated else { throw CancellationError() }
@@ -98,6 +106,7 @@ package final class TextPresentationController: ObservableObject {
         let update = TextDocumentSurfaceUpdate(
             nextDocument,
             allowsEditing: allowsEditing,
+            viewMode: viewMode,
             replaceSourceOverride: replaceSourceOverride
         )
         let flightID = UUID()
@@ -186,6 +195,7 @@ package final class TextPresentationController: ObservableObject {
         requestedAllowsEditing = replacement.allowsEditing
         editTransitionIsActive = false
         rendererUpdateWasDeferred = false
+        viewMode = replacement.candidate.document.viewMode
         document = nextDocument
         activeReplaceSourceOverride = replacement.replaceSourceOverride
         preparedReplacement = nil
@@ -240,24 +250,13 @@ package final class TextPresentationController: ObservableObject {
 
     package func beginEditTransition() {
         guard document != nil, !isInvalidated else { return }
+        cancelFormattingCommands()
         sourceSyncRevision &+= 1
         if sourceSyncTask != nil { rendererUpdateWasDeferred = true }
         sourceSyncTask?.cancel()
         sourceSyncTask = nil
         editTransitionIsActive = true
         applyActiveDocumentUpdate()
-    }
-
-    package func synchronizeActiveEdits() async -> Bool {
-        guard let document, !isInvalidated, !editTransitionIsActive else { return false }
-        if let sourceSyncTask {
-            await sourceSyncTask.value
-            guard !isInvalidated, terminalSessionFailure == nil else { return false }
-        }
-        return await surface.synchronizeActiveSource(
-            modelSource: document.source,
-            modelSourceRevision: document.sourceRevision
-        )
     }
 
     package func endEditTransition(allowsEditing: Bool) {
@@ -273,6 +272,7 @@ package final class TextPresentationController: ObservableObject {
         let update = TextDocumentSurfaceUpdate(
             document,
             allowsEditing: allowsEditing,
+            viewMode: viewMode,
             replaceSourceOverride: activeReplaceSourceOverride
         )
         let requiresRendererUpdate = surface.updateActive(
@@ -297,6 +297,7 @@ package final class TextPresentationController: ObservableObject {
                 try await prepareReplacement(
                     document,
                     allowsEditing: allowsEditing,
+                    viewMode: viewMode,
                     replaceSourceOverride: activeReplaceSourceOverride
                 )
                 try Task.checkCancellation()
@@ -309,6 +310,7 @@ package final class TextPresentationController: ObservableObject {
                     TextDocumentSurfaceUpdate(
                         document,
                         allowsEditing: allowsEditing,
+                        viewMode: viewMode,
                         replaceSourceOverride: activeReplaceSourceOverride
                     ),
                     behavior: behavior
@@ -323,6 +325,7 @@ package final class TextPresentationController: ObservableObject {
     func invalidate() {
         guard !isInvalidated else { return }
         isInvalidated = true
+        cancelFormattingCommands()
         preparationFlight?.task.cancel()
         sourceSyncTask?.cancel()
         sourceSyncTask = nil
@@ -330,13 +333,43 @@ package final class TextPresentationController: ObservableObject {
         preparedReplacement = nil
         surface.invalidate()
     }
+}
 
-    func attachToViewHierarchy(lease: UUID) {
-        surface.attachToViewHierarchy(lease: lease)
+package extension TextPresentationController {
+    func synchronizeActiveEdits(freezing: Bool = false) async -> Bool {
+        guard let document, !isInvalidated, freezing || !editTransitionIsActive else { return false }
+        if let sourceSyncTask {
+            await sourceSyncTask.value
+            guard !isInvalidated, terminalSessionFailure == nil else { return false }
+        }
+        let synchronized = await surface.synchronizeActiveSource(
+            modelSource: document.source,
+            modelSourceRevision: document.sourceRevision,
+            freezing: freezing
+        )
+        guard !isInvalidated, self.document === document else { return false }
+        // The final source and edit lock come from one WebKit turn. Keep the
+        // editor sealed through the write and any recovery choice.
+        if freezing, !editTransitionIsActive {
+            beginEditTransition()
+        }
+        return synchronized
     }
 
-    func detachFromViewHierarchy(lease: UUID) {
-        surface.detachFromViewHierarchy(lease: lease)
+    func prepareForFileMutation() async -> Bool {
+        guard let document, !isInvalidated else { return false }
+        if !editTransitionIsActive {
+            guard await synchronizeActiveEdits() else { return false }
+        }
+        return await document.flush()
+    }
+
+    func acceptRenamedURL(_ renamedURL: URL) {
+        guard let document, !isInvalidated else { return }
+        let previousURL = document.url
+        document.acceptRenamedURL(renamedURL)
+        surface.acceptRenamedURL(from: previousURL, to: renamedURL)
+        applyActiveDocumentUpdate()
     }
 }
 
@@ -363,6 +396,7 @@ private extension TextPresentationController {
     func reportTerminalFailure(_ error: Error) {
         guard terminalSessionFailure == nil, !isInvalidated else { return }
         terminalSessionFailure = error
+        cancelFormattingCommands()
         sourceSyncTask?.cancel()
         sourceSyncTask = nil
         preparedReplacement = nil

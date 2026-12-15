@@ -1,3 +1,4 @@
+import Foundation
 @testable import OneView
 import Testing
 
@@ -51,4 +52,71 @@ struct ReleasePerformanceReceiptIdentityTests {
     @Test func corpusFramingDistinguishesEmbeddedSeparatorsFromSeparateItems() {
         #expect(BenchmarkCorpusIdentity.hash(["a\nb"]) != BenchmarkCorpusIdentity.hash(["a", "b"]))
     }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["ONEVIEW_RELEASE_EVIDENCE_VERIFY"] == "1"))
+    func familyVerifiersAcceptPackagedReceipts() throws {
+        let environment = ProcessInfo.processInfo.environment
+        let evidencePath = try #require(environment["ONEVIEW_RELEASE_EVIDENCE_DIRECTORY"])
+        let expectedCommit = try #require(environment["ONEVIEW_RELEASE_EVIDENCE_COMMIT"])
+        let evidence = URL(fileURLWithPath: evidencePath, isDirectory: true)
+        let receipts = evidence.appendingPathComponent("Receipts", isDirectory: true)
+
+        let raster: BenchmarkReceipt = try decodeReleaseReceipt("raster", from: receipts)
+        try raster.validate()
+        let diagram: DiagramBenchmarkReceipt = try decodeReleaseReceipt("diagram", from: receipts)
+        try diagram.validate()
+        let text: TextDocumentBenchmarkReceipt = try decodeReleaseReceipt("text", from: receipts)
+        try text.validate()
+        let native: NativePresentationBenchmarkReceipt = try decodeReleaseReceipt(
+            "native",
+            from: receipts
+        )
+        try native.validate()
+        let parity: PresentationParityReceipt = try decodeReleaseReceipt("parity", from: receipts)
+        try parity.validate()
+        let fidelity: PresentationFidelityReceipt = try decodeReleaseReceipt(
+            "fidelity",
+            from: receipts
+        )
+        let fidelityRoot = evidence
+            .appendingPathComponent("Inputs", isDirectory: true)
+            .appendingPathComponent("PresentationFidelity", isDirectory: true)
+        let fidelityFixtures = fidelityRoot
+            .appendingPathComponent("Tests", isDirectory: true)
+            .appendingPathComponent("OneViewTests", isDirectory: true)
+            .appendingPathComponent("Fixtures", isDirectory: true)
+        let fidelityCorpus = try PresentationFidelityCorpus.load(
+            from: fidelityRoot
+                .appendingPathComponent("Benchmarks", isDirectory: true)
+                .appendingPathComponent("PresentationFidelityCorpus.json"),
+            fixtureURL: { name in
+                let url = fidelityFixtures.appendingPathComponent(name)
+                return FileManager.default.isReadableFile(atPath: url.path) ? url : nil
+            }
+        )
+        try fidelity.validate(corpus: fidelityCorpus)
+
+        let sourceCommits = [
+            raster.identity.commit,
+            diagram.identity.commit,
+            text.identity.commit,
+            native.identity.commit,
+            parity.identity.commit,
+            fidelity.identity.commit,
+        ]
+        #expect(sourceCommits.allSatisfy { $0 == expectedCommit.lowercased() })
+    }
+}
+
+private func decodeReleaseReceipt<Value: Decodable>(
+    _ family: String,
+    from directory: URL
+) throws -> Value {
+    try JSONDecoder().decode(
+        Value.self,
+        from: Data(
+            contentsOf: directory.appendingPathComponent("\(family).json"),
+            options: .mappedIfSafe
+        )
+    )
 }

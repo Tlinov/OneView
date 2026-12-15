@@ -10,6 +10,8 @@ final class OneViewPreferences {
         static let folderNavigationMode = prefix + "folderNavigationMode"
         static let windowBrowsingBehavior = prefix + "windowBrowsingBehavior"
         static let zoomBehavior = prefix + "zoomBehavior"
+        static let textViewMode = prefix + "textViewMode"
+        static let sourceWindowSize = prefix + "sourceWindowSize"
         static let autoplayAnimations = prefix + "autoplayAnimations"
         static let autoplayVideos = prefix + "autoplayVideos"
         static let svgScriptPolicy = prefix + "svgScriptPolicy"
@@ -32,6 +34,16 @@ final class OneViewPreferences {
 
     var zoomBehavior: ViewerZoomBehavior {
         didSet { defaults?.set(zoomBehavior.rawValue, forKey: Key.zoomBehavior) }
+    }
+
+    var textViewMode: TextDocumentViewMode {
+        didSet { defaults?.set(textViewMode.rawValue, forKey: Key.textViewMode) }
+    }
+
+    var sourceWindowSize: CGSize? {
+        didSet {
+            defaults?.set(sourceWindowSize.map { [$0.width, $0.height] }, forKey: Key.sourceWindowSize)
+        }
     }
 
     var autoplayAnimations: Bool {
@@ -66,6 +78,13 @@ final class OneViewPreferences {
 
     init(defaults: UserDefaults? = nil) {
         self.defaults = defaults
+        textViewMode = defaults?.string(forKey: Key.textViewMode)
+            .flatMap(TextDocumentViewMode.init(rawValue:)) ?? .automatic
+        let savedSize = defaults?.array(forKey: Key.sourceWindowSize) as? [Double]
+        sourceWindowSize = savedSize.flatMap { dimensions in
+            guard dimensions.count == 2, dimensions.allSatisfy({ $0.isFinite && $0 > 0 }) else { return nil }
+            return CGSize(width: dimensions[0], height: dimensions[1])
+        }
         let fallback = ViewerBehaviorSnapshot.defaults
         folderNavigationMode = defaults
             .flatMap { $0.string(forKey: Key.folderNavigationMode) }
@@ -125,6 +144,8 @@ final class OneViewPreferences {
     }
 
     func resetBehavior() {
+        textViewMode = .automatic
+        sourceWindowSize = nil
         let fallback = ViewerBehaviorSnapshot.defaults
         folderNavigationMode = fallback.folderNavigationMode
         windowBrowsingBehavior = fallback.windowBrowsingBehavior

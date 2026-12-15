@@ -2,6 +2,24 @@ import AppKit
 @preconcurrency import WebKit
 
 extension TextDocumentPresentationSurface {
+    func checkpointCandidateViewport(
+        _ candidate: TextDocumentBridgeCandidate,
+        deadline: PresentationReadinessDeadline
+    ) async throws -> TextDocumentBridgeCandidate {
+        let checkpoint = try await webView.captureDocumentViewportCheckpoint(deadline: deadline)
+        return coordinator.captureDeparture(for: candidate, checkpoint: checkpoint)
+    }
+
+    func stageCandidateViewport(
+        _ candidate: TextDocumentBridgeCandidate,
+        deadline: PresentationReadinessDeadline
+    ) async throws {
+        try await webView.stageDocumentViewport(
+            scrollOffset: candidate.initialScrollTop,
+            deadline: deadline
+        )
+    }
+
     func finishCommitFinalization() async {
         guard let commitFinalizationTask else { return }
         _ = await commitFinalizationTask.result
@@ -62,7 +80,7 @@ extension TextDocumentPresentationSurface {
         cover.animates = false
         cover.autoresizingMask = [.width, .height]
         cover.wantsLayer = true
-        cover.layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+        cover.layer?.backgroundColor = NSColor.clear.cgColor
         cover.layer?.magnificationFilter = .linear
         cover.layer?.minificationFilter = .linear
         canvasView.addSubview(cover, positioned: .above, relativeTo: webView)

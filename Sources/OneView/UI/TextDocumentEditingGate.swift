@@ -6,7 +6,6 @@ final class TextDocumentEditingGate {
     private(set) var visibleDocumentID: String?
     private var currentDocumentID = ""
     private var documentAcceptsEdits = true
-    private var visibleGeneration = 0
     private var bridgeIsReady = false
     private var appliedEditingState: Bool?
 
@@ -24,18 +23,6 @@ final class TextDocumentEditingGate {
         reconcile(in: webView)
     }
 
-    @discardableResult
-    func acceptVisibleDocument(_ body: [String: Any]) -> Bool {
-        guard let documentID = body["visibleDocumentID"] as? String,
-              !documentID.isEmpty,
-              let generation = body["visibleGeneration"] as? Int,
-              generation >= visibleGeneration
-        else { return false }
-        visibleGeneration = generation
-        visibleDocumentID = documentID
-        return true
-    }
-
     func showCommittedDocument(_ documentID: String) {
         visibleDocumentID = documentID
     }
@@ -44,13 +31,6 @@ final class TextDocumentEditingGate {
         bridgeIsReady = true
         appliedEditingState = nil
         reconcile(in: webView)
-    }
-
-    func bridgeDidReset() {
-        visibleDocumentID = nil
-        visibleGeneration = 0
-        bridgeIsReady = false
-        appliedEditingState = nil
     }
 
     func reconcile(in webView: WKWebView?) {

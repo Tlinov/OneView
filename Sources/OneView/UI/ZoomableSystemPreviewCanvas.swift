@@ -10,6 +10,7 @@ package struct ZoomableSystemPreviewCanvas: NSViewRepresentable {
     let navigateHorizontally: (NavigationDirection) -> Void
     let canNavigateHorizontally: (NavigationDirection) -> Bool
     let horizontalNavigationEnabled: Bool
+    let singleClick: () -> Void
     let accessibilityName: String
     var presentationDidMount: () -> Void = {}
 
@@ -22,6 +23,7 @@ package struct ZoomableSystemPreviewCanvas: NSViewRepresentable {
         navigateHorizontally: @escaping (NavigationDirection) -> Void,
         canNavigateHorizontally: @escaping (NavigationDirection) -> Bool,
         horizontalNavigationEnabled: Bool,
+        singleClick: @escaping () -> Void = {},
         accessibilityName: String,
         presentationDidMount: @escaping () -> Void = {}
     ) {
@@ -33,6 +35,7 @@ package struct ZoomableSystemPreviewCanvas: NSViewRepresentable {
         self.navigateHorizontally = navigateHorizontally
         self.canNavigateHorizontally = canNavigateHorizontally
         self.horizontalNavigationEnabled = horizontalNavigationEnabled
+        self.singleClick = singleClick
         self.accessibilityName = accessibilityName
         self.presentationDidMount = presentationDidMount
     }
@@ -78,6 +81,15 @@ package struct ZoomableSystemPreviewCanvas: NSViewRepresentable {
         let presentationChanged = coordinator.lastPresentationSessionID
             != presentationID.presentationSessionID
         coordinator.lastPresentationSessionID = presentationID.presentationSessionID
+        if presentationChanged {
+            scrollView.resetRotation()
+        }
+        scrollView.rotationChanged = { [weak scrollView] quarterTurns in
+            guard let scrollView else { return }
+            let rotatedGeometry = geometry.rotated(quarterTurns: quarterTurns)
+            let viewport = fitWindow(presentationID.rotated(quarterTurns: quarterTurns), rotatedGeometry)
+            scrollView.fitImage(viewport: viewport)
+        }
         scrollView.updateImagePointSize(pointSize)
         if presentationChanged {
             let viewport = fitWindow(presentationID, geometry)
@@ -87,17 +99,7 @@ package struct ZoomableSystemPreviewCanvas: NSViewRepresentable {
         if let command, coordinator.lastCommandID != command.id {
             coordinator.lastCommandID = command.id
             DispatchQueue.main.async { [weak scrollView] in
-                guard let scrollView else { return }
-                switch command.command {
-                case .fit:
-                    scrollView.fitImage()
-                case .actualSize:
-                    scrollView.showActualSize()
-                case .zoomIn, .zoomOut:
-                    if let factor = command.command.zoomFactor {
-                        scrollView.zoom(by: factor)
-                    }
-                }
+                scrollView?.perform(command.command)
             }
         }
     }
@@ -105,6 +107,7 @@ package struct ZoomableSystemPreviewCanvas: NSViewRepresentable {
     private func configure(_ scrollView: ImageCanvasScrollView) {
         scrollView.contentScalingMode = .documentResize
         scrollView.windowScaler = windowScaler
+        scrollView.singleClick = singleClick
         scrollView.navigateHorizontally = navigateHorizontally
         scrollView.canNavigateHorizontally = canNavigateHorizontally
         scrollView.navigatePagesVertically = nil

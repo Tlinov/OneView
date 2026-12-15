@@ -52,13 +52,17 @@ builds and performance checks. This map points to the code that owns each decisi
   and the byte-limited cache. `ImageRenderPolicy` computes resolution from geometry,
   magnification and display scale. The visible long edge depends on aspect ratio
   and a 256 MiB pixel budget. Neighbors use a 2048-pixel preview tier.
-  `RasterPlaybackSession` keeps frame timing stable across resolution changes.
+  `RasterWorkingSetPolicy` marks the highest tier allowed by the source and
+  decoder memory limit. Higher requests can reuse that tier for the same frame
+  and fingerprint. `RasterPlaybackSession` preserves frame timing across tiers.
 - `PDFPresentationController` owns the visible PDFKit objects on the main actor,
   page, selection, links, search and reading position. `PDFReloadRequest` prepares
   metadata and optional text-column geometry off the main actor. Both initial
   opening and reload reserve memory before opening the visible document. Only the
   current request for the matching file can replace it. The passive PDF executor
-  keeps its own PDFKit objects inside its serial operation.
+  keeps its own PDFKit objects inside its serial operation. `PDFPageThumbnails`
+  requests only needed pages at the display scale. Its private document store
+  observes the reader’s fingerprint, memory budget and page rotations.
 - `SVGPreparedSourceLoader` captures bytes, geometry and a resource root.
   `SVGResourceSchemeHandler` serves the snapshot and authorized descriptors for
   relative resources. `SVGPresentationController` owns the isolated WebKit

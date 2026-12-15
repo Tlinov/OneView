@@ -1,14 +1,13 @@
 .PHONY: format lint source-preflight architecture-verify concurrency-verify test test-all test-ui test-tsan build app \
 	distribution-app install default benchmark diagram-benchmark text-benchmark \
 	native-presentation-benchmark presentation-parity presentation-fidelity \
-	presentation-trace presentation-trace-evidence release-evidence-gates \
+	presentation-trace presentation-trace-evidence background-evidence-gates release-evidence-gates \
 	trace-tools-verify diagram-renderer-build diagram-renderer-verify \
 	diagram-renderer-reproducibility \
-	release-tools-verify verify verify-ui verify-product release-dry-run notarize release release-verify
+	release-tools-verify verify verify-background verify-ui verify-product release-dry-run notarize release release-verify
 
-RELEASE_EVIDENCE_GATES := benchmark diagram-benchmark text-benchmark \
-	native-presentation-benchmark presentation-parity presentation-fidelity \
-	presentation-trace-evidence
+BACKGROUND_EVIDENCE_GATES := benchmark diagram-benchmark text-benchmark \
+	native-presentation-benchmark presentation-parity presentation-fidelity
 RELEASE_EVIDENCE_MAKE ?= $(MAKE)
 # Formatting and lint verdicts belong to the pinned tool versions, never to
 # whatever newer swiftformat/swiftlint happens to be first on a host PATH.
@@ -133,11 +132,7 @@ presentation-parity:
 		swift test -c release --filter PresentationParityReleaseTests
 
 presentation-fidelity:
-	ONEVIEW_FIDELITY_CORPUS="$(CURDIR)/Benchmarks/PresentationFidelityCorpus.json" \
-	ONEVIEW_FIDELITY_OUTPUT="$(CURDIR)/Build/Benchmarks/presentation-fidelity-latest.json" \
-	ONEVIEW_FIDELITY_LEDGER="$(CURDIR)/Build/Benchmarks/presentation-fidelity-execution.json" \
-	ONEVIEW_FIDELITY_COMMIT="$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown)" \
-	./scripts/run-presentation-fidelity-corpus.sh --run
+	./scripts/run_presentation_fidelity.py
 
 presentation-trace: app
 	ONEVIEW_PRESENTATION_PROFILE_APP="$(CURDIR)/Build/OneView.app" ./scripts/profile-presentations.sh
@@ -147,12 +142,14 @@ presentation-trace-evidence:
 	ONEVIEW_PRESENTATION_PROFILE_OUTPUT_DIR="$(CURDIR)/Build/Benchmarks/presentation-trace" \
 	$(MAKE) presentation-trace
 
-release-evidence-gates:
+background-evidence-gates: EVIDENCE_GATES := $(BACKGROUND_EVIDENCE_GATES)
+release-evidence-gates: EVIDENCE_GATES := $(BACKGROUND_EVIDENCE_GATES) presentation-trace-evidence
+background-evidence-gates release-evidence-gates:
 	./scripts/verify-build-host.sh --performance
 	@set -u; failures=""; \
-	for gate in $(RELEASE_EVIDENCE_GATES); do \
+	for gate in $(EVIDENCE_GATES); do \
 		echo "=== release evidence gate: $$gate ==="; \
-		if ! $(RELEASE_EVIDENCE_MAKE) "$$gate"; then failures="$$failures $$gate"; fi; \
+		if ! $(RELEASE_EVIDENCE_MAKE) "$$gate" ONEVIEW_TEST_DESKTOP="$$ONEVIEW_TEST_DESKTOP"; then failures="$$failures $$gate"; fi; \
 	done; \
 	if [ -n "$$failures" ]; then \
 		echo "Release evidence gates failed:$$failures" >&2; \
@@ -184,6 +181,12 @@ diagram-renderer-reproducibility:
 	./scripts/verify-diagram-renderer-provenance.sh
 
 verify: verify-product diagram-renderer-verify
+
+export ONEVIEW_TEST_DESKTOP
+verify-background background-evidence-gates: override ONEVIEW_TEST_DESKTOP := 0
+verify-background: diagram-renderer-reproducibility verify-product
+	./scripts/release-app.sh --verify-archive --reuse-app
+	$(MAKE) background-evidence-gates
 
 verify-ui release-dry-run release-verify: export ONEVIEW_TEST_DESKTOP := 1
 verify-ui: verify

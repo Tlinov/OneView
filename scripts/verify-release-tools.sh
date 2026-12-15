@@ -40,8 +40,7 @@ zsh -n scripts/release-common.sh scripts/package-app.sh scripts/app-bundle-build
     scripts/verify-promotion-checkout.sh scripts/reserve-release-tag.sh \
     scripts/verify-oneviewkit-boundary.sh scripts/verify-sparkle-update-integration.sh \
     scripts/verify-diagram-renderer-provenance.sh scripts/verify-release-evidence-families.sh \
-    scripts/generate-presentation-fidelity-fixtures.sh \
-    scripts/run-presentation-fidelity-corpus.sh
+    scripts/generate-presentation-fidelity-fixtures.sh
 
 DRAFT_LINE="$(/usr/bin/grep -n '^ensure_exact_github_release$' scripts/publish-release.sh | \
     /usr/bin/cut -d: -f1)"
@@ -73,7 +72,7 @@ scripts/verify-promotion-checkout.sh --self-test
 scripts/reserve-release-tag.sh --self-test
 scripts/verify-diagram-renderer-provenance.sh --self-test
 scripts/package_release_evidence.py --self-test
-scripts/run-presentation-fidelity-corpus.sh --self-test
+scripts/run_presentation_fidelity.py --self-test
 scripts/verify-sparkle-update-integration.sh --self-test
 /usr/bin/swift scripts/verify-update-feed.swift --self-test
 
@@ -82,6 +81,9 @@ EVIDENCE_GATE_LOG="$ROOT/.build/release-tools/evidence-gate.log"
 EVIDENCE_GATE_EXPECTED="$ROOT/.build/release-tools/evidence-gate.expected"
 cat > "$EVIDENCE_GATE_PROBE" <<'EOF'
 #!/bin/sh
+if [ -n "${ONEVIEW_REQUIRE_BACKGROUND:-}" ] && [ "${ONEVIEW_TEST_DESKTOP:-}" != 0 ]; then
+    exit 2
+fi
 printf '%s\n' "$1" >> "$ONEVIEW_GATE_LOG"
 case " $ONEVIEW_FAIL_GATES " in
     *" $1 "*) exit 1 ;;
@@ -89,7 +91,13 @@ esac
 EOF
 /bin/chmod 700 "$EVIDENCE_GATE_PROBE"
 printf '%s\n' benchmark diagram-benchmark text-benchmark native-presentation-benchmark \
-    presentation-parity presentation-fidelity presentation-trace-evidence > "$EVIDENCE_GATE_EXPECTED"
+    presentation-parity presentation-fidelity > "$EVIDENCE_GATE_EXPECTED"
+: > "$EVIDENCE_GATE_LOG"
+ONEVIEW_GATE_LOG="$EVIDENCE_GATE_LOG" ONEVIEW_FAIL_GATES='' \
+    ONEVIEW_REQUIRE_BACKGROUND=1 \
+    make -s background-evidence-gates ONEVIEW_TEST_DESKTOP=1 RELEASE_EVIDENCE_MAKE="$EVIDENCE_GATE_PROBE" >/dev/null
+/usr/bin/diff -u "$EVIDENCE_GATE_EXPECTED" "$EVIDENCE_GATE_LOG"
+printf '%s\n' presentation-trace-evidence >> "$EVIDENCE_GATE_EXPECTED"
 : > "$EVIDENCE_GATE_LOG"
 if ONEVIEW_GATE_LOG="$EVIDENCE_GATE_LOG" \
     ONEVIEW_FAIL_GATES='diagram-benchmark presentation-fidelity' \

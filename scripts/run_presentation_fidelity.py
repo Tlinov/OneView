@@ -1,23 +1,23 @@
-#!/bin/zsh
-set -euo pipefail
+#!/usr/bin/env python3
+"""Build once, then prove each fidelity selector in an isolated test process."""
 
-ROOT="${0:A:h:h}"
-ACTION="${1:---run}"
-CORPUS="${ONEVIEW_FIDELITY_CORPUS:-$ROOT/Benchmarks/PresentationFidelityCorpus.json}"
-OUTPUT="${ONEVIEW_FIDELITY_OUTPUT:-$ROOT/Build/Benchmarks/presentation-fidelity-latest.json}"
-LEDGER="${ONEVIEW_FIDELITY_LEDGER:-$ROOT/Build/Benchmarks/presentation-fidelity-execution.json}"
-COMMIT="${ONEVIEW_FIDELITY_COMMIT:-$(git -C "$ROOT" rev-parse --verify HEAD)}"
+from __future__ import annotations
 
-/usr/bin/python3 - "$ACTION" "$ROOT" "$CORPUS" "$OUTPUT" "$LEDGER" "$COMMIT" <<'PY'
+import argparse
 import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+from run_isolated_swift_test import isolated_environment
+
+ROOT = Path(__file__).resolve().parent.parent
 
 TEST_TARGETS = (
     "OneViewCoreTests",
@@ -30,23 +30,28 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def canonical_test_count(selector: str, discovered: list[str]) -> int:
-    if "." in selector:
-        suite, test = selector.split(".", 1)
-        expected = {
-            f"{target}.{suite}/{test}()"
-            for target in TEST_TARGETS
-        }
-        return sum(line in expected for line in discovered)
-    prefixes = tuple(f"{target}.{selector}/" for target in TEST_TARGETS)
-    return sum(line.startswith(prefixes) for line in discovered)
+def select_tests(selector: str, discovered: list[str]) -> tuple[str, int]:
+    suite, _, test = selector.partition(".")
+    prefixes = tuple(f"{target}.{suite}/" for target in TEST_TARGETS)
+    tests = [name for name in discovered if name.startswith(prefixes)]
+    if test:
+        tests = [name for name in tests if name.split("/", 1)[1] == f"{test}()"]
+    if not tests:
+        raise ValueError(f"fidelity selector discovers no tests: {selector}")
+    # Swift Testing appends source locations to runtime identifiers. Anchor
+    # the module and suite, then match the complete function name.
+    suites = sorted({name.split("/", 1)[0] for name in tests})
+    pattern = "^(?:" + "|".join(re.escape(name) for name in suites) + ")/"
+    if test:
+        pattern += re.escape(test) + r"\b"
+    return pattern, len(tests)
 
 
 def executed_test_count(output: str) -> int:
     matches = re.findall(r"Test run with ([0-9]+) tests? in", output)
     if not matches:
         raise ValueError("Swift Testing emitted no completed test count")
-    return int(matches[-1])
+    return sum(map(int, matches))
 
 
 def require_no_skipped_tests(output: str) -> None:
@@ -54,19 +59,31 @@ def require_no_skipped_tests(output: str) -> None:
         raise ValueError("fidelity evidence contains a skipped test")
 
 
-def swift_command(root: Path, label: str, *arguments: str) -> list[str]:
-    command = [
-        str(root / "scripts/run_isolated_swift_test.py"),
-        "--label",
-        label,
-        "--",
-        "swift",
-        "test",
-    ]
+def swift_test(label: str, environment: dict[str, str], *arguments: str) -> str:
+    command = ["swift", "test", "-c", "release"]
     if os.environ.get("ONEVIEW_SWIFTPM_DISABLE_SANDBOX") == "1":
         command.append("--disable-sandbox")
-    command.extend(arguments)
-    return command
+    isolated, directory = isolated_environment(label)
+    try:
+        return run_checked([*command, *arguments], cwd=ROOT, environment=isolated | environment)
+    finally:
+        shutil.rmtree(directory)
+
+
+def run_selector(selector: str, discovered: list[str], environment: dict[str, str]) -> tuple[str, int]:
+    pattern, expected = select_tests(selector, discovered)
+    output = swift_test(
+        f"fidelity-{selector}", environment, "--skip-build", "--no-parallel", "--filter", pattern
+    )
+    try:
+        require_no_skipped_tests(output)
+        executed = executed_test_count(output)
+        if executed != expected:
+            raise ValueError(f"executed {executed} tests, discovered {expected}")
+    except ValueError as error:
+        sys.stderr.write(output)
+        raise ValueError(f"{selector}: {error}") from error
+    return output, expected
 
 
 def run_checked(command: list[str], *, cwd: Path, environment: dict[str, str]) -> str:
@@ -85,7 +102,6 @@ def run_checked(command: list[str], *, cwd: Path, environment: dict[str, str]) -
 
 
 def run(
-    root: Path,
     corpus_path: Path,
     output: Path,
     ledger_path: Path,
@@ -100,63 +116,42 @@ def run(
         for family in corpus["families"]
         for axis in family["axes"]
     })
-    environment = os.environ.copy()
-    environment.update({
+    environment = {
         "ONEVIEW_FIDELITY_CORPUS": str(corpus_path),
         "ONEVIEW_FIDELITY_COMMIT": commit.lower(),
         "ONEVIEW_FIDELITY_EVIDENCE": "1",
-    })
+    }
     output.parent.mkdir(parents=True, exist_ok=True)
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
     output.unlink(missing_ok=True)
     ledger_path.unlink(missing_ok=True)
 
     run_checked(
-        [str(root / "scripts/generate-presentation-fidelity-fixtures.sh"), "--verify"],
-        cwd=root,
-        environment=environment,
-    )
-    run_checked(
-        swift_command(
-            root,
-            "fidelity-manifest",
-            "-c",
-            "release",
-            "--filter",
-            "PresentationFidelityManifestTests",
-        ),
-        cwd=root,
-        environment=environment,
-    )
-    discovered_output = run_checked(
-        swift_command(root, "fidelity-list", "-c", "release", "list"),
-        cwd=root,
-        environment=environment,
+        [str(ROOT / "scripts/generate-presentation-fidelity-fixtures.sh"), "--verify"],
+        cwd=ROOT,
+        environment=os.environ.copy() | environment,
     )
     discovered = [
         line.strip()
-        for line in discovered_output.splitlines()
+        for line in swift_test("fidelity-list", environment, "list").splitlines()
         if line.startswith(tuple(f"{target}." for target in TEST_TARGETS))
     ]
-
+    run_selector("PresentationFidelityManifestTests", discovered, environment)
+    if os.getenv("ONEVIEW_TEST_DESKTOP") == "1":
+        # Keep the release checks for keyboard focus, native copy restrictions
+        # and the clipboard separate from the individual document contracts.
+        for selector in (
+            "TextDocumentEditorIntegrationTests",
+            "PDFPresentationIntegrationTests.protectedCopyLeavesTheClipboardUntouched",
+        ):
+            run_selector(selector, discovered, environment)
+            print(f"{selector} passed on desktop", flush=True)
     executions = []
     for selector in selectors:
-        discovered_tests = canonical_test_count(selector, discovered)
-        if discovered_tests == 0:
-            raise ValueError(f"fidelity selector discovers no tests: {selector}")
         started = time.monotonic_ns()
-        test_output = run_checked(
-            swift_command(root, f"fidelity-{selector}", "-c", "release", "--filter", selector),
-            cwd=root,
-            environment=environment,
-        )
-        require_no_skipped_tests(test_output)
-        executed_tests = executed_test_count(test_output)
-        if executed_tests != discovered_tests:
-            raise ValueError(
-                f"{selector} executed {executed_tests} tests; discovered {discovered_tests}"
-            )
+        test_output, discovered_tests = run_selector(selector, discovered, environment)
         elapsed = (time.monotonic_ns() - started) / 1_000_000
+        print(f"{selector} passed ({discovered_tests})", flush=True)
         executions.append({
             "selector": selector,
             "discoveredTests": discovered_tests,
@@ -184,18 +179,7 @@ def run(
         "ONEVIEW_FIDELITY_OUTPUT": str(output),
     }
     try:
-        run_checked(
-            swift_command(
-                root,
-                "fidelity-receipt",
-                "-c",
-                "release",
-                "--filter",
-                "PresentationFidelityReleaseTests",
-            ),
-            cwd=root,
-            environment=receipt_environment,
-        )
+        run_selector("PresentationFidelityReleaseTests", discovered, receipt_environment)
     except BaseException:
         output.unlink(missing_ok=True)
         raise
@@ -214,10 +198,19 @@ def self_test() -> None:
         f"{TEST_TARGETS[2]}.AlphaTests/second()",
         f"{TEST_TARGETS[1]}.BetaTests/only()",
     ]
-    assert canonical_test_count("AlphaTests", discovered) == 2
-    assert canonical_test_count("BetaTests.only", discovered) == 1
-    assert canonical_test_count("MissingTests", discovered) == 0
+    assert select_tests("AlphaTests", discovered)[1] == 2
+    pattern, count = select_tests("BetaTests.only", discovered)
+    assert count == 1 and re.match(pattern, discovered[2])
+    for name in ("BetaTests/onlyExtra()", "BetaTestsXonly()", "ExtraBetaTests/only()"):
+        assert not re.match(pattern, f"{TEST_TARGETS[1]}.{name}")
+    try:
+        select_tests("MissingTests", discovered)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a nonexistent selector was accepted")
     assert executed_test_count("Test run with 2 tests in 1 suite passed") == 2
+    assert executed_test_count("Test run with 1 test in 1 suite passed\nTest run with 2 tests in 1 suite passed") == 3
     try:
         require_no_skipped_tests("Suite AlphaTests skipped.")
     except ValueError:
@@ -242,16 +235,23 @@ def self_test() -> None:
     print("Presentation fidelity runner self-test passed")
 
 
-action = sys.argv[1]
-root = Path(sys.argv[2]).resolve()
-corpus = Path(sys.argv[3]).resolve()
-output = Path(sys.argv[4]).resolve()
-ledger = Path(sys.argv[5]).resolve()
-commit = sys.argv[6]
-if action == "--run":
-    run(root, corpus, output, ledger, commit)
-elif action == "--self-test":
-    self_test()
-else:
-    raise SystemExit("usage: run-presentation-fidelity-corpus.sh [--run|--self-test]")
-PY
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--self-test", action="store_true")
+    if parser.parse_args().self_test:
+        self_test()
+        return
+    commit = subprocess.check_output(
+        ["git", "rev-parse", "--verify", "HEAD"], cwd=ROOT, text=True
+    ).strip()
+    reports = ROOT / "Build/Benchmarks"
+    run(
+        Path(os.getenv("ONEVIEW_FIDELITY_CORPUS") or ROOT / "Benchmarks/PresentationFidelityCorpus.json"),
+        Path(os.getenv("ONEVIEW_FIDELITY_OUTPUT") or reports / "presentation-fidelity-latest.json"),
+        Path(os.getenv("ONEVIEW_FIDELITY_LEDGER") or reports / "presentation-fidelity-execution.json"),
+        commit,
+    )
+
+
+if __name__ == "__main__":
+    main()

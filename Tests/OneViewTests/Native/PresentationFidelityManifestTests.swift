@@ -7,11 +7,11 @@ struct PresentationFidelityManifestTests {
         let corpus = try PresentationFidelityCorpus.load()
 
         #expect(corpus.schemaVersion == 1)
-        #expect(corpus.corpusVersion == "1.0.0")
+        #expect(corpus.corpusVersion == "1.0.1")
         #expect(corpus.runnerVersion == 1)
         #expect(corpus.families.map(\.id) == ["raster", "pdf", "svg", "video", "text"])
         #expect(corpus.axisKeys.count == 48)
-        #expect(corpus.evidenceSelectors.count >= 10)
+        #expect(corpus.evidenceSelectors.count == 24)
     }
 
     @Test func missingAxisAndUnknownFieldAreRejected() throws {

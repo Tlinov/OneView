@@ -61,18 +61,10 @@ final class OneViewRuntimeVerification {
             url.standardizedFileURL == svgURL ? .svg : .raster
         })
         let sourceRepository = PresentationSourceRepository.isolated()
-        let catalogDiscovery = FolderCatalogDiscovery(buildCatalog: { selectedURL, _ in
-            FolderCatalog(
-                selectedURL: selectedURL,
-                candidates: [.init(url: selectedURL, category: .images)],
-                mode: .sameCategory,
-                assignedExtensions: []
-            )
-        })
         return ViewerModel(
             pipeline: pipeline,
             presentationResolver: resolver,
-            catalogDiscovery: catalogDiscovery,
+            catalogDiscovery: SingleAssetCatalog(),
             preferences: OneViewPreferences(defaults: nil),
             sourceRepository: sourceRepository
         )

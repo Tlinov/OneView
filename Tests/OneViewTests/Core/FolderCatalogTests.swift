@@ -128,10 +128,37 @@ struct FolderCatalogTests {
         )
     }
 
-    @Test func discoveryCancellationCancelsDetachedCatalogWorker() async throws {
-        let builder = GatedCatalogBuilder()
-        let discovery = FolderCatalogDiscovery(buildCatalog: builder.build)
-        let selected = URL(fileURLWithPath: "/tmp/cancelled.png")
+    @Test func enumerationStopsOnCancellation() throws {
+        let fixture = try FolderCatalogFixture(names: ["1.png", "2.png", "3.png"])
+        defer { fixture.remove() }
+        var checks = 0
+        let result = FolderCatalog.candidates(containing: fixture.url("1.png")) {
+            checks += 1
+            return checks == 2
+        }
+        #expect(result == nil)
+        #expect(checks == 2)
+    }
+
+    @Test func keepsExplicitHiddenSelectionAndSymlinksButSkipsDirectoriesAndOtherHiddenFiles() async throws {
+        let fixture = try FolderCatalogFixture(names: [".open.png", ".other.png", "01 #%.png"])
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.url("folder.png"), withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(
+            at: fixture.url("link.png"), withDestinationURL: fixture.url("01 #%.png")
+        )
+        let selected = fixture.url(".open.png")
+        let catalog = try await FolderCatalogDiscovery().discover(containing: selected, behavior: .defaults)
+        #expect(Set(catalog.assets.map(\.url)) == [selected, fixture.url("01 #%.png"), fixture.url("link.png")])
+        #expect(catalog.assets.count == 3)
+    }
+
+    @Test func discoveryCancellationPropagatesThroughAssignmentResolution() async throws {
+        let fixture = try FolderCatalogFixture(names: ["selected.png", "other.txt"])
+        defer { fixture.remove() }
+        let resolver = GatedAssignmentResolver()
+        let discovery = FolderCatalogDiscovery(resolveAssignments: resolver.resolve)
+        let selected = fixture.url("selected.png")
 
         let task = Task {
             try await discovery.discover(
@@ -139,11 +166,11 @@ struct FolderCatalogTests {
                 behavior: ViewerBehaviorSnapshot.defaults
             )
         }
-        try await waitUntil { await builder.hasStarted }
+        try await waitUntil { await resolver.hasStarted }
 
         task.cancel()
-        try await waitUntil { await builder.wasCancelled }
-        await builder.release()
+        try await waitUntil { await resolver.wasCancelled }
+        await resolver.release()
 
         await #expect(throws: CancellationError.self) {
             try await task.value
@@ -209,7 +236,7 @@ private actor RecordingAssignmentResolver {
     }
 }
 
-private actor GatedCatalogBuilder {
+private actor GatedAssignmentResolver {
     private var started = false
     private var cancelled = false
     private var released = false
@@ -223,23 +250,14 @@ private actor GatedCatalogBuilder {
         cancelled
     }
 
-    func build(
-        _ selectedURL: URL,
-        _: ViewerBehaviorSnapshot
-    ) async throws -> FolderCatalog {
+    func resolve(_: [URL]) async -> Set<String> {
         started = true
         await withTaskCancellationHandler {
             await waitUntilReleased()
         } onCancel: {
             Task { await self.recordCancellation() }
         }
-        try Task.checkCancellation()
-        return FolderCatalog(
-            selectedURL: selectedURL,
-            candidates: FolderCatalog.candidates(containing: selectedURL) ?? [],
-            mode: .allSupported,
-            assignedExtensions: []
-        )
+        return ["txt"]
     }
 
     func release() {

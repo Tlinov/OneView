@@ -4,6 +4,17 @@ import Foundation
 import OneView
 
 extension OneViewRuntimeVerification {
+    struct SingleAssetCatalog: FolderCatalogDiscovering {
+        func discover(containing selectedURL: URL, behavior _: ViewerBehaviorSnapshot) async throws -> FolderCatalog {
+            FolderCatalog(
+                selectedURL: selectedURL,
+                candidates: [.init(url: selectedURL, category: .images)],
+                mode: .sameCategory,
+                assignedExtensions: []
+            )
+        }
+    }
+
     struct FixtureSet {
         let coldFailure: URL
         let committed: URL

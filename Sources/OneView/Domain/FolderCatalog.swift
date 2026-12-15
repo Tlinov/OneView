@@ -26,16 +26,13 @@ package struct FolderCatalog {
             selectedCategory: selectedCategory,
             assignedExtensions: assignedExtensions
         )
-        assets = candidates
-            .filter { policy.includes($0.url, category: $0.category) }
-            .map {
-                (
-                    asset: ImageAsset(url: $0.url),
-                    name: $0.url.lastPathComponent
-                )
-            }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            .map(\.asset)
+        var entries: [(url: URL, name: String)] = []
+        entries.reserveCapacity(candidates.count)
+        for candidate in candidates where policy.includes(candidate.url, category: candidate.category) {
+            entries.append((candidate.url, candidate.url.lastPathComponent))
+        }
+        entries.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        assets = entries.map { ImageAsset(url: $0.url) }
     }
 
     static func candidates(
@@ -58,28 +55,24 @@ package struct FolderCatalog {
             guard !isCancelled() else {
                 return nil
             }
-            let standardizedURL = url.standardizedFileURL
-            let isDirectory = try? url.resourceValues(forKeys: [.isDirectoryKey])
-                .isDirectory
-            guard isDirectory != true,
-                  !standardizedURL.hasDirectoryPath,
-                  let category = MediaFormatPolicy.category(for: standardizedURL)
-            else {
-                continue
-            }
-            containsSelected = containsSelected || standardizedURL == selectedURL
-            discovered.append(Candidate(url: standardizedURL, category: category))
+            guard !url.hasDirectoryPath, let category = MediaFormatPolicy.category(for: url),
+                  (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true
+            else { continue }
+            // FileManager may enumerate /var as /private/var. Match the same
+            // normalized paths as the selection without resolving file symlinks.
+            let entry = url.standardizedFileURL
+            containsSelected = containsSelected || entry == selectedURL
+            discovered.append(Candidate(url: entry, category: category))
         }
 
         guard !isCancelled() else {
             return nil
         }
-        guard !containsSelected, !selectedURL.hasDirectoryPath else {
-            return discovered
-        }
-        if let category = MediaFormatPolicy.category(for: selectedURL) {
-            discovered.append(Candidate(url: selectedURL, category: category))
-        }
+        guard !containsSelected, !selectedURL.hasDirectoryPath,
+              let category = MediaFormatPolicy.category(for: selectedURL),
+              (try? selectedURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true
+        else { return discovered }
+        discovered.append(Candidate(url: selectedURL, category: category))
         return discovered
     }
 }

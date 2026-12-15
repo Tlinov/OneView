@@ -289,14 +289,13 @@ final class ViewerModel: ObservableObject {
 extension ViewerModel {
     private func discoverCatalog(containing selectedURL: URL, selectedAsset: ImageAsset) {
         catalogTask?.cancel()
-        catalogTask = Task { [weak self, catalogDiscovery] in
-            guard let self else { return }
-            let behavior = preferences.snapshot
+        let behavior = preferences.snapshot
+        catalogTask = Task(priority: .utility) { [weak self, catalogDiscovery] in
             guard let discovered = try? await catalogDiscovery.discover(
                 containing: selectedURL,
                 behavior: behavior
             ) else { return }
-            guard !Task.isCancelled,
+            guard let self, !Task.isCancelled,
                   self.selectedAsset?.url == selectedURL,
                   self.selectedAsset?.presentationSessionID == selectedAsset.presentationSessionID,
                   preferences.folderNavigationMode == behavior.folderNavigationMode

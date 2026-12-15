@@ -6,9 +6,6 @@ enum DefaultFileAssociation: Hashable {
 }
 
 enum DefaultFileAssociationPolicy {
-    static let mediaContentTypeIdentifiers = SupportedFormatsCatalog.contentTypeIdentifiers(
-        in: [.images, .pdf, .video]
-    )
     static let textContentTypeIdentifiers = SupportedFormatsCatalog.contentTypeIdentifiers(
         in: [.text]
     )

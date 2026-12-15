@@ -13,7 +13,6 @@ struct ViewerPagePrefetchTests {
             pipeline: isolatedPipeline(
                 decoder: DocumentPageDecoder(frameCount: 3, requests: requests)
             ),
-
             presentationResolver: presentationResolverFixture(.raster)
         )
         viewer.open(URL(fileURLWithPath: "/tmp/prefetched-document.tiff"))
@@ -29,13 +28,30 @@ struct ViewerPagePrefetchTests {
     }
 
     @MainActor
+    @Test func selectingAnInFlightPageKeepsItsDecodeAliveUntilTheVisibleRequestJoins() async throws {
+        let transition = DocumentPageTransitionProbe()
+        let pipeline = isolatedPipeline(decoder: DocumentPageDecoder(frameCount: 2, transition: transition))
+        let viewer = ViewerModel(
+            pipeline: pipeline,
+            presentationResolver: presentationResolverFixture(.raster)
+        )
+        viewer.open(URL(fileURLWithPath: "/tmp/prefetch-handoff.tiff"))
+        await transition.waitUntilPageOneStarts()
+        viewer.showNextFrame()
+        try await waitUntil { await pipeline.hasSharedDecode(of: 1) }
+        await transition.releasePageOneDecodes()
+        try await waitUntil { viewer.visibleDocumentFrameIndex == 1 }
+        #expect(await transition.pageOneStarts == 1)
+        #expect(await !transition.pageOneWasCancelled)
+    }
+
+    @MainActor
     @Test func selectingADistantPageCancelsObsoletePrefetchBeforePresentingIt() async throws {
         let transition = DocumentPageTransitionProbe()
         let viewer = ViewerModel(
             pipeline: isolatedPipeline(
                 decoder: DocumentPageDecoder(frameCount: 4, transition: transition)
             ),
-
             presentationResolver: presentationResolverFixture(.raster)
         )
         viewer.open(URL(fileURLWithPath: "/tmp/prefetch-transition.tiff"))
@@ -73,6 +89,12 @@ struct ViewerPagePrefetchTests {
     }
 }
 
+private extension RasterPipeline {
+    func hasSharedDecode(of page: Int) -> Bool {
+        inFlight.contains { $0.key.sourceFrame.frameIndex == page && $0.value.consumers.count == 2 }
+    }
+}
+
 private extension ViewerModel {
     var visibleDocumentFrameIndex: Int? {
         guard case let .presented(_, .raster(raster)) = state else { return nil }
@@ -102,7 +124,7 @@ private actor DocumentPageDecodeRequests {
 private actor DocumentPageTransitionProbe {
     private(set) var pageOneWasCancelled = false
     private(set) var pageTwoStartedAfterCancellation = false
-    private var pageOneStarts = 0
+    private(set) var pageOneStarts = 0
     private var pageOneStartContinuations: [CheckedContinuation<Void, Never>] = []
     private var pageOneReleaseContinuations: [CheckedContinuation<Void, Never>] = []
     private var pageOneCancellationContinuations: [CheckedContinuation<Void, Never>] = []

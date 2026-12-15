@@ -91,8 +91,6 @@ package actor RasterPipeline {
         priority: TaskPriority? = nil
     ) async throws -> RasterDecode {
         let key = decodeKey(asset: asset, frameIndex: frameIndex, maxPixelSize: maxPixelSize)
-        if let cached = await cachedDecode(satisfying: key) { return cached }
-
         return try await resolveDecode(
             DecodeRetry(
                 url: asset.url,

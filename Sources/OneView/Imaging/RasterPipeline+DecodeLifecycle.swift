@@ -31,21 +31,21 @@ extension RasterPipeline {
 
     func invalidate(_ asset: ImageAsset) async {
         let sourcePath = asset.url.standardizedFileURL.path
-        let cachedSources = cachedTiers.keys.filter { $0.sourcePath == sourcePath }
-        for sourceFrame in cachedSources {
-            for tier in cachedTiers[sourceFrame] ?? [] {
-                let key = DecodeKey(sourceFrame: sourceFrame, maxPixelSize: tier)
-                if let cached = cache.removeValue(forKey: key) {
-                    await resourceBudget.removeArtifact(cached.artifactID)
-                }
+        // A new decode may start as soon as we yield to the shared budget.
+        // Cut the entire old generation out of both indexes before that point.
+        var retired: [PresentationMemoryBudget.ArtifactID] = []
+        for frame in cachedTiers.keys where frame.sourcePath == sourcePath {
+            guard let tiers = cachedTiers.removeValue(forKey: frame) else { continue }
+            for tier in tiers {
+                let key = DecodeKey(sourceFrame: frame, maxPixelSize: tier)
+                if let entry = cache.removeValue(forKey: key) { retired.append(entry.artifactID) }
             }
-            removeCacheIndex(for: sourceFrame)
         }
-        let activeKeys = inFlight.keys.filter {
-            $0.sourceFrame.sourcePath == sourcePath
-        }
-        for key in activeKeys {
+        for key in inFlight.keys where key.sourceFrame.sourcePath == sourcePath {
             inFlight.removeValue(forKey: key)?.task.cancel()
+        }
+        for id in retired {
+            await resourceBudget.removeArtifact(id)
         }
     }
 
@@ -156,22 +156,17 @@ extension RasterPipeline {
         let consumerID = retry.consumerID
         let priority = retry.priority
         let workToken = retry.workToken
-        if allowsDominatingFlight {
-            let dominatingKey = inFlight.keys
-                .filter {
-                    $0.sourceFrame == requestedKey.sourceFrame
-                        && $0.maxPixelSize >= requestedKey.maxPixelSize
-                }
-                .min { $0.maxPixelSize < $1.maxPixelSize }
-            if let dominatingKey, var decode = inFlight[dominatingKey] {
-                decode.consumers[consumerID] = workToken
-                inFlight[dominatingKey] = decode
-                return AcquiredDecode(key: dominatingKey, decode: decode)
-            }
-        } else if var decode = inFlight[requestedKey] {
-            decode.consumers[consumerID] = workToken
-            inFlight[requestedKey] = decode
-            return AcquiredDecode(key: requestedKey, decode: decode)
+        let matchingKey: DecodeKey? = if inFlight[requestedKey] != nil || !allowsDominatingFlight {
+            requestedKey
+        } else {
+            inFlight.keys.lazy.filter {
+                $0.sourceFrame == requestedKey.sourceFrame && $0.maxPixelSize > requestedKey.maxPixelSize
+            }.min { $0.maxPixelSize < $1.maxPixelSize }
+        }
+        if let key = matchingKey, var decode = inFlight[key] {
+            decode.consumers.updateValue(workToken, forKey: consumerID)
+            inFlight[key] = decode
+            return AcquiredDecode(key: key, decode: decode)
         }
 
         let pendingResult = RasterDecodePendingResult()
@@ -230,6 +225,7 @@ extension RasterPipeline {
             artifactID: artifactID,
             value: decoded
         )
+        cachedTiers[key.sourceFrame, default: []].insert(key.maxPixelSize)
         let admitted = await resourceBudget.admitArtifact(
             artifactID,
             cost: cost,
@@ -238,13 +234,11 @@ extension RasterPipeline {
         ) { [weak self, admissionID] in
             await self?.evictFromBudget(key, admissionID: admissionID)
         }
-        guard admitted, cache[key]?.admissionID == admissionID else {
-            if cache[key]?.admissionID == admissionID {
-                cache[key] = nil
-            }
-            return
+        if !admitted {
+            evictFromBudget(key, admissionID: admissionID)
+        } else if cache[key]?.admissionID != admissionID {
+            await resourceBudget.removeArtifact(artifactID)
         }
-        cachedTiers[key.sourceFrame, default: []].insert(key.maxPixelSize)
     }
 
     func failDecode(key: DecodeKey, decodeID: UUID) {

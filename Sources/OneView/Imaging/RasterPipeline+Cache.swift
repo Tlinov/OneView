@@ -6,25 +6,12 @@ extension RasterPipeline {
             await resourceBudget.touch(exact.artifactID)
             return exact.value
         }
-        guard var tiers = cachedTiers[requestedKey.sourceFrame] else { return nil }
-        for tier in tiers.filter({ $0 > requestedKey.maxPixelSize }).sorted() {
-            let key = DecodeKey(sourceFrame: requestedKey.sourceFrame, maxPixelSize: tier)
-            if let decoded = cache[key] {
-                await resourceBudget.touch(decoded.artifactID)
-                return decoded.value
-            }
-            tiers.remove(tier)
-        }
-        if tiers.isEmpty {
-            removeCacheIndex(for: requestedKey.sourceFrame)
-        } else {
-            cachedTiers[requestedKey.sourceFrame] = tiers
-        }
-        return nil
-    }
-
-    func removeCacheIndex(for sourceFrame: SourceFrameKey) {
-        cachedTiers[sourceFrame] = nil
+        let frame = requestedKey.sourceFrame
+        guard let tier = cachedTiers[frame]?.lazy.filter({ $0 > requestedKey.maxPixelSize }).min(),
+              let decoded = cache[DecodeKey(sourceFrame: frame, maxPixelSize: tier)]
+        else { return nil }
+        await resourceBudget.touch(decoded.artifactID)
+        return decoded.value
     }
 
     func decodeKey(asset: ImageAsset, frameIndex: Int, maxPixelSize: Int) -> DecodeKey {
@@ -56,12 +43,9 @@ extension RasterPipeline {
     func evictFromBudget(_ key: DecodeKey, admissionID: UUID) {
         guard cache[key]?.admissionID == admissionID else { return }
         cache[key] = nil
-        guard var tiers = cachedTiers[key.sourceFrame] else { return }
-        tiers.remove(key.maxPixelSize)
-        if tiers.isEmpty {
-            removeCacheIndex(for: key.sourceFrame)
-        } else {
-            cachedTiers[key.sourceFrame] = tiers
+        cachedTiers[key.sourceFrame]?.remove(key.maxPixelSize)
+        if cachedTiers[key.sourceFrame]?.isEmpty == true {
+            cachedTiers[key.sourceFrame] = nil
         }
     }
 }

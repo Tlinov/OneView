@@ -82,7 +82,6 @@ extension ViewerModel {
 
     func selectFrame(_ index: Int, pausesAnimation: Bool) {
         guard index >= 0, index < navigableFrameCount else { return }
-        documentPagePrefetch.cancel()
         if case let .presented(_, .pdf(presentation)) = state {
             guard presentation.selectPage(at: index) else { return }
             return
@@ -97,6 +96,7 @@ extension ViewerModel {
             advanceAnimationFrame(to: index, requiresPlayback: !pausesAnimation)
             return
         }
+        if let asset = selectedAsset { documentPagePrefetch.select(index, in: asset) }
         frameTargetIndex = index
         pageTargetIndex = index
         loadedMaxPixelSize = 0

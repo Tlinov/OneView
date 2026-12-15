@@ -2,16 +2,14 @@ import Foundation
 
 @MainActor
 package final class DocumentPagePrefetchController {
-    private struct Target: Equatable {
+    private struct Target: Hashable {
         let assetID: URL
         let frameIndex: Int
-        let frameCount: Int
         let maxPixelSize: Int
     }
 
     private let pipeline: RasterPipeline
-    private var target: Target?
-    private var task: Task<Void, Never>?
+    private var tasks: [Target: Task<Void, Never>] = [:]
 
     package init(pipeline: RasterPipeline) {
         self.pipeline = pipeline
@@ -31,43 +29,35 @@ package final class DocumentPagePrefetchController {
             max(maxPixelSize, ImageRenderPolicy.prefetchMaxPixelSize),
             ImageRenderPolicy.maximumCacheablePrefetchPixelSize
         )
-        let nextTarget = Target(
-            assetID: asset.id,
-            frameIndex: visibleFrame.frameIndex,
-            frameCount: visibleFrame.frameCount,
-            maxPixelSize: demand
-        )
-        guard nextTarget != target else { return }
-
-        cancel()
-        target = nextTarget
-        let indices = neighboringIndices(
-            around: visibleFrame.frameIndex,
-            count: visibleFrame.frameCount
-        )
-        task = Task { [pipeline] in
-            await withTaskGroup(of: Void.self) { group in
-                for index in indices {
-                    group.addTask(priority: .utility) {
-                        guard !Task.isCancelled else { return }
-                        await pipeline.prefetch(
-                            asset,
-                            frameIndex: index,
-                            maxPixelSize: demand
-                        )
-                    }
-                }
+        let page = visibleFrame.frameIndex
+        for target in tasks.keys {
+            let neighbor = abs(target.frameIndex - page) == 1 && target.frameIndex < visibleFrame.frameCount
+            if !neighbor || target.assetID != asset.id || target.maxPixelSize != demand {
+                tasks.removeValue(forKey: target)?.cancel()
+            }
+        }
+        for index in [page + 1, page - 1] where (0 ..< visibleFrame.frameCount).contains(index) {
+            let target = Target(assetID: asset.id, frameIndex: index, maxPixelSize: demand)
+            guard tasks[target] == nil else { continue }
+            tasks[target] = Task(priority: .utility) { [pipeline] in
+                guard !Task.isCancelled else { return }
+                await pipeline.prefetch(asset, frameIndex: index, maxPixelSize: demand)
             }
         }
     }
 
-    package func cancel() {
-        task?.cancel()
-        task = nil
-        target = nil
+    /// Keep a selected page alive until the visible request joins its decode.
+    /// Cancelling the last consumer here would discard work between those two calls.
+    package func select(_ index: Int, in asset: ImageAsset) {
+        for target in tasks.keys where target.assetID != asset.id || target.frameIndex != index {
+            tasks.removeValue(forKey: target)?.cancel()
+        }
     }
 
-    private func neighboringIndices(around index: Int, count: Int) -> [Int] {
-        [index + 1, index - 1].filter { 0 ..< count ~= $0 }
+    package func cancel() {
+        for task in tasks.values {
+            task.cancel()
+        }
+        tasks.removeAll(keepingCapacity: true)
     }
 }

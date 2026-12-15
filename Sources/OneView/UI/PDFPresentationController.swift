@@ -65,7 +65,9 @@ package final class PDFPresentationController: NSObject, ObservableObject {
     var liveReloadRevision: UInt64 = 0
     var lastRejectedReloadFingerprint: String?
     var liveReloadSettleDelay: Duration = .milliseconds(120)
-    private let sourceRenameIdentity: String?
+    var sourceRenameIdentity: String?
+    let memoryBudget: PresentationMemoryBudget
+    let memoryPolicy: PDFPreparationMemoryPolicy
     let readingPositions: PDFReadingPositionStore
     var readingSaveDeadline: ContinuousClock.Instant?
     var readingSaveTask: Task<Void, Never>?
@@ -76,9 +78,8 @@ package final class PDFPresentationController: NSObject, ObservableObject {
     var isInvalidated = false
 
     private init(
-        url: URL,
+        source: PDFPreparedSource,
         document: PDFDocument,
-        sourceFingerprint: String,
         unlockedPassword: String?,
         pageIndex: Int,
         readingPositions: PDFReadingPositionStore,
@@ -91,6 +92,8 @@ package final class PDFPresentationController: NSObject, ObservableObject {
         guard !document.isLocked else {
             throw PresentationPreparationError.passwordProtected
         }
+        let url = source.url
+        let sourceFingerprint = source.sourceFingerprint
         let rememberedPage = readingPositions.position(for: url, fingerprint: sourceFingerprint)?.pageIndex ?? pageIndex
         let pageIndex = min(max(rememberedPage, 0), document.pageCount - 1)
         guard let page = document.page(at: pageIndex) else {
@@ -102,6 +105,8 @@ package final class PDFPresentationController: NSObject, ObservableObject {
         ownedDocument = document
         pageCount = document.pageCount
         self.sourceFingerprint = sourceFingerprint
+        memoryBudget = source.memoryBudget
+        memoryPolicy = source.memoryPolicy
         self.unlockedPassword = unlockedPassword
         self.liveReloadSettleDelay = liveReloadSettleDelay
         sourceRenameIdentity = FileContentFingerprint.renameStableIdentity(for: url)
@@ -135,31 +140,16 @@ package final class PDFPresentationController: NSObject, ObservableObject {
         liveReloadSettleDelay: Duration = .milliseconds(120),
         firstFrameReadiness: @escaping FirstFrameReadiness = PDFFirstFrameProbe.wait
     ) async throws -> PDFPresentationController {
-        let slot = PDFVisibleDocumentLoadSlot()
-        do {
-            try await source.memoryBudget.withReservation(
-                cost: source.parseWorkingBytes,
-                priority: .visible
-            ) {
-                try Task.checkCancellation()
-                try await slot.load(source, password: password)
-                try Task.checkCancellation()
-            }
-            try Task.checkCancellation()
-            return try PDFPresentationController(
-                url: source.url,
-                document: slot.take(),
-                sourceFingerprint: source.sourceFingerprint,
-                unlockedPassword: password,
-                pageIndex: pageIndex,
-                readingPositions: readingPositions,
-                liveReloadSettleDelay: liveReloadSettleDelay,
-                firstFrameReadiness: firstFrameReadiness
-            )
-        } catch {
-            slot.discard()
-            throw error
-        }
+        let document = try await PDFVisibleDocumentLoadSlot.open(source, password: password)
+        return try PDFPresentationController(
+            source: source,
+            document: document,
+            unlockedPassword: password,
+            pageIndex: pageIndex,
+            readingPositions: readingPositions,
+            liveReloadSettleDelay: liveReloadSettleDelay,
+            firstFrameReadiness: firstFrameReadiness
+        )
     }
 
     var document: PDFDocument {
@@ -242,13 +232,20 @@ package final class PDFPresentationController: NSObject, ObservableObject {
     }
 
     package func move(to url: URL) {
+        liveReloadRevision &+= 1
+        liveReloadTask?.cancel()
+        liveReloadTask = nil
         readingPositions.rename(from: self.url, to: url)
-        if sourceRenameIdentity == FileContentFingerprint.renameStableIdentity(for: url) {
+        let sameFile = sourceRenameIdentity != nil &&
+            sourceRenameIdentity == FileContentFingerprint.renameStableIdentity(for: url)
+        if sameFile {
             sourceFingerprint = FileContentFingerprint.make(for: url)
+            if let cachedContentColumn { self.cachedContentColumn = (sourceFingerprint, cachedContentColumn.column) }
         }
         self.url = url.standardizedFileURL
         canvasView.assetURL = self.url
         fileChangeMonitor?.retarget(to: self.url)
+        if !sameFile { scheduleLiveReloadEvaluation() }
     }
 
     func invalidate() {

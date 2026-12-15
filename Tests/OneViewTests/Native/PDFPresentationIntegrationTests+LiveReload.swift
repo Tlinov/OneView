@@ -8,6 +8,47 @@ import Testing
 
 extension PDFPresentationIntegrationTests {
     @MainActor
+    @Test func reloadWaitsForItsOwnMemoryBudgetAndRetiresSupersededWork() async throws {
+        let url = try makeOutlinedDocument(firstPageHeight: 420, secondPageHeight: 620)
+        let replacement = try makeOutlinedDocument(firstPageHeight: 500, secondPageHeight: 680, thirdPageHeight: 560)
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: replacement)
+        }
+        let limit = 1024 * 1024
+        let budget = PresentationMemoryBudget(maximumRetainedBytes: limit, maximumTransientBytes: limit)
+        let policy = PDFPreparationMemoryPolicy(maximumSourceBytes: limit / 2, minimumWorkingBytes: limit)
+        let source = try await PDFPreparedSource.load(url, memoryBudget: budget, memoryPolicy: policy)
+        let presentation = try await PDFPresentationController.load(
+            source, pageIndex: 0, liveReloadSettleDelay: .seconds(10)
+        )
+        defer { presentation.invalidate() }
+        PDFPresentationTestWindow.shared.host.mount(.pdf(presentation))
+        try await presentation.prepare()
+        presentation.activate()
+        let old = presentation.document
+        try Data(contentsOf: replacement).write(to: url, options: .atomic)
+        let reservation = try await budget.acquireReservation(cost: limit, priority: .visible)
+        presentation.scheduleLiveReloadEvaluation()
+        let previous = presentation.liveReloadTask
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while await budget.snapshot().waitingReservations == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await budget.snapshot().waitingReservations == 1)
+        #expect(presentation.document === old)
+        presentation.scheduleLiveReloadEvaluation()
+        await previous?.value
+        #expect(presentation.document === old)
+        await budget.releaseReservation(reservation)
+        await presentation.liveReloadTask?.value
+        #expect(presentation.document !== old)
+        #expect(presentation.pageCount == 3)
+        #expect(await budget.snapshot().reservedBytes == 0)
+        #expect(await budget.snapshot().waitingReservations == 0)
+    }
+
+    @MainActor
     @Test func liveReloadSurvivesBrokenBuildAndAtomicallyPreservesSubpixelCameraAndSearch() async throws {
         let suite = "oneview-pdf-livereload-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

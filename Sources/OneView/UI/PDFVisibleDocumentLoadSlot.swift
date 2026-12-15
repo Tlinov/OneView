@@ -7,8 +7,20 @@ import Foundation
 final class PDFVisibleDocumentLoadSlot {
     private var document: PDFDocument?
 
-    func load(_ source: PDFPreparedSource, password: String? = nil) throws {
-        precondition(document == nil)
+    static func open(_ source: PDFPreparedSource, password: String?) async throws -> PDFDocument {
+        let slot = PDFVisibleDocumentLoadSlot()
+        try await source.memoryBudget.withReservation(cost: source.parseWorkingBytes, priority: .visible) {
+            try await slot.load(source, password: password)
+        }
+        try Task.checkCancellation()
+        guard let document = slot.document else { throw PresentationPreparationError.unreadable }
+        guard source.sourceFingerprint == FileContentFingerprint.make(for: source.url) else {
+            throw PresentationPreparationError.sourceChangedDuringPreparation
+        }
+        return document
+    }
+
+    private func load(_ source: PDFPreparedSource, password: String?) throws {
         try Task.checkCancellation()
         guard source.sourceFingerprint == FileContentFingerprint.make(for: source.url) else {
             throw PresentationPreparationError.sourceChangedDuringPreparation
@@ -24,21 +36,9 @@ final class PDFVisibleDocumentLoadSlot {
             throw PresentationPreparationError.unreadable
         }
         try Task.checkCancellation()
-        guard source.sourceFingerprint == FileContentFingerprint.make(for: source.url),
-              source.pageCount == document.pageCount
-        else {
+        guard source.pageCount == document.pageCount else {
             throw PresentationPreparationError.sourceChangedDuringPreparation
         }
         self.document = document
-    }
-
-    func take() throws -> PDFDocument {
-        guard let document else { throw PresentationPreparationError.unreadable }
-        self.document = nil
-        return document
-    }
-
-    func discard() {
-        document = nil
     }
 }

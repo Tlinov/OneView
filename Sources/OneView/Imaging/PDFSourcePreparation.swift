@@ -73,6 +73,7 @@ struct PDFWarmMetadata {
     let pageCount: Int
     let firstPageGeometry: ImageSourceGeometry
     let sourceFingerprint: String
+    let contentColumn: PDFContentColumn?
 
     var byteCost: Int {
         MemoryLayout<Self>.stride + sourceFingerprint.utf8.count
@@ -83,7 +84,8 @@ struct PDFWarmMetadata {
         password: String? = nil,
         priority: TaskPriority = Task.currentPriority,
         memoryBudget: PresentationMemoryBudget = .shared,
-        memoryPolicy: PDFPreparationMemoryPolicy = .standard
+        memoryPolicy: PDFPreparationMemoryPolicy = .standard,
+        columnSamplePage: Int? = nil
     ) async throws -> PDFWarmMetadata {
         let plan = try memoryPolicy.plan(url)
         return try await memoryBudget.withReservation(
@@ -91,12 +93,14 @@ struct PDFWarmMetadata {
             priority: .init(taskPriority: priority)
         ) {
             try await Task.detached(priority: priority) {
-                try loadSynchronously(url, password: password)
+                try loadSynchronously(url, password: password, columnSamplePage: columnSamplePage)
             }.value
         }
     }
 
-    private static func loadSynchronously(_ url: URL, password: String?) throws -> PDFWarmMetadata {
+    private static func loadSynchronously(
+        _ url: URL, password: String?, columnSamplePage: Int?
+    ) throws -> PDFWarmMetadata {
         try Task.checkCancellation()
         let normalizedURL = url.standardizedFileURL
         let fingerprint = FileContentFingerprint.make(for: normalizedURL)
@@ -117,6 +121,9 @@ struct PDFWarmMetadata {
         let displayedSize = rotation == 90 || rotation == 270
             ? CGSize(width: bounds.height, height: bounds.width)
             : bounds
+        let column = columnSamplePage.map {
+            PDFContentColumnDetector.detect(in: document, preferredPageIndex: $0)
+        }
         try Task.checkCancellation()
         guard fingerprint == FileContentFingerprint.make(for: normalizedURL) else {
             throw PresentationPreparationError.sourceChangedDuringPreparation
@@ -124,7 +131,8 @@ struct PDFWarmMetadata {
         return PDFWarmMetadata(
             pageCount: document.numberOfPages,
             firstPageGeometry: .points(displayedSize),
-            sourceFingerprint: fingerprint
+            sourceFingerprint: fingerprint,
+            contentColumn: column
         )
     }
 }
@@ -142,13 +150,16 @@ struct PDFPreparedSource {
 
     let parseWorkingBytes: Int
     let memoryBudget: PresentationMemoryBudget
+    let memoryPolicy: PDFPreparationMemoryPolicy
+    let contentColumn: PDFContentColumn?
 
     static func load(
         _ url: URL,
         password: String? = nil,
         priority: TaskPriority = Task.currentPriority,
         memoryBudget: PresentationMemoryBudget = .shared,
-        memoryPolicy: PDFPreparationMemoryPolicy = .standard
+        memoryPolicy: PDFPreparationMemoryPolicy = .standard,
+        columnSamplePage: Int? = nil
     ) async throws -> PDFPreparedSource {
         let normalizedURL = url.standardizedFileURL
         let signposter = PresentationInstrumentation.signposter
@@ -163,7 +174,8 @@ struct PDFPreparedSource {
             password: password,
             priority: priority,
             memoryBudget: memoryBudget,
-            memoryPolicy: memoryPolicy
+            memoryPolicy: memoryPolicy,
+            columnSamplePage: columnSamplePage
         )
         return try PDFPreparedSource(
             url: normalizedURL,
@@ -187,5 +199,7 @@ struct PDFPreparedSource {
         firstPageGeometry = metadata.firstPageGeometry
         parseWorkingBytes = plan.estimatedWorkingBytes
         self.memoryBudget = memoryBudget
+        self.memoryPolicy = memoryPolicy
+        contentColumn = metadata.contentColumn
     }
 }

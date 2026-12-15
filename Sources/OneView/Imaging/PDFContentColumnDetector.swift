@@ -17,13 +17,6 @@ struct PDFContentColumn: Equatable {
     var normalizedMidX: CGFloat {
         (normalizedMinX + normalizedMaxX) * 0.5
     }
-
-    func displayedColumnRect(in pageSize: CGSize) -> CGRect {
-        let width = max(pageSize.width, 1)
-        let minX = min(max(normalizedMinX * width, 0), width)
-        let maxX = min(max(normalizedMaxX * width, minX + 1), width)
-        return CGRect(x: minX, y: 0, width: max(maxX - minX, 1), height: max(pageSize.height, 1))
-    }
 }
 
 enum PDFContentColumnDetector {
@@ -32,19 +25,6 @@ enum PDFContentColumnDetector {
     private static let inkLuminanceThreshold: UInt8 = 242
     private static let horizontalBreathingPoints: CGFloat = 18
     private static let minimumColumnWidthFraction: CGFloat = 0.34
-
-    static func detect(url: URL, password: String? = nil, preferredPageIndex: Int = 0) -> PDFContentColumn {
-        guard let document = CGPDFDocument(url.standardizedFileURL as CFURL) else {
-            return .fullPage
-        }
-        if let password, document.isEncrypted {
-            _ = password.withCString { document.unlockWithPassword($0) }
-        }
-        guard !document.isEncrypted || document.isUnlocked else {
-            return .fullPage
-        }
-        return detect(in: document, preferredPageIndex: preferredPageIndex)
-    }
 
     @MainActor
     static func detect(in document: PDFDocument, preferredPageIndex: Int = 0) -> PDFContentColumn {

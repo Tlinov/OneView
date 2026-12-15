@@ -1,14 +1,8 @@
 import AppKit
-import Darwin
 import Foundation
 @preconcurrency import PDFKit
 
 extension PDFPresentationController {
-    private struct PreparedReloadPayload {
-        let metadata: PDFWarmMetadata
-        let contentColumn: PDFContentColumn
-    }
-
     private struct LiveReloadCameraSnapshot {
         let pageIndex: Int
         let anchorNormalizedX: CGFloat
@@ -44,148 +38,47 @@ extension PDFPresentationController {
     }
 
     private func runLiveReloadAttempts(revision: UInt64) async {
-        let targetURL = url
-        let knownFingerprint = sourceFingerprint
-        let rejectedFingerprint = lastRejectedReloadFingerprint
-        let password = unlockedPassword
-        let preferredPage = pageIndex
-
+        let request = PDFReloadRequest(
+            url: url,
+            knownFingerprint: sourceFingerprint,
+            rejectedFingerprint: lastRejectedReloadFingerprint,
+            password: unlockedPassword,
+            columnSamplePage: (fitIntent == .textColumn || cachedContentColumn != nil) ? pageIndex : nil,
+            memoryBudget: memoryBudget,
+            memoryPolicy: memoryPolicy
+        )
         for attempt in 0 ..< 3 {
             if attempt > 0 {
                 try? await Task.sleep(for: .milliseconds(160), clock: .continuous)
             }
-            guard !Task.isCancelled, !isInvalidated, liveReloadRevision == revision else { return }
-            let outcome = await Self.prepareReloadOffMainThread(
-                url: targetURL,
-                knownFingerprint: knownFingerprint,
-                rejectedFingerprint: rejectedFingerprint,
-                password: password,
-                preferredPageIndex: preferredPage
-            )
-            guard !Task.isCancelled, !isInvalidated, liveReloadRevision == revision else { return }
-            if consumeReloadOutcome(outcome, password: password) { return }
-        }
-    }
-
-    private func consumeReloadOutcome(_ outcome: OffThreadReloadOutcome, password: String?) -> Bool {
-        switch outcome {
-        case .unchanged:
-            return true
-        case .incompleteWrite:
-            return false
-        case let .corrupted(badFingerprint):
-            lastRejectedReloadFingerprint = badFingerprint
-            return true
-        case let .ready(payload):
-            guard applyPreparedReload(payload, password: password) else { return false }
-            lastRejectedReloadFingerprint = nil
-            return true
-        }
-    }
-
-    private enum OffThreadReloadOutcome {
-        case unchanged
-        case incompleteWrite
-        case corrupted(String)
-        case ready(PreparedReloadPayload)
-    }
-
-    private nonisolated static func prepareReloadOffMainThread(
-        url: URL,
-        knownFingerprint: String,
-        rejectedFingerprint: String?,
-        password: String?,
-        preferredPageIndex: Int
-    ) async -> OffThreadReloadOutcome {
-        let candidateFingerprint = FileContentFingerprint.make(for: url)
-        if candidateFingerprint == knownFingerprint || candidateFingerprint == rejectedFingerprint {
-            return .unchanged
-        }
-        if candidateFingerprint.hasPrefix("missing|") {
-            return .incompleteWrite
-        }
-        guard hasCompletePDFTrailer(at: url) else {
-            return .incompleteWrite
-        }
-        do {
-            let metadata = try await PDFWarmMetadata.load(
-                url,
-                password: password,
-                priority: .utility,
-                memoryBudget: .shared
-            )
-            guard metadata.sourceFingerprint == FileContentFingerprint.make(for: url) else {
-                return .incompleteWrite
+            guard ownsReload(revision) else { return }
+            let outcome = await request.prepare()
+            guard ownsReload(revision) else { return }
+            switch outcome {
+            case .unchanged: return
+            case .incompleteWrite: continue
+            case let .corrupted(fingerprint):
+                lastRejectedReloadFingerprint = fingerprint
+                return
+            case let .ready(source):
+                if await openReplacement(source, revision: revision) { return }
             }
-            let column = await Task.detached(priority: .utility) {
-                PDFContentColumnDetector.detect(
-                    url: url,
-                    password: password,
-                    preferredPageIndex: preferredPageIndex
-                )
-            }.value
-            guard metadata.sourceFingerprint == FileContentFingerprint.make(for: url) else {
-                return .incompleteWrite
-            }
-            return .ready(PreparedReloadPayload(metadata: metadata, contentColumn: column))
-        } catch PresentationPreparationError.sourceChangedDuringPreparation {
-            return .incompleteWrite
-        } catch is CancellationError {
-            return .unchanged
-        } catch {
-            let current = FileContentFingerprint.make(for: url)
-            return current == candidateFingerprint ? .corrupted(candidateFingerprint) : .incompleteWrite
         }
     }
 
-    private nonisolated static func hasCompletePDFTrailer(at url: URL) -> Bool {
-        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
-        let descriptor = Darwin.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
-        guard descriptor >= 0 else { return false }
-        defer { Darwin.close(descriptor) }
-
-        var info = stat()
-        guard Darwin.fstat(descriptor, &info) == 0,
-              (info.st_mode & UInt16(S_IFMT)) == UInt16(S_IFREG),
-              info.st_size >= 32
+    private func openReplacement(_ source: PDFPreparedSource, revision: UInt64) async -> Bool {
+        guard let next = try? await PDFVisibleDocumentLoadSlot.open(source, password: unlockedPassword),
+              ownsReload(revision), applyPreparedReload(source, document: next)
         else { return false }
-
-        let tailLength = Int(min(info.st_size, 1024))
-        let offset = info.st_size - off_t(tailLength)
-        var buffer = [UInt8](repeating: 0, count: tailLength)
-        let bytesRead = buffer.withUnsafeMutableBytes { raw -> Int in
-            guard let base = raw.baseAddress else { return -1 }
-            return Darwin.pread(descriptor, base, tailLength, offset)
-        }
-        guard bytesRead > 0 else { return false }
-        let slice = Data(buffer.prefix(bytesRead))
-        return slice.range(of: Data("%%EOF".utf8)) != nil
+        lastRejectedReloadFingerprint = nil
+        return true
     }
 
-    @discardableResult
-    private func applyPreparedReload(_ payload: PreparedReloadPayload, password: String?) -> Bool {
-        guard !isInvalidated else { return false }
-        let preparedSource: PDFPreparedSource
-        do {
-            preparedSource = try PDFPreparedSource(
-                url: url,
-                metadata: payload.metadata,
-                memoryBudget: .shared
-            )
-        } catch {
-            return false
-        }
+    private func ownsReload(_ revision: UInt64) -> Bool {
+        !Task.isCancelled && isActive && !isInvalidated && liveReloadRevision == revision
+    }
 
-        let slot = PDFVisibleDocumentLoadSlot()
-        let nextDocument: PDFDocument
-        do {
-            try slot.load(preparedSource, password: password)
-            nextDocument = try slot.take()
-        } catch {
-            slot.discard()
-            return false
-        }
-
+    private func applyPreparedReload(_ source: PDFPreparedSource, document nextDocument: PDFDocument) -> Bool {
         let snapshot = captureLiveReloadCamera()
         let clampedIndex = min(max(snapshot.pageIndex, 0), nextDocument.pageCount - 1)
         guard let targetPage = nextDocument.page(at: clampedIndex) else { return false }
@@ -193,8 +86,9 @@ extension PDFPresentationController {
         retireDocumentAttachmentsBeforeSwap()
         ownedDocument = nextDocument
         pageCount = nextDocument.pageCount
-        sourceFingerprint = preparedSource.sourceFingerprint
-        cachedContentColumn = (preparedSource.sourceFingerprint, payload.contentColumn)
+        sourceFingerprint = source.sourceFingerprint
+        sourceRenameIdentity = FileContentFingerprint.renameStableIdentity(for: source.url)
+        cachedContentColumn = source.contentColumn.map { (source.sourceFingerprint, $0) }
         pageIndex = clampedIndex
         sourceGeometry = .points(Self.displayedSize(of: targetPage))
 
@@ -295,7 +189,7 @@ extension PDFPresentationController {
         isSearching = false
         canvasView.pdfView.highlightedSelections = nil
         outline = []
-        linkPreview.dismiss()
+        linkPreview.resetForDocumentReload()
         thumbnailWarmTask?.cancel()
         thumbnailWarmTask = nil
         for task in thumbnailTasks.values {

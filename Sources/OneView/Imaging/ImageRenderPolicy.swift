@@ -1,13 +1,11 @@
 import CoreGraphics
 
 package enum ImageRenderPolicy {
+    /// Selection and page neighbors share one preview tier, independent of window size.
     package static let prefetchMaxPixelSize = 2048
     /// A visible decode may grow past legacy fixed dimensions, but never past
     /// this decoded-pixel budget. The longest edge is derived from aspect ratio.
     static let maximumVisibleRasterBytes = 256 * 1024 * 1024
-    /// Neighbor prefetch deliberately stays at the preview tier so one warm
-    /// frame remains a modest participant in the process retained-byte budget.
-    package static let maximumCacheablePrefetchPixelSize = prefetchMaxPixelSize
 
     private static let decodeSteps = [1024, 1536, 2048, 3072, 4096, 6144, 8192]
     private static let decodedBytesPerPixel = 4

@@ -64,7 +64,7 @@ struct PresentationSourceRepositoryVideoTests {
                 await repository.reconcileVideoNeighborTargets(lease)
             },
             resolvePlan: { _ in .video },
-            prefetchAsset: { asset, plan, _, token in
+            prefetchAsset: { asset, plan, token in
                 let outcome = await repository.prefetch(
                     asset,
                     plan: plan,
@@ -76,9 +76,9 @@ struct PresentationSourceRepositoryVideoTests {
         )
         let catalog = urls.map { ImageAsset(url: $0) }
 
-        controller.prefetch(catalog: catalog, selectedIndex: 2, maxPixelSize: 512)
+        controller.prefetch(catalog: catalog, selectedIndex: 2)
         try await recorder.waitUntilAdmitted([urls[1], urls[3]])
-        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 512)
+        controller.prefetch(catalog: catalog, selectedIndex: 1)
         try await recorder.waitUntilAdmitted([urls[0], urls[2]])
 
         let firstTargetAsset = try #require(await loader.asset(for: urls[0]))

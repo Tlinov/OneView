@@ -4,15 +4,14 @@ import Testing
 
 struct NeighborPrefetchControllerTests {
     @MainActor
-    @Test func givesRasterPixelsOnlyToRasterAndSemanticDemandToVideo() async throws {
+    @Test func routesEachAdjacentFileByItsResolvedPresentation() async throws {
         let recorder = PrefetchRecorder()
         let controller = NeighborPrefetchController(
             resolvePlan: { asset in
                 asset.url.pathExtension == "mov" ? .video : .raster
             },
-            prefetchAsset: { asset, _, demand, _ in
-                recorder.record(asset: asset, demand: demand)
-                return .admitted
+            prefetchAsset: { asset, plan, _ in
+                await recorder.record(asset: asset, plan: plan)
             }
         )
         let catalog = [
@@ -23,25 +22,21 @@ struct NeighborPrefetchControllerTests {
             ImageAsset(url: URL(fileURLWithPath: "/library/e.png")),
         ]
 
-        controller.prefetch(catalog: catalog, selectedIndex: 2, maxPixelSize: 3072)
+        controller.prefetch(catalog: catalog, selectedIndex: 2)
         try await recorder.waitForCalls(2)
-        try await Task.sleep(for: .milliseconds(40))
 
-        let calls = Dictionary(uniqueKeysWithValues: recorder.calls.map { ($0.asset.name, $0.demand) })
-        #expect(calls["b.mov"] == .semantic)
-        #expect(calls["d.png"] == .raster(
-            maxPixelSize: ImageRenderPolicy.maximumCacheablePrefetchPixelSize
-        ))
+        let calls = await Dictionary(uniqueKeysWithValues: recorder.calls.map { ($0.asset.name, $0.plan) })
+        #expect(calls["b.mov"] == .video)
+        #expect(calls["d.png"] == .raster)
     }
 
     @MainActor
-    @Test func semanticCompletionIsIndependentOfLaterPixelDemand() async throws {
+    @Test func repeatedSelectionReusesAdmittedNeighbors() async throws {
         let recorder = PrefetchRecorder()
         let controller = NeighborPrefetchController(
             resolvePlan: { _ in .svg },
-            prefetchAsset: { asset, _, demand, _ in
-                recorder.record(asset: asset, demand: demand)
-                return .admitted
+            prefetchAsset: { asset, plan, _ in
+                await recorder.record(asset: asset, plan: plan)
             }
         )
         let catalog = [
@@ -50,39 +45,35 @@ struct NeighborPrefetchControllerTests {
             ImageAsset(url: URL(fileURLWithPath: "/library/c.png")),
         ]
 
-        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 512)
+        controller.prefetch(catalog: catalog, selectedIndex: 1)
         try await recorder.waitForCalls(2)
-        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 8192)
+        controller.prefetch(catalog: catalog, selectedIndex: 1)
         try await Task.sleep(for: .milliseconds(40))
-        #expect(recorder.calls.count == 2)
-        #expect(recorder.calls.allSatisfy { $0.demand == .semantic })
+        #expect(await recorder.calls.map(\.plan) == [.svg, .svg])
     }
 
     @MainActor
-    @Test func neverRequestsBelowThePrefetchFloor() async throws {
-        let recorder = PrefetchRecorder()
+    @Test func rasterNeighborReachesTheDecoderAtPreviewResolution() async throws {
+        let recorder = PrefetchDecodeRecorder()
         let controller = NeighborPrefetchController(
-            resolvePlan: { _ in .raster },
-            prefetchAsset: { asset, _, demand, _ in
-                recorder.record(asset: asset, demand: demand)
-                return .admitted
-            }
+            pipeline: RasterPipeline(decoder: RecordingPrefetchDecoder(recorder: recorder)),
+            presentationResolver: PresentationResolver(resolutionOverride: { _ in .raster }),
+            sourceRepository: .isolated()
         )
         let catalog = [
             ImageAsset(url: URL(fileURLWithPath: "/library/a.png")),
             ImageAsset(url: URL(fileURLWithPath: "/library/b.png")),
         ]
-
-        controller.prefetch(catalog: catalog, selectedIndex: 0, maxPixelSize: 512)
-        try await recorder.waitForCalls(1)
-
-        #expect(recorder.calls.map(\.demand) == [
-            .raster(maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize),
-        ])
+        controller.prefetch(catalog: catalog, selectedIndex: 0)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while await recorder.sizes.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await recorder.sizes == [2048])
     }
 
     @MainActor
-    @Test func sameURLMutationReplacesSemanticCompletionWithFreshRasterDemand() async throws {
+    @Test func sameURLMutationReplacesAnAdmittedSVGWithFreshRaster() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-neighbor-mutation-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -96,37 +87,33 @@ struct NeighborPrefetchControllerTests {
             resolvePlan: { asset in
                 try Data(contentsOf: asset.url) == Data("semantic".utf8) ? .svg : .raster
             },
-            prefetchAsset: { asset, _, demand, _ in
-                recorder.record(asset: asset, demand: demand)
-                return .admitted
+            prefetchAsset: { asset, plan, _ in
+                await recorder.record(asset: asset, plan: plan)
             }
         )
         let catalog = [ImageAsset(url: neighborURL), ImageAsset(url: selectedURL)]
 
-        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 512)
+        controller.prefetch(catalog: catalog, selectedIndex: 1)
         try await recorder.waitForCalls(1)
         try await Task.sleep(for: .milliseconds(20))
         try Data("raster".utf8).write(to: neighborURL, options: .atomic)
-        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 512)
+        controller.prefetch(catalog: catalog, selectedIndex: 1)
         try await recorder.waitForCalls(2)
 
-        #expect(recorder.calls.map(\.demand) == [
-            .semantic,
-            .raster(maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize),
-        ])
+        #expect(await recorder.calls.map(\.plan) == [.svg, .raster])
     }
 
     @MainActor
     @Test func cancelledAndFailedOutcomesRemainRetryableUntilAdmission() async throws {
-        let recorder = SequencedPrefetchRecorder(outcomes: [
+        let recorder = PrefetchRecorder(outcomes: [
             .failed,
             .cancelled,
             .admitted,
         ])
         let controller = NeighborPrefetchController(
             resolvePlan: { _ in .svg },
-            prefetchAsset: { asset, _, demand, _ in
-                recorder.record(asset: asset, demand: demand)
+            prefetchAsset: { asset, plan, _ in
+                await recorder.record(asset: asset, plan: plan)
             }
         )
         let catalog = [
@@ -143,11 +130,32 @@ struct NeighborPrefetchControllerTests {
                 recorder: recorder
             )
         }
-        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 512)
+        controller.prefetch(catalog: catalog, selectedIndex: 1)
         try await Task.sleep(for: .milliseconds(40))
 
-        #expect(recorder.callCount == 3)
-        #expect(recorder.demands == [.semantic, .semantic, .semantic])
+        #expect(await recorder.calls.map(\.plan) == [.svg, .svg, .svg])
+    }
+
+    @MainActor
+    @Test func selectingANeighborCancelsResolutionBeforeItCanStartAnotherLoad() async {
+        let resolver = PressureBoundNeighborResolver()
+        let controller = NeighborPrefetchController(
+            resolvePlan: resolver.resolve,
+            prefetchAsset: { _, _, _ in
+                Issue.record("A selected file must not start a second speculative load")
+                return .failed
+            }
+        )
+        let catalog = [
+            ImageAsset(url: URL(fileURLWithPath: "/library/a.png")),
+            ImageAsset(url: URL(fileURLWithPath: "/library/b.png")),
+        ]
+        controller.prefetch(catalog: catalog, selectedIndex: 0)
+        await resolver.waitUntilFirstResolutionStarted()
+        controller.prepareVisibleLoad(of: catalog[1].id)
+        await resolver.releaseFirstResolution()
+        await resolver.waitUntilFirstResolutionReturned()
+        #expect(await resolver.wasCancelled)
     }
 
     @MainActor
@@ -174,13 +182,13 @@ struct NeighborPrefetchControllerTests {
         let controller = NeighborPrefetchController(
             memoryBudget: budget,
             resolvePlan: resolver.resolve,
-            prefetchAsset: { asset, plan, _, token in
+            prefetchAsset: { asset, plan, token in
                 await repository.prefetch(asset, plan: plan, workToken: token)
             }
         )
         let catalog = [ImageAsset(url: neighborURL), ImageAsset(url: selectedURL)]
 
-        controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 512)
+        controller.prefetch(catalog: catalog, selectedIndex: 1)
         await resolver.waitUntilFirstResolutionStarted()
         await budget.handleMemoryPressure()
         await resolver.releaseFirstResolution()
@@ -192,7 +200,7 @@ struct NeighborPrefetchControllerTests {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(1))
         while await loader.count == 0, clock.now < deadline {
-            controller.prefetch(catalog: catalog, selectedIndex: 1, maxPixelSize: 512)
+            controller.prefetch(catalog: catalog, selectedIndex: 1)
             try await Task.sleep(for: .milliseconds(5))
         }
 
@@ -215,17 +223,18 @@ struct NeighborPrefetchControllerTests {
         try Data().write(to: selectedURL)
         let decodeRecorder = PrefetchDecodeRecorder()
         let controller = NeighborPrefetchController(
-            pipeline: RasterPipeline(decoder: RecordingPrefetchDecoder(recorder: decodeRecorder))
+            pipeline: RasterPipeline(decoder: RecordingPrefetchDecoder(recorder: decodeRecorder)),
+            presentationResolver: PresentationResolver(),
+            sourceRepository: .isolated()
         )
 
         controller.prefetch(
             catalog: [ImageAsset(url: svgURL), ImageAsset(url: selectedURL)],
-            selectedIndex: 1,
-            maxPixelSize: 2048
+            selectedIndex: 1
         )
         try await Task.sleep(for: .milliseconds(100))
 
-        #expect(await decodeRecorder.count == 0)
+        #expect(await decodeRecorder.sizes.isEmpty)
     }
 
     @MainActor
@@ -234,107 +243,58 @@ struct NeighborPrefetchControllerTests {
         catalog: [ImageAsset],
         selectedIndex: Int,
         until expectedCalls: Int,
-        recorder: SequencedPrefetchRecorder
+        recorder: PrefetchRecorder
     ) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(2))
-        while recorder.callCount < expectedCalls, clock.now < deadline {
+        while await recorder.calls.count < expectedCalls, clock.now < deadline {
             controller.prefetch(
                 catalog: catalog,
-                selectedIndex: selectedIndex,
-                maxPixelSize: 512
+                selectedIndex: selectedIndex
             )
             try await Task.sleep(for: .milliseconds(5))
         }
         try await recorder.waitForCalls(expectedCalls)
-        #expect(recorder.callCount == expectedCalls)
+        #expect(await recorder.calls.count == expectedCalls)
     }
 }
 
 private actor PrefetchDecodeRecorder {
-    private(set) var count = 0
+    private(set) var sizes: [Int] = []
 
-    func record() {
-        count += 1
+    func record(_ size: Int) {
+        sizes.append(size)
     }
 }
 
 private struct RecordingPrefetchDecoder: RasterDecoder {
     let recorder: PrefetchDecodeRecorder
 
-    func decode(_: URL, frameIndex _: Int, maxPixelSize _: Int) async throws -> RasterDecode {
-        await recorder.record()
+    func decode(_: URL, frameIndex _: Int, maxPixelSize: Int) async throws -> RasterDecode {
+        await recorder.record(maxPixelSize)
         throw PresentationPreparationError.unsupported
     }
 }
 
-private final class PrefetchRecorder: @unchecked Sendable {
-    private let lock = NSLock()
-    private var recorded: [(asset: ImageAsset, demand: NeighborPrefetchDemand)] = []
-
-    var calls: [(asset: ImageAsset, demand: NeighborPrefetchDemand)] {
-        lock.lock()
-        defer { lock.unlock() }
-        return recorded
-    }
-
-    func record(asset: ImageAsset, demand: NeighborPrefetchDemand) {
-        lock.lock()
-        recorded.append((asset, demand))
-        lock.unlock()
-    }
-
-    func waitForCalls(_ count: Int, timeout: Duration = .seconds(2)) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while clock.now < deadline {
-            if calls.count >= count { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        Issue.record("Timed out waiting for \(count) prefetch calls; got \(calls.count)")
-    }
-}
-
-private final class SequencedPrefetchRecorder: @unchecked Sendable {
-    private let lock = NSLock()
+private actor PrefetchRecorder {
     private var outcomes: [PresentationPrefetchOutcome]
-    private var recordedDemands: [NeighborPrefetchDemand] = []
+    private(set) var calls: [(asset: ImageAsset, plan: PresentationPlan)] = []
 
-    init(outcomes: [PresentationPrefetchOutcome]) {
+    init(outcomes: [PresentationPrefetchOutcome] = []) {
         self.outcomes = outcomes
     }
 
-    var callCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return recordedDemands.count
-    }
-
-    var demands: [NeighborPrefetchDemand] {
-        lock.lock()
-        defer { lock.unlock() }
-        return recordedDemands
-    }
-
-    func record(
-        asset _: ImageAsset,
-        demand: NeighborPrefetchDemand
-    ) -> PresentationPrefetchOutcome {
-        lock.lock()
-        defer { lock.unlock() }
-        recordedDemands.append(demand)
-        return outcomes.isEmpty ? .failed : outcomes.removeFirst()
+    func record(asset: ImageAsset, plan: PresentationPlan) -> PresentationPrefetchOutcome {
+        calls.append((asset, plan))
+        return outcomes.isEmpty ? .admitted : outcomes.removeFirst()
     }
 
     func waitForCalls(_ count: Int, timeout: Duration = .seconds(2)) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while callCount < count, clock.now < deadline {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while calls.count < count, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
-        if callCount < count {
-            Issue.record("Timed out waiting for \(count) sequenced prefetch calls; got \(callCount)")
-        }
+        #expect(calls.count >= count)
     }
 }
 
@@ -359,6 +319,7 @@ private actor NeighborTextSourceLoader {
 
 private actor PressureBoundNeighborResolver {
     private(set) var count = 0
+    private(set) var wasCancelled = false
     private var firstResolutionStarted = false
     private var firstResolutionReturned = false
     private var startWaiters: [CheckedContinuation<Void, Never>] = []
@@ -374,6 +335,7 @@ private actor PressureBoundNeighborResolver {
             await withCheckedContinuation { continuation in
                 releaseContinuation = continuation
             }
+            wasCancelled = Task.isCancelled
             firstResolutionReturned = true
             returnWaiters.forEach { $0.resume() }
             returnWaiters.removeAll()

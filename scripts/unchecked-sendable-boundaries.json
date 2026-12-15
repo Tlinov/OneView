@@ -163,20 +163,6 @@
       "evidence": "Tests/OneViewTests/Core/DocumentResourceSchemeHandlerTests.swift"
     },
     {
-      "path": "Tests/OneViewTests/Core/NeighborPrefetchControllerTests.swift",
-      "declaration": "PrefetchRecorder",
-      "category": "testSynchronizationProbe",
-      "contract": "The test double shares only lock- or semaphore-protected observation state.",
-      "evidence": "Tests/OneViewTests/Core/NeighborPrefetchControllerTests.swift"
-    },
-    {
-      "path": "Tests/OneViewTests/Core/NeighborPrefetchControllerTests.swift",
-      "declaration": "SequencedPrefetchRecorder",
-      "category": "testSynchronizationProbe",
-      "contract": "The test double shares only lock- or semaphore-protected observation state.",
-      "evidence": "Tests/OneViewTests/Core/NeighborPrefetchControllerTests.swift"
-    },
-    {
       "path": "Tests/OneViewTests/Core/SVGResourceSchemeHandlerTests.swift",
       "declaration": "SVGResourceConsumer",
       "category": "testSynchronizationProbe",

@@ -306,7 +306,7 @@ extension ViewerModel {
                 assets[index] = selectedAsset
                 catalog = assets
                 selectedIndex = index
-                neighborPrefetch.prefetch(catalog: assets, selectedIndex: index, maxPixelSize: viewportMaxPixelSize)
+                prefetchNeighbors(for: selectedAsset)
             }
         }
     }

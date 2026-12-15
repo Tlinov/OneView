@@ -6,7 +6,6 @@ extension ViewerModel {
         let budget = ImageRenderPolicy.decodeBudget(viewport: size, backingScale: backingScale)
         viewportMaxPixelSize = budget
         requestRender(maxPixelSize: max(renderMaxPixelSize, budget))
-        neighborPrefetch.prefetch(catalog: catalog, selectedIndex: selectedIndex, maxPixelSize: budget)
     }
 
     func requestRender(maxPixelSize: Int) {
@@ -148,22 +147,12 @@ extension ViewerModel {
                 .raster(rasterPresentation)
             ), for: asset, epoch: epoch)
         }
-        documentPagePrefetch.prefetchNeighbors(
-            of: asset,
-            visibleFrame: visibleDecoded,
-            maxPixelSize: viewportMaxPixelSize
-        )
+        documentPagePrefetch.prefetchNeighbors(of: asset, visibleFrame: visibleDecoded)
         if playbackSession.isPlaying {
             schedulePlayback(
                 asset: asset,
                 presentation: rasterPresentation,
                 frame: visibleDecoded
-            )
-        }
-        if prefetchedAssetID != asset.id {
-            prefetchedAssetID = asset.id
-            neighborPrefetch.prefetch(
-                catalog: catalog, selectedIndex: selectedIndex, maxPixelSize: viewportMaxPixelSize
             )
         }
         return true

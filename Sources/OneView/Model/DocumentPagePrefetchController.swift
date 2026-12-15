@@ -5,7 +5,6 @@ package final class DocumentPagePrefetchController {
     private struct Target: Hashable {
         let assetID: URL
         let frameIndex: Int
-        let maxPixelSize: Int
     }
 
     private let pipeline: RasterPipeline
@@ -17,31 +16,26 @@ package final class DocumentPagePrefetchController {
 
     package func prefetchNeighbors(
         of asset: ImageAsset,
-        visibleFrame: RasterDecode,
-        maxPixelSize: Int = ImageRenderPolicy.prefetchMaxPixelSize
+        visibleFrame: RasterDecode
     ) {
         guard visibleFrame.isPaginated else {
             cancel()
             return
         }
 
-        let demand = min(
-            max(maxPixelSize, ImageRenderPolicy.prefetchMaxPixelSize),
-            ImageRenderPolicy.maximumCacheablePrefetchPixelSize
-        )
         let page = visibleFrame.frameIndex
         for target in tasks.keys {
             let neighbor = abs(target.frameIndex - page) == 1 && target.frameIndex < visibleFrame.frameCount
-            if !neighbor || target.assetID != asset.id || target.maxPixelSize != demand {
+            if !neighbor || target.assetID != asset.id {
                 tasks.removeValue(forKey: target)?.cancel()
             }
         }
         for index in [page + 1, page - 1] where (0 ..< visibleFrame.frameCount).contains(index) {
-            let target = Target(assetID: asset.id, frameIndex: index, maxPixelSize: demand)
+            let target = Target(assetID: asset.id, frameIndex: index)
             guard tasks[target] == nil else { continue }
             tasks[target] = Task(priority: .utility) { [pipeline] in
                 guard !Task.isCancelled else { return }
-                await pipeline.prefetch(asset, frameIndex: index, maxPixelSize: demand)
+                await pipeline.prefetch(asset, frameIndex: index)
             }
         }
     }

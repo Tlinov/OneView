@@ -217,30 +217,21 @@ extension ViewerModel {
                 epoch: epoch,
                 refinementDemand: refinementDemand
             )
-            documentPagePrefetch.prefetchNeighbors(
-                of: asset,
-                visibleFrame: decoded,
-                maxPixelSize: viewportMaxPixelSize
-            )
+            documentPagePrefetch.prefetchNeighbors(of: asset, visibleFrame: decoded)
             if raster.playbackSession.isPlaying {
                 schedulePlayback(asset: asset, presentation: raster, frame: decoded)
             }
-            prefetchNeighborsIfNeeded(for: asset)
-        case .pdf:
+        case .pdf, .svg, .video, .text, .systemPreview:
             commit(.presented(asset, presentation), for: asset, epoch: epoch)
-        case .svg, .video, .text, .systemPreview:
-            commit(.presented(asset, presentation), for: asset, epoch: epoch)
+        }
+        if prefetchedAssetID != asset.id {
+            prefetchNeighbors(for: asset)
         }
     }
 
-    private func prefetchNeighborsIfNeeded(for asset: ImageAsset) {
-        guard prefetchedAssetID != asset.id else { return }
+    func prefetchNeighbors(for asset: ImageAsset) {
         prefetchedAssetID = asset.id
-        neighborPrefetch.prefetch(
-            catalog: catalog,
-            selectedIndex: selectedIndex,
-            maxPixelSize: viewportMaxPixelSize
-        )
+        neighborPrefetch.prefetch(catalog: catalog, selectedIndex: selectedIndex)
     }
 
     func finishPendingLoad(of asset: ImageAsset) {

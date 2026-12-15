@@ -123,7 +123,7 @@ struct PerformanceBenchmarkTests {
         var coldSamples: [Double] = []
         var memorySamples: [BenchmarkResidentMemory] = []
         var representative: RasterDecode?
-        for _ in 0 ..< 7 {
+        for _ in 0 ..< BenchmarkMillisecondsMetric.minimumSamples {
             let measured = try await measure {
                 try await decodeColdSample(
                     media,
@@ -217,7 +217,7 @@ struct PerformanceBenchmarkTests {
             horizontalSwipeNavigation: defaults.horizontalSwipeNavigation,
             verticalPageSwipeNavigation: defaults.verticalPageSwipeNavigation
         )
-        for _ in 0 ..< 5 {
+        for _ in 0 ..< BenchmarkMillisecondsMetric.minimumSamples {
             let measured = try await measure {
                 try await FolderCatalogDiscovery().discover(
                     containing: corpus.folderSelection,

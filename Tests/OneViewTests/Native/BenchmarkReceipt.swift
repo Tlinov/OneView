@@ -28,24 +28,33 @@ enum RasterBenchmarkTier: String, Codable, Equatable {
 }
 
 struct BenchmarkMillisecondsMetric: Codable, Equatable {
+    /// At least 20 timings are needed for nearest-rank p95 to differ from the maximum.
+    static let minimumSamples = 20
+
     let samples: [Double]
     let p95: Double
 
     init(_ samples: [Double]) {
-        self.samples = samples.map { ($0 * 100).rounded() / 100 }
+        self.samples = samples
         p95 = Self.nearestRankP95(self.samples)
     }
 
-    func validate() throws {
+    func validate(coldTier: RasterBenchmarkTier? = nil) throws {
         guard !samples.isEmpty,
               samples.allSatisfy({ $0.isFinite && $0 >= 0 }),
               p95 == Self.nearestRankP95(samples)
         else {
             throw BenchmarkValidationError.invalidMetric
         }
+        guard samples.count >= Self.minimumSamples else {
+            if let coldTier {
+                throw BenchmarkValidationError.insufficientColdSamples(tier: coldTier, actual: samples.count)
+            }
+            throw BenchmarkValidationError.invalidMetric
+        }
     }
 
-    static func nearestRankP95(_ samples: [Double]) -> Double {
+    private static func nearestRankP95(_ samples: [Double]) -> Double {
         guard !samples.isEmpty else { return 0 }
         let sorted = samples.sorted()
         let index = max(Int(ceil(Double(sorted.count) * 0.95)) - 1, 0)
@@ -152,11 +161,6 @@ struct BenchmarkReceipt: Codable, Equatable {
         }
         try validate(.viewport, expectedDimension: rasterBudget.viewportPixelDimension)
         try validate(.detail, expectedDimension: rasterBudget.detailPixelDimension)
-        let cacheSamples = decodes.flatMap(\.cacheHit.samples)
-        let cacheP95 = BenchmarkMillisecondsMetric.nearestRankP95(cacheSamples)
-        guard cacheP95 <= rasterBudget.cacheP95Milliseconds else {
-            throw BenchmarkValidationError.cache(milliseconds: cacheP95)
-        }
     }
 
     func write(to url: URL) throws {
@@ -179,34 +183,25 @@ struct BenchmarkReceipt: Codable, Equatable {
         guard !measurements.isEmpty else {
             throw BenchmarkValidationError.missingTier(tier)
         }
-        for measurement in measurements {
-            try validateMeasurement(measurement, tier: tier, expectedDimension: expectedDimension)
-        }
-        let coldSamples = measurements.flatMap(\.pipelineCold.samples)
-        guard coldSamples.count >= 20 else {
-            throw BenchmarkValidationError.insufficientColdSamples(
-                tier: tier,
-                actual: coldSamples.count
-            )
-        }
-        let coldP95 = BenchmarkMillisecondsMetric.nearestRankP95(coldSamples)
         let coldLimit = tier == .viewport
             ? rasterBudget.coldP95Milliseconds
             : rasterBudget.detailP95Milliseconds
-        guard coldP95 <= coldLimit else {
-            throw BenchmarkValidationError.cold(tier: tier, milliseconds: coldP95)
-        }
-        let peakResidentIncrease = measurements
-            .map(\.coldResidentMemory.peakIncreaseBytes)
-            .max() ?? 0
         let residentLimit = tier == .viewport
             ? rasterBudget.viewportPeakResidentIncreaseBytes
             : rasterBudget.detailPeakResidentIncreaseBytes
-        guard peakResidentIncrease <= residentLimit else {
-            throw BenchmarkValidationError.residentIncrease(
-                tier: tier,
-                bytes: peakResidentIncrease
-            )
+        // A fast format cannot compensate for a slow or undersampled neighbor.
+        for measurement in measurements {
+            try validateMeasurement(measurement, tier: tier, expectedDimension: expectedDimension)
+            guard measurement.pipelineCold.p95 <= coldLimit else {
+                throw BenchmarkValidationError.cold(tier: tier, milliseconds: measurement.pipelineCold.p95)
+            }
+            guard measurement.cacheHit.p95 <= rasterBudget.cacheP95Milliseconds else {
+                throw BenchmarkValidationError.cache(milliseconds: measurement.cacheHit.p95)
+            }
+            let peak = measurement.coldResidentMemory.peakIncreaseBytes
+            guard peak <= residentLimit else {
+                throw BenchmarkValidationError.residentIncrease(tier: tier, bytes: peak)
+            }
         }
     }
 
@@ -247,7 +242,7 @@ struct BenchmarkReceipt: Codable, Equatable {
                 actual: decodedEdge
             )
         }
-        try measurement.pipelineCold.validate()
+        try measurement.pipelineCold.validate(coldTier: tier)
         try measurement.cacheHit.validate()
         try measurement.coldResidentMemory.validate()
     }
@@ -269,77 +264,4 @@ enum BenchmarkValidationError: Error, Equatable {
     case residentIncrease(tier: RasterBenchmarkTier, bytes: UInt64)
     case folderCount(expected: Int, actual: Int)
     case folder(milliseconds: Double)
-}
-
-enum BenchmarkProcessMemory {
-    static var currentResidentBytes: UInt64 {
-        var info = proc_taskinfo()
-        let expectedSize = Int32(MemoryLayout<proc_taskinfo>.size)
-        let actualSize = proc_pidinfo(
-            getpid(),
-            PROC_PIDTASKINFO,
-            0,
-            &info,
-            expectedSize
-        )
-        return actualSize == expectedSize ? info.pti_resident_size : 0
-    }
-
-    static func measurePeak<Value>(
-        samplingInterval: Duration = .milliseconds(1),
-        operation: () async throws -> Value
-    ) async throws -> (value: Value, memory: BenchmarkResidentMemory) {
-        let sampler = BenchmarkResidentMemorySampler(baseline: currentResidentBytes)
-        let samplingTask = Task.detached(priority: .userInitiated) {
-            while sampler.sample() {
-                try? await Task.sleep(for: samplingInterval)
-            }
-        }
-
-        do {
-            let value = try await operation()
-            let memory = sampler.stop()
-            samplingTask.cancel()
-            _ = await samplingTask.value
-            return (value, memory)
-        } catch {
-            _ = sampler.stop()
-            samplingTask.cancel()
-            _ = await samplingTask.value
-            throw error
-        }
-    }
-}
-
-private final class BenchmarkResidentMemorySampler: @unchecked Sendable {
-    private let lock = NSLock()
-    private let baseline: UInt64
-    private var peak: UInt64
-    private var isSampling = true
-
-    init(baseline: UInt64) {
-        self.baseline = baseline
-        peak = baseline
-    }
-
-    func sample() -> Bool {
-        let residentBytes = BenchmarkProcessMemory.currentResidentBytes
-        return lock.withLock {
-            guard isSampling else { return false }
-            peak = max(peak, residentBytes)
-            return true
-        }
-    }
-
-    func stop() -> BenchmarkResidentMemory {
-        let residentBytes = BenchmarkProcessMemory.currentResidentBytes
-        return lock.withLock {
-            peak = max(peak, residentBytes)
-            isSampling = false
-            return BenchmarkResidentMemory(
-                baselineResidentBytes: baseline,
-                observedPeakResidentBytes: peak
-            )
-        }
-    }
 }

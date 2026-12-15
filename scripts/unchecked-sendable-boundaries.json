@@ -177,13 +177,6 @@
       "evidence": "Tests/OneViewTests/Core/TextDocumentLoadingTests.swift"
     },
     {
-      "path": "Tests/OneViewTests/Native/BenchmarkReceipt.swift",
-      "declaration": "BenchmarkResidentMemorySampler",
-      "category": "testSynchronizationProbe",
-      "contract": "The test double shares only lock- or semaphore-protected observation state.",
-      "evidence": "Tests/OneViewTests/Native/BenchmarkReceipt.swift"
-    },
-    {
       "path": "Tests/OneViewTests/Native/PDFPreviewRendererTestDoubles.swift",
       "declaration": "BlockingPDFDocumentLoader",
       "category": "testSynchronizationProbe",

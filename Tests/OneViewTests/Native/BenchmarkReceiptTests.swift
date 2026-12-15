@@ -168,6 +168,27 @@ struct BenchmarkReceiptTests {
         }
     }
 
+    @Test func timingLimitsUseRawSamplesAndRejectPartialSeries() throws {
+        let overBudget = try receipt(cache: 1.001)
+        #expect(throws: BenchmarkValidationError.cache(milliseconds: 1.001)) {
+            try overBudget.validate()
+        }
+        let partial = BenchmarkMillisecondsMetric(Array(repeating: 0.1, count: 19))
+        #expect(throws: BenchmarkValidationError.invalidMetric) {
+            try partial.validate()
+        }
+        let full = try receipt()
+        let short = try receipt(coldSamples: 19)
+        let mixed = BenchmarkReceipt(
+            identity: full.identity, environment: full.environment,
+            rasterBudget: full.rasterBudget, folderBudget: full.folderBudget, corpus: full.corpus,
+            decodes: full.decodes + short.decodes, folder: full.folder
+        )
+        #expect(throws: BenchmarkValidationError.insufficientColdSamples(tier: .viewport, actual: 19)) {
+            try mixed.validate()
+        }
+    }
+
     @Test func rasterReceiptRecalculatesResidentIncrease() throws {
         let passing = try receipt()
         let encoded = try JSONEncoder().encode(passing)
@@ -248,7 +269,7 @@ struct BenchmarkReceiptTests {
             folder: .init(
                 expectedFiles: approved.folder.fileCount,
                 discoveredFiles: approved.folder.fileCount,
-                discovery: .init([folder])
+                discovery: .init(Array(repeating: folder, count: 20))
             )
         )
     }
@@ -277,7 +298,7 @@ struct BenchmarkReceiptTests {
                 repeating: values.cold,
                 count: values.coldSamples
             )),
-            cacheHit: .init([values.cache]),
+            cacheHit: .init(Array(repeating: values.cache, count: 25)),
             coldResidentMemory: .init(
                 baselineResidentBytes: 100,
                 observedPeakResidentBytes: values.peak

@@ -6,7 +6,6 @@ extension PDFPresentationController {
         isActive = true
         canvasView.pdfView.isInteractive = true
         startObservingFileChanges()
-        scheduleThumbnailWarmup()
     }
 
     func observeReadingPosition() {
@@ -101,8 +100,7 @@ extension PDFPresentationController {
         clip.needsDisplay = true
         scroll.reflectScrolledClipView(clip)
         NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
-        nativeStateChanged()
-        syncScrollIndicator(userScrolled: true)
+        nativeStateChanged(userScrolled: true)
     }
 
     @objc package func saveReadingPosition() {

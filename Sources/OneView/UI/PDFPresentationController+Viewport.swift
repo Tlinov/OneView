@@ -69,6 +69,11 @@ package extension PDFPresentationController {
         let wasCoupled = isAtWindowCoupledScale
         let activeFitIntent = fitIntent
         page.rotation = (((page.rotation + degrees) % 360) + 360) % 360
+        if let index = page.document?.index(for: page) {
+            pageRotations[index] = page.rotation
+            thumbnails?.remove(at: index)
+            thumbnailRevision &+= 1
+        }
         view.layoutDocumentView()
         view.layoutSubtreeIfNeeded()
         nativeStateChanged()
@@ -141,19 +146,16 @@ package extension PDFPresentationController {
         guard value.isFinite, value > 0 else { return }
         let view = canvasView.pdfView
         view.stopSmoothScroll()
+        let target = min(max(value, view.minScaleFactor), view.maxScaleFactor)
+        guard target != view.scaleFactor else { return }
         let anchor = captureAnchor(at: point)
-        view.scaleFactor = min(max(value, view.minScaleFactor), view.maxScaleFactor)
-        view.layoutDocumentView()
-        view.layoutSubtreeIfNeeded()
-        if let anchor { restoreAnchor(anchor) }
-        nativeStateChanged()
+        view.scaleFactor = target
+        finishZoom(restoring: anchor)
     }
 
     func zoom(by factor: CGFloat, at point: CGPoint? = nil) {
         guard factor.isFinite, factor > 0, factor != 1 else { return }
         let view = canvasView.pdfView
-        view.stopSmoothScroll()
-        let anchor = captureAnchor(at: point)
         let oldSize = view.bounds.size
         let oldScale = view.scaleFactor
         let coupledScale = windowCoupledScale
@@ -166,6 +168,8 @@ package extension PDFPresentationController {
             setScale(min(oldScale * factor, coupledScale), at: point)
             return
         }
+        view.stopSmoothScroll()
+        let anchor = captureAnchor(at: point)
         if let plan = windowScaler.plan(factor, anchor?.screenPoint) {
             guard let windowSize = view.window?.contentView?.bounds.size else { return }
             let target = CGSize(
@@ -186,8 +190,15 @@ package extension PDFPresentationController {
             }
             windowCoupledScale *= target.width / max(oldSize.width, 1)
         } else {
-            view.scaleFactor = min(max(oldScale * factor, view.minScaleFactor), view.maxScaleFactor)
+            let target = min(max(oldScale * factor, view.minScaleFactor), view.maxScaleFactor)
+            guard target != oldScale else { return }
+            view.scaleFactor = target
         }
+        finishZoom(restoring: anchor)
+    }
+
+    private func finishZoom(restoring anchor: Anchor?) {
+        let view = canvasView.pdfView
         view.layoutDocumentView()
         view.layoutSubtreeIfNeeded()
         if let anchor { restoreAnchor(anchor) }
@@ -264,75 +275,6 @@ package extension PDFPresentationController {
         view.go(to: PDFDestination(page: page, at: targetPoint))
         positionDocument(point: targetPoint, on: page, at: snapshot.viewportPoint)
         nativeStateChanged()
-    }
-
-    func scrollViewport(forward: Bool) {
-        guard let scroll = canvasView.pdfView.nativeScrollView else { return }
-        var bounds = scroll.contentView.bounds
-        let direction: CGFloat = forward == (scroll.documentView?.isFlipped == true) ? 1 : -1
-        bounds.origin.y += direction * max(bounds.height - 40, 1)
-        scroll.contentView.scroll(to: scroll.contentView.constrainBoundsRect(bounds).origin)
-        scroll.reflectScrolledClipView(scroll.contentView)
-    }
-
-    /// Moves the native viewport by screen points; positive values read right
-    /// and down. Returns false when the document has no room in that direction.
-    @discardableResult
-    internal func scrollViewport(by screenDelta: CGPoint) -> Bool {
-        guard let scroll = canvasView.pdfView.nativeScrollView else { return false }
-        let clip = scroll.contentView
-        let current = clip.bounds
-        // PDFKit magnifies the clip coordinate system, so one screen point
-        // spans a zoom-dependent number of document units.
-        let unitsPerPoint = CGSize(
-            width: current.width / max(clip.frame.width, 1),
-            height: current.height / max(clip.frame.height, 1)
-        )
-        let vertical: CGFloat = scroll.documentView?.isFlipped == true ? 1 : -1
-        var proposed = current
-        proposed.origin.x += screenDelta.x * unitsPerPoint.width
-        proposed.origin.y += vertical * screenDelta.y * unitsPerPoint.height
-        let origin = clip.constrainBoundsRect(proposed).origin
-        let halfPixel = 0.5 / max(canvasView.window?.backingScaleFactor ?? 1, 1)
-        guard abs(origin.x - current.origin.x) > halfPixel * unitsPerPoint.width
-            || abs(origin.y - current.origin.y) > halfPixel * unitsPerPoint.height
-        else { return false }
-        clip.scroll(to: origin)
-        scroll.reflectScrolledClipView(clip)
-        return true
-    }
-
-    /// Sub-pixel smooth vertical scroll step used by discrete mouse-wheel gliding.
-    /// Uses `setBoundsOrigin` rather than `scroll(to:)` so zoomed PDF pages never
-    /// quantize to whole document points at 120 Hz.
-    @discardableResult
-    internal func applySmoothScrollStep(screenDeltaY: CGFloat) -> Bool {
-        guard let scroll = canvasView.pdfView.nativeScrollView else { return false }
-        let clip = scroll.contentView
-        let current = clip.bounds
-        let unitsPerPoint = current.height / max(clip.frame.height, 1)
-        let vertical: CGFloat = scroll.documentView?.isFlipped == true ? 1 : -1
-        var proposed = current
-        proposed.origin.y += vertical * screenDeltaY * unitsPerPoint
-        let origin = clip.constrainBoundsRect(proposed).origin
-        guard abs(origin.y - current.origin.y) > 0.001 * unitsPerPoint else { return false }
-        clip.setBoundsOrigin(origin)
-        clip.needsDisplay = true
-        scroll.reflectScrolledClipView(clip)
-        return true
-    }
-
-    /// The one keyboard reading path for app and embedded hosts.
-    func handleArrowKey(
-        _ keyCode: UInt16,
-        isRepeat: Bool,
-        navigateSibling: ((NavigationDirection) -> Void)? = nil
-    ) -> Bool {
-        canvasView.pdfView.handleArrowKey(
-            keyCode,
-            isRepeat: isRepeat,
-            navigateSibling: navigateSibling
-        )
     }
 
     func printDocument() {

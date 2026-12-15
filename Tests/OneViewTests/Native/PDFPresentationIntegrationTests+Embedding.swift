@@ -44,7 +44,7 @@ extension PDFPresentationIntegrationTests {
         #expect(firstView.document == nil)
         let owner = try #require(unlocked.owner)
         try await verifyMountedSearchInput(owner, in: window)
-        #expect(owner.thumbnail(at: 0) != nil)
+        #expect(await owner.asyncThumbnail(at: 0) != nil)
         controller.setFileURL(nil)
         try await waitForPDFPreparation { controller.state == .empty }
         #expect(unlocked.document == nil)

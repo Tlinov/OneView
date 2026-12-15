@@ -23,7 +23,7 @@ struct PDFPreviewRendererTests {
         }
         context.closePDF()
 
-        let decoded = try await PDFPreviewRenderer().render(url, itemIndex: 1, maxPixelSize: 800)
+        let decoded = try await PDFDocumentStore.shared.render(url, itemIndex: 1, maxPixelSize: 800)
 
         #expect(decoded.itemIndex == 1)
         #expect(decoded.itemCount == 2)
@@ -37,7 +37,7 @@ struct PDFPreviewRendererTests {
         try FileManager.default.moveItem(at: sourceURL, to: url)
         defer { try? FileManager.default.removeItem(at: url) }
 
-        let preview = try await PDFPreviewRenderer().render(
+        let preview = try await PDFDocumentStore.shared.render(
             url,
             itemIndex: 0,
             maxPixelSize: 800
@@ -58,7 +58,7 @@ struct PDFPreviewRendererTests {
         page.rotation = 90
         #expect(document.write(to: rotatedURL))
 
-        let decoded = try await PDFPreviewRenderer().render(
+        let decoded = try await PDFDocumentStore.shared.render(
             rotatedURL,
             itemIndex: 0,
             maxPixelSize: 800
@@ -73,11 +73,10 @@ struct PDFPreviewRendererTests {
         let url = try makePDF(pages: 2)
         defer { try? FileManager.default.removeItem(at: url) }
         let store = PDFDocumentStore()
-        let decoder = PDFPreviewRenderer(store: store)
 
-        _ = try await decoder.render(url, itemIndex: 0, maxPixelSize: 800)
-        _ = try await decoder.render(url, itemIndex: 1, maxPixelSize: 800)
-        _ = try await decoder.render(url, itemIndex: 0, maxPixelSize: 4096)
+        _ = try await store.render(url, itemIndex: 0, maxPixelSize: 800)
+        _ = try await store.render(url, itemIndex: 1, maxPixelSize: 800)
+        _ = try await store.render(url, itemIndex: 0, maxPixelSize: 4096)
 
         #expect(store.documentLoads == 3)
     }
@@ -126,7 +125,7 @@ struct PDFPreviewRendererTests {
             requestedBytes: 16 * 1024,
             maximumBytes: 1
         )) {
-            _ = try await PDFPreviewRenderer(store: store).render(
+            _ = try await store.render(
                 url,
                 itemIndex: 0,
                 maxPixelSize: 64
@@ -289,16 +288,15 @@ struct PDFPreviewRendererTests {
         let url = try makePDF(pages: 2)
         defer { try? FileManager.default.removeItem(at: url) }
         let store = PDFDocumentStore()
-        let decoder = PDFPreviewRenderer(store: store)
 
-        let before = try await decoder.render(url, itemIndex: 0, maxPixelSize: 400)
+        let before = try await store.render(url, itemIndex: 0, maxPixelSize: 400)
         #expect(before.itemCount == 2)
 
         try FileManager.default.removeItem(at: url)
         let replacement = try makePDF(pages: 1)
         try FileManager.default.moveItem(at: replacement, to: url)
 
-        let after = try await decoder.render(url, itemIndex: 0, maxPixelSize: 400)
+        let after = try await store.render(url, itemIndex: 0, maxPixelSize: 400)
         #expect(after.itemCount == 1)
         #expect(store.documentLoads == 2)
     }
@@ -317,7 +315,7 @@ struct PDFPreviewRendererTests {
         ]))
 
         await #expect(throws: PresentationPreparationError.passwordProtected) {
-            _ = try await PDFPreviewRenderer().render(locked, itemIndex: 0, maxPixelSize: 400)
+            _ = try await PDFDocumentStore.shared.render(locked, itemIndex: 0, maxPixelSize: 400)
         }
     }
 
@@ -356,7 +354,7 @@ private func renderPDF(
     store: PDFDocumentStore,
     url: URL
 ) async throws -> PassivePreviewArtifact {
-    try await PDFPreviewRenderer(store: store).render(
+    try await store.render(
         url,
         itemIndex: 0,
         maxPixelSize: 64

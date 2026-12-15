@@ -6,7 +6,7 @@ import Foundation
 /// leave the parse running, so the session retains its transient reservation
 /// until PDFKit actually returns; a completed document is released as soon as
 /// its final active consumer leaves instead of entering a cache.
-final class PDFDocumentStore: @unchecked Sendable {
+final class PDFDocumentStore: PassivePreviewRendering, @unchecked Sendable {
     typealias DocumentLoader = @Sendable (URL) -> PDFDocument?
     typealias RenderHook = @Sendable () -> Void
 
@@ -48,11 +48,23 @@ final class PDFDocumentStore: @unchecked Sendable {
         return completedLoads
     }
 
+    func render(_ request: PassivePreviewRequest) async throws -> PassivePreviewArtifact {
+        try await render(request, expectedFingerprint: nil, rotation: nil)
+    }
+
     func render(
         _ request: PassivePreviewRequest,
-        outputWorkingBytes: Int
+        expectedFingerprint: String?,
+        rotation: Int?
     ) async throws -> PassivePreviewArtifact {
+        try Task.checkCancellation()
         let fingerprint = FileContentFingerprint.make(for: request.url)
+        if let expectedFingerprint, fingerprint != expectedFingerprint {
+            throw PresentationPreparationError.sourceChangedDuringPreparation
+        }
+        let outputWorkingBytes = PassivePreviewOutputMemoryPolicy().workingBytes(
+            maximumPixelDimension: request.maxPixelSize
+        )
         let acquisition = acquireSession(for: fingerprint)
         if acquisition.startsLoad {
             startLoad(
@@ -79,9 +91,12 @@ final class PDFDocumentStore: @unchecked Sendable {
                 let renderHook = self.renderHook
                 let result = try await entry.document.render { document in
                     renderHook()
-                    return try PDFPassivePageRenderer.render(document, request: request)
+                    return try PDFPassivePageRenderer.render(document, request: request, rotation: rotation)
                 }
                 try Task.checkCancellation()
+                guard fingerprint == FileContentFingerprint.make(for: request.url) else {
+                    throw PresentationPreparationError.sourceChangedDuringPreparation
+                }
                 return result
             }
             await entry.renderGate.release()

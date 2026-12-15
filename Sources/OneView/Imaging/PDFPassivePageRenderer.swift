@@ -5,7 +5,8 @@ import Foundation
 enum PDFPassivePageRenderer {
     static func render(
         _ document: PDFDocument,
-        request: PassivePreviewRequest
+        request: PassivePreviewRequest,
+        rotation: Int?
     ) throws -> PassivePreviewArtifact {
         guard !document.isLocked else {
             throw PresentationPreparationError.passwordProtected
@@ -14,6 +15,12 @@ enum PDFPassivePageRenderer {
             throw PresentationPreparationError.unreadable
         }
 
+        // The serialized document can serve other views of the same file.
+        let originalRotation = page.rotation
+        if let rotation, rotation != originalRotation { page.rotation = rotation }
+        defer {
+            if page.rotation != originalRotation { page.rotation = originalRotation }
+        }
         let bounds = page.bounds(for: .cropBox)
         let sourceSize = displayedSize(of: bounds.size, rotation: page.rotation)
         let target = ImageRenderPolicy.constrainedSize(

@@ -103,7 +103,6 @@ extension PDFPresentationIntegrationTests {
         #expect(view.currentSelection?.string?.isEmpty == false)
         presentation.nativeStateChanged()
         #expect(!presentation.canCopy)
-        #expect(presentation.thumbnail(at: 0) != nil)
         #expect(await presentation.asyncThumbnail(at: 0) != nil)
         #expect(presentation.cachedThumbnail(at: 0) != nil)
         #expect(retries == [false, true])

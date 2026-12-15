@@ -19,7 +19,7 @@ struct PassivePreviewRendererSet {
     let videoPoster: any PassiveVideoPosterRendering
 
     static let production = PassivePreviewRendererSet(
-        pdf: PDFPreviewRenderer(),
+        pdf: PDFDocumentStore.shared,
         svg: SVGPreviewRenderer(),
         system: QuickLookPreviewRenderer(),
         videoPoster: AVFoundationVideoPosterRenderer()

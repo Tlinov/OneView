@@ -100,7 +100,6 @@ extension PDFPresentationController {
         }
         nativeStateChanged()
         saveReadingPosition()
-        scheduleThumbnailWarmup()
         return true
     }
 

@@ -41,14 +41,9 @@ package final class PDFPresentationController: NSObject, ObservableObject {
     var fullScreenReadingAnchor: FullScreenReadingAnchor?
     var fullScreenResizeRevision: UInt64 = 0
     package let scrollIndicator = DocumentScrollIndicatorModel()
-    let thumbnailCache: NSCache<NSNumber, NSImage> = {
-        let cache = NSCache<NSNumber, NSImage>()
-        cache.countLimit = 80
-        return cache
-    }()
-
-    var thumbnailTasks: [Int: Task<NSImage?, Never>] = [:]
-    var thumbnailWarmTask: Task<Void, Never>?
+    @Published package internal(set) var thumbnailRevision: UInt64 = 0
+    var thumbnails: PDFPageThumbnails?
+    var pageRotations: [Int: Int] = [:]
 
     package var allowsPrinting: Bool {
         ownedDocument?.allowsPrinting == true
@@ -217,7 +212,7 @@ package final class PDFPresentationController: NSObject, ObservableObject {
         }
     }
 
-    func nativeStateChanged() {
+    func nativeStateChanged(userScrolled: Bool = false) {
         nativeUpdateScheduled = false
         let view = canvasView.pdfView
         guard !isInvalidated, let document = ownedDocument, let page = view.currentPage else { return }
@@ -232,7 +227,7 @@ package final class PDFPresentationController: NSObject, ObservableObject {
         if canGoForward != forwardAvailable { canGoForward = forwardAvailable }
         let copyAllowed = document.allowsCopying && !(view.currentSelection?.string?.isEmpty ?? true)
         if canCopy != copyAllowed { canCopy = copyAllowed }
-        syncScrollIndicator(userScrolled: false)
+        syncScrollIndicator(userScrolled: userScrolled)
     }
 
     package func move(to url: URL) {
@@ -247,6 +242,7 @@ package final class PDFPresentationController: NSObject, ObservableObject {
             if let cachedContentColumn { self.cachedContentColumn = (sourceFingerprint, cachedContentColumn.column) }
         }
         self.url = url.standardizedFileURL
+        resetThumbnails()
         canvasView.assetURL = self.url
         fileChangeMonitor?.retarget(to: self.url)
         if !sameFile { scheduleLiveReloadEvaluation() }
@@ -280,13 +276,8 @@ package final class PDFPresentationController: NSObject, ObservableObject {
     func detachDocument() {
         detachSearch()
         outline = []
-        thumbnailWarmTask?.cancel()
-        thumbnailWarmTask = nil
-        for task in thumbnailTasks.values {
-            task.cancel()
-        }
-        thumbnailTasks.removeAll()
-        thumbnailCache.removeAllObjects()
+        pageRotations.removeAll()
+        resetThumbnails()
     }
 
     private func stopObserving() {

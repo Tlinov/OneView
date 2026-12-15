@@ -28,12 +28,16 @@ enum DocumentPageCountFormatter {
 
 @MainActor
 enum DocumentPageRailSource {
-    case pdf(PDFPresentationController)
+    case pdf(PDFPresentationController, revision: UInt64)
     case raster(asset: ImageAsset, count: Int, previews: DocumentPagePreviewProvider)
+
+    static func pdf(_ presentation: PDFPresentationController) -> Self {
+        .pdf(presentation, revision: presentation.thumbnailRevision)
+    }
 
     var count: Int {
         switch self {
-        case let .pdf(presentation):
+        case let .pdf(presentation, _):
             presentation.pageCount
         case let .raster(_, count, _):
             count
@@ -45,12 +49,17 @@ enum DocumentPageRailSource {
         return false
     }
 
-    var previewIdentity: String {
+    enum Identity: Hashable {
+        case pdf(ObjectIdentifier, UInt64)
+        case raster(URL)
+    }
+
+    var previewIdentity: Identity {
         switch self {
-        case let .pdf(presentation):
-            "pdf:\(ObjectIdentifier(presentation))"
+        case let .pdf(presentation, revision):
+            .pdf(ObjectIdentifier(presentation), revision)
         case let .raster(asset, _, _):
-            "raster:\(asset.id.absoluteString)"
+            .raster(asset.id)
         }
     }
 }
@@ -196,157 +205,6 @@ struct DocumentPageRail: View {
             .frame(height: 18)
         }
     }
-}
-
-private struct DocumentPageRow: View {
-    @Environment(\.displayScale) private var displayScale
-    @State private var thumbnail: PageThumbnailImage?
-    @State private var loadedPreviewID: PreviewID?
-    @State private var isHovered = false
-    let source: DocumentPageRailSource
-    let index: Int
-    let isSelected: Bool
-    let layout: DocumentPageRailLayout
-    let onSelect: () -> Void
-
-    private var displayedThumbnail: PageThumbnailImage? {
-        thumbnail ?? cachedThumbnail()
-    }
-
-    var body: some View {
-        Button(action: onSelect) {
-            HStack(alignment: .top, spacing: 6) {
-                Text("\(index + 1)")
-                    .font(.system(
-                        size: layout.labelFontSize,
-                        weight: isSelected ? .semibold : .regular
-                    ).monospacedDigit())
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                    .frame(width: layout.numberColumnWidth, alignment: .trailing)
-                    .padding(.top, 3)
-
-                thumbnailSurface
-                    .frame(
-                        width: layout.previewSize.width,
-                        height: layout.previewSize.height,
-                        alignment: .center
-                    )
-            }
-            .padding(.vertical, layout.itemPadding)
-            .padding(.leading, 4)
-            .padding(.trailing, layout.itemPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                rowBackgroundColor,
-                in: RoundedRectangle(cornerRadius: layout.itemCornerRadius, style: .continuous)
-            )
-            .contentShape(
-                RoundedRectangle(cornerRadius: layout.itemCornerRadius, style: .continuous)
-            )
-            .animation(.easeOut(duration: 0.12), value: isHovered)
-            .animation(.snappy(duration: 0.22, extraBounce: 0), value: isSelected)
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .onHover { isHovered = $0 }
-        .accessibilityLabel(OneViewL10n.string(
-            "viewer.page_position",
-            Int64(index + 1),
-            Int64(source.count)
-        ))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .task(id: PreviewID(sourceID: source.previewIdentity, index: index)) {
-            let previewID = PreviewID(sourceID: source.previewIdentity, index: index)
-            if loadedPreviewID != previewID {
-                thumbnail = cachedThumbnail()
-            }
-            if thumbnail != nil {
-                loadedPreviewID = previewID
-                return
-            }
-            let rendered = await loadThumbnail()
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.14)) {
-                thumbnail = rendered
-            }
-            loadedPreviewID = previewID
-        }
-    }
-
-    private var rowBackgroundColor: Color {
-        if isSelected { return Color.accentColor.opacity(0.13) }
-        if isHovered { return Color.primary.opacity(0.055) }
-        return .clear
-    }
-
-    @ViewBuilder
-    private var thumbnailSurface: some View {
-        let shape = RoundedRectangle(cornerRadius: layout.previewCornerRadius, style: .continuous)
-        if let displayedThumbnail {
-            displayedThumbnail.image
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .background(source.isLightDocumentSurface ? Color.white : Color.clear)
-                .clipShape(shape)
-                .overlay {
-                    shape.stroke(
-                        isSelected ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.12),
-                        lineWidth: isSelected ? 1 : 0.5
-                    )
-                }
-                .shadow(color: .black.opacity(isHovered ? 0.13 : 0.08), radius: isHovered ? 3.5 : 2, y: 1)
-                .transition(.opacity)
-        } else {
-            shape
-                .fill(source.isLightDocumentSurface ? Color.white.opacity(0.72) : Color.primary.opacity(0.06))
-                .overlay {
-                    shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
-                }
-        }
-    }
-
-    private func cachedThumbnail() -> PageThumbnailImage? {
-        switch source {
-        case let .pdf(presentation):
-            presentation.cachedThumbnail(at: index).map(PageThumbnailImage.nsImage)
-        case .raster:
-            nil
-        }
-    }
-
-    private func loadThumbnail() async -> PageThumbnailImage? {
-        let pixelSize = Int(220 * max(displayScale, 1))
-        return switch source {
-        case let .pdf(presentation):
-            await presentation.asyncThumbnail(at: index, maxPixelSize: pixelSize)
-                .map(PageThumbnailImage.nsImage)
-        case let .raster(asset, _, previews):
-            await previews.image(
-                for: asset,
-                at: index,
-                maxPixelSize: pixelSize
-            ).map(PageThumbnailImage.cgImage)
-        }
-    }
-}
-
-private enum PageThumbnailImage {
-    case nsImage(NSImage)
-    case cgImage(CGImage)
-
-    var image: Image {
-        switch self {
-        case let .nsImage(nsImage):
-            Image(nsImage: nsImage)
-        case let .cgImage(cgImage):
-            Image(decorative: cgImage, scale: 1)
-        }
-    }
-}
-
-private struct PreviewID: Hashable {
-    let sourceID: String
-    let index: Int
 }
 
 struct DocumentPageRailLayout: Equatable {

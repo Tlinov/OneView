@@ -11,7 +11,7 @@ package struct DocumentPagePreviewProvider {
         self.init(
             pipeline: pipeline,
             resolver: PresentationResolver(),
-            pdfRenderer: PDFPreviewRenderer(),
+            pdfRenderer: PDFDocumentStore.shared,
             thumbnailer: Self.thumbnail
         )
     }
@@ -19,7 +19,7 @@ package struct DocumentPagePreviewProvider {
     init(
         pipeline: RasterPipeline,
         resolver: PresentationResolver = PresentationResolver(),
-        pdfRenderer: PDFPreviewRenderer = PDFPreviewRenderer(),
+        pdfRenderer: PDFDocumentStore = .shared,
         thumbnailer: @escaping Thumbnailer = Self.thumbnail
     ) {
         renderPage = { asset, index, demand in

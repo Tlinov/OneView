@@ -6,7 +6,6 @@ package struct PDFReaderView<Chrome: View>: View {
     private let canvas: PDFDocumentViewport
     private let showsControls: Bool
     private let chrome: (PDFReaderControls) -> Chrome
-    @State private var query = ""
     @FocusState private var searchFocused: Bool
 
     package init(
@@ -61,18 +60,22 @@ package struct PDFReaderView<Chrome: View>: View {
     private var searchBar: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField(OneViewL10n.string("pdf.search_placeholder"), text: $query)
-                .textFieldStyle(.plain).focused($searchFocused)
-                .frame(minWidth: 72, idealWidth: 170, maxWidth: 240)
-                .onChange(of: query) { _, query in presentation.search(query) }
-                .onSubmit { presentation.nextSearchResult(forward: !searchBackwards) }
-                .onExitCommand { presentation.closeSearch() }
+            TextField(OneViewL10n.string("pdf.search_placeholder"), text: Binding(
+                get: { presentation.searchQuery },
+                set: { presentation.search($0) }
+            ))
+            .textFieldStyle(.plain).focused($searchFocused)
+            .frame(minWidth: 72, idealWidth: 170, maxWidth: 240)
+            .onSubmit { presentation.nextSearchResult(forward: !searchBackwards) }
+            .onExitCommand { presentation.closeSearch() }
             Text(searchStatus).font(.caption).foregroundStyle(.secondary).monospacedDigit()
             Button { presentation.nextSearchResult(forward: false) } label: { Image(systemName: "chevron.up") }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
+                .accessibilityLabel(OneViewL10n.string("pdf.previous_match_hint"))
                 .help(OneViewL10n.string("pdf.previous_match_hint")).disabled(presentation.searchResults.isEmpty)
             Button { presentation.nextSearchResult() } label: { Image(systemName: "chevron.down") }
                 .keyboardShortcut("g", modifiers: .command)
+                .accessibilityLabel(OneViewL10n.string("pdf.next_match_hint"))
                 .help(OneViewL10n.string("pdf.next_match_hint")).disabled(presentation.searchResults.isEmpty)
             Button { presentation.closeSearch() } label: { Image(systemName: "xmark") }
                 .accessibilityLabel(OneViewL10n.string("pdf.close_search"))
@@ -80,13 +83,10 @@ package struct PDFReaderView<Chrome: View>: View {
         .buttonStyle(.plain).font(.system(size: 12))
         .padding(.horizontal, 12).padding(.vertical, 8)
         .modifier(PDFGlassCapsuleStyle())
-        .onAppear {
-            // Closing search cleared its matches; a reopened field resumes them.
-            if !query.isEmpty, presentation.searchResults.isEmpty { presentation.search(query) }
-        }
         .task(id: presentation.searchFocusRequest) {
             searchFocused = false
             await Task.yield()
+            guard !Task.isCancelled, presentation.showsSearch else { return }
             searchFocused = true
         }
     }
@@ -96,7 +96,7 @@ package struct PDFReaderView<Chrome: View>: View {
     }
 
     private var searchStatus: String {
-        if query.isEmpty { return "" }
+        if presentation.searchQuery.isEmpty { return "" }
         if presentation.isSearching { return OneViewL10n.string("pdf.searching") }
         if presentation.searchResults.isEmpty { return OneViewL10n.string("pdf.no_matches") }
         return "\((presentation.searchResultIndex ?? 0) + 1)/\(presentation.searchResults.count)"

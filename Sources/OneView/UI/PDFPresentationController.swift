@@ -18,12 +18,15 @@ package final class PDFPresentationController: NSObject, ObservableObject {
     @Published package internal(set) var canCopy = false
     @Published package var showsSearch = false
     @Published package var showsNavigator = false
-    @Published var searchResults: [PDFSelection] = []
+    // Only the current index and search progress affect the UI while PDFKit
+    // streams results. Publishing each appended selection redraws the whole reader.
+    var searchResults: [PDFSelection] = []
+    weak var searchSelection: PDFSelection?
     @Published var searchResultIndex: Int?
     @Published var isSearching = false
     @Published var searchFocusRequest = 0
     @Published var outline: [PDFOutlineItem] = []
-    var searchQuery = ""
+    @Published var searchQuery = ""
     var preservesCameraDuringSearch = false
     let linkPreview = PDFLinkPreviewController()
     package var windowScaler: ViewerWindowScaler = .inert
@@ -187,6 +190,7 @@ package final class PDFPresentationController: NSObject, ObservableObject {
             throw PresentationPreparationError.sourceChangedDuringPreparation
         }
         isPrepared = true
+        self.initialPage = nil
         observeReadingPosition()
         prepareNavigation()
         syncScrollIndicator(userScrolled: false)
@@ -208,13 +212,13 @@ package final class PDFPresentationController: NSObject, ObservableObject {
         // PDFKit also notifies during SwiftUI/AppKit layout. Publish its final
         // state after that transaction, never re-enter the reader's view update.
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            nativeUpdateScheduled = false
+            guard let self, nativeUpdateScheduled else { return }
             nativeStateChanged()
         }
     }
 
     func nativeStateChanged() {
+        nativeUpdateScheduled = false
         let view = canvasView.pdfView
         guard !isInvalidated, let document = ownedDocument, let page = view.currentPage else { return }
         let index = document.index(for: page)
@@ -264,16 +268,7 @@ package final class PDFPresentationController: NSObject, ObservableObject {
         readingSaveTask?.cancel()
         readingSaveTask = nil
         isActive = false
-        ownedDocument?.cancelFindString()
-        searchResults = []
-        outline = []
-        thumbnailWarmTask?.cancel()
-        thumbnailWarmTask = nil
-        for task in thumbnailTasks.values {
-            task.cancel()
-        }
-        thumbnailTasks.removeAll()
-        thumbnailCache.removeAllObjects()
+        detachDocument()
         scrollIndicator.invalidate()
         isInvalidated = true
         stopObserving()
@@ -282,15 +277,24 @@ package final class PDFPresentationController: NSObject, ObservableObject {
         ownedDocument = nil
     }
 
+    func detachDocument() {
+        detachSearch()
+        outline = []
+        thumbnailWarmTask?.cancel()
+        thumbnailWarmTask = nil
+        for task in thumbnailTasks.values {
+            task.cancel()
+        }
+        thumbnailTasks.removeAll()
+        thumbnailCache.removeAllObjects()
+    }
+
     private func stopObserving() {
         for name in [
             Notification.Name.PDFViewPageChanged, .PDFViewScaleChanged,
             .PDFViewChangedHistory, .PDFViewSelectionChanged,
         ] {
             NotificationCenter.default.removeObserver(self, name: name, object: canvasView.pdfView)
-        }
-        for name in [Notification.Name.PDFDocumentDidFindMatch, .PDFDocumentDidEndFind] {
-            NotificationCenter.default.removeObserver(self, name: name, object: ownedDocument)
         }
         NotificationCenter.default.removeObserver(
             self,

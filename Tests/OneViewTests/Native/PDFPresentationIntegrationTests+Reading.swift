@@ -41,7 +41,35 @@ extension PDFPresentationIntegrationTests {
     }
 
     @MainActor
-    @Test(.requiresDesktop) func passwordRetriesAreEphemeralAndCancellationDoesNotPublishACandidate() async throws {
+    @Test func closingFindOnlyClearsTheSelectionMadeByFind() async throws {
+        let url = try makeOutlinedDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let presentation = try await loadPDFPresentation(url, pageIndex: 0)
+        defer { presentation.invalidate() }
+        PDFPresentationTestWindow.shared.host.mount(.pdf(presentation))
+        try await presentation.prepare()
+        let view = presentation.canvasView.pdfView
+        presentation.openSearch()
+        presentation.search("Selectable")
+        try await waitForPDFPreparation { !presentation.isSearching }
+        #expect(view.currentSelection?.string == "Selectable")
+        presentation.closeSearch()
+        #expect(view.currentSelection?.string?.isEmpty != false)
+
+        presentation.openSearch()
+        try await waitForPDFPreparation { !presentation.isSearching }
+        #expect(view.currentSelection?.string == "Selectable")
+        let page = try #require(presentation.document.page(at: 0))
+        let manual = try #require(page.selection(for: NSRange(location: 0, length: 4)))
+        view.setCurrentSelection(manual, animate: false)
+        presentation.closeSearch()
+        #expect(view.currentSelection?.string == "Sele")
+        #expect(presentation.searchResults.isEmpty)
+        #expect(view.highlightedSelections?.isEmpty != false)
+    }
+
+    @MainActor
+    @Test func passwordRetriesAreEphemeralAndCancellationDoesNotPublishACandidate() async throws {
         let url = try makeLockedDocument()
         defer { try? FileManager.default.removeItem(at: url) }
         let prompt = PDFPasswordPrompt()
@@ -69,8 +97,12 @@ extension PDFPresentationIntegrationTests {
         presentation.search("OneView")
         try await waitForPDFPreparation { !presentation.isSearching }
         #expect(presentation.searchResults.count == 1)
+        let view = presentation.canvasView.pdfView
+        let selection = try #require(presentation.searchResults.first)
+        view.setCurrentSelection(selection, animate: false)
+        #expect(view.currentSelection?.string?.isEmpty == false)
+        presentation.nativeStateChanged()
         #expect(!presentation.canCopy)
-        try await assertProtectedCopyLeavesTheClipboardUntouched(presentation)
         #expect(presentation.thumbnail(at: 0) != nil)
         #expect(await presentation.asyncThumbnail(at: 0) != nil)
         #expect(presentation.cachedThumbnail(at: 0) != nil)
@@ -84,9 +116,28 @@ extension PDFPresentationIntegrationTests {
     }
 
     @MainActor
-    private func assertProtectedCopyLeavesTheClipboardUntouched(
-        _ presentation: PDFPresentationController
-    ) async throws {
+    @Test(.requiresDesktop)
+    func protectedCopyLeavesTheClipboardUntouched() async throws {
+        let url = try makeLockedDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        var options = PresentationCandidateOptions()
+        options.requestPDFPassword = { _ in "secret" }
+        let candidate = try await PresentationCandidateFactory().makeCandidate(
+            for: ImageAsset(url: url), options: options
+        )
+        guard case let .pdf(presentation) = candidate.presentation else { Issue.record("Not a native PDF"); return }
+        defer { presentation.invalidate() }
+        PDFPresentationTestWindow.shared.host.mount(.pdf(presentation))
+        try await candidate.prepare()
+        _ = try await candidate.commit()
+        try #require(!presentation.document.allowsCopying)
+        presentation.search("OneView")
+        try await waitForPDFPreparation { !presentation.isSearching }
+        try await verifyProtectedCopy(in: presentation)
+    }
+
+    @MainActor
+    private func verifyProtectedCopy(in presentation: PDFPresentationController) async throws {
         let view = presentation.canvasView.pdfView
         let renderWindow = try #require(view.window)
         let host = try #require(renderWindow.contentView)

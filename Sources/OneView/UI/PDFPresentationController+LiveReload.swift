@@ -12,8 +12,6 @@ extension PDFPresentationController {
         let wasAtWindowCoupledScale: Bool
         let scaleFactor: CGFloat
         let windowCoupledScale: CGFloat
-        let showsSearch: Bool
-        let searchQuery: String
     }
 
     func startObservingFileChanges() {
@@ -83,7 +81,8 @@ extension PDFPresentationController {
         let clampedIndex = min(max(snapshot.pageIndex, 0), nextDocument.pageCount - 1)
         guard let targetPage = nextDocument.page(at: clampedIndex) else { return false }
 
-        retireDocumentAttachmentsBeforeSwap()
+        detachDocument()
+        linkPreview.resetForDocumentReload()
         ownedDocument = nextDocument
         pageCount = nextDocument.pageCount
         sourceFingerprint = source.sourceFingerprint
@@ -96,8 +95,8 @@ extension PDFPresentationController {
         restoreCameraAfterLiveReload(snapshot, on: targetPage)
 
         prepareNavigation()
-        if snapshot.showsSearch, !snapshot.searchQuery.isEmpty {
-            search(snapshot.searchQuery, preservingCamera: true)
+        if showsSearch, !searchQuery.isEmpty {
+            search(searchQuery, preservingCamera: true)
         }
         nativeStateChanged()
         saveReadingPosition()
@@ -121,9 +120,7 @@ extension PDFPresentationController {
                 fitIntent: fitIntent,
                 wasAtWindowCoupledScale: isAtWindowCoupledScale,
                 scaleFactor: view.scaleFactor,
-                windowCoupledScale: windowCoupledScale,
-                showsSearch: showsSearch,
-                searchQuery: searchQuery
+                windowCoupledScale: windowCoupledScale
             )
         }
         let fallback = readingPosition()
@@ -135,9 +132,7 @@ extension PDFPresentationController {
             fitIntent: fitIntent,
             wasAtWindowCoupledScale: isAtWindowCoupledScale,
             scaleFactor: view.scaleFactor,
-            windowCoupledScale: windowCoupledScale,
-            showsSearch: showsSearch,
-            searchQuery: searchQuery
+            windowCoupledScale: windowCoupledScale
         )
     }
 
@@ -175,27 +170,5 @@ extension PDFPresentationController {
         } else {
             positionDocument(point: targetPoint, on: targetPage, at: snapshot.viewportPoint)
         }
-    }
-
-    private func retireDocumentAttachmentsBeforeSwap() {
-        if let oldDocument = ownedDocument {
-            oldDocument.cancelFindString()
-            for name in [Notification.Name.PDFDocumentDidFindMatch, .PDFDocumentDidEndFind] {
-                NotificationCenter.default.removeObserver(self, name: name, object: oldDocument)
-            }
-        }
-        searchResults = []
-        searchResultIndex = nil
-        isSearching = false
-        canvasView.pdfView.highlightedSelections = nil
-        outline = []
-        linkPreview.resetForDocumentReload()
-        thumbnailWarmTask?.cancel()
-        thumbnailWarmTask = nil
-        for task in thumbnailTasks.values {
-            task.cancel()
-        }
-        thumbnailTasks.removeAll()
-        thumbnailCache.removeAllObjects()
     }
 }

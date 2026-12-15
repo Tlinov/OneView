@@ -2,18 +2,20 @@ import Foundation
 
 @MainActor
 package struct RasterPresentation {
-    package let container: RasterContainer
-    package let frame: RasterFrame
+    package let decode: RasterDecode
     package let playbackSession: RasterPlaybackSession
 
     package init(decode: RasterDecode, playbackSession: RasterPlaybackSession) {
-        container = decode.container
-        frame = decode.frame
+        self.decode = decode
         self.playbackSession = playbackSession
     }
 
-    package var decode: RasterDecode {
-        RasterDecode(container: container, frame: frame)
+    package nonisolated var container: RasterContainer {
+        decode.container
+    }
+
+    package nonisolated var frame: RasterFrame {
+        decode.frame
     }
 
     package var playback: AnimationPlayback {

@@ -44,7 +44,6 @@ extension ViewerModel {
         if requestMatchesFrame, requestMaxPixelSize >= demand {
             return
         }
-        guard demand > loadedMaxPixelSize else { return }
         if completedImageDemand?.covers(
             assetID: asset.id,
             frameIndex: targetFrameIndex,
@@ -95,9 +94,7 @@ extension ViewerModel {
                       isCurrent(asset: asset, epoch: epoch),
                       rasterTargetFrameIndex == targetFrameIndex
                 else { return }
-                if acceptDecoded(decoded, asset: asset, epoch: epoch) {
-                    completedImageDemand = CompletedImageDemand(request)
-                }
+                acceptDecoded(decoded, asset: asset, epoch: epoch, requestedMaxPixelSize: requestedMaxPixelSize)
             } catch {
                 guard let self, !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
                     return
@@ -115,18 +112,20 @@ extension ViewerModel {
         }
     }
 
-    @discardableResult
     func acceptDecoded(
         _ decoded: RasterDecode,
         asset: ImageAsset,
-        epoch: UInt64
-    ) -> Bool {
+        epoch: UInt64,
+        requestedMaxPixelSize: Int
+    ) {
         guard isCurrent(asset: asset, epoch: epoch),
               decoded.frameIndex == rasterTargetFrameIndex
-        else { return false }
+        else { return }
         let visibleDecoded = decodedWithStableInferredGeometry(decoded, asset: asset)
         failedImageRequest = nil
-        loadedMaxPixelSize = max(loadedMaxPixelSize, visibleDecoded.effectiveMaxPixelSize)
+        completedImageDemand = CompletedImageDemand(
+            assetID: asset.id, decoded: visibleDecoded, requestedMaxPixelSize: requestedMaxPixelSize
+        )
         let isFrameTick = visibleDecoded.isAnimated
             && committedAnimationAsset == asset.id
             && pendingAsset == nil
@@ -155,7 +154,6 @@ extension ViewerModel {
                 frame: visibleDecoded
             )
         }
-        return true
     }
 
     private var committedAnimationAsset: URL? {

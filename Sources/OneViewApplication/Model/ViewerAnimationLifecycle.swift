@@ -21,9 +21,9 @@ extension ViewerModel {
     }
 
     func visibleDecode(in presentation: RasterPresentation) -> RasterDecode {
-        let frame = presentation.container.isAnimated
-            ? presentation.playbackSession.visibleFrame ?? presentation.frame
-            : presentation.frame
+        guard presentation.container.isAnimated, let frame = presentation.playbackSession.visibleFrame else {
+            return presentation.decode
+        }
         return RasterDecode(container: presentation.container, frame: frame)
     }
 
@@ -72,7 +72,6 @@ extension ViewerModel {
         documentPagePrefetch.cancel()
         frameTargetIndex = 0
         pageTargetIndex = 0
-        loadedMaxPixelSize = 0
         inFlightImageRequest = nil
         failedImageRequest = nil
         completedImageDemand = nil
@@ -99,7 +98,6 @@ extension ViewerModel {
         if let asset = selectedAsset { documentPagePrefetch.select(index, in: asset) }
         frameTargetIndex = index
         pageTargetIndex = index
-        loadedMaxPixelSize = 0
         failedImageRequest = nil
         completedImageDemand = nil
         loadSelected(presentation: .navigation)
@@ -123,13 +121,7 @@ extension ViewerModel {
                       presentation.playbackSession.targetFrameIndex == index,
                       !requiresPlayback || presentation.playbackSession.isPlaying
                 else { return }
-                if acceptDecoded(decoded, asset: asset, epoch: epoch) {
-                    completedImageDemand = CompletedImageDemand(
-                        assetID: asset.id,
-                        frameIndex: index,
-                        maxPixelSize: demand
-                    )
-                }
+                acceptDecoded(decoded, asset: asset, epoch: epoch, requestedMaxPixelSize: demand)
             } catch {
                 guard let self, !Task.isCancelled, selectedAsset?.id == asset.id,
                       !requiresPlayback || presentation.playbackSession.isPlaying

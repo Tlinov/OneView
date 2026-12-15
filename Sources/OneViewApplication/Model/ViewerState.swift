@@ -28,24 +28,24 @@ extension ViewerModel {
     struct CompletedImageDemand: Equatable {
         let assetID: URL
         let frameIndex: Int
-        let maxPixelSize: Int
+        let effectiveMaxPixelSize: Int
+        private let requestedMaxPixelSize: Int?
+        private let isAtResolutionLimit: Bool
 
-        init(_ request: ImageRequest) {
-            assetID = request.assetID
-            frameIndex = request.frameIndex
-            maxPixelSize = request.maxPixelSize
-        }
-
-        init(assetID: URL, frameIndex: Int, maxPixelSize: Int) {
+        init(assetID: URL, decoded: RasterDecode, requestedMaxPixelSize: Int? = nil) {
             self.assetID = assetID
-            self.frameIndex = frameIndex
-            self.maxPixelSize = maxPixelSize
+            frameIndex = decoded.frameIndex
+            effectiveMaxPixelSize = decoded.effectiveMaxPixelSize
+            // A navigation preview may have been produced for a smaller viewport.
+            // Only a completed refinement or playback request owns its requested tier.
+            self.requestedMaxPixelSize = requestedMaxPixelSize
+            isAtResolutionLimit = decoded.isAtResolutionLimit
         }
 
         func covers(assetID: URL, frameIndex: Int, maxPixelSize: Int) -> Bool {
             self.assetID == assetID
                 && self.frameIndex == frameIndex
-                && self.maxPixelSize >= maxPixelSize
+                && (isAtResolutionLimit || max(effectiveMaxPixelSize, requestedMaxPixelSize ?? 0) >= maxPixelSize)
         }
     }
 

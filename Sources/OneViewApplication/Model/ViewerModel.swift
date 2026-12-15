@@ -70,7 +70,6 @@ final class ViewerModel: ObservableObject {
     let textDocumentTransitions = TextDocumentTransitionGate()
     var viewportMaxPixelSize = ImageRenderPolicy.prefetchMaxPixelSize
     var renderMaxPixelSize = ImageRenderPolicy.prefetchMaxPixelSize
-    var loadedMaxPixelSize = 0
     var inFlightImageRequest: ImageRequest?
     var failedImageRequest: ImageRequest?
     var completedImageDemand: CompletedImageDemand?

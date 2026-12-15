@@ -201,21 +201,19 @@ extension ViewerModel {
                 return
             }
             failedImageRequest = nil
-            loadedMaxPixelSize = max(loadedMaxPixelSize, decoded.effectiveMaxPixelSize)
-            completedImageDemand = CompletedImageDemand(
-                assetID: asset.id,
-                frameIndex: decoded.frameIndex,
-                maxPixelSize: decoded.effectiveMaxPixelSize
-            )
+            let completed = CompletedImageDemand(assetID: asset.id, decoded: decoded)
+            completedImageDemand = completed
             let currentDemand = max(requestedMaxPixelSize, renderMaxPixelSize)
-            let refinementDemand = decoded.effectiveMaxPixelSize < currentDemand
-                ? currentDemand
-                : nil
+            let covered = completed.covers(
+                assetID: asset.id,
+                frameIndex: requestedItemIndex,
+                maxPixelSize: currentDemand
+            )
             commit(
                 .presented(asset, presentation),
                 for: asset,
                 epoch: epoch,
-                refinementDemand: refinementDemand
+                refinementDemand: covered ? nil : currentDemand
             )
             documentPagePrefetch.prefetchNeighbors(of: asset, visibleFrame: decoded)
             if raster.playbackSession.isPlaying {

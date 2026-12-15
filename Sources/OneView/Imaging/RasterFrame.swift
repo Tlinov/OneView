@@ -87,7 +87,7 @@ package struct RasterDecode {
     package let frame: RasterFrame
     package let effectiveMaxPixelSize: Int
     /// The decoder guarantees that a larger request would use the same pixel plan.
-    let isAtResolutionLimit: Bool
+    package let isAtResolutionLimit: Bool
 
     package init(
         container: RasterContainer,

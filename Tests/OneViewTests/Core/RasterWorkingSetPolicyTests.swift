@@ -67,6 +67,21 @@ struct RasterWorkingSetPolicyTests {
         #expect(uncappedLayered.reservedWorkingBytes == uncappedLayered.expectedRasterBytes * 6)
     }
 
+    @Test func eightBitBaseWithGainMapReservesSpaceForTheHDRResult() {
+        let policy = RasterWorkingSetPolicy(maximumWorkingBytes: 64 * 1024 * 1024)
+        func plan(bits: Int, hdr: Bool) -> RasterDecodePlan {
+            policy.plan(
+                sourcePixelSize: CGSize(width: 8000, height: 6000),
+                requestedMaxPixelSize: 6000, typeIdentifier: "public.avif", filenameExtension: "avif",
+                sourceBitsPerComponent: bits, decodesToHDR: hdr
+            )
+        }
+        let adaptive = plan(bits: 8, hdr: true)
+        #expect(adaptive == plan(bits: 10, hdr: true))
+        #expect(adaptive.effectiveMaxPixelSize < plan(bits: 8, hdr: false).effectiveMaxPixelSize)
+        #expect(adaptive.reservedWorkingBytes <= policy.maximumWorkingBytes)
+    }
+
     @Test func requestAndSourceEdgesRemainUpperBounds() {
         let policy = RasterWorkingSetPolicy(maximumWorkingBytes: 64 * 1024 * 1024)
 

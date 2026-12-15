@@ -30,13 +30,13 @@ struct RasterWorkingSetPolicy {
         typeIdentifier: String?,
         filenameExtension: String,
         sourceBitsPerComponent: Int = 8,
-        hasExtendedRangeAuxiliaryData: Bool = false
+        decodesToHDR: Bool = false
     ) -> RasterDecodePlan {
         let profile = memoryProfile(
             typeIdentifier: typeIdentifier,
             filenameExtension: filenameExtension,
             sourceBitsPerComponent: sourceBitsPerComponent,
-            hasExtendedRangeAuxiliaryData: hasExtendedRangeAuxiliaryData
+            decodesToHDR: decodesToHDR
         )
         let maximumPixels = min(
             ImageRenderPolicy.maximumVisibleRasterBytes / profile.decodedBytesPerPixel,
@@ -75,7 +75,7 @@ struct RasterWorkingSetPolicy {
         typeIdentifier: String?,
         filenameExtension: String,
         sourceBitsPerComponent: Int,
-        hasExtendedRangeAuxiliaryData: Bool
+        decodesToHDR: Bool
     ) -> RasterMemoryProfile {
         let ext = filenameExtension.lowercased()
         if ["psb", "psd"].contains(ext) {
@@ -85,7 +85,7 @@ struct RasterWorkingSetPolicy {
         if typeIdentifier.flatMap(UTType.init)?.conforms(to: rawType) == true {
             return RasterMemoryProfile(decodedBytesPerPixel: 16, workingBytesPerPixel: 64)
         }
-        if sourceBitsPerComponent > 8 || hasExtendedRangeAuxiliaryData {
+        if sourceBitsPerComponent > 8 || decodesToHDR {
             return RasterMemoryProfile(decodedBytesPerPixel: 16, workingBytesPerPixel: 32)
         }
         return RasterMemoryProfile(decodedBytesPerPixel: 4, workingBytesPerPixel: 8)

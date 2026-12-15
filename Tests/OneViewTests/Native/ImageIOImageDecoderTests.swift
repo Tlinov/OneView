@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import ImageIO
 @testable import OneView
 import Testing
@@ -170,6 +171,25 @@ struct ImageIORasterDecoderTests {
         #expect(CGImageDestinationFinalize(destination))
         let sdr = try await ImageIORasterDecoder().decode(sdrURL, frameIndex: 0, maxPixelSize: 64)
         #expect(sdr.image.contentHeadroom <= 1)
+    }
+
+    @Test func adaptiveAVIFPreservesHighlightsInTheDecodedPixels() async throws {
+        let url = try fixtureURL("raster-fidelity-gain-map", extension: "avif")
+        let decoded = try await ImageIORasterDecoder().decode(url, frameIndex: 0, maxPixelSize: 32)
+        let image = CIImage(cgImage: decoded.image)
+        let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearSRGB))
+        let rowLength = decoded.image.width * 4
+        var pixels = [Float](repeating: 0, count: rowLength * decoded.image.height)
+        CIContext(options: [.useSoftwareRenderer: true]).render(
+            image, toBitmap: &pixels, rowBytes: rowLength * MemoryLayout<Float>.stride,
+            bounds: image.extent, format: .RGBAf, colorSpace: space
+        )
+        // In linear RGB, a neutral white above 1 requires actual HDR samples.
+        #expect(stride(from: 0, to: pixels.count, by: 4).contains { offset in
+            pixels[offset] > 1 && pixels[offset + 1] > 1 && pixels[offset + 2] > 1
+        })
+        #expect(decoded.container.colorMetadata.usesExtendedRange)
+        #expect(decoded.image.contentHeadroom > 1)
     }
 
     @Test func animatedAVIFPlaysWithItsAuthoredTiming() async throws {

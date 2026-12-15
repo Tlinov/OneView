@@ -65,14 +65,12 @@ struct PresentationFidelityRasterEvidenceTests {
 
     @Test func adaptiveGainMapAndHLGCarryTheirAuthoredDynamicRange() async throws {
         let gainMapURL = try fixtureURL("raster-fidelity-gain-map", extension: "avif")
-        let gainMapData = try Data(contentsOf: gainMapURL, options: .mappedIfSafe)
-        #expect(gainMapData.range(of: Data("tmap".utf8)) != nil)
-        #expect(gainMapData.range(of: Data("GMap".utf8)) != nil)
         let gainMapSource = try #require(CGImageSourceCreateWithURL(gainMapURL as CFURL, nil))
-        let gainProperties = try #require(
-            CGImageSourceCopyPropertiesAtIndex(gainMapSource, 0, nil) as? [String: Any]
-        )
-        #expect((gainProperties["Headroom"] as? NSNumber)?.doubleValue ?? 0 > 1)
+        // ImageIO can expose the ISO map without a Headroom property on the SDR base.
+        let gainMap = try #require(CGImageSourceCopyAuxiliaryDataInfoAtIndex(
+            gainMapSource, 0, kCGImageAuxiliaryDataTypeISOGainMap
+        ) as? [CFString: Any])
+        #expect(gainMap[kCGImageAuxiliaryDataInfoMetadata] != nil)
         let gainDecode = try await ImageIORasterDecoder().decode(
             gainMapURL,
             frameIndex: 0,

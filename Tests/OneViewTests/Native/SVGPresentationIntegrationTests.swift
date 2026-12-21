@@ -77,6 +77,43 @@ struct SVGPresentationIntegrationTests {
     }
 
     @MainActor
+    @Test(arguments: [
+        ("max-width: 100%; height: auto", 0.5),
+        ("max-height: 100%; width: auto", 0.5),
+        ("min-width: 100%; min-height: 100%", 1.5),
+    ])
+    func responsiveRootKeepsItsLogicalSizeAtInitialZoom(style: String, scale: Double) async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).svg")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("""
+        <svg xmlns="http://www.w3.org/2000/svg" class="chart" width="800" height="600" viewBox="0 0 800 600">
+          <style>.chart:root { \(style) }</style>
+          <rect width="100%" height="100%" fill="blue"/>
+        </svg>
+        """.utf8).write(to: url)
+        let presentation = try SVGPresentationController(
+            source: SVGPreparedSourceLoader.loadSynchronously(url),
+            autoplay: false
+        )
+        let window = mountedWindow(for: presentation)
+        defer {
+            presentation.invalidate()
+            window.orderOut(nil)
+        }
+        presentation.stageInitialViewport(
+            CGSize(width: 800 * scale, height: 600 * scale),
+            backingScale: window.backingScaleFactor
+        )
+
+        try await presentation.prepare()
+
+        let state = try await documentViewportState(of: presentation)
+        #expect(presentation.canvasView.renderingScale == CGFloat(scale))
+        #expect(abs(state.rootWidth - 800) < 0.01)
+        #expect(abs(state.rootHeight - 600) < 0.01)
+    }
+
+    @MainActor
     @Test func webKitPreservesSMILTimeAcrossPairedVectorScales() async throws {
         let fixture = try LiveSVGFixture(preserveAspectRatio: "xMidYMid meet")
         defer { fixture.cleanUp() }

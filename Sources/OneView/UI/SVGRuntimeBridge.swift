@@ -93,6 +93,8 @@ final class SVGRuntimeBridge {
         }
     }
 
+    /// WebKit resolves percentage limits against the scaled view. Keep the root
+    /// at its logical size so page magnification applies the scale only once.
     private static func viewportStyle(for size: CGSize) -> String {
         """
         (() => {
@@ -105,6 +107,10 @@ final class SVGRuntimeBridge {
               :root {
                 width: \(size.width)px !important;
                 height: \(size.height)px !important;
+                min-width: 0 !important;
+                min-height: 0 !important;
+                max-width: none !important;
+                max-height: none !important;
                 overflow: hidden !important;
               }
               ::-webkit-scrollbar { width: 0; height: 0; display: none; }

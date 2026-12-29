@@ -249,20 +249,21 @@ private extension SVGPresentationController {
         try Task.checkCancellation()
         guard !isInvalidated else { throw CancellationError() }
         let navigationDeadline = readinessPolicy.navigationDeadline(using: readinessClock)
-        let networkIsolationRule = try await SVGWebIsolation.networkBlockRule(
+        let isolation = try await SVGWebIsolation.prepare(
             frameProbe: frameProbe,
             deadline: navigationDeadline
         )
-        webView.configuration.userContentController.removeAllContentRuleLists()
-        webView.configuration.userContentController.add(networkIsolationRule)
         try navigationDeadline.check()
+        try Task.checkCancellation()
+        guard !isInvalidated, webEnvironment.containsRoute(for: resourceHandler) else {
+            throw CancellationError()
+        }
         let stagedSize = webView.bounds.size
         let stagedScale = webView.magnification
         let stagedRevision = canvasView.viewportRevision
-        guard let navigation = webView.load(URLRequest(url: resourceHandler.sourceURL)) else {
-            throw PresentationPreparationError.renderingFailed
+        try await isolation.loadDocument(self) {
+            try await waitForNavigation($0, deadline: navigationDeadline)
         }
-        try await waitForNavigation(navigation, deadline: navigationDeadline)
         try navigationDeadline.check()
         try Task.checkCancellation()
         // Main-frame navigation may reset page scale. Restore the staged value

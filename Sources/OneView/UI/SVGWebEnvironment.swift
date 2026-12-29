@@ -42,6 +42,9 @@ final class SVGWebEnvironment {
         self.configuration = configuration
         resourceRouter.register(resourceHandler)
         configuration.userContentController = WKUserContentController()
+        // The data store is shared, but each document owns its offline policy.
+        configuration.preferences = WKPreferences()
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         let webpagePreferences = WKWebpagePreferences()
         webpagePreferences.allowsContentJavaScript = scriptPolicy.allowsJavaScript
         configuration.defaultWebpagePreferences = webpagePreferences

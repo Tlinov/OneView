@@ -1,6 +1,7 @@
 import AppKit
 @testable import OneView
 import Testing
+@preconcurrency import WebKit
 
 @MainActor
 struct SVGWebEnvironmentTests {
@@ -30,6 +31,7 @@ struct SVGWebEnvironmentTests {
         )
 
         #expect(firstView.configuration.websiteDataStore === secondView.configuration.websiteDataStore)
+        #expect(firstView.configuration.preferences !== secondView.configuration.preferences)
         #expect(firstView.configuration.userContentController !== secondView.configuration.userContentController)
         #expect(first.handler.sourceURL.host != second.handler.sourceURL.host)
         #expect(firstView.configuration.defaultWebpagePreferences.allowsContentJavaScript)
@@ -40,6 +42,84 @@ struct SVGWebEnvironmentTests {
         environment.retire(first.handler)
         #expect(!environment.containsRoute(for: first.handler))
         #expect(environment.containsRoute(for: second.handler))
+    }
+
+    @Test func onlyTheOwnedLocalNavigationSkipsWebsiteLookupAndRestoresItOnCancellation() async throws {
+        let environment = SVGWebEnvironment()
+        let document = try fixture(marker: "lookup")
+        defer { document.cleanUp() }
+        let first = SVGPresentationController(source: document.source, autoplay: false, webEnvironment: environment)
+        let second = SVGPresentationController(source: document.source, autoplay: false, webEnvironment: environment)
+        defer {
+            first.invalidate()
+            second.invalidate()
+        }
+        let view = first.canvasView.renderingView
+        let other = second.canvasView.renderingView
+        let isolation = try await SVGWebIsolation.prepare(
+            frameProbe: WebKitFrameProbe(),
+            deadline: SVGReadinessPolicy.production.navigationDeadline(using: .continuous)
+        )
+        #expect(view.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+        view.navigationDelegate = second
+        do {
+            try await isolation.loadDocument(first) { _ in
+                Issue.record("A different owner was allowed to navigate this view")
+            }
+            Issue.record("Expected an ownership mismatch")
+        } catch PresentationPreparationError.renderingFailed {}
+
+        view.navigationDelegate = first
+        do {
+            try await isolation.loadDocument(first) { _ in
+                #expect(!view.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+                #expect(other.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+                view.stopLoading()
+                throw CancellationError()
+            }
+            Issue.record("Expected navigation cancellation")
+        } catch is CancellationError {}
+        #expect(view.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+    }
+
+    @Test func offlineSVGBlocksTheSameLoopbackResourceARegularViewCanRead() async throws {
+        let document = try fixture(marker: "offline")
+        defer { document.cleanUp() }
+        let server = try await RuntimeNetworkProbeServer(directory: document.directory)
+        defer { server.stop() }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let control = WKWebView(frame: .zero, configuration: configuration)
+        defer { control.stopLoading() }
+        let presentation = SVGPresentationController(source: document.source, autoplay: false)
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 120, height: 80),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.contentView = presentation.canvasView
+        NativeTestApplication.order(window)
+        defer {
+            presentation.invalidate()
+            window.close()
+        }
+        let probe = WebKitFrameProbe()
+        func read(in view: WKWebView) async throws -> String? {
+            try await probe.callAsyncJavaScript(
+                "try { return await (await fetch(url)).text(); } catch { return 'blocked'; }",
+                arguments: ["url": server.url.absoluteString], in: view, timeout: .seconds(5)
+            ) as? String
+        }
+        let reachable = try await read(in: control)
+        try #require(reachable == "oneview-network-probe")
+        try await presentation.prepare()
+        let view = presentation.canvasView.renderingView
+        #expect(view.url == presentation.resourceHandler.sourceURL)
+        #expect(!view.configuration.websiteDataStore.isPersistent)
+        #expect(!view.configuration.preferences.javaScriptCanOpenWindowsAutomatically)
+        #expect(view.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+        #expect(control.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+        let blocked = try await read(in: view)
+        #expect(blocked == "blocked")
     }
 
     @Test func uniqueDocumentOriginsDoNotShareWebsiteState() async throws {

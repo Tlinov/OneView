@@ -42,6 +42,7 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     func isSourceDocumentURL(_ url: URL) -> Bool {
         url.scheme == Self.scheme
             && url.host == sourceURL.host
+            && url.user == nil && url.password == nil && url.port == nil
             && url.path == sourcePath
     }
 

@@ -12,7 +12,7 @@ struct OneViewRuntimeJourneyIntegrationTests {
             .appendingPathComponent("oneview-runtime-journey-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let networkProbe = try RuntimeNetworkProbeServer(directory: directory)
+        let networkProbe = try await RuntimeNetworkProbeServer(directory: directory)
         defer { networkProbe.stop() }
         let output = directory.appendingPathComponent("receipt.json")
         let verification = try makeVerification(
@@ -121,11 +121,11 @@ private enum RuntimeJourneyTestError: Error {
 }
 
 @MainActor
-private final class RuntimeNetworkProbeServer {
+final class RuntimeNetworkProbeServer {
     let url: URL
     private let process: Process
 
-    init(directory: URL) throws {
+    init(directory: URL) async throws {
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let portFile = directory.appendingPathComponent("network-probe.port")
         let process = Process()
@@ -138,13 +138,14 @@ private final class RuntimeNetworkProbeServer {
         process.standardError = FileHandle.nullDevice
         try process.run()
 
-        let deadline = Date().addingTimeInterval(3)
-        var awaitingPort = !FileManager.default.fileExists(atPath: portFile.path)
-            && process.isRunning && Date() < deadline
-        while awaitingPort {
-            Thread.sleep(forTimeInterval: 0.01)
-            awaitingPort = !FileManager.default.fileExists(atPath: portFile.path)
-                && process.isRunning && Date() < deadline
+        var started = false
+        defer {
+            if !started, process.isRunning { process.terminate() }
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while !FileManager.default.fileExists(atPath: portFile.path), process.isRunning {
+            guard ContinuousClock.now < deadline else { throw RuntimeJourneyTestError.networkProbeFailed }
+            try await Task.sleep(for: .milliseconds(10))
         }
         guard process.isRunning,
               let port = try Int(String(contentsOf: portFile, encoding: .utf8)
@@ -153,19 +154,15 @@ private final class RuntimeNetworkProbeServer {
                   string: "http://127.0.0.1:\(port)/oneview-runtime-network-probe"
               )
         else {
-            if process.isRunning {
-                process.terminate()
-                process.waitUntilExit()
-            }
             throw RuntimeJourneyTestError.networkProbeFailed
         }
         self.process = process
         self.url = url
+        started = true
     }
 
     func stop() {
         guard process.isRunning else { return }
         process.terminate()
-        process.waitUntilExit()
     }
 }

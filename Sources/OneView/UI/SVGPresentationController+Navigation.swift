@@ -17,7 +17,7 @@ extension SVGPresentationController: WKNavigationDelegate {
             return
         }
 
-        let isMainFrame = navigationAction.targetFrame?.isMainFrame != false
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame == true
         let allowed = isMainFrame && resourceHandler.isSourceDocumentURL(url)
         decisionHandler(allowed ? .allow : .cancel, preferences)
     }

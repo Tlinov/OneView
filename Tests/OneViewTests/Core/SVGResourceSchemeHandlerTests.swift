@@ -42,6 +42,19 @@ struct SVGResourceSchemeHandlerTests {
 
         #expect(handler.sourceURL.path == "/document.svg")
         let host = try #require(handler.sourceURL.host)
+        #expect(handler.isSourceDocumentURL(handler.sourceURL))
+        let anchor = try #require(URL(string: "#shape", relativeTo: handler.sourceURL)?.absoluteURL)
+        #expect(handler.isSourceDocumentURL(anchor))
+        for address in [
+            "https://\(host)/document.svg",
+            "oneview-svg://another-document/document.svg",
+            "oneview-svg://\(host)/other.svg",
+            "oneview-svg://user@\(host)/document.svg",
+            "oneview-svg://\(host):8080/document.svg",
+        ] {
+            let foreign = try #require(URL(string: address))
+            #expect(!handler.isSourceDocumentURL(foreign))
+        }
         for obsoletePath in ["/presentation.html", "/source.svg"] {
             let url = try #require(
                 URL(

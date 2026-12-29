@@ -1,5 +1,5 @@
 import { invertedEffects } from "@codemirror/commands";
-import { ChangeSet, EditorState, StateEffect, MapMode, RangeSet, RangeValue, StateField, Text } from "@codemirror/state";
+import { ChangeSet, EditorState, Facet, StateEffect, MapMode, RangeSet, RangeValue, StateField, Text } from "@codemirror/state";
 
 class LineEnding extends RangeValue {
   constructor(value) { super(); this.value = value; }
@@ -20,7 +20,7 @@ const exceptions = StateField.define({
     // snapshot is the persistent RangeSet before the whole group.
     const restored = tr.effects.findLast(effect => effect.is(restoreEndings));
     if (restored) return restored.value;
-    if (!tr.docChanged || !previous.size) return previous;
+    if (!tr.docChanged || previous === RangeSet.empty) return previous;
 
     const doc = tr.startState.doc, edits = [];
     let remaining = previous;
@@ -44,13 +44,14 @@ const rememberEndings = invertedEffects.of(tr => {
 });
 
 export function documentText(source, present) {
-  const { lines, preferred, initial } = source.includes("\r") ? splitLineEndings(source)
+  const { lines, preferred, initial, differentWidths } = source.includes("\r") ? splitLineEndings(source)
     : { lines: source.split("\n"), preferred: "\n", initial: RangeSet.empty };
   const original = Text.of(lines);
   const presentation = present?.(original);
   return {
     doc: presentation?.doc ?? original,
     extensions: [EditorState.lineSeparator.of(preferred), exceptions.init(() => initial),
+      differentWidths ? widthAdjustment.of(indexWidths(preferred.length, differentWidths)) : [],
       rememberEndings, presentation?.extensions ?? []],
   };
 }
@@ -73,14 +74,16 @@ function splitLineEndings(source) {
     last = match.index + match[0].length;
   }
   lines.push(source.slice(last));
-  return { lines, preferred, initial: RangeSet.of(ranges) };
+  const differentWidths = preferred.length === 2 ? ranges.length : counts.get("\r\n");
+  return { lines, preferred, initial: RangeSet.of(ranges), differentWidths };
 }
 
 export function exactText(state, from = 0, to = state.doc.length) {
   const ranges = state.field(exceptions, false);
-  if (!ranges?.size) return state.sliceDoc(from, to);
+  if (!ranges || ranges === RangeSet.empty || from === to) return state.sliceDoc(from, to);
   let start = from, output = "";
   const first = state.doc.lineAt(from).number - 1, last = state.doc.lineAt(to).number - 1;
+  if (first === last) return state.sliceDoc(from, to);
   ranges.between(first, last, (line, end, marker) => {
     if (line < first || end > last) return;
     const at = state.doc.line(end).to;
@@ -90,13 +93,40 @@ export function exactText(state, from = 0, to = state.doc.length) {
   return output + state.sliceDoc(start, to);
 }
 
+// One buffer per document, shared across history. Only the original separators
+// can differ in width, since inserted newlines always use the preferred ending.
+const widthAdjustment = Facet.define({ combine: values => values[0] });
+
+function indexWidths(width, capacity) {
+  let ends, active = new WeakMap();
+  return (ranges, count) => {
+    if (!count || ranges === RangeSet.empty) return 0;
+    let index = active.get(ranges);
+    if (!index) {
+      // Rewind after a newline change or undo. Never pin a discarded RangeSet
+      // through its iterator, or keep a separate buffer for older revisions.
+      index = { cursor: ranges.iter(), size: 0 };
+      active = new WeakMap([[ranges, index]]);
+      ends ??= new Uint32Array(capacity);
+    }
+    const { cursor } = index;
+    while (cursor.value && cursor.to <= count) {
+      if (cursor.value.value.length !== width) ends[index.size++] = cursor.to;
+      cursor.next();
+    }
+    let low = 0, high = index.size;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (ends[middle] <= count) low = middle + 1;
+      else high = middle;
+    }
+    return width === 1 ? low : -low;
+  };
+}
+
 export function fileOffset(state, pos) {
-  const width = state.lineBreak.length, ranges = state.field(exceptions, false);
-  if (width === 1 && !ranges?.size) return pos;
+  const width = state.lineBreak.length, adjust = state.facet(widthAdjustment);
+  if (width === 1 && !adjust) return pos;
   const count = state.doc.lineAt(pos).number - 1;
-  let offset = pos + count * (width - 1);
-  ranges?.between(0, count, (_at, end, marker) => {
-    if (end <= count) offset += marker.value.length - width;
-  });
-  return offset;
+  return pos + count * (width - 1) + (adjust ? adjust(state.field(exceptions), count) : 0);
 }

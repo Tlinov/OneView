@@ -23,6 +23,17 @@ export function verifyProseEditing() {
   verifyParagraphAndTableUpdates()
   const literal = documentText('Текст без разметки.\nЕщё текст.')
   const grammar = markdown()
+  for (const spaces of ['', ' ', '  ', '   ']) {
+    const source = spaces + '\tcode'
+    const { doc } = documentText(source)
+    const cold = EditorState.create({ doc, extensions: proseMarkdownLanguage(doc, grammar) })
+    assert.equal(syntaxTree(cold).topNode.firstChild.name, 'CodeBlock')
+    const initial = documentText(spaces + 'code').doc
+    const literalLine = EditorState.create({ doc: initial, extensions: proseMarkdownLanguage(initial, grammar) })
+    assert.equal(literalLine.facet(language), null)
+    const edited = literalLine.update({ changes: { from: spaces.length, insert: '\t' } }).state
+    assert.equal(syntaxTree(edited).toString(), syntaxTree(cold).toString())
+  }
   let plain = EditorState.create({ doc: literal.doc, extensions: proseMarkdownLanguage(literal.doc, grammar) })
   assert.equal(plain.facet(language), null)
   plain = plain.update({ changes: { from: 0, insert: 'Ещё ' } }).state

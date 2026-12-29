@@ -117,7 +117,7 @@ export function proseMarkdownLanguage(doc, grammar) {
   const parser = new Compartment();
   function hasSyntax(text, first, last) {
     for (const line of text.iterLines(first, last + 1)) {
-      if (/[#*_~\x60[\]<>|\\&@:]|\bwww\.|^(?:[ \t]*[-+=]| {0,3}\d{1,9}[.)](?:\s|$)| {4}|\t)| {2}$/u.test(line)) return true;
+      if (/[#*_~\x60[\]<>|\\&@:]|\bwww\.|^(?:[ \t]*[-+=]| {0,3}\d{1,9}[.)](?:\s|$)| {4}| {0,3}\t)| {2}$/u.test(line)) return true;
     }
     return false;
   }

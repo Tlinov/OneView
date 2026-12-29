@@ -32,6 +32,7 @@ func runIdleMeasurement(arguments: [String]) throws {
 func runSelfTest() throws {
     try verifyContinuousSamplingOwnsItsSchedulingPolicy()
     try verifyCriticalSamplingClockCadence()
+    try verifyCPUTimeUnits()
     precondition(PresentationProcessTable.isPresentationEngine("com.apple.WebKit.WebContent"))
     precondition(PresentationProcessTable.isPresentationEngine("QuickLookUIService"))
     precondition(!PresentationProcessTable.isPresentationEngine("OneView"))
@@ -89,6 +90,35 @@ func runSelfTest() throws {
     try verifyDiscoveryCannotDelayResidentSampling()
     verifyBlockedWriterCannotDelayResidentSampling(sample: sample)
     print("Presentation process sampler self-test passed")
+}
+
+private func verifyCPUTimeUnits() throws {
+    func cpuMicroseconds() -> Double {
+        var usage = rusage()
+        precondition(getrusage(RUSAGE_SELF, &usage) == 0)
+        return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) * 1_000_000
+            + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec)
+    }
+
+    let sampler = IdleCPUSampler(
+        rootPID: getpid(),
+        baselineEngineProcessIDs: [],
+        sampleCount: 1,
+        intervalMicroseconds: 1
+    )
+    let cpuBefore = cpuMicroseconds()
+    let uptimeBefore = mach_absolute_time()
+    let reading = try sampler.reading()
+    let uptimeAfter = mach_absolute_time()
+    let cpuAfter = cpuMicroseconds()
+    precondition((uptimeBefore ... uptimeAfter).contains(reading.uptimeTicks))
+
+    guard let cpuTicks = reading.processTicks[getpid()] else { throw PresentationProcessSamplerError.processExited }
+    var timebase = mach_timebase_info_data_t()
+    precondition(mach_timebase_info(&timebase) == KERN_SUCCESS)
+    let measured = Double(cpuTicks) * Double(timebase.numer) / Double(timebase.denom) / 1000
+    // getrusage truncates user and system time to whole microseconds separately.
+    precondition(measured >= cpuBefore && measured < cpuAfter + 2)
 }
 
 private func verifyCriticalSamplingClockCadence() throws {

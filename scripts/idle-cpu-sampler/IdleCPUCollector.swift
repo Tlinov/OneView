@@ -21,17 +21,17 @@ struct IdleCPUSampler {
         guard rootPID > 0, sampleCount > 0, intervalMicroseconds > 0 else {
             throw PresentationProcessSamplerError.invalidArguments
         }
-        var start = try processCPUTimes()
-        var startedAt = DispatchTime.now().uptimeNanoseconds
+        var start = try reading()
         return try (0 ..< sampleCount).map { _ in
             usleep(intervalMicroseconds)
-            let end = try processCPUTimes()
-            let endedAt = DispatchTime.now().uptimeNanoseconds
-            defer {
-                start = end
-                startedAt = endedAt
-            }
-            return try Self.sample(rootPID: rootPID, start: start, end: end, elapsed: endedAt - startedAt)
+            let end = try reading()
+            defer { start = end }
+            return try Self.sample(
+                rootPID: rootPID,
+                start: start.processTicks,
+                end: end.processTicks,
+                elapsed: end.uptimeTicks - start.uptimeTicks
+            )
         }
     }
 
@@ -57,7 +57,7 @@ struct IdleCPUSampler {
         )
     }
 
-    private func processCPUTimes() throws -> [pid_t: UInt64] {
+    func reading() throws -> (processTicks: [pid_t: UInt64], uptimeTicks: UInt64) {
         let rows = try PresentationProcessTable.rows()
         let pids = rows.compactMap { row -> pid_t? in
             if row.processID == rootPID { return row.processID }
@@ -76,7 +76,8 @@ struct IdleCPUSampler {
         guard result[rootPID] != nil else {
             throw PresentationProcessSamplerError.processExited
         }
-        return result
+        // proc_pid_rusage reports user and system time in Mach ticks. Keep the denominator in the same units.
+        return (result, mach_absolute_time())
     }
 }
 

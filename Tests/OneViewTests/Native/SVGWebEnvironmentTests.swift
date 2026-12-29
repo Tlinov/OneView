@@ -207,6 +207,18 @@ struct SVGWebEnvironmentTests {
         #expect(environment.containsRoute(for: first.handler))
     }
 
+    @Test func firstNavigationHasPriorityAndCannotRestartAnEndedSequence() throws {
+        let environment = SVGWebEnvironment()
+        let doc = try fixture(marker: "initial")
+        defer { doc.cleanUp() }
+        let view = environment.makeWebView(frame: .zero, resourceHandler: doc.handler, scriptPolicy: .isolated)
+        environment.navigationStarted(in: view, scriptPolicy: .isolated)
+        #expect(environment.pendingPageID == nil)
+        environment.endSequence()
+        environment.navigationFinished(in: view, scriptPolicy: .isolated)
+        #expect(environment.pendingPageID == nil)
+    }
+
     @Test func firstSwitchUsesAFreshPageWithoutUserStateAndReplenishesItOnce() async throws {
         let budget = PresentationMemoryBudget(maximumRetainedBytes: 1024, maximumTransientBytes: 1024)
         let environment = SVGWebEnvironment(memoryBudget: budget)
@@ -289,8 +301,10 @@ struct SVGWebEnvironmentTests {
         }
         #expect(sequence.pendingPageID == nil)
     }
+}
 
-    private func fixture(marker: String, script: String = "") throws -> SVGEnvironmentFixture {
+private extension SVGWebEnvironmentTests {
+    func fixture(marker: String, script: String = "") throws -> SVGEnvironmentFixture {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-svg-environment-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

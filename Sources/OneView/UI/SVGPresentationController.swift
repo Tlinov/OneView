@@ -406,6 +406,7 @@ private extension SVGPresentationController {
                 self?.webView.stopLoading()
             }
         }
+        webEnvironment.navigationFinished(in: webView, scriptPolicy: scriptPolicy)
     }
 
     private func applyPlaybackState() {

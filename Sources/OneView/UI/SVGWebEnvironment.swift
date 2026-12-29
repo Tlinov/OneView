@@ -9,6 +9,7 @@ final class SVGWebEnvironment {
     private let pressureOwnerID = UUID()
     private let resourceRouter: SVGResourceSchemeRouter
     private var configuration: WKWebViewConfiguration?
+    private weak var initialView: WKWebView?
     private var pressureReleaseIsRegistered = false
     private let lookahead: SVGWebViewLookahead?
 
@@ -47,10 +48,26 @@ final class SVGWebEnvironment {
             view.frame = frame
             return view
         }
-        return freshView(frame: frame, scriptPolicy: scriptPolicy)
+        let isFirst = configuration == nil
+        let view = freshView(frame: frame, scriptPolicy: scriptPolicy)
+        if isFirst { initialView = view }
+        return view
     }
 
     func navigationStarted(in view: WKWebView, scriptPolicy: SVGScriptPolicy) {
+        // The first page also starts the WebKit services. Give its navigation
+        // priority, then overlap the next launch with first-frame confirmation.
+        guard view !== initialView else { return }
+        prepareNextPage(for: view, scriptPolicy: scriptPolicy)
+    }
+
+    func navigationFinished(in view: WKWebView, scriptPolicy: SVGScriptPolicy) {
+        guard view === initialView else { return }
+        initialView = nil
+        prepareNextPage(for: view, scriptPolicy: scriptPolicy)
+    }
+
+    private func prepareNextPage(for view: WKWebView, scriptPolicy: SVGScriptPolicy) {
         guard let lookahead, configuration?.websiteDataStore === view.configuration.websiteDataStore else { return }
         lookahead.recordNavigation(in: view, policy: scriptPolicy) {
             freshView(frame: .zero, scriptPolicy: scriptPolicy)
@@ -58,6 +75,7 @@ final class SVGWebEnvironment {
     }
 
     func endSequence() {
+        initialView = nil
         lookahead?.reset()
     }
 

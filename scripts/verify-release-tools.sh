@@ -33,7 +33,7 @@ TREE_LINK="$(directory_tree_sha256 "$TREE_FIXTURE")"
 /bin/rm -rf "$TREE_FIXTURE"
 trap - EXIT
 scripts/verify-source-preflight.py --self-test
-zsh -n scripts/release-common.sh scripts/package-app.sh scripts/app-bundle-builder.sh \
+/usr/bin/python3 scripts/check-source-tools.py scripts/release-publisher/*.sh scripts/release-common.sh scripts/package-app.sh scripts/app-bundle-builder.sh \
     scripts/app-bundle-signer.sh scripts/verify-app.sh \
     scripts/install-app.sh scripts/notarize-app.sh scripts/release-app.sh scripts/publish-release.sh \
     scripts/verify-app-runtime.sh scripts/verify-build-host.sh scripts/install-source-check-tools.sh \

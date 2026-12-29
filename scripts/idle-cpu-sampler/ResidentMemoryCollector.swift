@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 
 func runContinuousResidentMeasurement(arguments: [String]) throws {
-    guard arguments.count == 10,
+    guard arguments.count == 13,
+          let boundaries = Int(arguments[12]), boundaries > 0,
           let rootPID = pid_t(arguments[2]),
           let intervalMilliseconds = UInt32(arguments[6]),
           (10 ... 20).contains(intervalMilliseconds)
@@ -31,7 +32,10 @@ func runContinuousResidentMeasurement(arguments: [String]) throws {
     let sampleBuffer = ResidentSampleBuffer()
     let writerGroup = startResidentSampleWriter(
         buffer: sampleBuffer,
-        outputPath: arguments[5]
+        outputPath: arguments[5],
+        boundaryMarksPath: arguments[10],
+        boundaryOutputPath: arguments[11],
+        expectedCount: boundaries
     )
     let discoveryGroup = startProcessDiscovery(
         sampler: sampler,
@@ -92,23 +96,4 @@ private func startProcessDiscovery(
         }
     }
     return group
-}
-
-func appendNextResidentSample(arguments: [String]) throws {
-    guard arguments.count == 5,
-          let timeoutMilliseconds = UInt64(arguments[4]),
-          timeoutMilliseconds > 0
-    else { throw PresentationProcessSamplerError.invalidArguments }
-    let minimumUptime = DispatchTime.now().uptimeNanoseconds
-    let deadline = minimumUptime + timeoutMilliseconds * 1_000_000
-    while DispatchTime.now().uptimeNanoseconds < deadline {
-        if let sample = try residentSamples(at: arguments[2]).first(where: {
-            $0.uptimeNanoseconds >= minimumUptime
-        }) {
-            try appendSample(sample, to: arguments[3])
-            return
-        }
-        usleep(1000)
-    }
-    throw PresentationProcessSamplerError.invalidArguments
 }

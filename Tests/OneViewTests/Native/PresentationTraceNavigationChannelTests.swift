@@ -134,9 +134,15 @@ struct PresentationTraceNavigationChannelTests {
             window.close()
         }
         try await traceWaitUntil {
-            viewer.traceReadyAssetURL == files.first && viewer.pendingCandidate == nil && window.isVisible
+            viewer.traceReadyAssetURL == files.first
+                && viewer.pendingCandidate == nil
+                && traceImageView(in: window.contentView)?.assetURL == files.first
+                && window.isVisible
         }
         window.orderOut(nil)
+        // Wait for WindowServer to finish hiding the accepted surface before
+        // reordering it. A yield alone can coalesce the two occlusion changes.
+        try await traceWaitUntil { !window.isVisible && !window.occlusionState.contains(.visible) }
         let paint = TraceNativePaintView(frame: CGRect(x: 0, y: 0, width: 12, height: 12))
         window.contentView?.addSubview(paint)
         paint.needsDisplay = true
@@ -150,6 +156,8 @@ struct PresentationTraceNavigationChannelTests {
         #expect(!window.isVisible)
         try await NativeTestApplication.withInputFocus(in: window) {
             try await traceWaitUntil { first.responses.count == 1 && retry.responses.count == 1 }
+            #expect(window.occlusionState.contains(.visible))
+            #expect(window.isKeyWindow && NSApp.isActive)
             expectMountedRaster(first)
             #expect(retry.responses == first.responses)
             #expect(paint.drawCount > 0)

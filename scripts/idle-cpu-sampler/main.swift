@@ -22,11 +22,7 @@ func run() throws {
         )
         return
     }
-    if arguments.count == 5, arguments[1] == "--append-next-rss" {
-        try appendNextResidentSample(arguments: arguments)
-        return
-    }
-    if arguments.count == 10, arguments[1] == "--continuous-rss" {
+    if arguments.count == 13, arguments[1] == "--continuous-rss" {
         try runContinuousResidentMeasurement(arguments: arguments)
         return
     }

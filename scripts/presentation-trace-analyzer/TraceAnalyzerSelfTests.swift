@@ -56,6 +56,12 @@ func runSelfTest() throws {
           !receipt.memory.monotonicallyIncreasing
     else { throw TraceAnalysisError.selfTest("valid receipt changed") }
 
+    let invalid = PresentationTraceResidentSample(
+        uptimeNanoseconds: 1, residentBytes: 10, rootResidentBytes: 9, candidateEngineResidentBytes: 2, processIDs: [42, 43]
+    )
+    try expectFailure("inconsistent root and candidate RSS was accepted") {
+        try invalid.validate(processCohort: receipt.memory.processCohort)
+    }
     let receiptURL = directory.appendingPathComponent("receipt.json")
     try write(receipt, to: receiptURL)
     try verifyPresentationTraceReceipt(
@@ -120,7 +126,7 @@ func runSelfTest() throws {
     )
     let slowRefinement = try makeSelfTestFixtures(
         in: slowRefinementDirectory,
-        ownerUpdateDuration: 9_000_000
+        ownerUpdateDuration: 8_004_000
     )
     try expectFailure("a slow optional owner refinement was accepted") {
         _ = try analyzer.analyze(
@@ -169,7 +175,7 @@ func runSelfTest() throws {
         .write(to: fixtures.hangs, options: .atomic)
 
     try expectFailure("paused SVG CPU over budget was accepted") {
-        try writeIdleCPUFixture([1.01], to: fixtures.svgCPU)
+        try writeIdleCPUFixture([1.004], to: fixtures.svgCPU)
         _ = try analyzer.analyze(
             pointsOfInterestURL: fixtures.points,
             hitchesURL: fixtures.hitches,
@@ -307,6 +313,8 @@ func runSelfTest() throws {
             uptimeNanoseconds: sample.uptimeNanoseconds
                 + (index >= delayThreshold ? 200_000_000 : 0),
             residentBytes: sample.residentBytes,
+            rootResidentBytes: sample.rootResidentBytes,
+            candidateEngineResidentBytes: sample.candidateEngineResidentBytes,
             processIDs: sample.processIDs
         )
     }
@@ -316,6 +324,8 @@ func runSelfTest() throws {
         return PresentationTraceResidentSample(
             uptimeNanoseconds: boundary.uptimeNanoseconds + (delayed ? 200_000_000 : 0),
             residentBytes: boundary.residentBytes,
+            rootResidentBytes: boundary.rootResidentBytes,
+            candidateEngineResidentBytes: boundary.candidateEngineResidentBytes,
             processIDs: boundary.processIDs
         )
     }

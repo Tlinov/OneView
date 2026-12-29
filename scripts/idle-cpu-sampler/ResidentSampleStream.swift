@@ -85,7 +85,10 @@ final class ResidentSampleWriter {
 
 func startResidentSampleWriter(
     buffer: ResidentSampleBuffer,
-    outputPath: String
+    outputPath: String,
+    boundaryMarksPath: String,
+    boundaryOutputPath: String,
+    expectedCount: Int
 ) -> DispatchGroup {
     let group = DispatchGroup()
     group.enter()
@@ -97,9 +100,19 @@ func startResidentSampleWriter(
         do {
             let writer = try ResidentSampleWriter(outputPath: outputPath)
             defer { try? writer.close() }
+            // The writer already owns these samples. Keep one ordered list
+            // until the final acknowledgement instead of decoding JSONL at
+            // every mount or doing any file I/O on the sampling thread.
+            var collected: [PresentationResidentSample] = []
             while let samples = buffer.nextBatch() {
                 try writer.append(samples)
+                collected.append(contentsOf: samples)
             }
+            let marks = try String(contentsOfFile: boundaryMarksPath, encoding: .utf8)
+            let boundaries = try residentBoundaries(in: collected, marks: marks, expectedCount: expectedCount)
+            let output = try ResidentSampleWriter(outputPath: boundaryOutputPath)
+            try output.append(boundaries)
+            try output.close()
         } catch {
             buffer.recordWriteFailure()
         }
@@ -107,32 +120,27 @@ func startResidentSampleWriter(
     return group
 }
 
-func appendSample(_ sample: PresentationResidentSample, to outputPath: String) throws {
-    let writer = try ResidentSampleWriter(outputPath: outputPath)
-    defer { try? writer.close() }
-    try writer.append(sample)
-}
-
-func residentSamples(at path: String) throws -> [PresentationResidentSample] {
-    let data = try Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe)
-    guard !data.isEmpty else { return [] }
-    let completeData: Data
-    if data.last == 0x0A {
-        completeData = data
-    } else if let lastNewline = data.lastIndex(of: 0x0A) {
-        completeData = Data(data[...lastNewline])
-    } else {
-        return []
-    }
-    guard let text = String(data: completeData, encoding: .utf8) else {
-        throw PresentationProcessSamplerError.invalidArguments
-    }
-    return try text
-        .split(whereSeparator: \.isNewline)
-        .map { line in
-            try JSONDecoder().decode(
-                PresentationResidentSample.self,
-                from: Data(line.utf8)
-            )
+func residentBoundaries(
+    in samples: [PresentationResidentSample],
+    marks: String,
+    expectedCount: Int
+) throws -> [PresentationResidentSample] {
+    guard marks.hasSuffix("\n") else { throw PresentationProcessSamplerError.invalidArguments }
+    let lines = marks.dropLast().split(separator: "\n", omittingEmptySubsequences: false)
+    guard lines.count == expectedCount else { throw PresentationProcessSamplerError.invalidArguments }
+    var cursor = 0
+    var previous: UInt64 = 0
+    return try lines.map { line in
+        guard let timestamp = UInt64(line), timestamp > previous else {
+            throw PresentationProcessSamplerError.invalidArguments
         }
+        while cursor < samples.count, samples[cursor].uptimeNanoseconds < timestamp {
+            cursor += 1
+        }
+        guard cursor < samples.count,
+              samples[cursor].uptimeNanoseconds - timestamp <= 2_000_000_000
+        else { throw PresentationProcessSamplerError.invalidArguments }
+        previous = samples[cursor].uptimeNanoseconds
+        return samples[cursor]
+    }
 }

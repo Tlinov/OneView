@@ -98,7 +98,11 @@ final class PresentationTraceNavigationChannel {
             endMeasurementIfNeeded()
             if let pendingRequest { complete(pendingRequest.request, acknowledgement: .unavailable) }
         }
-        if exposure.isExposed { scheduleNativeDraw() }
+        // Key, activation and occlusion notifications can arrive in the same
+        // ordering operation, before AppKit finishes updating all three flags.
+        // Recheck a waiting request on the main queue even if this snapshot
+        // is still hidden. drawIfExposed checks the real window on both sides.
+        if pendingRequest != nil || exposure.isExposed { scheduleNativeDraw() }
     }
 
     private func scheduleNativeDraw() {

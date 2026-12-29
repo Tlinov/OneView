@@ -38,6 +38,26 @@ FORMATS = (
      ("Text", "Markdown", "ViewerText", "ViewerMarkdown", "ViewerModelText", "OneViewTextApplicationLaunch")),
 )
 INTEGRATION = {"PresentationCandidateFactoryTests", "OneViewEmbeddingTests", "ViewerDocumentNavigationIntegrationTests"}
+# Format-specific entry points with consumers outside that format's test prefix.
+# Values are suite names as returned by Swift Testing, not source file stems.
+DEPENDENCIES = {
+    "SVGPreparedSource": {
+        "PresentationResolverTests", "PresentationSourceAdmissionPolicyTests", "OneViewMenuControllerTests",
+    },
+    "TextDocumentLoader": {
+        "PresentationResolverTests", "PresentationSourceAdmissionPolicyTests", "SourceRepositoryAdmissionTests",
+        "PresentationSourceRepositoryTests", "NeighborPrefetchControllerTests", "FrozenTextNavigationTests",
+        "ViewerPlaceholderNavigationTests", "MediaFileActionControllerTests", "ViewerModelTests",
+    },
+    "RasterPipeline": {
+        "DocumentPagePreviewProviderTests", "DocumentPagePrefetchControllerTests", "NeighborPrefetchControllerTests",
+        "FramePlaybackControllerTests", "ViewerPagePrefetchTests", "ViewerPagePresentationLifecycleTests",
+        "OneViewPreviewRetentionAndPlaybackTests", "ViewerLifecycleTests", "OneViewApplicationLaunchIntegrationTests",
+        "ViewerHostedZoomIntegrationTests", "ViewerBehaviorIntegrationTests", "ViewerWindowCanvasSyncIntegrationTests",
+        "PresentationTraceNavigationChannelTests", "ViewerZoomWindowIntegrationTests",
+        "OneViewHotFailureAccessibilityTests", "PDFPresentationIntegrationTests", "ViewerModelTests",
+    },
+}
 TEST_DIRECTORIES = (
     "Tests/OneViewTests/Core/",
     "Tests/OneViewTests/Application/",
@@ -97,6 +117,7 @@ def selection_for(files: set[str], root: Path) -> Selection:
                 if path.stem.startswith(sources):
                     selected.prefixes.update(suites)
                     selected.names.update(INTEGRATION)
+                    selected.names.update(DEPENDENCIES.get(path.stem.split("+", 1)[0], ()))
                     break
             else:
                 return Selection("all")

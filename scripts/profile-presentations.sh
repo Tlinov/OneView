@@ -13,6 +13,8 @@ POI_XML="$OUTPUT_ROOT/points-of-interest.xml"
 HITCHES_XML="$OUTPUT_ROOT/hitches.xml"
 HANGS_XML="$OUTPUT_ROOT/potential-hangs.xml"
 BOUNDARY_RSS="$OUTPUT_ROOT/rss-exact-mount-boundaries.jsonl"
+BOUNDARY_ACKS="$OUTPUT_ROOT/rss-boundary-uptimes.txt"
+unset ONEVIEW_TRACE_RSS_ACKS
 CONTINUOUS_RSS="$OUTPUT_ROOT/rss-continuous.jsonl"
 PROCESS_BASELINE="$OUTPUT_ROOT/prelaunch-engine-pids.txt"
 PROCESS_COHORT="$OUTPUT_ROOT/presentation-process-cohort.json"
@@ -146,20 +148,14 @@ trace_navigation_command() {
         >> "$receipt"
 }
 
-record_boundary_rss() {
-    "$PROCESS_SAMPLER" \
-        --append-next-rss \
-        "$CONTINUOUS_RSS" \
-        "$BOUNDARY_RSS" \
-        2000
-}
-
 start_continuous_rss_sampler() {
     rm -f \
         "$CONTINUOUS_SAMPLER_READY" \
         "$CONTINUOUS_SAMPLER_START" \
         "$CONTINUOUS_SAMPLER_STOP"
     : > "$CONTINUOUS_RSS"
+    : > "$BOUNDARY_ACKS"
+    : > "$BOUNDARY_RSS"
     "$PROCESS_SAMPLER" \
         --continuous-rss \
         "$pid" \
@@ -169,7 +165,10 @@ start_continuous_rss_sampler() {
         "$CONTINUOUS_SAMPLE_INTERVAL_MILLISECONDS" \
         "$CONTINUOUS_SAMPLER_START" \
         "$CONTINUOUS_SAMPLER_STOP" \
-        "$CONTINUOUS_SAMPLER_READY" &
+        "$CONTINUOUS_SAMPLER_READY" \
+        "$BOUNDARY_ACKS" \
+        "$BOUNDARY_RSS" \
+        "$(( TRANSITIONS + 1 ))" &
     continuous_sampler_pid=$!
     for _ in {1..200}; do
         [[ -s "$CONTINUOUS_SAMPLER_READY" ]] && return
@@ -303,11 +302,17 @@ notify_pid=""
 # always attached to the target on a loaded hosted runner. Let one settled run
 # loop turn pass so the measurement begin receipt cannot fall through that gap.
 sleep 1
-: > "$BOUNDARY_RSS"
+export ONEVIEW_TRACE_RSS_ACKS="$BOUNDARY_ACKS"
 : > "$FAMILY_ACKNOWLEDGEMENTS"
 trace_control_command beginMeasurement 10 "$MEASUREMENT_ACKNOWLEDGEMENTS"
 : > "$CONTINUOUS_SAMPLER_START"
-record_boundary_rss
+# Keep the first navigation behind the baseline, without starting another
+# sampler or repeatedly parsing the growing RSS log.
+for _ in {1..200}; do
+    [[ -s "$CONTINUOUS_RSS" ]] && break
+    sleep 0.01
+done
+[[ -s "$CONTINUOUS_RSS" ]] || { print -u2 "Missing initial RSS sample"; exit 70; }
 position=0
 direction=1
 for (( index = 1; index <= TRANSITIONS; index++ )); do
@@ -317,9 +322,9 @@ for (( index = 1; index <= TRANSITIONS; index++ )); do
     target=$(( position + direction ))
     trace_navigation_command "$command" "$target" 10
     position=$target
-    record_boundary_rss
     sleep 0.1
 done
+unset ONEVIEW_TRACE_RSS_ACKS
 sleep 1
 trace_control_command endMeasurement 10 "$MEASUREMENT_ACKNOWLEDGEMENTS"
 stop_continuous_rss_sampler

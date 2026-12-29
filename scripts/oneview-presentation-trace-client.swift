@@ -57,6 +57,7 @@ struct OneViewPresentationTraceClient {
 
         let request = PresentationTraceWireProtocol.Request(id: UUID(), command: command)
         let response = waitForResponse(to: request, namespace: namespace, timeout: timeout)
+        let receivedAt = DispatchTime.now().uptimeNanoseconds
         guard let response else {
             fail("OneView trace command timed out: \(command.rawValue)", code: 70)
         }
@@ -86,6 +87,22 @@ struct OneViewPresentationTraceClient {
                     + response.acknowledgement.rawValue,
                 code: 75
             )
+        }
+        if let path = ProcessInfo.processInfo.environment["ONEVIEW_TRACE_RSS_ACKS"],
+           command == .beginMeasurement || expectation != nil
+        {
+            appendBoundary(receivedAt, to: path)
+        }
+    }
+
+    private static func appendBoundary(_ uptime: UInt64, to path: String) {
+        do {
+            let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data("\(uptime)\n".utf8))
+        } catch {
+            fail("Cannot record the RSS boundary. \(error)", code: 70)
         }
     }
 
@@ -187,6 +204,12 @@ struct OneViewPresentationTraceClient {
                 files: [URL(fileURLWithPath: "/tmp/oneview-trace.png")]
             )
         )
+        let marks = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        precondition(FileManager.default.createFile(atPath: marks.path, contents: nil))
+        defer { try? FileManager.default.removeItem(at: marks) }
+        appendBoundary(123, to: marks.path)
+        appendBoundary(456, to: marks.path)
+        precondition((try? String(contentsOf: marks, encoding: .utf8)) == "123\n456\n")
         verifyNamedPipeRoundTrip(namespace: UUID().uuidString.lowercased())
         print("presentation trace client self-test passed")
     }

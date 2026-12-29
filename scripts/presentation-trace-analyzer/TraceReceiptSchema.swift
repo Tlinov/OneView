@@ -21,12 +21,16 @@ struct TraceIntervalMetric: Codable, Equatable {
 struct PresentationTraceResidentSample: Codable, Equatable {
     let uptimeNanoseconds: UInt64
     let residentBytes: UInt64
+    let rootResidentBytes: UInt64
+    let candidateEngineResidentBytes: UInt64
     let processIDs: [Int32]
 
     func validate(processCohort: PresentationTraceProcessCohort) throws {
         let cohortProcessIDs = Set(processCohort.processes.map(\.processID))
         guard uptimeNanoseconds > 0,
-              residentBytes > 0,
+              rootResidentBytes > 0, rootResidentBytes <= residentBytes,
+              candidateEngineResidentBytes == residentBytes - rootResidentBytes,
+              processIDs.count > 1 || candidateEngineResidentBytes == 0,
               processIDs == Array(Set(processIDs)).sorted(),
               processIDs.contains(processCohort.rootProcessID),
               Set(processIDs).isSubset(of: cohortProcessIDs),
@@ -131,8 +135,7 @@ struct PresentationTraceMemory: Codable, Equatable {
     ) -> [Double] {
         zip(samples, samples.dropFirst()).map {
             guard $1.uptimeNanoseconds > $0.uptimeNanoseconds else { return -1 }
-            let milliseconds = Double($1.uptimeNanoseconds - $0.uptimeNanoseconds) / 1_000_000
-            return (milliseconds * 100).rounded() / 100
+            return Double($1.uptimeNanoseconds - $0.uptimeNanoseconds) / 1_000_000
         }
     }
 
@@ -163,7 +166,7 @@ struct PresentationTraceProcessCohort: Codable, Equatable {
         let processIDs = processes.map(\.processID)
         guard rootProcessID > 0,
               processScope
-              == "OneView root plus presentation-engine processes absent from the clean prelaunch baseline",
+              == "OneView root plus unverified presentation-engine candidates absent from the clean prelaunch baseline",
               processIDs.contains(rootProcessID),
               processIDs.contains(where: { $0 != rootProcessID }),
               Set(processIDs).count == processIDs.count,
@@ -222,7 +225,20 @@ struct PresentationIdleCPUMetric: Codable, Equatable {
     let sampleIntervalMilliseconds: UInt32
     let processScope: String
     let samplesCorePercent: [Double]
+    let rootCorePercent: [Double]
+    let candidateEngineCorePercent: [Double]
+    let candidateEngineProcessIDs: [[Int32]]
     let p95CorePercent: Double
+
+    private func validContributions(at index: Int) -> Bool {
+        let ids = candidateEngineProcessIDs[index]
+        let root = rootCorePercent[index]
+        let extra = candidateEngineCorePercent[index]
+        return root >= 0 && extra >= 0 && root + extra == samplesCorePercent[index]
+            && ids == Array(Set(ids)).sorted() && ids.allSatisfy { $0 > 0 && $0 != rootProcessID }
+            && Set(ids).isDisjoint(with: baselineEngineProcessIDs)
+            && (!ids.isEmpty || extra == 0)
+    }
 
     init(_ receipt: IdleCPUProcessReceipt) {
         rootProcessID = receipt.rootProcessID
@@ -230,9 +246,11 @@ struct PresentationIdleCPUMetric: Codable, Equatable {
         baselineEngineProcessIDs = receipt.baselineEngineProcessIDs
         sampleIntervalMilliseconds = receipt.sampleIntervalMilliseconds
         processScope = receipt.processScope
-        let rounded = receipt.samplesCorePercent.map { ($0 * 100).rounded() / 100 }
-        samplesCorePercent = rounded
-        p95CorePercent = Self.p95(rounded)
+        samplesCorePercent = receipt.samplesCorePercent
+        rootCorePercent = receipt.rootCorePercent
+        candidateEngineCorePercent = receipt.candidateEngineCorePercent
+        candidateEngineProcessIDs = receipt.candidateEngineProcessIDs
+        p95CorePercent = Self.p95(samplesCorePercent)
     }
 
     func validate() throws {
@@ -241,8 +259,12 @@ struct PresentationIdleCPUMetric: Codable, Equatable {
               baselineEngineProcessIDs.allSatisfy({ $0 > 0 }),
               baselineEngineProcessIDs == Array(Set(baselineEngineProcessIDs)).sorted(),
               sampleIntervalMilliseconds > 0,
-              !processScope.isEmpty,
+              processScope == "OneView root plus unverified presentation-engine candidates absent from the clean prelaunch baseline",
               !samplesCorePercent.isEmpty,
+              rootCorePercent.count == samplesCorePercent.count,
+              candidateEngineCorePercent.count == samplesCorePercent.count,
+              candidateEngineProcessIDs.count == samplesCorePercent.count,
+              samplesCorePercent.indices.allSatisfy(validContributions),
               samplesCorePercent.allSatisfy({ $0.isFinite && $0 >= 0 }),
               p95CorePercent == Self.p95(samplesCorePercent)
         else { throw TraceAnalysisError.invalidIdleCPUEvidence }

@@ -16,13 +16,9 @@ struct PresentationProcessCohortReceipt: Codable, Equatable {
 struct PresentationResidentSample: Codable, Equatable {
     let uptimeNanoseconds: UInt64
     let residentBytes: UInt64
+    let rootResidentBytes: UInt64
+    let candidateEngineResidentBytes: UInt64
     let processIDs: [Int32]
-}
-
-struct PresentationProcessRow {
-    let processID: pid_t
-    let residentBytes: UInt64
-    let command: String
 }
 
 enum PresentationProcessTable {
@@ -38,16 +34,10 @@ enum PresentationProcessTable {
         return processIDs.prefix(Int(populatedCount)).filter { $0 > 0 }
     }
 
-    static func rows() throws -> [PresentationProcessRow] {
+    static func rows() throws -> [PresentationEngineProcess] {
         try processIDs().compactMap { processID in
-            guard let residentBytes = residentBytes(of: processID),
-                  let command = command(of: processID)
-            else { return nil }
-            return PresentationProcessRow(
-                processID: processID,
-                residentBytes: residentBytes,
-                command: command
-            )
+            guard let command = command(of: processID) else { return nil }
+            return PresentationEngineProcess(processID: processID, command: command)
         }
     }
 

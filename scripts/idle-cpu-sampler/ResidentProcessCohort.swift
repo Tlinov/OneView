@@ -168,7 +168,10 @@ struct ContinuousResidentSampler {
     }
 
     func sample() throws -> PresentationResidentSample {
+        // A sample begun before a mount cannot serve as its post-mount boundary.
+        let startedAt = DispatchTime.now().uptimeNanoseconds
         var residentBytes: UInt64 = 0
+        var rootBytes: UInt64 = 0
         var sampledProcessIDs: [pid_t] = []
         var retiredProcessIDs: [pid_t] = []
         for processID in registry.activeProcessIDs {
@@ -176,6 +179,7 @@ struct ContinuousResidentSampler {
                 retiredProcessIDs.append(processID)
                 continue
             }
+            if processID == rootPID { rootBytes = bytes }
             residentBytes += bytes
             sampledProcessIDs.append(processID)
         }
@@ -184,8 +188,10 @@ struct ContinuousResidentSampler {
             throw PresentationProcessSamplerError.processExited
         }
         return PresentationResidentSample(
-            uptimeNanoseconds: DispatchTime.now().uptimeNanoseconds,
+            uptimeNanoseconds: startedAt,
             residentBytes: residentBytes,
+            rootResidentBytes: rootBytes,
+            candidateEngineResidentBytes: residentBytes - rootBytes,
             processIDs: sampledProcessIDs
         )
     }

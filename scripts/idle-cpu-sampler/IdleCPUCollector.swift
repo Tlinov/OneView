@@ -7,26 +7,54 @@ struct IdleCPUSampler {
     let sampleCount: Int
     let intervalMicroseconds: useconds_t
 
-    func run() throws -> [Double] {
+    struct Sample {
+        let rootCorePercent: Double
+        let candidateEngineCorePercent: Double
+        let candidateEngineProcessIDs: [pid_t]
+
+        var totalCorePercent: Double {
+            rootCorePercent + candidateEngineCorePercent
+        }
+    }
+
+    func run() throws -> [Sample] {
         guard rootPID > 0, sampleCount > 0, intervalMicroseconds > 0 else {
             throw PresentationProcessSamplerError.invalidArguments
         }
-        return try (0 ..< sampleCount).map { _ in try sample() }
+        var start = try processCPUTimes()
+        var startedAt = DispatchTime.now().uptimeNanoseconds
+        return try (0 ..< sampleCount).map { _ in
+            usleep(intervalMicroseconds)
+            let end = try processCPUTimes()
+            let endedAt = DispatchTime.now().uptimeNanoseconds
+            defer {
+                start = end
+                startedAt = endedAt
+            }
+            return try Self.sample(rootPID: rootPID, start: start, end: end, elapsed: endedAt - startedAt)
+        }
     }
 
-    private func sample() throws -> Double {
-        let start = try processCPUTimes()
-        let startedAt = DispatchTime.now().uptimeNanoseconds
-        usleep(intervalMicroseconds)
-        let elapsed = DispatchTime.now().uptimeNanoseconds - startedAt
-        let end = try processCPUTimes()
-        let commonPIDs = Set(start.keys).intersection(end.keys)
-        let consumed = commonPIDs.reduce(UInt64(0)) { total, pid in
+    static func sample(
+        rootPID: pid_t,
+        start: [pid_t: UInt64],
+        end: [pid_t: UInt64],
+        elapsed: UInt64
+    ) throws -> Sample {
+        let common = Set(start.keys).intersection(end.keys)
+        guard elapsed > 0, common.contains(rootPID) else { throw PresentationProcessSamplerError.processExited }
+        let candidates = common.subtracting([rootPID]).sorted()
+        func consumed(_ pid: pid_t) -> UInt64 {
             let before = start[pid] ?? 0
             let after = end[pid] ?? before
-            return total + (after > before ? after - before : 0)
+            return after > before ? after - before : 0
         }
-        return elapsed > 0 ? Double(consumed) / Double(elapsed) * 100 : 0
+        let extra = candidates.reduce(UInt64(0)) { $0 + consumed($1) }
+        return Sample(
+            rootCorePercent: Double(consumed(rootPID)) / Double(elapsed) * 100,
+            candidateEngineCorePercent: Double(extra) / Double(elapsed) * 100,
+            candidateEngineProcessIDs: candidates
+        )
     }
 
     private func processCPUTimes() throws -> [pid_t: UInt64] {
@@ -59,6 +87,9 @@ struct IdleCPUProcessReceipt: Codable {
     let sampleIntervalMilliseconds: UInt32
     let processScope: String
     let samplesCorePercent: [Double]
+    let rootCorePercent: [Double]
+    let candidateEngineCorePercent: [Double]
+    let candidateEngineProcessIDs: [[Int32]]
 }
 
 enum PresentationProcessSamplerError: LocalizedError {
@@ -124,13 +155,11 @@ func captureCohort(rootPID: pid_t, baselinePath: String, outputPath: String) thr
             && !baseline.contains($0.processID)
             && PresentationProcessTable.isPresentationEngine($0.command)
     }
-    let processes = ([root] + engines)
-        .map { PresentationEngineProcess(processID: $0.processID, command: $0.command) }
-        .sorted { $0.processID < $1.processID }
+    let processes = ([root] + engines).sorted { $0.processID < $1.processID }
     try writeJSON(PresentationProcessCohortReceipt(
         rootProcessID: rootPID,
         baselineEngineProcessIDs: baseline.sorted(),
         processes: processes,
-        processScope: "OneView root plus presentation-engine processes absent from the clean prelaunch baseline"
+        processScope: "OneView root plus unverified presentation-engine candidates absent from the clean prelaunch baseline"
     ), to: outputPath)
 }

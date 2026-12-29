@@ -134,11 +134,14 @@ func makeSelfTestFixtures(
     try Data("<trace-query-result><node/></trace-query-result>".utf8).write(to: hitches)
     try Data("<trace-query-result><node/></trace-query-result>".utf8).write(to: hangs)
     let continuousSamples = (0 ... 60).map { index in
-        PresentationTraceResidentSample(
+        let combined: UInt64 = index.isMultiple(of: 7)
+            ? 102_000_000
+            : (index.isMultiple(of: 3) ? 100_000_000 : 101_000_000)
+        return PresentationTraceResidentSample(
             uptimeNanoseconds: 1_000_000_000 + UInt64(index) * 15_000_000,
-            residentBytes: index.isMultiple(of: 7)
-                ? 102_000_000
-                : (index.isMultiple(of: 3) ? 100_000_000 : 101_000_000),
+            residentBytes: combined,
+            rootResidentBytes: 90_000_000,
+            candidateEngineResidentBytes: combined - 90_000_000,
             processIDs: [42, 43]
         )
     }
@@ -154,7 +157,7 @@ func makeSelfTestFixtures(
             PresentationTraceProcess(processID: 42, command: "/Applications/OneView.app/Contents/MacOS/OneView"),
             PresentationTraceProcess(processID: 43, command: "com.apple.WebKit.WebContent"),
         ],
-        processScope: "OneView root plus presentation-engine processes absent from the clean prelaunch baseline"
+        processScope: "OneView root plus unverified presentation-engine candidates absent from the clean prelaunch baseline"
     )).write(to: processCohort, options: .atomic)
     let ordinals = PresentationTraceFamilyCoverage.expectedBounceOrdinals(transitions: 20)
     try Data((ordinals.map { targetOrdinal in
@@ -196,8 +199,11 @@ func writeIdleCPUFixture(_ samples: [Double], to url: URL) throws {
         bundleIdentifier: "com.oneview.viewer",
         baselineEngineProcessIDs: [7, 11],
         sampleIntervalMilliseconds: 250,
-        processScope: "fixture application and WebKit processes",
-        samplesCorePercent: samples
+        processScope: "OneView root plus unverified presentation-engine candidates absent from the clean prelaunch baseline",
+        samplesCorePercent: samples,
+        rootCorePercent: samples.map { $0 / 2 },
+        candidateEngineCorePercent: samples.map { $0 / 2 },
+        candidateEngineProcessIDs: samples.map { _ in [43] }
     )
     try JSONEncoder().encode(receipt).write(to: url, options: .atomic)
 }

@@ -21,8 +21,11 @@ func runIdleMeasurement(arguments: [String]) throws {
         bundleIdentifier: arguments[2],
         baselineEngineProcessIDs: baseline.sorted(),
         sampleIntervalMilliseconds: intervalMilliseconds,
-        processScope: "application process plus presentation-engine processes launched after its clean baseline",
-        samplesCorePercent: values.map { ($0 * 10000).rounded() / 10000 }
+        processScope: "OneView root plus unverified presentation-engine candidates absent from the clean prelaunch baseline",
+        samplesCorePercent: values.map(\.totalCorePercent),
+        rootCorePercent: values.map(\.rootCorePercent),
+        candidateEngineCorePercent: values.map(\.candidateEngineCorePercent),
+        candidateEngineProcessIDs: values.map(\.candidateEngineProcessIDs)
     ), to: arguments[6])
 }
 
@@ -51,6 +54,8 @@ func runSelfTest() throws {
     let sample = PresentationResidentSample(
         uptimeNanoseconds: 123,
         residentBytes: 456,
+        rootResidentBytes: 400,
+        candidateEngineResidentBytes: 56,
         processIDs: [42, 43]
     )
     let encodedSample = try JSONEncoder().encode(sample)
@@ -67,11 +72,20 @@ func runSelfTest() throws {
     try writer.append(PresentationResidentSample(
         uptimeNanoseconds: 124,
         residentBytes: 500,
+        rootResidentBytes: 500,
+        candidateEngineResidentBytes: 0,
         processIDs: [42]
     ))
     try writer.close()
-    let roundTrippedSamples = try residentSamples(at: sampleFile.path)
+    let roundTrippedSamples = try Data(contentsOf: sampleFile).split(separator: 0x0A).map {
+        try JSONDecoder().decode(PresentationResidentSample.self, from: Data($0))
+    }
     precondition(roundTrippedSamples.map(\.residentBytes) == [456, 500])
+    let boundaries = try residentBoundaries(in: roundTrippedSamples, marks: "120\n124\n", expectedCount: 2)
+    precondition(boundaries == roundTrippedSamples)
+    for invalid in ["120\n121\n", "124\n123\n", "120\n124", "120\n", "120\n125\n"] {
+        precondition((try? residentBoundaries(in: roundTrippedSamples, marks: invalid, expectedCount: 2)) == nil)
+    }
     try verifyDiscoveryCannotDelayResidentSampling()
     verifyBlockedWriterCannotDelayResidentSampling(sample: sample)
     print("Presentation process sampler self-test passed")
@@ -150,6 +164,11 @@ private func verifyDiscoveryCannotDelayResidentSampling() throws {
     precondition(discoveryFinished.wait(timeout: .now() + 1) == .success)
     let discoveredSample = try sampler.sample()
     precondition(discoveredSample.residentBytes == 8192)
+    precondition(discoveredSample.rootResidentBytes == 4096)
+    precondition(discoveredSample.candidateEngineResidentBytes == 4096)
+    let cpu = try IdleCPUSampler.sample(rootPID: 42, start: [42: 10, 43: 0], end: [42: 11, 43: 2], elapsed: 100)
+    precondition(cpu.rootCorePercent == 1 && cpu.candidateEngineCorePercent == 2)
+    precondition(cpu.candidateEngineProcessIDs == [43] && cpu.totalCorePercent == 3)
     precondition(discoveredSample.processIDs == [42, 43])
     precondition(sampler.cohort.processes.map(\.processID) == [42, 43])
 }
@@ -175,6 +194,8 @@ private func verifyBlockedWriterCannotDelayResidentSampling(
         buffer.append(PresentationResidentSample(
             uptimeNanoseconds: sample.uptimeNanoseconds + UInt64(offset),
             residentBytes: sample.residentBytes,
+            rootResidentBytes: sample.rootResidentBytes,
+            candidateEngineResidentBytes: sample.candidateEngineResidentBytes,
             processIDs: sample.processIDs
         ))
     }

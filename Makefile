@@ -11,24 +11,26 @@ BACKGROUND_EVIDENCE_GATES := benchmark diagram-benchmark text-benchmark \
 RELEASE_EVIDENCE_MAKE ?= $(MAKE)
 # Formatting and lint verdicts belong to the pinned tool versions, never to
 # whatever newer swiftformat/swiftlint happens to be first on a host PATH.
-SOURCE_TOOLS_PATH = PATH="$$(./scripts/install-source-check-tools.sh):$$PATH"
+SOURCE_TOOLS = tools="$$(./scripts/install-source-check-tools.sh)" || exit $$?; \
+	test -n "$$tools" && test -x "$$tools/swiftformat" && test -x "$$tools/swiftlint" || exit 1
 
 FORMAT_INPUTS := --swift-version $(shell cat .swift-version) Sources Tests scripts/*.swift \
 	scripts/idle-cpu-sampler/*.swift scripts/presentation-trace-analyzer/*.swift Package.swift
 
 format:
-	$(SOURCE_TOOLS_PATH) swiftformat $(FORMAT_INPUTS)
+	$(SOURCE_TOOLS); "$$tools/swiftformat" $(FORMAT_INPUTS)
 
 lint:
-	$(SOURCE_TOOLS_PATH) swiftformat --lint $(FORMAT_INPUTS)
-	$(SOURCE_TOOLS_PATH) swiftlint lint --strict --quiet --cache-path .build/swiftlint-cache Sources Tests
+	$(SOURCE_TOOLS); "$$tools/swiftformat" --lint $(FORMAT_INPUTS) && \
+		"$$tools/swiftlint" lint --strict --quiet --cache-path .build/swiftlint-cache Sources Tests
 
 architecture-verify:
 	./scripts/run-test-gates.py --self-test
 	/usr/bin/python3 scripts/verify-architecture-boundaries.py --self-test
 	/usr/bin/python3 scripts/verify-architecture-boundaries.py
 	/usr/bin/python3 scripts/run_isolated_swift_test.py --self-test
-	zsh -n scripts/publish-release.sh scripts/release-publisher/*.sh
+	/usr/bin/python3 scripts/check-source-tools.py --self-test
+	/usr/bin/python3 scripts/check-source-tools.py scripts/publish-release.sh scripts/release-publisher/*.sh
 
 source-preflight:
 	./scripts/verify-build-host.sh

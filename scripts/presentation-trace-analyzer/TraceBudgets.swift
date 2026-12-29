@@ -9,6 +9,9 @@ struct IdleCPUProcessReceipt: Codable {
     let sampleIntervalMilliseconds: UInt32
     let processScope: String
     let samplesCorePercent: [Double]
+    let rootCorePercent: [Double]
+    let candidateEngineCorePercent: [Double]
+    let candidateEngineProcessIDs: [[Int32]]
 }
 
 struct PresentationTraceIdentity: Codable, Equatable {

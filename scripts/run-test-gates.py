@@ -245,19 +245,23 @@ def run_native_suite(
         suite,
     )
     try:
-        result = subprocess.run(
+        lines: list[str] = []
+        with subprocess.Popen(
             arguments,
             cwd=ROOT,
             env=environment,
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-        )
-        sys.stdout.write(result.stdout)
-        sys.stdout.flush()
-        if result.returncode != 0:
+        ) as process:
+            assert process.stdout is not None
+            for line in process.stdout:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+                lines.append(line)
+        if process.returncode != 0:
             raise GateError("command failed: " + " ".join(arguments))
-        if not selected_suite_completed(result.stdout, suite):
+        if not selected_suite_completed("".join(lines), suite):
             raise GateError(f"test process did not complete the selected suite: {suite}")
     finally:
         shutil.rmtree(directory, ignore_errors=True)
@@ -272,6 +276,18 @@ def self_test() -> None:
         "SVGPresentationIntegrationTests", "OneViewEmbeddingTests",
     }:
         raise GateError("SVG selection lost its format or integration coverage")
+    for file in ("Imaging/SVGPreparedSource.swift", "Documents/TextDocumentLoader.swift"):
+        owner = selection_for({f"Sources/OneView/{file}"}, ROOT)
+        if not owner.matching({"PresentationResolverTests"}):
+            raise GateError(f"{file} lost resolver coverage")
+    raster_consumers = {
+        "DocumentPagePreviewProviderTests", "ViewerPagePrefetchTests", "OneViewPreviewRetentionAndPlaybackTests",
+        "ViewerPagePresentationLifecycleTests", "FramePlaybackControllerTests",
+    }
+    for file in ("RasterPipeline.swift", "RasterPipeline+DecodeLifecycle.swift"):
+        owner = selection_for({f"Sources/OneView/Imaging/{file}"}, ROOT)
+        if owner.matching(raster_consumers) != raster_consumers:
+            raise GateError(f"{file} lost page, preview or playback coverage")
     if selection_for({"README.md"}, ROOT).mode != "none" or selection_for({"Package.swift"}, ROOT).mode != "all":
         raise GateError("documentation and shared changes need different coverage")
     core_arguments = target_test_arguments(TARGETS["core"], False, parallel=True)

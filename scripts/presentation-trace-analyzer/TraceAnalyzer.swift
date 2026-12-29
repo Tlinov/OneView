@@ -276,11 +276,10 @@ struct PresentationTraceAnalyzer {
     }
 
     static func metric(_ samples: [Double]) -> TraceIntervalMetric {
-        let rounded = samples.map { ($0 * 100).rounded() / 100 }
-        let sorted = rounded.sorted()
+        let sorted = samples.sorted()
         let p95Index = max(Int(ceil(Double(sorted.count) * 0.95)) - 1, 0)
         return TraceIntervalMetric(
-            samplesMilliseconds: rounded,
+            samplesMilliseconds: samples,
             p95Milliseconds: sorted[p95Index],
             maximumMilliseconds: sorted.last ?? 0
         )

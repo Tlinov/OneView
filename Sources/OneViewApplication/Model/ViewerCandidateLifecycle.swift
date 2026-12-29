@@ -175,8 +175,19 @@ extension ViewerModel {
               current.sharesLifecycleOwner(with: presentation)
         else { return }
         if case let .text(controller) = current, let document = controller.document, document.saveState != .saved {
-            strandedDocument = document
-            recoveryWindow = controller.inputState.window
+            retainInterruptedDocument(document, window: controller.inputState.window)
+        }
+        if let handoff = presentationHandoff {
+            if case .presented = handoff.previousState, strandedDocument == nil {
+                cancelOpening()
+                publishReplacementFailure(ReplacementFailure(asset: asset, message: error.localizedDescription))
+            } else {
+                cancelUnconsumedPresentationHandoff()
+                if case let .presented(_, previous) = handoff.previousState { previous.invalidate() }
+                openingOrigin = nil
+                publishState(.failed(asset, error.localizedDescription))
+            }
+            return
         }
         if pendingAsset != nil { cancelOpening() }
         // A failed navigation can leave B selected while the mounted A dies.

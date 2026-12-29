@@ -17,7 +17,7 @@ struct ViewerModelTests {
         #expect(viewer.showsWindowButtons)
 
         viewer.open(URL(fileURLWithPath: "/tmp/seamless-chrome.png"))
-        try await waitUntil { viewer.isReady }
+        try await requireRasterOpening(viewer)
 
         #expect(!viewer.showsChrome)
         #expect(!viewer.showsTopHeader)
@@ -81,13 +81,15 @@ struct ViewerModelTests {
         )
 
         viewer.open(url)
-        try await waitUntil { viewer.readyAssetID == url }
+        try await requireRasterOpening(viewer)
+        #expect(viewer.readyAssetID == url)
         #expect(await requests.totalCount == 1)
 
         try await Task.sleep(for: .milliseconds(10))
         try Data("second".utf8).write(to: url)
         viewer.open(url)
-        try await waitUntil { await requests.totalCount == 2 }
+        try await requireRasterOpening(viewer)
+        #expect(await requests.totalCount == 2)
 
         #expect(viewer.readyAssetID == url)
     }
@@ -100,7 +102,7 @@ struct ViewerModelTests {
             presentationResolver: presentationResolverFixture(.raster)
         )
         viewer.open(URL(fileURLWithPath: "/tmp/document.tiff"))
-        try await waitUntil { viewer.isReady }
+        try await requireRasterOpening(viewer)
 
         viewer.showFrame(at: 2)
         #expect(viewer.readyFrameIndex == 0)
@@ -123,11 +125,13 @@ struct ViewerModelTests {
         )
 
         viewer.open(first)
-        try await waitUntil { viewer.readyAssetID == first }
+        try await requireRasterOpening(viewer)
+        #expect(viewer.readyAssetID == first)
         viewer.showFrame(at: 2)
         try await waitUntil { viewer.readyFrameIndex == 2 }
         viewer.open([first, second])
-        try await waitUntil { viewer.readyAssetID == first && viewer.readyFrameIndex == 2 }
+        try await requireRasterOpening(viewer)
+        #expect(viewer.readyAssetID == first && viewer.readyFrameIndex == 2)
 
         #expect(viewer.selectedIndex == 0)
         #expect(viewer.frameIndex == 2)
@@ -144,7 +148,8 @@ struct ViewerModelTests {
         )
 
         viewer.open([first, second])
-        try await waitUntil { viewer.readyAssetID == first }
+        try await requireRasterOpening(viewer)
+        #expect(viewer.readyAssetID == first)
         viewer.showNext()
         try await waitUntil { viewer.readyAssetID == second }
         viewer.showFrame(at: 2)
@@ -206,7 +211,8 @@ struct ViewerModelTests {
             presentationResolver: presentationResolverFixture(.raster)
         )
         viewer.open(URL(fileURLWithPath: "/tmp/ticker.gif"))
-        try await waitUntil { viewer.readyFrameIndex == 0 }
+        try await requireRasterOpening(viewer)
+        #expect(viewer.readyFrameIndex == 0)
 
         var stateRepublishes = -1
         let subscription = viewer.$state.sink { _ in stateRepublishes += 1 }
@@ -225,7 +231,8 @@ struct ViewerModelTests {
             presentationResolver: presentationResolverFixture(.raster)
         )
         viewer.open(URL(fileURLWithPath: "/tmp/animation.gif"))
-        try await waitUntil { viewer.readyFrameIndex == 0 }
+        try await requireRasterOpening(viewer)
+        #expect(viewer.readyFrameIndex == 0)
 
         viewer.showFrame(at: 3)
         try await waitUntil { viewer.frameIndex == 3 }
@@ -278,6 +285,7 @@ struct ViewerModelTests {
             presentationResolver: presentationResolverFixture(.raster)
         )
         viewer.open(URL(fileURLWithPath: "/tmp/animation.gif"))
+        try await requireRasterOpening(viewer)
 
         try await waitUntil { viewer.frameIndex == 1 }
         viewer.togglePlayback()
@@ -298,7 +306,8 @@ extension ViewerModelTests {
         let viewer = ViewerModel(pipeline: RasterPipeline(decoder: ViewerTestDecoder(frameCount: 3, decodeGate: gate)),
                                  presentationResolver: presentationResolverFixture(.raster))
         viewer.open([first, second])
-        try await waitUntil { viewer.readyAssetID == first }
+        try await requireRasterOpening(viewer)
+        #expect(viewer.readyAssetID == first)
         viewer.showFrame(at: 2)
         try await waitUntil { viewer.readyFrameIndex == 2 }
         let session = viewer.browsingSessionID

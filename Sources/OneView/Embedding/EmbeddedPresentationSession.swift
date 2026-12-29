@@ -30,6 +30,12 @@ final class EmbeddedPresentationSession {
         if strandedDocument === document { strandedDocument = nil }
     }
 
+    func settleDetachedWrite() async -> Bool {
+        guard let document = strandedDocument else { return true }
+        if await document.awaitActiveSave() { releaseRecoveredDocument(document) }
+        return strandedDocument == nil
+    }
+
     init(
         factory: PresentationCandidateFactory,
         stageChanged: @escaping StageChanged = { _ in },
@@ -170,6 +176,7 @@ private extension EmbeddedPresentationSession {
         else { return }
         if let document = currentTextPresentation?.document, document.saveState != .saved {
             strandedDocument = document
+            Task { [weak self] in _ = await self?.settleDetachedWrite() }
         }
         committed = nil
         didFail(current.asset, error)

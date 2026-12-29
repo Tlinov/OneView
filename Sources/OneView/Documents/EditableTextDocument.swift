@@ -228,6 +228,14 @@ package final class EditableTextDocument: ObservableObject {
         return sourceRevision == revision
     }
 
+    /// Honor writes already scheduled before the surface failed. A composing
+    /// or conflicted revision has no scheduled autosave and needs recovery.
+    package func awaitActiveSave() async -> Bool {
+        await autosaveTask?.value
+        if let saveTask { await finishSave(saveTask.value) }
+        return saveState == .saved
+    }
+
     package func flush() async -> Bool {
         let expectedRevision = sourceRevision
 

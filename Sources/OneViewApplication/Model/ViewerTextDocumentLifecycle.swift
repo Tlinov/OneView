@@ -2,6 +2,16 @@ import AppKit
 import OneView
 
 extension ViewerModel {
+    func retainInterruptedDocument(_ document: EditableTextDocument, window: NSWindow?) {
+        strandedDocument = document
+        recoveryWindow = window
+        Task { [weak self] in
+            guard await document.awaitActiveSave(), let self, strandedDocument === document else { return }
+            strandedDocument = nil
+            recoveryWindow = nil
+        }
+    }
+
     var requiresTerminationPreparation: Bool {
         currentTextDocument != nil
     }
@@ -24,6 +34,7 @@ extension ViewerModel {
         else { return }
         let presentation = currentTextPresentation
         Task { [weak self, weak window] in
+            if presentation == nil, await document.awaitActiveSave() { return }
             let synchronized = await presentation?.synchronizeActiveEdits() ?? false
             guard let self, let window, !textDocumentTransitions.isPreparingForTermination,
                   currentTextDocument === document else { return }
@@ -44,6 +55,9 @@ extension ViewerModel {
             if pendingAsset != nil { cancelOpening() }
             guard let document = currentTextDocument else { return true }
             let presentation = currentTextPresentation
+            if presentation == nil, await document.awaitActiveSave() {
+                return currentTextDocument == nil || currentTextDocument === document
+            }
             let synchronized = await presentation?.synchronizeActiveEdits(freezing: true) ?? false
             guard currentTextDocument === document else { return false }
             if synchronized || strandedDocument === document,
@@ -106,7 +120,8 @@ extension ViewerModel {
         let presentation = currentTextPresentation
         textDocumentTransitions.perform(
             afterSynchronizing: {
-                await presentation?.synchronizeActiveEdits(freezing: true) ?? false
+                if presentation == nil { return await document?.awaitActiveSave() ?? false }
+                return await presentation?.synchronizeActiveEdits(freezing: true) ?? false
             },
             saving: document,
             recover: { [weak self] synchronized in
@@ -124,7 +139,9 @@ extension ViewerModel {
                 return false
             },
             transition: { [weak self] in
-                guard let self, currentTextDocument === document else { return }
+                guard let self else { return }
+                let resolved = presentation == nil && document?.saveState == .saved && currentTextDocument == nil
+                guard currentTextDocument === document || resolved else { return }
                 if strandedDocument === document {
                     strandedDocument = nil
                     recoveryWindow = nil

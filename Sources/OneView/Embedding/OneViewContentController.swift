@@ -118,7 +118,7 @@ public final class OneViewContentController: NSViewController {
             mode: pendingIntent?.mode ?? resumeIntent?.mode ?? mode
         )
         guard pendingIntent != target,
-              resumeIntent != nil || pendingIntent != nil || normalized != self.fileURL
+              resumeIntent != nil || pendingIntent != nil || normalized != self.fileURL || needsReload
         else { return }
         beginCurrentRequest(target: target)
     }
@@ -127,14 +127,14 @@ public final class OneViewContentController: NSViewController {
         let intent = pendingIntent ?? resumeIntent ?? ContentIntent(fileURL: fileURL, mode: self.mode)
         let target = ContentIntent(fileURL: intent.fileURL, mode: mode)
         guard pendingIntent != target,
-              resumeIntent != nil || pendingIntent != nil || mode != self.mode
+              resumeIntent != nil || pendingIntent != nil || mode != self.mode || needsReload
         else { return }
         beginCurrentRequest(target: target)
     }
 
     @discardableResult
     public func save() async -> Bool {
-        guard presentationSession.strandedDocument == nil else { return false }
+        if presentationSession.strandedDocument != nil { return await presentationSession.settleDetachedWrite() }
         if let exitTask { return await exitTask.value }
         guard let controller = presentationSession.currentTextPresentation,
               let document = controller.document
@@ -204,6 +204,11 @@ public final class OneViewContentController: NSViewController {
 }
 
 private extension OneViewContentController {
+    var needsReload: Bool {
+        if case .failed = state { return !renderer.hasExactContent }
+        return false
+    }
+
     struct ContentIntent: Equatable {
         let fileURL: URL?
         let mode: OneViewContentMode
@@ -303,11 +308,13 @@ private extension OneViewContentController {
     /// Cancelling a destination never cancels synchronization or the write to A.
     func prepareCurrentDocumentTransition(requestID: UUID) async -> Bool {
         let session = presentationSession
-        if let detached = session.strandedDocument {
+        if let detached = session.strandedDocument, await !(session.settleDetachedWrite()) {
+            guard requestID == self.requestID, !Task.isCancelled else { return false }
             pendingIntent = nil
             presentFailure(for: detached.url, message: OneViewL10n.string("draft.interrupted"))
             return false
         }
+        guard requestID == self.requestID, !Task.isCancelled else { return false }
         guard let controller = session.currentTextPresentation,
               let document = controller.document else { return true }
         if textTransitionController !== controller || exitTask == nil {
@@ -321,6 +328,10 @@ private extension OneViewContentController {
         }
         let saved = await exitTask?.value == true
         guard requestID == self.requestID, !Task.isCancelled else { return false }
+        if saved, session.currentTextPresentation == nil, document.saveState == .saved {
+            session.releaseRecoveredDocument(document)
+            return true
+        }
         guard saved, session.currentTextPresentation === controller,
               controller.document === document
         else {

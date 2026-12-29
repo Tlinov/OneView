@@ -142,7 +142,82 @@ struct RecoveryOwnershipTests {
         try await wait { controller.state == .ready(next) }
     }
 
-    private func blockForExternalWrite(_ url: URL) async -> DispatchSemaphore {
+    @Test func failedWebProcessBeforeMountReturnsTheAcceptedFile() async throws {
+        try prepare()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let image = folder.appendingPathComponent("A.png").standardizedFileURL
+        try TextDocumentEditorIntegrationTests().onePixelPNG().write(to: image)
+        let viewer = ViewerModel()
+        viewer.requirePresentationMountReceipts()
+        viewer.open([image, first])
+        await viewer.loadingTask?.value
+        defer { viewer.clearCommittedPresentation() }
+        guard case let .presented(asset, presentation) = viewer.state else {
+            Issue.record("The first raster failed to open")
+            return
+        }
+        #expect(viewer.presentationDidMount(asset: asset, presentation: presentation))
+        viewer.showNext()
+        await viewer.loadingTask?.value
+        let editor = try #require(viewer.currentTextPresentation?.inputState)
+        try #require(viewer.presentationHandoff != nil)
+        editor.navigationDelegate?.webViewWebContentProcessDidTerminate?(editor)
+        try await wait { viewer.presentationHandoff == nil }
+        #expect(viewer.pendingCandidate == nil)
+        #expect(viewer.visibleFileContext?.asset.url == image)
+        #expect(viewer.selectedIndex == 0)
+        #expect(viewer.replacementFailure?.asset.url == first)
+        viewer.showNext()
+        await viewer.loadingTask?.value
+        #expect(viewer.currentTextDocument?.url == first)
+    }
+
+    @Test(arguments: [true, false])
+    func completedWindowWriteReleasesTheDetachedDocument(started: Bool) async throws {
+        try prepare()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let viewer = ViewerModel()
+        viewer.open(first)
+        await viewer.loadingTask?.value
+        defer { viewer.clearCommittedPresentation() }
+        let editor = try #require(viewer.currentTextPresentation?.inputState)
+        let owner = try #require(viewer.currentTextDocument)
+        let unlock = await blockForExternalWrite(first, replace: false)
+        defer { unlock.signal() }
+        owner.replaceSource("after")
+        if started { owner.save() }
+        try #require(owner.saveState == (started ? .saving : .modified))
+        editor.navigationDelegate?.webViewWebContentProcessDidTerminate?(editor)
+        try await wait { viewer.strandedDocument === owner }
+        unlock.signal()
+        #expect(await viewer.prepareForTermination())
+        try await wait { !viewer.requiresTerminationPreparation }
+        #expect(try String(contentsOf: first, encoding: .utf8) == "after")
+    }
+
+    @Test func completedHostWriteReleasesTheDetachedDocument() async throws {
+        try prepare()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let controller = OneViewContentController(fileURL: first, mode: .edit)
+        let window = try await mount(controller)
+        defer { controller.suspend(); window.orderOut(nil) }
+        let unlock = await blockForExternalWrite(first, replace: false)
+        defer { unlock.signal() }
+        let editor = try await edit(controller)
+        try await wait { controller.ownedDocument?.saveState == .saving }
+        editor.navigationDelegate?.webViewWebContentProcessDidTerminate?(editor)
+        try await wait { findEditor(controller.view) == nil }
+        unlock.signal()
+        #expect(await controller.save())
+        #expect(!controller.hasUnsavedEdits)
+        #expect(try String(contentsOf: first, encoding: .utf8) == "after")
+        controller.setFileURL(first)
+        try await wait { controller.state == .ready(first) }
+        controller.setFileURL(next)
+        try await wait { controller.state == .ready(next) }
+    }
+
+    private func blockForExternalWrite(_ url: URL, replace: Bool = true) async -> DispatchSemaphore {
         let gate = DispatchSemaphore(value: 0)
         await withCheckedContinuation { (started: CheckedContinuation<Void, Never>) in
             DispatchQueue.global().async {
@@ -150,7 +225,7 @@ struct RecoveryOwnershipTests {
                 NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &error) { url in
                     started.resume()
                     _ = gate.wait(timeout: .now() + 10)
-                    try? Data("external".utf8).write(to: url)
+                    if replace { try? Data("external".utf8).write(to: url) }
                 }
                 if error != nil { started.resume() }
             }

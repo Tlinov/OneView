@@ -6,6 +6,27 @@ import OneViewTestSupport
 import Testing
 
 extension ViewerModelTests {
+    /// Raster opens start synchronously. Wait for that specific operation,
+    /// not a previous presentation of the same URL or a polling deadline.
+    @MainActor
+    @discardableResult
+    func requireRasterOpening(_ viewer: ViewerModel) async throws -> RasterPresentation {
+        let target = try #require(viewer.pendingAsset)
+        let opening = try #require(viewer.loadingTask)
+        await opening.value
+        try #require(viewer.pendingAsset == nil)
+        try #require(viewer.replacementFailure == nil)
+        let result: (ImageAsset, RasterPresentation)? = if case let .presented(asset, .raster(raster)) = viewer.state {
+            (asset, raster)
+        } else {
+            nil
+        }
+        let (asset, raster) = try #require(result, "Expected raster at \(target.url), got \(viewer.state)")
+        try #require(asset.id == target.id)
+        try #require(asset.presentationSessionID == target.presentationSessionID)
+        return raster
+    }
+
     @MainActor
     @Test func aFullResolutionImageNeverRestartsTheViewerOnResizeOrZoom() async throws {
         let fixture = try #require(Bundle.module.url(
@@ -18,11 +39,7 @@ extension ViewerModelTests {
         try FileManager.default.copyItem(at: fixture, to: url)
         let viewer = ViewerModel()
         viewer.open(url)
-        try await waitUntil { viewer.isReady }
-        guard case let .presented(_, .raster(presentation)) = viewer.state else {
-            Issue.record("The AVIF fixture did not open as an image.")
-            return
-        }
+        let presentation = try await requireRasterOpening(viewer)
 
         let initialEpoch = viewer.operationEpoch
         let image = presentation.frame.image
@@ -35,11 +52,8 @@ extension ViewerModelTests {
 
         let beforeReopen = viewer.operationEpoch
         viewer.open(url)
-        try await waitUntil { viewer.operationEpoch != beforeReopen && viewer.pendingAsset == nil }
-        guard case let .presented(_, .raster(reloaded)) = viewer.state else {
-            Issue.record("Explicit reopen did not restore the image.")
-            return
-        }
+        let reloaded = try await requireRasterOpening(viewer)
+        #expect(viewer.operationEpoch != beforeReopen)
         #expect(reloaded.frame.image !== image)
     }
 
@@ -55,10 +69,12 @@ extension ViewerModelTests {
             presentationResolver: presentationResolverFixture(.raster)
         )
         viewer.open(URL(fileURLWithPath: "/tmp/huge.tiff"))
-        try await waitUntil { viewer.isReady }
+        try await requireRasterOpening(viewer)
 
         viewer.requestRender(maxPixelSize: 4096)
         try await waitUntil { await requests.contains(maxPixelSize: 4096) }
+        await viewer.loadingTask?.value
+        #expect(viewer.inFlightImageRequest == nil)
 
         #expect(await requests.count(maxPixelSize: 4096) == 1)
     }
@@ -81,7 +97,7 @@ extension ViewerModelTests {
         let url = directory.appendingPathComponent("capped-detail.tiff")
         try Data().write(to: url)
         viewer.open(url)
-        try await waitUntil { viewer.isReady }
+        try await requireRasterOpening(viewer)
 
         viewer.requestRender(maxPixelSize: 4096)
         try await waitUntil {
@@ -94,9 +110,11 @@ extension ViewerModelTests {
         #expect(viewer.completedImageDemand?.effectiveMaxPixelSize == 512)
 
         let completedSmallerDemandCount = await requests.count(maxPixelSize: 2048)
+        let completedEpoch = viewer.operationEpoch
         viewer.requestRender(maxPixelSize: 4096)
         viewer.requestRender(maxPixelSize: 2048)
-        try await Task.sleep(for: .milliseconds(50))
+        #expect(viewer.operationEpoch == completedEpoch)
+        #expect(viewer.inFlightImageRequest == nil)
         #expect(await requests.count(maxPixelSize: 4096) == 1)
         #expect(await requests.count(maxPixelSize: 2048) == completedSmallerDemandCount)
 

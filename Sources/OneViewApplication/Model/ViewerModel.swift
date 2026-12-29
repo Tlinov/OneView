@@ -81,7 +81,7 @@ final class ViewerModel: ObservableObject {
     private var catalogTask: Task<Void, Never>?
     let textDocumentTransitions = TextDocumentTransitionGate()
     var draftStore: OneViewDraftStore?
-    var strandedDocument: EditableTextDocument?
+    @Published var strandedDocument: EditableTextDocument?
     weak var recoveryWindow: NSWindow?
     var pendingTextMode: (id: UUID, mode: TextDocumentViewMode)?
     var viewportMaxPixelSize = ImageRenderPolicy.prefetchMaxPixelSize

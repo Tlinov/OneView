@@ -20,6 +20,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
     var lastSeenSourceRevision = -1
     var revisionHighWatermark = 0
     var lastRendererRevision = 0
+    var pendingSourceRepair: SourceRepair?
     private var retainedCandidateIDs: Set<String> = []
     private var registeredDocumentIDs: Set<String> = []
     private var runtimeFlight: Task<Void, Error>?
@@ -234,6 +235,7 @@ final class TextDocumentBridgeCoordinator: NSObject {
     }
 
     func releaseDocumentResources() {
+        pendingSourceRepair = nil
         scrollIndicator.invalidate()
         viewportTransition.invalidate()
         retainedCandidateIDs.removeAll()
@@ -377,6 +379,7 @@ extension TextDocumentBridgeCoordinator {
         behavior: TextDocumentSurfaceBehavior,
         in webView: TextDocumentWebView
     ) {
+        pendingSourceRepair = nil
         let update = candidate.update
         loadedDocumentURL = update.documentURL.standardizedFileURL
         loadedBaseURL = loadedDocumentURL?.deletingLastPathComponent()

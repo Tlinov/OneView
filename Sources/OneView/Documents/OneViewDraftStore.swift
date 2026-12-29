@@ -140,12 +140,12 @@ public actor OneViewDraftStore {
     }
 
     func append(_ change: Transaction, id: UUID, revision: Int) throws {
-        let data = try JSONEncoder().encode(change)
         let database = try database()
         if owners[id] == nil {
             guard let lease = try DraftLease(directory, id) else { throw CocoaError(.fileWriteNoPermission) }
             owners[id] = lease
         }
+        let data = try JSONEncoder().encode(change)
         try database.write(data, id: id, revision: revision, checkpoint: change.baseline != nil)
     }
 

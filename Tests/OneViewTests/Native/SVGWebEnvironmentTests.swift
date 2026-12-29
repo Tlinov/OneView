@@ -349,7 +349,7 @@ extension SVGWebEnvironmentTests {
     }
 }
 
-private extension SVGWebEnvironmentTests {
+extension SVGWebEnvironmentTests {
     func fixture(marker: String, script: String = "") throws -> SVGEnvironmentFixture {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-svg-environment-\(UUID().uuidString)", isDirectory: true)
@@ -373,7 +373,7 @@ private extension SVGWebEnvironmentTests {
     }
 }
 
-private struct SVGEnvironmentFixture {
+struct SVGEnvironmentFixture {
     let directory: URL
     let source: SVGPreparedSource
     let handler: SVGResourceSchemeHandler

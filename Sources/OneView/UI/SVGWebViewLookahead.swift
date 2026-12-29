@@ -1,7 +1,7 @@
 @preconcurrency import WebKit
 
-/// One unused page across all windows. A page is handed off once and never
-/// returns here, even if its navigation is cancelled.
+/// One idle view across all windows. A fresh view can host any document.
+/// A retired drawing can only be replaced by another passive drawing.
 @MainActor
 final class SVGWebViewLookahead {
     private struct PendingPage {
@@ -9,6 +9,8 @@ final class SVGWebViewLookahead {
         let view: WKWebView
         let policy: SVGScriptPolicy
         let expires: ContinuousClock.Instant
+        let drawingOnly: Bool
+        weak var previousOwner: SVGPresentationController?
     }
 
     private weak static var owner: SVGWebViewLookahead?
@@ -38,12 +40,19 @@ final class SVGWebViewLookahead {
         launch(id, script: "document.readyState")
     }
 
-    func reserve(policy: SVGScriptPolicy, makeView: () -> WKWebView) -> UUID? {
+    func reserve(
+        policy: SVGScriptPolicy,
+        retiring owner: SVGPresentationController? = nil,
+        makeView: () -> WKWebView
+    ) -> UUID? {
         guard pending == nil else { return nil }
         Self.owner?.discard()
         Self.owner = self
         let expires = ContinuousClock.now.advanced(by: idleLimit)
-        let page = PendingPage(view: makeView(), policy: policy, expires: expires)
+        let page = PendingPage(
+            view: makeView(), policy: policy, expires: expires,
+            drawingOnly: owner != nil, previousOwner: owner
+        )
         pending = page
         expiry = Task { [weak self, id = page.id] in
             try? await Task.sleep(until: expires, clock: .continuous)
@@ -71,11 +80,21 @@ final class SVGWebViewLookahead {
         if pending?.id == id { discard() }
     }
 
-    func take(matching policy: SVGScriptPolicy) -> WKWebView? {
+    func take(matching policy: SVGScriptPolicy, forDrawing: Bool = false) -> WKWebView? {
         guard let pending else { return nil }
         discard()
         guard pending.policy == policy, ContinuousClock.now < pending.expires else { return nil }
-        return pending.view
+        let view = pending.view
+        if pending.drawingOnly {
+            guard forDrawing, pending.previousOwner == nil, view.superview == nil,
+                  view.navigationDelegate == nil, !view.isLoading,
+                  !view.canGoBack, !view.canGoForward, view.backForwardList.currentItem == nil
+            else { return nil }
+            // Keep the retired document covered until the new viewport is proven.
+            view.alphaValue = 0
+            if view.magnification != 1 { view.setMagnification(1, centeredAt: .zero) }
+        }
+        return view
     }
 
     func reset() {

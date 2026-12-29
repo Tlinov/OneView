@@ -1,8 +1,8 @@
 import AppKit
 @preconcurrency import WebKit
 
-/// Each SVG owns a fresh page. Only the ephemeral store and routing table
-/// survive handoff. A reusable environment can prepare the very first switch.
+/// Each SVG owns a unique document origin and route. Only passive drawings
+/// may transfer a renderer after its previous presentation has ended.
 @MainActor
 final class SVGWebEnvironment {
     private let memoryBudget: PresentationMemoryBudget
@@ -14,6 +14,8 @@ final class SVGWebEnvironment {
     private var sequence: UInt64 = 0
     private var pressureReleaseIsRegistered = false
     private let lookahead: SVGWebViewLookahead?
+    private let drawingViews = NSHashTable<WKWebView>.weakObjects()
+    private var didMountDrawing = false
 
     init(
         memoryBudget: PresentationMemoryBudget = .shared,
@@ -70,10 +72,13 @@ final class SVGWebEnvironment {
     func makeWebView(
         frame: CGRect,
         resourceHandler: SVGResourceSchemeHandler,
-        scriptPolicy: SVGScriptPolicy
+        scriptPolicy: SVGScriptPolicy,
+        forDrawing: Bool = false
     ) -> WKWebView {
         resourceRouter.register(resourceHandler)
-        let view = lookahead?.take(matching: scriptPolicy) ?? freshView(frame: frame, scriptPolicy: scriptPolicy)
+        let view = lookahead?.take(matching: scriptPolicy, forDrawing: forDrawing)
+            ?? freshView(frame: frame, scriptPolicy: scriptPolicy)
+        if forDrawing { drawingViews.add(view) }
         if view.frame != frame { view.frame = frame }
         if !didNavigate { initialView = view }
         return view
@@ -82,7 +87,7 @@ final class SVGWebEnvironment {
     func navigationStarted(in view: WKWebView, scriptPolicy: SVGScriptPolicy) {
         // The first page also starts the WebKit services. Give its navigation
         // priority, then overlap the next launch with first-frame confirmation.
-        guard didNavigate else { return }
+        guard didNavigate, !drawingViews.contains(view) else { return }
         prepareNextPage(for: view, scriptPolicy: scriptPolicy)
     }
 
@@ -90,6 +95,15 @@ final class SVGWebEnvironment {
         guard view === initialView else { return }
         didNavigate = true
         initialView = nil
+        guard !drawingViews.contains(view) else { return }
+        prepareNextPage(for: view, scriptPolicy: scriptPolicy)
+    }
+
+    func drawingDidMount(in view: WKWebView, scriptPolicy: SVGScriptPolicy) {
+        // The first visible drawing needs a second view to stage its successor.
+        // After the handoff the previous view becomes the next staging surface.
+        guard !didMountDrawing, drawingViews.contains(view) else { return }
+        didMountDrawing = true
         prepareNextPage(for: view, scriptPolicy: scriptPolicy)
     }
 
@@ -103,6 +117,8 @@ final class SVGWebEnvironment {
     func endSequence() {
         sequence &+= 1
         initialView = nil
+        drawingViews.removeAllObjects()
+        didMountDrawing = false
         lookahead?.reset()
     }
 
@@ -123,8 +139,19 @@ final class SVGWebEnvironment {
         return WKWebView(frame: frame, configuration: configuration)
     }
 
-    func retire(_ resourceHandler: SVGResourceSchemeHandler) {
+    func retire(_ resourceHandler: SVGResourceSchemeHandler, drawing: SVGPresentationController? = nil) {
         resourceRouter.retire(resourceHandler)
+        guard let drawing, let lookahead else { return }
+        let view = drawing.canvasView.renderingView
+        guard drawingViews.contains(view), view.superview === drawing.canvasView,
+              view.url == resourceHandler.sourceURL, !view.isLoading,
+              view.backForwardList.currentItem == nil else { return }
+        drawingViews.remove(view)
+        _ = lookahead.reserve(policy: drawing.scriptPolicy, retiring: drawing) {
+            view.removeFromSuperview()
+            view.configuration.userContentController.removeAllUserScripts()
+            return view
+        }
     }
 
     func containsRoute(for resourceHandler: SVGResourceSchemeHandler) -> Bool {
@@ -142,6 +169,9 @@ final class SVGWebEnvironment {
     ) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        // Connect this ephemeral store to WebKit's network process in parallel
+        // with GPU setup. This local policy query reads no cookies or URLs.
+        configuration.websiteDataStore.httpCookieStore.getCookiePolicy { _ in }
         configuration.setURLSchemeHandler(
             resourceRouter,
             forURLScheme: SVGResourceSchemeHandler.scheme

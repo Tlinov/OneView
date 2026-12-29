@@ -33,9 +33,11 @@ struct SVGPreparedSourceTests {
         #expect(activeSource.hasAuthoredScript)
         #expect(activeSource.hasDeclarativeAnimation)
         #expect(activeSource.hasAuthoredInteraction)
+        #expect(!activeSource.canReuseWebView)
         #expect(!passiveSource.hasAuthoredScript)
         #expect(!passiveSource.hasDeclarativeAnimation)
         #expect(!passiveSource.hasAuthoredInteraction)
+        #expect(passiveSource.canReuseWebView)
     }
 
     @Test func resolvesIntrinsicGeometryFromCSSUnitsAndViewBox() throws {
@@ -95,9 +97,60 @@ struct SVGPreparedSourceTests {
             #"<rect onload="void 0"/>"#, "<script>void 0</script>",
             #"<animate attributeName="x" to="5" dur="2s"/>"#,
             "<style>rect:hover { opacity: .5 }</style>", #"<g systemLanguage="en"/>"#,
+            #"<text font-size="12">label</text>"#,
         ] {
             #expect(try !eligible(filter + addition))
         }
+    }
+
+    @Test func onlySelfContainedDrawingsCanReuseADocumentView() throws {
+        let contents = ##"""
+        <defs>
+          <linearGradient id="paint"><stop stop-color="#64d2ff"/></linearGradient>
+          <filter id="soft"><feGaussianBlur stdDeviation="3"/></filter>
+        </defs>
+        <circle fill="url(#paint)" filter="url(#soft)" r="6"/>
+        <text font-family="-apple-system" font-size="48" text-anchor="middle"><tspan>Пример</tspan></text>
+        """##
+        func eligible(_ addition: String, prologue: String = "") throws -> Bool {
+            let document = try fixture(
+                name: "drawing.svg",
+                source: prologue + #"<svg xmlns="http://www.w3.org/2000/svg">\#(contents)\#(addition)</svg>"#
+            )
+            defer { document.cleanUp() }
+            return try SVGPreparedSourceLoader.loadSynchronously(document.url).canReuseWebView
+        }
+        #expect(try eligible(""))
+        #expect(try eligible("", prologue: #"<?xml version="1.0" encoding="UTF-8"?>"#))
+        for extra in [
+            #"<use href="other.svg#shape"/>"#, #"<rect fill="url(../palette.svg#paint)"/>"#,
+            #"<image href="photo.png"/>"#, #"<rect style="fill:red"/>"#, "<script>void 0</script>",
+            #"<text onmouseover="run()"/>"#, #"<animate attributeName="r" to="8" dur="1s"/>"#,
+            "<foreignObject/>", "<style>text { fill:red }</style>", "<filter><feTurbulence/></filter>",
+            #"<g xmlns="urn:other"/>"#, #"<x:rect xmlns:x="urn:other"/>"#,
+            #"<g xmlns:xlink="urn:other"/>"#, #"<g xml:base="other.svg"/>"#,
+        ] {
+            #expect(try !eligible(extra))
+        }
+        for prologue in [
+            "<!DOCTYPE svg>", #"<?xml-stylesheet href="other.css" type="text/css"?>"#,
+            #"<?xml version="1.0" encoding="ISO-8859-1"?>"#,
+        ] {
+            #expect(try !eligible("", prologue: prologue))
+        }
+    }
+
+    @Test func largeOrWideEncodedDocumentsKeepTheSchemeLoader() throws {
+        let source = #"<svg xmlns="http://www.w3.org/2000/svg"/>"#
+        let padding = String(repeating: " ", count: 256 * 1024 - source.utf8.count)
+        let document = try fixture(name: "boundary.svg", source: source + padding)
+        defer { document.cleanUp() }
+        #expect(try SVGPreparedSourceLoader.loadSynchronously(document.url).canReuseWebView)
+        try Data((source + padding + " ").utf8).write(to: document.url, options: .atomic)
+        #expect(try !SVGPreparedSourceLoader.loadSynchronously(document.url).canReuseWebView)
+        let wide = try #require(source.data(using: .utf16))
+        try wide.write(to: document.url, options: .atomic)
+        #expect(try !SVGPreparedSourceLoader.loadSynchronously(document.url).canReuseWebView)
     }
 
     @Test func rejectsAnotherXMLRootEvenWhenTheExtensionLooksLikeSVG() throws {

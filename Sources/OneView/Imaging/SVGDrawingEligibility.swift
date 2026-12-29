@@ -1,42 +1,84 @@
 import Foundation
 
-/// An SVG rendered as an image has no script, interaction, or external resources.
-/// Only self-contained drawing elements with costly turbulence can use that mode.
-struct SVGOpeningImageEligibility {
+/// Share one allowlist for self-contained drawings. Text needs document rendering
+/// and is therefore allowed only when considering reuse of a document view.
+struct SVGDrawingEligibility {
+    private static let turbulenceName = Data("feTurbulence".utf8)
+    private static let documentType = Data("<!DOCTYPE".utf8)
+    private let checksViewReuse: Bool
     private var isSelfContained = true
     private var hasTurbulence = false
     private var sawRoot = false
 
-    var isEligible: Bool {
-        isSelfContained && hasTurbulence
+    init?(data: Data) {
+        // Keep the existing image-mode path for turbulence and let XMLParser
+        // identify its elements directly in UTF-16 and UTF-32 encodings.
+        if data.prefix(4).contains(0) || data.range(of: Self.turbulenceName) != nil {
+            checksViewReuse = false
+            return
+        }
+        // A direct UTF-8 navigation must not reinterpret a declared encoding.
+        // Keep larger documents on the streaming path and exclude DTD defaults.
+        guard data.count <= 256 * 1024, data.range(of: Self.documentType) == nil,
+              Self.usesUTF8(data) else { return nil }
+        checksViewReuse = true
     }
 
-    mutating func disqualify() {
+    var usesOpeningImage: Bool {
+        !checksViewReuse && isSelfContained && hasTurbulence
+    }
+
+    var canReuseWebView: Bool {
+        checksViewReuse && isSelfContained && sawRoot && !hasTurbulence
+    }
+
+    private static func usesUTF8(_ data: Data) -> Bool {
+        let bytes = data.dropFirst(data.starts(with: [0xEF, 0xBB, 0xBF]) ? 3 : 0)
+        // With no encoding declaration XMLParser validates UTF-8 by default.
+        guard bytes.starts(with: "<?xml".utf8) else { return true }
+        let declaration = bytes.prefix(256).prefix { $0 != 62 }
+        guard declaration.count < 256, let text = String(bytes: declaration, encoding: .utf8) else { return false }
+        let header = text.lowercased().filter { !$0.isWhitespace }
+        return !header.contains("encoding")
+            || header.contains("encoding=\"utf-8\"") || header.contains("encoding='utf-8'")
+    }
+
+    private mutating func disqualify() {
         isSelfContained = false
     }
 
-    mutating func inspect(element: String, attributes: [String: String]) {
+    mutating func inspect(name: String, localName: String, attributes: [String: String]) {
         guard isSelfContained else { return }
-        guard Self.drawingElements.contains(element) else { return disqualify() }
+        let isText = checksViewReuse && (localName == "text" || localName == "tspan")
+        guard isText || Self.drawingElements.contains(localName) else { return disqualify() }
+        if checksViewReuse {
+            guard !name.contains(":"), sawRoot || attributes["xmlns"] != nil else { return disqualify() }
+        }
         if !sawRoot {
             sawRoot = true
             if !Self.rootEffects.isDisjoint(with: attributes.keys) { return disqualify() }
         }
-        if element == "feturbulence" { hasTurbulence = true }
-        isSelfContained = attributes.allSatisfy { Self.isDrawingAttribute($0.key, value: $0.value) }
+        if localName == "feturbulence" { hasTurbulence = true }
+        isSelfContained = attributes.allSatisfy { isDrawingAttribute($0.key, value: $0.value) }
     }
 
-    private static func isDrawingAttribute(_ name: String, value: String) -> Bool {
+    private func isDrawingAttribute(_ name: String, value: String) -> Bool {
         switch name {
+        case "xmlns":
+            !checksViewReuse || value == "http://www.w3.org/2000/svg"
+        case "xmlns:xlink":
+            !checksViewReuse || value == "http://www.w3.org/1999/xlink"
+        case "font-family", "font-size", "font-weight", "font-style", "text-anchor":
+            checksViewReuse
         case "href", "xlink:href":
             value.hasPrefix("#")
         case "style":
-            isSimpleBlend(value)
+            Self.isSimpleBlend(value)
         case "fill", "stroke", "filter", "mask", "clip-path", "cursor",
              "marker", "marker-start", "marker-mid", "marker-end":
-            isLocalPaint(value)
+            Self.isLocalPaint(value)
         default:
-            drawingAttributes.contains(name)
+            Self.drawingAttributes.contains(name)
         }
     }
 
@@ -68,7 +110,7 @@ struct SVGOpeningImageEligibility {
 
     /// Unknown attributes can depend on sibling documents, CSS or system settings.
     private static let drawingAttributes: Set<String> = [
-        "xmlns", "xmlns:xlink", "id", "class", "role", "aria-label", "aria-labelledby", "xml:space",
+        "id", "class", "role", "aria-label", "aria-labelledby", "xml:space",
         "width", "height", "viewBox", "preserveAspectRatio", "version", "x", "y", "x1", "x2", "y1", "y2",
         "cx", "cy", "fx", "fy", "fr", "r", "rx", "ry", "d", "points", "pathLength", "transform",
         "opacity", "fill-opacity", "fill-rule", "stroke-opacity", "stroke-width", "stroke-linecap",

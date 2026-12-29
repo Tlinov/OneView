@@ -92,6 +92,7 @@ final class SVGCanvasView: NSView {
     /// value. Relying on a later AppKit autoresizing pass leaves WKWebView one
     /// gesture packet behind and exposes the previous surface at the edges.
     private func synchronizeNativeSurfaceGeometry(restoringDocument: Bool = false) {
+        guard webView.superview === self else { return }
         // WebKit sends integer-point view sizes to its remote process. Rounding
         // down a fractional canvas cuts off rendered pixels on Retina displays.
         // The canvas is the exact visible clip; only the native drawable extent
@@ -210,6 +211,7 @@ final class SVGCanvasView: NSView {
     }
 
     private func updateInputSurfaceVisibility() {
+        guard webView.superview === self else { return }
         let authoredDocumentOwnsInput = presentsInteractiveDocument
         inputSurface.isHidden = authoredDocumentOwnsInput
         // A passive SVG can contain hundreds of thousands of drawing nodes.
@@ -369,7 +371,7 @@ extension SVGCanvasView: ImageCanvasDocumentScaling {
         _ magnification: CGFloat,
         centeredAt _: CGPoint
     ) {
-        guard magnification.isFinite, magnification > 0 else { return }
+        guard webView.superview === self, magnification.isFinite, magnification > 0 else { return }
         requestDrawingScale(magnification)
         guard !staticDrawing.presentsZoom else { return }
         let tolerance = max(0.000_001, magnification * 0.000_001)
@@ -381,7 +383,7 @@ extension SVGCanvasView: ImageCanvasDocumentScaling {
     }
 
     func reapplyIntendedMagnification() {
-        guard !staticDrawing.presentsZoom else { return }
+        guard webView.superview === self, !staticDrawing.presentsZoom else { return }
         let magnification = intendedMagnification
         webView.setMagnification(magnification, centeredAt: .zero)
     }

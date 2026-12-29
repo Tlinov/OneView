@@ -25,8 +25,18 @@ struct SVGWebIsolation {
         preferences.isFraudulentWebsiteWarningEnabled = false
         defer { preferences.isFraudulentWebsiteWarningEnabled = previous }
 
-        let request = URLRequest(url: presentation.resourceHandler.sourceURL)
-        guard let navigation = webView.load(request) else {
+        let url = presentation.resourceHandler.sourceURL
+        // Data navigations have no back/forward entry. Preserve the exact bytes
+        // and unique origin. Other documents keep the streaming scheme handler.
+        let navigation: WKNavigation? = if presentation.source.canReuseWebView {
+            webView.load(
+                presentation.source.sourceData, mimeType: "image/svg+xml",
+                characterEncodingName: "UTF-8", baseURL: url
+            )
+        } else {
+            webView.load(URLRequest(url: url))
+        }
+        guard let navigation else {
             throw PresentationPreparationError.renderingFailed
         }
         try await waitForNavigation(navigation)

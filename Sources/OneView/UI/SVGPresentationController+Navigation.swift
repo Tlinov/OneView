@@ -11,7 +11,7 @@ extension SVGPresentationController: WKNavigationDelegate {
             WKWebpagePreferences
         ) -> Void
     ) {
-        preferences.allowsContentJavaScript = scriptPolicy.allowsJavaScript
+        preferences.allowsContentJavaScript = scriptPolicy.allowsJavaScript && !source.canReuseWebView
         guard let url = navigationAction.request.url else {
             decisionHandler(.cancel, preferences)
             return

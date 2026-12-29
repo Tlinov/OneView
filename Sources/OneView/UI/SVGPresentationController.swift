@@ -34,6 +34,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
     private var hasMounted = false
     private var refinementTask: Task<Void, Never>?
     private var isInvalidated = false
+    private var allowsViewReuse: Bool
 
     init(
         source: SVGPreparedSource,
@@ -47,6 +48,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         openingImageCache: SVGOpeningImageCache = .shared
     ) {
         self.source = source
+        allowsViewReuse = source.canReuseWebView
         self.openingImageCache = openingImageCache
         openingCacheKey = source.usesOpeningImage && openingImage == nil ? SVGOpeningImage.cacheKey(for: source) : nil
         fileURL = source.sourceURL
@@ -61,9 +63,8 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         let resourceHandler = SVGResourceSchemeHandler(source: source)
         self.resourceHandler = resourceHandler
         let webView = webEnvironment.makeWebView(
-            frame: .zero,
-            resourceHandler: resourceHandler,
-            scriptPolicy: scriptPolicy
+            frame: .zero, resourceHandler: resourceHandler,
+            scriptPolicy: scriptPolicy, forDrawing: source.canReuseWebView
         )
         self.webView = webView
         runtimeBridge = SVGRuntimeBridge(
@@ -171,12 +172,15 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         canvasView.invalidateInteractionRouting()
         webView.stopLoading()
         webView.navigationDelegate = nil
-        webEnvironment.retire(resourceHandler)
+        let reusable = allowsViewReuse && isPrepared && !hasAnimation && !hasInteractiveDocument
+        webEnvironment.retire(resourceHandler, drawing: reusable ? self : nil)
     }
 
     func revealFullDetail() {
+        guard !isInvalidated else { return }
         hasMounted = true
-        guard source.usesOpeningImage, !isInvalidated else { return }
+        if allowsViewReuse { webEnvironment.drawingDidMount(in: webView, scriptPolicy: scriptPolicy) }
+        guard source.usesOpeningImage else { return }
         canvasView.trackFittedDrawingScale()
         if canvasView.showsOpeningImage {
             guard refinementTask == nil else { return }
@@ -195,7 +199,8 @@ package final class SVGPresentationController: NSObject, ObservableObject {
     }
 
     func runtimeState() async throws -> SVGRuntimeState {
-        if canvasView.showsOpeningImage { try await prepareLiveDocument() }
+        guard !isInvalidated else { throw CancellationError() }
+        if canvasView.showsOpeningImage || source.canReuseWebView { try await prepareLiveDocument() }
         return try await runtimeBridge.state(
             deadline: readinessPolicy.documentReadyDeadline(using: readinessClock)
         )
@@ -205,18 +210,12 @@ package final class SVGPresentationController: NSObject, ObservableObject {
     /// same pair is reused when SwiftUI accepts the prepared surface, so the
     /// first remote layer tree already has the shape the window will reveal.
     @discardableResult
-    package func stageInitialViewport(
-        _ viewport: CGSize,
-        backingScale: CGFloat
-    ) -> CGSize {
+    package func stageInitialViewport(_ viewport: CGSize, backingScale: CGFloat) -> CGSize {
         guard !isPrepared, !isInvalidated,
               viewport.width > 0, viewport.height > 0
         else { return canvasView.bounds.size }
         let sourceSize = source.sourceGeometry.naturalPointSize(backingScale: backingScale)
-        let magnification = ImageDisplayGeometry.coveringMagnification(
-            imageSize: sourceSize,
-            viewport: viewport
-        )
+        let magnification = ImageDisplayGeometry.coveringMagnification(imageSize: sourceSize, viewport: viewport)
         canvasView.frame.size = CGSize(
             width: sourceSize.width * magnification,
             height: sourceSize.height * magnification
@@ -227,7 +226,10 @@ package final class SVGPresentationController: NSObject, ObservableObject {
     }
 
     package func evaluateInSVGDocument(_ expression: String) async throws -> Any? {
-        if canvasView.showsOpeningImage { try await prepareLiveDocument() }
+        guard !isInvalidated else { throw CancellationError() }
+        allowsViewReuse = false
+        try await prepareLiveDocument()
+        guard !isInvalidated else { throw CancellationError() }
         return try await runtimeBridge.evaluateInDocument(
             expression, timeout: readinessPolicy.documentReadyTimeout,
             drawingChanged: canvasView.staticDrawing.presentsZoom ? { [canvasView] in
@@ -249,10 +251,7 @@ private extension SVGPresentationController {
         try Task.checkCancellation()
         guard !isInvalidated else { throw CancellationError() }
         let navigationDeadline = readinessPolicy.navigationDeadline(using: readinessClock)
-        let isolation = try await SVGWebIsolation.prepare(
-            frameProbe: frameProbe,
-            deadline: navigationDeadline
-        )
+        let isolation = try await SVGWebIsolation.prepare(frameProbe: frameProbe, deadline: navigationDeadline)
         try navigationDeadline.check()
         try Task.checkCancellation()
         guard !isInvalidated, webEnvironment.containsRoute(for: resourceHandler) else {
@@ -303,6 +302,8 @@ private extension SVGPresentationController {
                 needsZoomPreview: openingCacheKey != nil && !canvasView.staticDrawing.hasPreview
             )
         }
+        guard !isInvalidated else { throw CancellationError() }
+        if source.canReuseWebView, webView.alphaValue == 0 { webView.alphaValue = 1 }
         isPrepared = true
         if hasMounted { cacheOpeningImage() }
     }
@@ -397,10 +398,7 @@ private extension SVGPresentationController {
             if navigationReceipt === receipt { navigationReceipt = nil }
         }
         try await withTaskCancellationHandler {
-            try await frameProbe.waitForNavigation(
-                receipt,
-                timeout: deadline.remaining()
-            )
+            try await frameProbe.waitForNavigation(receipt, timeout: deadline.remaining())
         } onCancel: {
             Task { @MainActor [weak self] in
                 self?.webView.stopLoading()
@@ -417,6 +415,7 @@ private extension SVGPresentationController {
 
 package extension SVGPresentationController {
     func webViewWebContentProcessDidTerminate(_: WKWebView) {
+        allowsViewReuse = false
         navigationReceipt?.failForWebContentTermination()
         guard isPrepared, !isInvalidated else { return }
         canvasView.staticDrawing.documentWillLoad()

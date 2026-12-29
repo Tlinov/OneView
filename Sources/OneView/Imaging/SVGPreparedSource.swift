@@ -84,6 +84,7 @@ package struct SVGPreparedSource: Equatable {
     let hasDeclarativeAnimation: Bool
     let hasAuthoredInteraction: Bool
     let usesOpeningImage: Bool
+    let canReuseWebView: Bool
 
     init(
         sourceURL: URL,
@@ -93,7 +94,8 @@ package struct SVGPreparedSource: Equatable {
         hasAuthoredScript: Bool,
         hasDeclarativeAnimation: Bool,
         hasAuthoredInteraction: Bool,
-        usesOpeningImage: Bool
+        usesOpeningImage: Bool,
+        canReuseWebView: Bool = false
     ) {
         self.sourceURL = sourceURL.standardizedFileURL
         resourceRoot = try? EmbeddedDocumentResourceRoot(self.sourceURL.deletingLastPathComponent())
@@ -107,6 +109,7 @@ package struct SVGPreparedSource: Equatable {
         self.hasDeclarativeAnimation = hasDeclarativeAnimation
         self.hasAuthoredInteraction = hasAuthoredInteraction
         self.usesOpeningImage = usesOpeningImage
+        self.canReuseWebView = canReuseWebView
     }
 }
 
@@ -194,6 +197,8 @@ enum SVGPreparedSourceLoader {
         }
 
         let size = metadata.intrinsicSize
+        let isStatic = !metadata.hasAuthoredInteraction && !metadata.hasAuthoredScript
+            && !metadata.hasDeclarativeAnimation
         return SVGPreparedSource(
             sourceURL: url,
             sourceData: data,
@@ -202,23 +207,18 @@ enum SVGPreparedSourceLoader {
             hasAuthoredScript: metadata.hasAuthoredScript,
             hasDeclarativeAnimation: metadata.hasDeclarativeAnimation,
             hasAuthoredInteraction: metadata.hasAuthoredInteraction,
-            usesOpeningImage: size.width * size.height >= 512 * 512
-                && metadata.openingImage?.isEligible == true && !metadata.hasAuthoredInteraction
-                && !metadata.hasAuthoredScript && !metadata.hasDeclarativeAnimation
+            usesOpeningImage: isStatic && size.width * size.height >= 512 * 512
+                && metadata.drawing?.usesOpeningImage == true,
+            canReuseWebView: isStatic && metadata.drawing?.canReuseWebView == true
         )
     }
 }
 
 private final class SVGMetadataParser: NSObject, XMLParserDelegate {
-    private static let turbulenceName = Data("feTurbulence".utf8)
-    private(set) var openingImage: SVGOpeningImageEligibility?
+    private(set) var drawing: SVGDrawingEligibility?
 
     init(data: Data) {
-        // Ordinary SVGs skip the per-element image-mode checks. Let XMLParser
-        // identify the elements directly for UTF-16 and UTF-32 encodings.
-        if data.prefix(4).contains(0) || data.range(of: Self.turbulenceName) != nil {
-            openingImage = SVGOpeningImageEligibility()
-        }
+        drawing = SVGDrawingEligibility(data: data)
     }
 
     private var rootAttributes: [String: String]?
@@ -228,7 +228,7 @@ private final class SVGMetadataParser: NSObject, XMLParserDelegate {
     private(set) var hasAuthoredInteraction = false
 
     func parser(_: XMLParser, foundProcessingInstructionWithTarget _: String, data _: String?) {
-        openingImage = nil
+        drawing = nil
     }
 
     var intrinsicSize: CGSize {
@@ -263,7 +263,7 @@ private final class SVGMetadataParser: NSObject, XMLParserDelegate {
         attributes attributeDict: [String: String] = [:]
     ) {
         let localName = elementName.split(separator: ":").last?.lowercased() ?? ""
-        openingImage?.inspect(element: localName, attributes: attributeDict)
+        drawing?.inspect(name: elementName, localName: localName, attributes: attributeDict)
         if rootAttributes == nil {
             isSVG = localName == "svg"
             rootAttributes = attributeDict

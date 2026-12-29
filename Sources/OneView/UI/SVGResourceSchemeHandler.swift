@@ -54,13 +54,13 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
             consumer: WebKitURLSchemeLoadConsumer(task: task)
         )
         activeLoads.register(load, for: taskID)
-        enqueue(load, taskID: taskID)
+        schedule(load, taskID: taskID)
     }
 
     @discardableResult
     func startLoad(request: URLRequest, consumer: URLSchemeLoadConsumer) -> URLSchemeLoad {
         let load = URLSchemeLoad(request: request, consumer: consumer)
-        enqueue(load, taskID: nil)
+        schedule(load, taskID: nil)
         return load
     }
 
@@ -72,22 +72,31 @@ final class SVGResourceSchemeHandler: NSObject, WKURLSchemeHandler {
         activeLoads.cancelAll()
     }
 
-    private nonisolated func enqueue(_ load: URLSchemeLoad, taskID: ObjectIdentifier?) {
+    private func schedule(_ load: URLSchemeLoad, taskID: ObjectIdentifier?) {
+        // A single resident source chunk needs no file I/O. WebKit callbacks
+        // still run in order on the main queue and can be cancelled until delivery.
+        if let url = load.request.url, isSourceDocumentURL(url), sourceData.count <= streamer.chunkSize {
+            deliver(load, taskID: taskID)
+            return
+        }
         queue.async { [weak self] in
-            guard let self else { return }
-            do {
-                guard let responseURL = load.request.url else { throw URLError(.badURL) }
-                let resource = try resource(for: responseURL)
-                try streamer.stream(
-                    resource,
-                    request: load.request,
-                    responseURL: responseURL,
-                    into: load
-                )
-                finish(taskID: taskID, load: load)
-            } catch {
-                fail(taskID: taskID, load: load, error: error)
-            }
+            self?.deliver(load, taskID: taskID)
+        }
+    }
+
+    private nonisolated func deliver(_ load: URLSchemeLoad, taskID: ObjectIdentifier?) {
+        do {
+            guard let responseURL = load.request.url else { throw URLError(.badURL) }
+            let resource = try resource(for: responseURL)
+            try streamer.stream(
+                resource,
+                request: load.request,
+                responseURL: responseURL,
+                into: load
+            )
+            finish(taskID: taskID, load: load)
+        } catch {
+            fail(taskID: taskID, load: load, error: error)
         }
     }
 

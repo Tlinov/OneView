@@ -39,7 +39,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         source: SVGPreparedSource,
         autoplay: Bool,
         scriptPolicy: SVGScriptPolicy = .isolated,
-        webEnvironment: SVGWebEnvironment = SVGWebEnvironment(),
+        webEnvironment: SVGWebEnvironment = SVGWebEnvironment(lookahead: nil),
         frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
         readinessPolicy: SVGReadinessPolicy = .production,
         readinessClock: PresentationReadinessClock = .continuous,

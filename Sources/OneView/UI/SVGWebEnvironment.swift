@@ -2,7 +2,7 @@ import AppKit
 @preconcurrency import WebKit
 
 /// Each SVG owns a fresh page. Only the ephemeral store and routing table
-/// survive handoff. A burst of opens may start one unused page ahead of time.
+/// survive handoff. A reusable environment can prepare the very first switch.
 @MainActor
 final class SVGWebEnvironment {
     private let memoryBudget: PresentationMemoryBudget
@@ -10,10 +10,14 @@ final class SVGWebEnvironment {
     private let resourceRouter: SVGResourceSchemeRouter
     private var configuration: WKWebViewConfiguration?
     private var pressureReleaseIsRegistered = false
-    private let lookahead = SVGWebViewLookahead()
+    private let lookahead: SVGWebViewLookahead?
 
-    init(memoryBudget: PresentationMemoryBudget = .shared) {
+    init(
+        memoryBudget: PresentationMemoryBudget = .shared,
+        lookahead: SVGWebViewLookahead? = SVGWebViewLookahead()
+    ) {
         self.memoryBudget = memoryBudget
+        self.lookahead = lookahead
         resourceRouter = SVGResourceSchemeRouter()
     }
 
@@ -39,7 +43,7 @@ final class SVGWebEnvironment {
         scriptPolicy: SVGScriptPolicy
     ) -> WKWebView {
         resourceRouter.register(resourceHandler)
-        if let view = lookahead.take(matching: scriptPolicy) {
+        if let view = lookahead?.take(matching: scriptPolicy) {
             view.frame = frame
             return view
         }
@@ -47,18 +51,18 @@ final class SVGWebEnvironment {
     }
 
     func navigationStarted(in view: WKWebView, scriptPolicy: SVGScriptPolicy) {
-        guard configuration?.websiteDataStore === view.configuration.websiteDataStore else { return }
+        guard let lookahead, configuration?.websiteDataStore === view.configuration.websiteDataStore else { return }
         lookahead.recordNavigation(in: view, policy: scriptPolicy) {
             freshView(frame: .zero, scriptPolicy: scriptPolicy)
         }
     }
 
     func endSequence() {
-        lookahead.reset()
+        lookahead?.reset()
     }
 
     var pendingPageID: ObjectIdentifier? {
-        lookahead.pendingPageID
+        lookahead?.pendingPageID
     }
 
     private func freshView(frame: CGRect, scriptPolicy: SVGScriptPolicy) -> WKWebView {

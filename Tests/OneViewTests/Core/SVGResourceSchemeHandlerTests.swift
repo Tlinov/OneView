@@ -5,6 +5,29 @@ import Testing
 
 @MainActor
 struct SVGResourceSchemeHandlerTests {
+    @Test func residentSourceAndByteRangesDoNotWaitForFileIO() throws {
+        let fixture = try SVGResourceFixture()
+        defer { fixture.cleanUp() }
+        let original = fixture.svgSource(marker: "resident")
+        try original.write(to: fixture.documentURL)
+        let source = try SVGPreparedSourceLoader.loadSynchronously(fixture.documentURL)
+        let queue = DispatchQueue(label: "oneview.test.blocked-file-io")
+        queue.suspend()
+        defer { queue.resume() }
+        let handler = SVGResourceSchemeHandler(source: source, chunkSize: original.count, queue: queue)
+        var request = URLRequest(url: handler.sourceURL)
+        let whole = SVGResourceConsumer()
+        handler.startLoad(request: request, consumer: whole)
+        #expect(whole.finished)
+        #expect(whole.data == original)
+        request.setValue("bytes=1-4", forHTTPHeaderField: "Range")
+        let part = SVGResourceConsumer()
+        handler.startLoad(request: request, consumer: part)
+        #expect(part.finished)
+        #expect((part.response as? HTTPURLResponse)?.statusCode == 206)
+        #expect(part.data == original.subdata(in: 1 ..< 5))
+    }
+
     @Test func sourceDocumentAlwaysServesTheExactPreparedBytes() async throws {
         let fixture = try SVGResourceFixture()
         defer { fixture.cleanUp() }

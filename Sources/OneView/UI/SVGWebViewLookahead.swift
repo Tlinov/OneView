@@ -5,14 +5,19 @@
 /// off once and never returns here, even if its navigation is cancelled.
 @MainActor
 final class SVGWebViewLookahead {
+    private struct PendingPage {
+        let view: WKWebView
+        let policy: SVGScriptPolicy
+        let expires: ContinuousClock.Instant
+    }
+
     /// Keep at most one unused process across windows, without sharing a page
     /// or extending the lifetime of the factory that owns it.
     private weak static var owner: SVGWebViewLookahead?
 
     private let idleLimit: Duration
-    private var lastStart: ContinuousClock.Instant?
     private weak var lastView: WKWebView?
-    private var pending: (view: WKWebView, policy: SVGScriptPolicy)?
+    private var pending: PendingPage?
     private var expiry: Task<Void, Never>?
 
     init(idleLimit: Duration = .seconds(5)) {
@@ -29,24 +34,21 @@ final class SVGWebViewLookahead {
 
     func recordNavigation(in view: WKWebView, policy: SVGScriptPolicy, makeView: () -> WKWebView) {
         guard lastView !== view else { return }
-        let now = ContinuousClock.now
-        let previous = lastStart
-        lastStart = now
         lastView = view
-        // A single open or a recovery of the same page predicts no further work.
-        guard let previous, now - previous < idleLimit, pending == nil else { return }
+        guard pending == nil else { return }
         Self.owner?.discard()
         Self.owner = self
         let next = makeView()
-        pending = (next, policy)
+        let expires = ContinuousClock.now.advanced(by: idleLimit)
+        pending = PendingPage(view: next, policy: policy, expires: expires)
         // Start WebContent in the isolated client world on the initial empty
         // page. This creates no navigation, document route or history entry.
         next.evaluateJavaScript("document.readyState", in: nil, in: .defaultClient) { [weak self, weak next] result in
             guard let self, let next, pending?.view === next else { return }
             if case .failure = result { discard() }
         }
-        expiry = Task { [weak self, weak next, idleLimit] in
-            try? await Task.sleep(for: idleLimit)
+        expiry = Task { [weak self, weak next] in
+            try? await Task.sleep(until: expires, clock: .continuous)
             guard !Task.isCancelled, let self, let next, pending?.view === next else { return }
             discard()
         }
@@ -55,13 +57,12 @@ final class SVGWebViewLookahead {
     func take(matching policy: SVGScriptPolicy) -> WKWebView? {
         guard let pending else { return nil }
         discard()
-        guard pending.policy == policy, let lastStart, ContinuousClock.now - lastStart < idleLimit else { return nil }
+        guard pending.policy == policy, ContinuousClock.now < pending.expires else { return nil }
         return pending.view
     }
 
     func reset() {
         discard()
-        lastStart = nil
         lastView = nil
     }
 

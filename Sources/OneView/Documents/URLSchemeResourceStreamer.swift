@@ -27,7 +27,7 @@ struct URLSchemeResource {
 /// The resource owner supplies an already-open exact file handle; this type
 /// streams that descriptor directly on a background queue, preserving inode identity.
 struct URLSchemeResourceStreamer {
-    private let chunkSize: Int
+    let chunkSize: Int
 
     init(chunkSize: Int = 256 * 1024) {
         self.chunkSize = max(1, chunkSize)
@@ -65,7 +65,8 @@ struct URLSchemeResourceStreamer {
         while offset < end {
             guard !load.isCancelled else { return }
             let next = min(offset + chunkSize, end)
-            guard load.receive(data.subdata(in: offset ..< next)) else { return }
+            let chunk = offset == 0 && next == data.count ? data : data.subdata(in: offset ..< next)
+            guard load.receive(chunk) else { return }
             offset = next
         }
     }

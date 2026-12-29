@@ -207,7 +207,7 @@ struct SVGWebEnvironmentTests {
         #expect(environment.containsRoute(for: first.handler))
     }
 
-    @Test func aBurstStartsOnlyOneUnusedPageAndHandsItOffWithoutUserState() async throws {
+    @Test func firstSwitchUsesAFreshPageWithoutUserStateAndReplenishesItOnce() async throws {
         let budget = PresentationMemoryBudget(maximumRetainedBytes: 1024, maximumTransientBytes: 1024)
         let environment = SVGWebEnvironment(memoryBudget: budget)
         let doc = try fixture(marker: "fresh", script: """
@@ -244,13 +244,9 @@ struct SVGWebEnvironmentTests {
             #expect(!view.canGoBack && !view.canGoForward)
             #expect(view.url == controller.resourceHandler.sourceURL)
             #expect(view.configuration.preferences.isFraudulentWebsiteWarningEnabled)
-            if index == 1 {
-                #expect(environment.pendingPageID == nil)
-            } else {
-                let prepared: ObjectIdentifier = try #require(environment.pendingPageID)
-                #expect(prepared != ObjectIdentifier(view))
-                reservedID = prepared
-            }
+            let prepared: ObjectIdentifier = try #require(environment.pendingPageID)
+            #expect(prepared != ObjectIdentifier(view))
+            reservedID = prepared
             if index == 3 {
                 await budget.handleMemoryPressure()
                 #expect(environment.pendingPageID == nil)
@@ -266,29 +262,26 @@ struct SVGWebEnvironmentTests {
         let view = WKWebView()
         let next = WKWebView()
         first.recordNavigation(in: view, policy: .disabled) { WKWebView() }
+        #expect(first.take(matching: .disabled) != nil)
         first.recordNavigation(in: view, policy: .disabled) { WKWebView() }
         #expect(first.pendingPageID == nil)
         first.recordNavigation(in: next, policy: .disabled) { WKWebView() }
         #expect(first.pendingPageID != nil)
-        second.recordNavigation(in: next, policy: .isolated) { WKWebView() }
         second.recordNavigation(in: view, policy: .isolated) { WKWebView() }
         #expect(first.pendingPageID == nil)
         #expect(second.pendingPageID != nil)
         #expect(second.take(matching: .disabled) == nil)
         #expect(second.take(matching: .isolated) == nil)
         second.recordNavigation(in: next, policy: .isolated) { WKWebView() }
+        #expect(second.pendingPageID != nil)
         second.reset()
-        #expect(second.pendingPageID == nil)
-        second.recordNavigation(in: view, policy: .isolated) { WKWebView() }
         #expect(second.pendingPageID == nil)
     }
 
     @Test func idleLookaheadReleasesOnlyTheUnclaimedPage() async throws {
         let sequence = SVGWebViewLookahead(idleLimit: .milliseconds(100))
         let first = WKWebView()
-        let second = WKWebView()
         sequence.recordNavigation(in: first, policy: .isolated) { WKWebView() }
-        sequence.recordNavigation(in: second, policy: .isolated) { WKWebView() }
         try #require(sequence.pendingPageID != nil)
         let deadline = ContinuousClock.now.advanced(by: .seconds(3))
         while sequence.pendingPageID != nil, ContinuousClock.now < deadline {

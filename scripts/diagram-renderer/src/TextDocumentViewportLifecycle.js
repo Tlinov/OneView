@@ -153,11 +153,18 @@ export class TextDocumentViewport {
         prepared.measureCompleted = true;
         this.clearViewportMeasureRetry(prepared);
         const scroller = this.view.scrollDOM;
-        scroller.scrollLeft = clamp(left, 0, Math.max(0, scroller.scrollWidth - scroller.clientWidth));
-        scroller.scrollTop = clamp(top, 0, Math.max(0, scroller.scrollHeight - scroller.clientHeight));
+        this.setScrollOffset(scroller, left, top);
         setTimeout(() => {
           if (this.preparedViewport !== prepared) return;
-          if (!prepared.resetsCamera) this.correctViewportCamera(prepared);
+          if (prepared.resetsCamera && top > 0) {
+            // Moving away from the top exposes virtual lines. CodeMirror may
+            // adjust scrollTop after measuring them to preserve its old anchor.
+            // Settle that layout before accepting an absolute saved position.
+            this.view.requestMeasure();
+            this.view.elementAtHeight(0);
+            if (this.preparedViewport !== prepared) return;
+            this.setScrollOffset(scroller, left, top);
+          } else if (!prepared.resetsCamera) this.correctViewportCamera(prepared);
           this.appliedViewportRevision = prepared.revision;
           this.preparedViewport = null;
           prepared.resolve({ status: "applied", ...this.viewportState() });
@@ -165,6 +172,11 @@ export class TextDocumentViewport {
       },
     };
     this.scheduleViewportMeasure(prepared, measureRequest);
+  }
+
+  setScrollOffset(scroller, left, top) {
+    scroller.scrollLeft = clamp(left, 0, Math.max(0, scroller.scrollWidth - scroller.clientWidth));
+    scroller.scrollTop = clamp(top, 0, Math.max(0, scroller.scrollHeight - scroller.clientHeight));
   }
 
   setViewportSurfaceSize(width, height) {

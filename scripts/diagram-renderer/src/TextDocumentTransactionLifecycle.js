@@ -240,6 +240,7 @@ export class TextDocumentTransactions {
   }
 
   installState(state) {
+    this.editor.viewport.discardPreparedViewport();
     this.editor.applyingNativeState = true;
     try {
       this.editor.view.setState(state);

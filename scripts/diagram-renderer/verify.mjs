@@ -77,6 +77,7 @@ await verifyLicenses()
 await verifyGeneratedFiles()
 verifyVocabularyBoundary()
 await verifyViewportSchedulingBoundary()
+await verifyStagedReadingPosition()
 verifyReferenceLabels()
 verifyFormattingCommands()
 verifyProseEditing()
@@ -260,6 +261,39 @@ function verifyVocabularyBoundary() {
     const codeMirrorPhrases = { ...vocabulary.codeMirrorPhrases, [key]: '' }
     assert.throws(() => validateVocabulary({ ...vocabulary, codeMirrorPhrases }), { code: 'invalid_vocabulary' })
   }
+}
+
+async function verifyStagedReadingPosition() {
+  const viewport = Object.create(TextDocumentViewport.prototype)
+  const rect = () => ({ top: 0, left: 0, width: 400 })
+  const scrollDOM = { getBoundingClientRect: rect, scrollTop: 0, scrollLeft: 0,
+    clientWidth: 400, scrollWidth: 400, clientHeight: 400, scrollHeight: 3000 }
+  let pending
+  viewport.view = {
+    scrollDOM, contentDOM: { getBoundingClientRect: rect, offsetWidth: 400 },
+    requestMeasure(request) { pending = request },
+    elementAtHeight() {
+      if (pending) pending.write(pending.read())
+      // The first pass shifts the old anchor, the next measures virtual lines.
+      scrollDOM.scrollTop += 51
+    },
+  }
+  viewport.viewportState = () => ({ scrollTop: scrollDOM.scrollTop })
+  const stage = resolve => {
+    const prepared = { started: true, revision: 1, resetsCamera: true, restoredScrollTop: 900,
+      measureRetryTimer: null, resolve }
+    viewport.preparedViewport = prepared
+    viewport.measurePreparedViewport(prepared)
+  }
+  const receipt = await new Promise(stage)
+  assert.equal(receipt.status, 'applied')
+  assert.equal(receipt.scrollTop, 900)
+  const interrupted = new Promise(stage)
+  viewport.discardPreparedViewport()
+  scrollDOM.scrollTop = 13
+  assert.equal((await interrupted).status, 'stale')
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(scrollDOM.scrollTop, 13)
 }
 
 async function verifyViewportSchedulingBoundary() {

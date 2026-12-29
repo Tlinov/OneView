@@ -25,7 +25,7 @@ function makeEditor() {
       state: EditorState.create({ doc: 'flowchart TD\nA --> B' }),
       setState(state) { this.state = state }, contentDOM: { blur() {} },
     },
-    viewport: { waitForDocumentLayout() {} },
+    viewport: { waitForDocumentLayout() {}, discardPreparedViewport() {} },
     context: { documentID: 'A' }, committedRevision: 12, pendingRevision: 12,
     visibleGeneration: 1, commitCount: 1, displayMode: 'automatic',
     profile: { kind: 'mermaid' }, vocabulary: emptyVocabulary,

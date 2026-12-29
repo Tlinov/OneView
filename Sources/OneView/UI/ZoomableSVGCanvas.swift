@@ -65,8 +65,9 @@ package struct ZoomableSVGCanvas: NSViewRepresentable {
         }
     }
 
-    package static func dismantleNSView(_: ImageCanvasScrollView, coordinator: Coordinator) {
+    package static func dismantleNSView(_ scrollView: ImageCanvasScrollView, coordinator: Coordinator) {
         coordinator.invalidateMount()
+        scrollView.endDocumentInteraction()
     }
 
     private func makeScrollView() -> ImageCanvasScrollView {
@@ -82,12 +83,10 @@ package struct ZoomableSVGCanvas: NSViewRepresentable {
         presentationChanged: Bool
     ) {
         configure(scrollView)
-        if scrollView.documentView !== presentation.canvasView {
-            scrollView.documentView = presentation.canvasView
-        }
+        scrollView.replaceSVGDocument(presentation.canvasView)
 
         let inputSurface = presentation.canvasView.inputSurface
-        inputSurface.singleClick = singleClick
+        inputSurface.singleClick = coordinator.whileMounted(in: scrollView, perform: singleClick)
         inputSurface.assetURL = presentation.fileURL
         inputSurface.setAccessibilityLabel(accessibilityName)
 
@@ -118,13 +117,15 @@ package struct ZoomableSVGCanvas: NSViewRepresentable {
         scrollView.updateImagePointSize(pointSize)
         if presentationChanged {
             scrollView.fitImage(viewport: fittedViewport)
+            coordinator.lastCommandID = command?.id
         }
 
         if let command, coordinator.lastCommandID != command.id {
             coordinator.lastCommandID = command.id
-            DispatchQueue.main.async { [weak scrollView] in
+            let perform = coordinator.whileMounted(in: scrollView) { [weak scrollView] in
                 scrollView?.perform(command.command)
             }
+            DispatchQueue.main.async { perform() }
         }
     }
 
@@ -160,6 +161,14 @@ package struct ZoomableSVGCanvas: NSViewRepresentable {
             receipt = nil
             sessionID = nil
             canvas = nil
+        }
+
+        func whileMounted(in scrollView: ImageCanvasScrollView, perform: @escaping () -> Void) -> () -> Void {
+            { [weak self, weak scrollView, weak receipt, weak canvas] in
+                guard let self, let receipt, self.receipt === receipt, let canvas,
+                      scrollView?.documentView === canvas else { return }
+                perform()
+            }
         }
 
         func update(

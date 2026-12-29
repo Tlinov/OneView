@@ -330,3 +330,30 @@ package final class ImageCanvasScrollView: NSScrollView, CommandScrollZoomTarget
         contentView = clipView
     }
 }
+
+extension ImageCanvasScrollView {
+    /// Retire the old camera before AppKit can lay out the next document.
+    /// A swipe which already navigated still owns its trailing momentum.
+    func endDocumentInteraction() {
+        cancelDeferredWindowZoom()
+        endMagnificationDisplayPacing()
+        magnificationGesture.reset()
+        magnificationGestureIsActive = false
+        rotationGesture.reset()
+        if !scrollGestureRouter.ownsNavigation { scrollGestureRouter.reset() }
+        (contentView as? ImageCenteringClipView)?.cancelDocumentClick()
+        setWindowTargetViewport(nil)
+    }
+
+    func replaceSVGDocument(_ canvas: SVGCanvasView) {
+        guard documentView !== canvas else { return }
+        endDocumentInteraction()
+        quarterTurns = 0
+        imagePointSize = .zero
+        magnificationMode = .fitted
+        fittedMagnification = 1
+        presentationMagnification = canvas.intendedMagnification
+        documentView = canvas
+        contentView.scroll(to: contentView.constrainBoundsRect(CGRect(origin: .zero, size: contentSize)).origin)
+    }
+}

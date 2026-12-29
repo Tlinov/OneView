@@ -3,6 +3,48 @@ import AppKit
 import Testing
 
 extension SVGWebEnvironmentTests {
+    @Test func sameSizeReplacementDropsOldInputAndAppliesTheFittedScaleAgain() async {
+        let coordinator = ZoomableSVGCanvas.Coordinator(lastCommandID: nil)
+        let scroll = ImageCanvasScrollView(frame: CGRect(x: 0, y: 0, width: 240, height: 160))
+        scroll.contentScalingMode = .documentResize
+        let first = SVGCanvasView()
+        let second = SVGCanvasView()
+        func install(_ canvas: SVGCanvasView) {
+            _ = coordinator.update(
+                scroll, canvas: canvas, sessionID: UUID(), didMount: {},
+                operation: { _ in
+                    scroll.replaceSVGDocument(canvas)
+                    scroll.updateImagePointSize(CGSize(width: 480, height: 320))
+                    scroll.fitImage()
+                }
+            )
+        }
+        install(first)
+        #expect(first.intendedMagnification == 0.5)
+        var commands = 0
+        let oldCommand = coordinator.whileMounted(in: scroll) { commands += 1 }
+        oldCommand()
+        scroll.handleMagnificationGesture(phase: .began, magnification: 0, centeredAt: nil)
+        scroll.handleMagnificationGesture(phase: .changed, magnification: 0.2, centeredAt: .zero)
+        #expect(scroll.pendingMagnificationGestureFactor > 1)
+        install(second)
+        oldCommand()
+        #expect(commands == 1)
+        #expect(!scroll.magnificationGestureIsActive)
+        #expect(scroll.magnificationDisplayLink == nil)
+        #expect(scroll.pendingMagnificationGestureFactor == 1)
+        #expect(scroll.pendingMagnificationGestureCenter == nil)
+        scroll.flushMagnificationGesture()
+        #expect(second.intendedMagnification == 0.5)
+        #expect(second.frame.size == scroll.contentSize)
+        let newCommand = coordinator.whileMounted(in: scroll) { commands += 1 }
+        newCommand()
+        ZoomableSVGCanvas.dismantleNSView(scroll, coordinator: coordinator)
+        newCommand()
+        #expect(commands == 2)
+        await drainMountQueue()
+    }
+
     @Test func svgTransfersCanvasImmediatelyAndAcknowledgesOneCompletedUpdate() async {
         let coordinator = ZoomableSVGCanvas.Coordinator(lastCommandID: nil)
         let scroll = ImageCanvasScrollView()

@@ -54,6 +54,13 @@ final class ImageCenteringClipView: NSClipView, NSGestureRecognizerDelegate {
         true
     }
 
+    func cancelDocumentClick() {
+        pendingSingleClickTask?.cancel()
+        pendingSingleClickTask = nil
+        pendingWindowDragEvent = nil
+        didDragWindow = false
+    }
+
     override func mouseDown(with event: NSEvent) {
         if event.clickCount >= 2 {
             pendingSingleClickTask?.cancel()
@@ -83,6 +90,7 @@ final class ImageCenteringClipView: NSClipView, NSGestureRecognizerDelegate {
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard pendingWindowDragEvent != nil || didDragWindow else { return }
         pendingWindowDragEvent = nil
         guard !didDragWindow else {
             didDragWindow = false

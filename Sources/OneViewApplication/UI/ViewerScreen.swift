@@ -113,8 +113,9 @@ struct ViewerScreen: View {
                 ViewerEmptyState { viewer.presentOpenPanel(inCurrentWindow: true) }
             }
         case let .presented(asset, presentation):
+            // Each format owns its session identity. SVG keeps the viewport
+            // and transfers the already prepared document on each mount.
             presentedContent(asset: asset, presentation: presentation)
-                .id(asset.presentationSessionID)
         case let .failed(asset, message):
             HorizontalMediaNavigationSurface(
                 navigate: navigateHorizontally,
@@ -174,6 +175,7 @@ struct ViewerScreen: View {
                 presentationDidMount: didMount
             )
             .background { TextSaveFailureChromeHold(presentation: presentation) }
+            .id(asset.presentationSessionID)
         case let .systemPreview(systemPreview):
             systemPreviewContent(
                 asset: asset,
@@ -232,7 +234,6 @@ struct ViewerScreen: View {
             accessibilityName: asset.name,
             presentationDidMount: presentationDidMount
         )
-        .id(asset.presentationSessionID)
     }
 
     private func pdfContent(

@@ -44,11 +44,50 @@ extension SVGWebEnvironmentTests {
         #expect(view.backForwardList.currentItem == nil)
         #expect(!view.canGoBack && !view.canGoForward)
         let state = try await replacement.evaluateInSVGDocument("""
-        [document.querySelector('rect').id, document.referrer, window.name, document.contentType].join('|')
+        [document.querySelector('rect').id, document.referrer, window.name, document.contentType,
+         Number.isFinite(window.__oneviewDrawingLoaded)].join('|')
         """)
-        #expect(state as? String == "later|||image/svg+xml")
+        #expect(state as? String == "later|||image/svg+xml|true")
         replacement.invalidate()
         #expect(environment.pendingPageID == nil)
+    }
+
+    @Test func dataDocumentRequiresContentPaintAtOrAfterItsOwnLoad() async throws {
+        let document = try fixture(marker: "paint")
+        defer { document.cleanUp() }
+        let stage = DrawingStage()
+        defer { stage.close() }
+        let controller = SVGPresentationController(source: document.source, autoplay: false)
+        defer { controller.invalidate() }
+        try await stage.prepare(controller)
+        let view = controller.canvasView.renderingView
+        let probe = WebKitFrameProbe(javaScriptStarter: { view, script, completion in
+            // Run the real inspection with deterministic timing, including a
+            // valid zero, a missing event and paint of an earlier layout.
+            let inspection = """
+            (() => {
+              const performance = {
+                getEntriesByType: () => [],
+                getEntriesByName: () => [{startTime: 3}]
+              };
+              return \(script);
+            })()
+            """
+            view.evaluateJavaScript(inspection) { value, error in
+                if let error { completion(.failure(error)) } else { completion(.success(value)) }
+            }
+        })
+        let bridge = SVGRuntimeBridge(
+            webView: view, frameProbe: probe, scriptPolicy: .isolated,
+            source: document.source, hasCachedOpeningImage: false
+        )
+        for (marker, valid) in [("undefined", false), ("4", false), ("3", true), ("0", true)] {
+            _ = try await controller.evaluateInSVGDocument("window.__oneviewDrawingLoaded = \(marker)")
+            let state = try await bridge.state(
+                deadline: SVGReadinessPolicy.production.documentReadyDeadline(using: .continuous)
+            )
+            #expect((state.paintedViewport != nil) == valid)
+        }
     }
 
     @Test func earlyInspectionCannotRunAgainstTheRetiredDocument() async throws {
@@ -95,6 +134,8 @@ extension SVGWebEnvironmentTests {
             if policy == .isolated {
                 let value = try await next.evaluateInSVGDocument("window.marker")
                 #expect(value as? String == "active")
+                let marker = try await next.evaluateInSVGDocument("typeof window.__oneviewDrawingLoaded")
+                #expect(marker as? String == "undefined")
             }
         }
     }

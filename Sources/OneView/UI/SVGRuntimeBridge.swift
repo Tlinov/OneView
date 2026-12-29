@@ -26,6 +26,7 @@ final class SVGRuntimeBridge {
     private let hasAuthoredInteraction: Bool
     private let usesOpeningImage: Bool
     private let hasCachedDrawing: Bool
+    private let isDataDocument: Bool
 
     init(
         webView: WKWebView,
@@ -37,6 +38,7 @@ final class SVGRuntimeBridge {
         self.webView = webView
         usesOpeningImage = source.usesOpeningImage && !hasCachedOpeningImage
         hasCachedDrawing = source.usesOpeningImage && hasCachedOpeningImage
+        isDataDocument = source.canReuseWebView
         self.frameProbe = frameProbe
         allowsJavaScript = scriptPolicy.allowsJavaScript
         hasAuthoredScript = source.hasAuthoredScript
@@ -48,7 +50,7 @@ final class SVGRuntimeBridge {
         }
         webView.configuration.userContentController.addUserScript(
             WKUserScript(
-                source: Self.viewportStyle(for: viewportSize),
+                source: Self.viewportStyle(for: viewportSize, recordsLoad: isDataDocument),
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: true
             )
@@ -61,7 +63,9 @@ final class SVGRuntimeBridge {
         if hasCachedDrawing { return .selfContainedDrawing }
         return try await state(
             deadline: deadline, restoringAuthoredDrawing: restoringAuthoredDrawing,
-            observeFirstPaint: canReusePaint && !hasAuthoredScript
+            // A covered view can have display callbacks suspended. Accept an
+            // existing paint or request the post-update snapshot immediately.
+            observeFirstPaint: canReusePaint && webView.alphaValue > 0 && !hasAuthoredScript
                 && !hasDeclarativeAnimation && !hasAuthoredInteraction
         )
     }
@@ -102,7 +106,7 @@ final class SVGRuntimeBridge {
 
     /// WebKit resolves percentage limits against the scaled view. Keep the root
     /// at its logical size so page magnification applies the scale only once.
-    private static func viewportStyle(for size: CGSize) -> String {
+    private static func viewportStyle(for size: CGSize, recordsLoad: Bool) -> String {
         """
         (() => {
           const svgDocument = document, svgWindow = window;
@@ -124,10 +128,20 @@ final class SVGRuntimeBridge {
             `);
             svgDocument.adoptedStyleSheets = [...svgDocument.adoptedStyleSheets, sheet];
             svgWindow.__oneviewViewportStyle = sheet;
+            \(recordsLoad ? recordDrawingLoad : "")
           }
         })()
         """
     }
+
+    /// WebKit can omit PerformanceNavigationTiming for load(data:). Capture
+    /// load on the document's own paint clock, only for script-free drawings.
+    /// A time of zero is valid on a fast load. Absence of the event is not.
+    private static let recordDrawingLoad = """
+    window.addEventListener('load', () => {
+      queueMicrotask(() => { window.__oneviewDrawingLoaded = performance.now(); });
+    }, {once: true});
+    """
 
     /// didFinish can run just before the first paint. Observe that paint in
     /// WebContent instead of immediately requesting a second bitmap render.
@@ -195,10 +209,12 @@ final class SVGRuntimeBridge {
           if (!opening && !hasAnimation && !hasInteraction && svgWindow.__oneviewViewportStyle) {
             const navigation = performance.getEntriesByType('navigation')[0];
             const paint = performance.getEntriesByName('first-contentful-paint', 'paint')[0];
-            if (navigation?.loadEventEnd > 0 && svgDocument.fonts?.status === 'loaded'
+            const loadEnd = navigation ? (navigation.loadEventEnd > 0 ? navigation.loadEventEnd : null)
+                                       : \(isDataDocument ? "svgWindow.__oneviewDrawingLoaded" : "null");
+            if (Number.isFinite(loadEnd) && svgDocument.fonts?.status === 'loaded'
                 && performance.getEntriesByType('resource').length === 0) {
               paintPending = !paint;
-              if (paint?.startTime >= navigation.loadEventEnd) {
+              if (paint?.startTime >= loadEnd) {
                 paintedViewport = \(WebKitViewportFrameReceipt.captureScript);
               }
             }

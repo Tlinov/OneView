@@ -14,16 +14,22 @@ struct NativeFrameSample: Equatable {
               bytes.count == baseline.bytes.count
         else { return true }
 
-        var changedBytes = 0
-        var accumulatedDelta = 0
-        for (current, previous) in zip(bytes, baseline.bytes) {
-            let delta = abs(Int(current) - Int(previous))
-            guard delta > 3 else { continue }
-            changedBytes += 1
-            accumulatedDelta += delta
+        guard bytes != baseline.bytes else { return false }
+        let minimum = max(bytes.count / 1024, 8)
+        return bytes.withUnsafeBytes { (current: UnsafeRawBufferPointer) in
+            baseline.bytes.withUnsafeBytes { (previous: UnsafeRawBufferPointer) in
+                var changedBytes = 0
+                var accumulatedDelta = 0
+                for index in current.indices {
+                    let delta = abs(Int(current[index]) - Int(previous[index]))
+                    guard delta > 3 else { continue }
+                    changedBytes += 1
+                    accumulatedDelta += delta
+                    if changedBytes >= minimum, accumulatedDelta >= 64 { return true }
+                }
+                return false
+            }
         }
-        return changedBytes >= max(bytes.count / 1024, 8)
-            && accumulatedDelta >= 64
     }
 }
 
@@ -33,25 +39,16 @@ struct NativeFrameSample: Equatable {
 struct StableNativeFramePolicy {
     let baseline: NativeFrameSample
     private var previous: NativeFrameSample?
-    private var stableSamples = 0
 
     init(baseline: NativeFrameSample) {
         self.baseline = baseline
     }
 
     mutating func accepts(_ sample: NativeFrameSample) -> Bool {
-        guard sample.isMeaningfullyDifferent(from: baseline) else {
-            previous = nil
-            stableSamples = 0
-            return false
-        }
-        if sample == previous {
-            stableSamples += 1
-        } else {
-            previous = sample
-            stableSamples = 1
-        }
-        return stableSamples >= 2
+        // Only a sample already proven different from the baseline can be retained.
+        if sample == previous { return true }
+        previous = sample.isMeaningfullyDifferent(from: baseline) ? sample : nil
+        return false
     }
 }
 

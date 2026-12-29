@@ -251,8 +251,9 @@ final class SystemPreviewCanvasView: NSView {
         hasStartedLoading = true
         loadingRevision &+= 1
         previewView.autostarts = false
+        // Assigning a new item already starts generation. Refresh is for
+        // changes to the contents of the same item.
         previewView.previewItem = assetURL as NSURL
-        previewView.refreshPreviewItem()
         return SystemPreviewLoadingReceipt(
             revision: loadingRevision,
             url: assetURL,
@@ -268,7 +269,6 @@ final class SystemPreviewCanvasView: NSView {
         guard hasStartedLoading else { return nil }
         loadingRevision &+= 1
         previewView.previewItem = url as NSURL
-        previewView.refreshPreviewItem()
         // The pre-item canvas is still the correct baseline. A sample taken
         // during rename can already contain the very same finished document.
         guard let previous else { return nil }

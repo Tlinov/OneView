@@ -163,6 +163,18 @@ struct SystemPreviewIntegrationTests {
         #expect(acceptsStableA)
     }
 
+    @Test func sampleNeedsBothEnoughChangedBytesAndEnoughTotalDifference() {
+        let baseline = sample(fill: 0)
+        func changed(_ bytes: [UInt8]) -> NativeFrameSample {
+            let padding = Array(repeating: UInt8(0), count: 16 - bytes.count)
+            return NativeFrameSample(pixelsWide: 2, pixelsHigh: 2, bytes: Data(bytes + padding))
+        }
+        #expect(!changed([255]).isMeaningfullyDifferent(from: baseline))
+        #expect(!changed(Array(repeating: 7, count: 9)).isMeaningfullyDifferent(from: baseline))
+        #expect(!changed([64, 4, 4, 4, 4, 4, 4, 3]).isMeaningfullyDifferent(from: baseline))
+        #expect(changed(Array(repeating: 8, count: 8)).isMeaningfullyDifferent(from: baseline))
+    }
+
     @Test func stableUniformContentDiffersFromTheBlankBaseline() {
         let baseline = sample(fill: 0)
         let white = sample(fill: 255)
@@ -196,7 +208,11 @@ struct SystemPreviewIntegrationTests {
         )
         window.contentView = host
         NativeTestApplication.order(window)
-        defer { window.orderOut(nil) }
+        defer {
+            presentation.invalidate()
+            #expect(presentation.canvasView.superview == nil)
+            window.orderOut(nil)
+        }
 
         host.mount(.systemPreview(presentation))
         try await presentation.prepare()
@@ -206,9 +222,6 @@ struct SystemPreviewIntegrationTests {
         #expect(presentation.canvasView.previewView.previewItem != nil)
         presentation.canvasView.frame.size = CGSize(width: 800, height: 560)
         #expect(presentation.canvasView.previewView.frame == presentation.canvasView.bounds)
-
-        presentation.invalidate()
-        #expect(presentation.canvasView.superview == nil)
     }
 
     private func makeWebLocation() throws -> SystemPreviewFixture {

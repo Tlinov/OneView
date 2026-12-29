@@ -37,6 +37,9 @@ enum NativeTestApplication {
     /// Ordering a fixture must not start a second event loop. AppKit's run
     /// loop changes when WebKit lays out and measures the document.
     static func order(_ window: NSWindow, asKey: Bool = false) {
+        // Swift owns the fixture through close(). AppKit's default for a
+        // standalone NSWindow would release it again when the pool drains.
+        window.isReleasedWhenClosed = false
         if !desktopEnabled {
             let application = NSApplication.shared
             guard application.activationPolicy() == .prohibited || application.setActivationPolicy(.prohibited) else {

@@ -16,13 +16,13 @@ struct NativeTestApplicationTests {
             backing: .buffered,
             defer: false
         )
-        window.isReleasedWhenClosed = false
         defer {
             window.orderOut(nil)
             window.close()
         }
 
         NativeTestApplication.present(window)
+        #expect(!window.isReleasedWhenClosed)
         let deadline = ContinuousClock.now.advanced(by: .seconds(1))
         while !application.isRunning, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(1))
@@ -49,9 +49,9 @@ struct NativeTestApplicationTests {
             contentRect: CGRect(x: 0, y: 0, width: 240, height: 160),
             styleMask: [.titled], backing: .buffered, defer: false
         )
-        window.isReleasedWhenClosed = false
         defer { window.close() }
         NativeTestApplication.order(window, asKey: true)
+        #expect(!window.isReleasedWhenClosed)
         do {
             try await NativeTestApplication.withInputFocus(in: window) {}
             Issue.record("A quiet run accepted a request for focus")

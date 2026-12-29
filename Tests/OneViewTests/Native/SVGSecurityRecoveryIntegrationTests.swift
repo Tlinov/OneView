@@ -108,6 +108,7 @@ struct SVGSourceRecoveryIntegrationTests {
             window.orderOut(nil)
             window.close()
         }
+        #expect(!window.isReleasedWhenClosed)
 
         try await presentation.prepare()
         _ = try await presentation.evaluateInSVGDocument(

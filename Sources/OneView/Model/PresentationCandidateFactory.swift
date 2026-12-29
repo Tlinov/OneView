@@ -74,6 +74,23 @@ package final class PresentationCandidateFactory {
         self.buildOverride = buildOverride
     }
 
+    private var svgEnvironment: SVGWebEnvironment {
+        if let svgWebEnvironment { return svgWebEnvironment }
+        let environment = SVGWebEnvironment(memoryBudget: sourceRepository.resourceBudget)
+        svgWebEnvironment = environment
+        return environment
+    }
+
+    @discardableResult
+    package func anticipateSVG(scriptPolicy: SVGScriptPolicy) async -> UUID? {
+        guard buildOverride == nil else { return nil }
+        return await svgEnvironment.anticipateFirstPage(scriptPolicy: scriptPolicy)
+    }
+
+    package func cancelSVGPreparation(_ reservation: UUID) {
+        svgWebEnvironment?.cancelReservation(reservation)
+    }
+
     package func makeCandidate(
         for asset: ImageAsset,
         options: PresentationCandidateOptions
@@ -140,15 +157,19 @@ private extension PresentationCandidateFactory {
         for asset: ImageAsset,
         options: PresentationCandidateOptions
     ) async throws -> PresentationCandidate {
-        let source = try await sourceRepository.takeSVG(asset.url)
+        let environment = svgEnvironment
+        async let loading = sourceRepository.takeSVG(asset.url)
+        // Overlap view construction with source I/O. With no advance notice
+        // let the document navigation itself start WebContent.
+        let reservation = await environment.reserveFirstPage(scriptPolicy: options.svgScriptPolicy)
+        defer { if let reservation { environment.cancelReservation(reservation) } }
+        let source = try await loading
         let openingImage: CGImage? = if source.usesOpeningImage {
             await SVGOpeningImageCache.shared.image(for: SVGOpeningImage.cacheKey(for: source))
         } else {
             nil
         }
         try Task.checkCancellation()
-        let environment = svgWebEnvironment ?? SVGWebEnvironment()
-        svgWebEnvironment = environment
         let controller = SVGPresentationController(
             source: source,
             autoplay: options.autoplayAnimations,

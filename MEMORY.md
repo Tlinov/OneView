@@ -83,6 +83,13 @@ builds and performance checks. This map points to the code that owns each decisi
   document, playback, script policy and recovery. Static turbulence drawings
   reuse a bounded opening frame keyed by digest and appearance. At high zoom
   WebKit renders the visible region at display density.
+- For the first SVG, the Open panel selection or an admitted adjacent SVG
+  can start WebContent and its graphics connection on one empty page. The
+  reservation has no file route or navigation. It expires on idle or pressure
+  and only a matching script policy can take it. An immediate open overlaps
+  view creation with the source read. The live document must still pass every
+  first-frame check. A new file window stages at the actual viewport before
+  attaching the SwiftUI viewer, avoiding layout of the empty screen.
 - `WebKitFrameProbe` matches navigation, script, animation-frame and snapshot
   results to the current operation and its deadline. Late callbacks cannot accept
   an abandoned presentation.

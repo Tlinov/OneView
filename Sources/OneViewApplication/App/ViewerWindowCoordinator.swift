@@ -41,8 +41,8 @@ final class ViewerWindowCoordinator {
         )
     }
 
-    func viewerWindow() -> NSWindow {
-        window ?? makeWindow()
+    func viewerWindow(prepareToOpen: Bool = false) -> NSWindow {
+        window ?? makeWindow(prepareToOpen: prepareToOpen)
     }
 
     func presentViewer() {
@@ -90,7 +90,7 @@ final class ViewerWindowCoordinator {
         }
     }
 
-    private func makeWindow() -> NSWindow {
+    private func makeWindow(prepareToOpen: Bool) -> NSWindow {
         let size = ViewerPresentationGeometryController.emptyContentSize
         let hostingView = makeViewerHostingView(frame: CGRect(origin: .zero, size: size))
         let window = ViewerWindow(
@@ -99,7 +99,7 @@ final class ViewerWindowCoordinator {
             backing: .buffered,
             defer: false
         )
-        let windowMaterial = configure(window, contentView: hostingView)
+        let windowMaterial = configure(window, contentView: hostingView, prepareToOpen: prepareToOpen)
         presentationGeometry.attach(to: window)
         self.window = window
         presentationTraceChannel?.bindWindow(window)
@@ -172,7 +172,8 @@ final class ViewerWindowCoordinator {
 
     private func configure(
         _ window: NSWindow,
-        contentView: NSView
+        contentView: NSView,
+        prepareToOpen: Bool
     ) -> ViewerWindowMaterialController {
         let material = ViewerWindowMaterialController(
             size: ViewerPresentationGeometryController.emptyContentSize
@@ -184,7 +185,13 @@ final class ViewerWindowCoordinator {
         self.preparationHostView = preparationHostView
         contentView.frame = glassContent.bounds
         contentView.autoresizingMask = [.width, .height]
-        glassContent.addSubview(contentView)
+        if prepareToOpen {
+            // Keep the staging surface at its real window size, but skip layout
+            // of an empty viewer. The first handoff still needs a mount receipt.
+            viewer.requirePresentationMountReceipts()
+        } else {
+            glassContent.addSubview(contentView)
+        }
         window.contentView = material.glassView
         window.setContentSize(ViewerPresentationGeometryController.emptyContentSize)
         window.title = "OneView"
@@ -270,13 +277,22 @@ final class ViewerWindowCoordinator {
         }
     }
 
+    private func attachHiddenHostIfNeeded() {
+        guard let host = viewerHostingView, host.superview == nil,
+              let container = windowMaterial?.contentView else { return }
+        host.frame = container.bounds
+        container.addSubview(host)
+    }
+
     private func refreshHiddenViewerHost() {
         guard let viewerHostingView else { return }
         viewerHostingView.rootView = makeViewerRootView()
+        attachHiddenHostIfNeeded()
         viewerHostingView.layoutSubtreeIfNeeded()
     }
 
     private func presentCommitted(_ window: NSWindow) {
+        attachHiddenHostIfNeeded()
         fitScheduler.cancel()
         fit(window: window, state: viewer.state, force: true)
         window.contentView?.layoutSubtreeIfNeeded()

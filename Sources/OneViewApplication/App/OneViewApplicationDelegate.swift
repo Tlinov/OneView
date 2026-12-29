@@ -145,7 +145,7 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_: Notification) {
-        let window = windowCoordinator.viewerWindow()
+        let window = windowCoordinator.viewerWindow(prepareToOpen: !pendingOpenURLs.isEmpty)
         let openedAssetID = openPendingFile()
         windowCoordinator.requestPresentation(awaiting: openedAssetID)
         showDrafts(automatic: true)
@@ -228,7 +228,7 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
         guard let first = fileURLs.first else { return }
         let referenceWindow = activeWindowCoordinator.window
         let coordinator = targetCoordinator(for: fileURLs, referenceWindow: referenceWindow)
-        _ = coordinator.viewerWindow()
+        _ = coordinator.viewerWindow(prepareToOpen: true)
         coordinator.viewer.open(fileURLs)
         coordinator.requestPresentation(awaiting: first.standardizedFileURL)
     }

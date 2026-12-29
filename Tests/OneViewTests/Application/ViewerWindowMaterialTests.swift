@@ -5,6 +5,24 @@ import Testing
 
 @MainActor
 struct ViewerWindowMaterialTests {
+    @Test func initialFileStagesAtWindowSizeWithoutLayingOutAnEmptyViewer() throws {
+        let coordinator = ViewerWindowCoordinator(
+            viewer: ViewerModel(),
+            controls: ViewerControls(),
+            presentationTraceChannel: nil
+        )
+        let window = coordinator.viewerWindow(prepareToOpen: true)
+        defer { window.close() }
+        let container = try #require(coordinator.windowMaterial?.contentView)
+        let staging = try #require(coordinator.preparationHostView)
+        #expect(staging.window === window)
+        #expect(staging.frame == container.bounds)
+        #expect(staging.frame.width > 0 && staging.frame.height > 0)
+        #expect(container.subviews.last === staging)
+        #expect(coordinator.viewerWindow() === window)
+        #expect(!window.isVisible)
+    }
+
     @Test func viewerWindowOwnsOneNativeLiquidGlassSurface() throws {
         let coordinator = ViewerWindowCoordinator(
             viewer: ViewerModel(),
@@ -20,6 +38,7 @@ struct ViewerWindowMaterialTests {
         #expect(glass.style == .regular)
         #expect(glass.contentView != nil)
         #expect(coordinator.windowMaterial?.glassView === glass)
+        #expect(glass.contentView?.subviews.last !== coordinator.preparationHostView)
     }
 
     @Test func fullScreenTransitionHasAStableSystemMaterialBeforeTheDesktopDisappears() throws {

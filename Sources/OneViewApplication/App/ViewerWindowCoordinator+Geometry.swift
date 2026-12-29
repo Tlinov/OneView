@@ -130,7 +130,7 @@ extension ViewerWindowCoordinator {
 
     func cascadeWindow(from referenceWindow: NSWindow?) {
         guard let referenceWindow else { return }
-        let targetWindow = viewerWindow()
+        let targetWindow = viewerWindow(prepareToOpen: true)
         let offset = CGPoint(x: 24, y: -24)
         var frame = targetWindow.frame
         frame.origin = CGPoint(

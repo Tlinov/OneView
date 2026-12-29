@@ -16,6 +16,7 @@ package final class NeighborPrefetchController {
     private enum FlightPhase: Equatable {
         case resolving
         case prefetching
+        case visible
     }
 
     private struct Flight {
@@ -36,6 +37,7 @@ package final class NeighborPrefetchController {
     private let resolvePlan: ResolvePlan
     private let isRetained: IsRetained?
     private let prefetchAsset: PrefetchAsset
+    private let svgAdmitted: (@MainActor () async -> Void)?
     private var flights: [URL: Flight] = [:]
     private var admissions: [URL: Admission] = [:]
     private var videoLeaseRevision: UInt64 = 0
@@ -46,19 +48,22 @@ package final class NeighborPrefetchController {
         reconcileVideoNeighborTargets: @escaping ReconcileVideoNeighborTargets = { _ in },
         resolvePlan: @escaping ResolvePlan,
         isRetained: IsRetained? = nil,
+        svgAdmitted: (@MainActor () async -> Void)? = nil,
         prefetchAsset: @escaping PrefetchAsset
     ) {
         self.memoryBudget = memoryBudget
         self.reconcileVideoNeighborTargets = reconcileVideoNeighborTargets
         self.resolvePlan = resolvePlan
         self.isRetained = isRetained
+        self.svgAdmitted = svgAdmitted
         self.prefetchAsset = prefetchAsset
     }
 
     package convenience init(
         pipeline: RasterPipeline,
         presentationResolver: PresentationResolver,
-        sourceRepository: PresentationSourceRepository
+        sourceRepository: PresentationSourceRepository,
+        svgAdmitted: (@MainActor () async -> Void)? = nil
     ) {
         self.init(
             memoryBudget: pipeline.resourceBudget,
@@ -74,6 +79,7 @@ package final class NeighborPrefetchController {
                 }
                 return await sourceRepository.hasCachedSource(asset, plan: plan, fingerprint: fingerprint)
             },
+            svgAdmitted: svgAdmitted,
             prefetchAsset: { asset, plan, workToken in
                 switch plan {
                 case .raster:
@@ -114,7 +120,7 @@ package final class NeighborPrefetchController {
 
         let targets = Set(neighbors.map(\.id))
         for (id, flight) in flights where !targets.contains(id) {
-            if id == selectedID, flight.phase == .prefetching { continue }
+            if id == selectedID, flight.phase != .resolving { continue }
             flight.task.cancel()
             flights[id] = nil
         }
@@ -170,7 +176,11 @@ package final class NeighborPrefetchController {
     /// alive so its raster/source owner can share it with the visible request.
     package func prepareVisibleLoad(of assetID: URL) {
         targetReconciliationTask?.cancel()
-        guard let flight = flights[assetID], flight.phase == .resolving else { return }
+        guard let flight = flights[assetID] else { return }
+        if flight.phase != .resolving {
+            flights[assetID]?.phase = .visible
+            return
+        }
         flight.task.cancel()
         flights[assetID] = nil
     }
@@ -196,6 +206,10 @@ package final class NeighborPrefetchController {
                         throw CancellationError()
                     }
                     guard await prefetchAsset(asset, plan, token) == .admitted else { return nil }
+                    if plan == .svg {
+                        try Task.checkCancellation()
+                        await self?.prepareSVGIfCurrent(assetID, flightID: flightID)
+                    }
                     return Admission(fingerprint: fingerprint, plan: plan)
                 }
             } catch {
@@ -212,5 +226,10 @@ package final class NeighborPrefetchController {
         guard flights[assetID]?.id == flightID else { return false }
         flights[assetID]?.phase = .prefetching
         return true
+    }
+
+    private func prepareSVGIfCurrent(_ assetID: URL, flightID: UUID) async {
+        guard let flight = flights[assetID], flight.id == flightID, flight.phase == .prefetching else { return }
+        await svgAdmitted?()
     }
 }

@@ -34,9 +34,11 @@ struct NeighborPrefetchControllerTests {
     @MainActor
     @Test func repeatedSelectionReusesAdmittedNeighbors() async throws {
         let recorder = PrefetchRecorder()
+        var admissions = 0
         let controller = NeighborPrefetchController(
             resolvePlan: { _ in .svg },
             isRetained: { asset, plan, _ in await recorder.contains(asset, plan: plan) },
+            svgAdmitted: { admissions += 1 },
             prefetchAsset: { asset, plan, _ in
                 await recorder.record(asset: asset, plan: plan)
             }
@@ -52,6 +54,7 @@ struct NeighborPrefetchControllerTests {
         try await recorder.waitForCalls(2)
         controller.prefetch(catalog: catalog, selectedIndex: 1)
         try await recorder.waitForRetentionChecks(2)
+        #expect(admissions == 2)
         #expect(await recorder.calls.map(\.plan) == [.svg, .svg])
     }
 
@@ -162,6 +165,35 @@ struct NeighborPrefetchControllerTests {
         await resolver.releaseFirstResolution()
         await resolver.waitUntilFirstResolutionReturned()
         #expect(await resolver.wasCancelled)
+    }
+
+    @MainActor
+    @Test func promotedSVGFinishesTheReadWithoutStartingSpeculativeGraphics() async throws {
+        let gate = PressureBoundNeighborResolver()
+        let recorder = PrefetchRecorder()
+        let controller = NeighborPrefetchController(
+            resolvePlan: { _ in .svg },
+            isRetained: { asset, plan, _ in await recorder.contains(asset, plan: plan) },
+            svgAdmitted: { Issue.record("The visible request owns graphics startup") },
+            prefetchAsset: { asset, plan, _ in
+                _ = await gate.resolve(asset)
+                return await recorder.record(asset: asset, plan: plan)
+            }
+        )
+        defer { withExtendedLifetime(controller) {} }
+        let catalog = [
+            ImageAsset(url: URL(fileURLWithPath: "/library/a.png")),
+            ImageAsset(url: URL(fileURLWithPath: "/library/b.svg")),
+        ]
+        controller.prefetch(catalog: catalog, selectedIndex: 0)
+        await gate.waitUntilFirstResolutionStarted()
+        controller.prepareVisibleLoad(of: catalog[1].id)
+        await gate.releaseFirstResolution()
+        await gate.waitUntilFirstResolutionReturned()
+        controller.prefetch(catalog: catalog, selectedIndex: 0)
+        try await recorder.waitForRetentionChecks(1)
+        #expect(await !gate.wasCancelled)
+        #expect(await recorder.calls.map(\.plan) == [.svg])
     }
 
     @MainActor

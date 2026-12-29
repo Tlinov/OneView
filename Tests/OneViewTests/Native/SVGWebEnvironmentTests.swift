@@ -206,7 +206,9 @@ struct SVGWebEnvironmentTests {
         #expect(nextView.configuration.websiteDataStore !== originalStore)
         #expect(environment.containsRoute(for: first.handler))
     }
+}
 
+extension SVGWebEnvironmentTests {
     @Test func firstNavigationHasPriorityAndCannotRestartAnEndedSequence() throws {
         let environment = SVGWebEnvironment()
         let doc = try fixture(marker: "initial")
@@ -217,6 +219,46 @@ struct SVGWebEnvironmentTests {
         environment.endSequence()
         environment.navigationFinished(in: view, scriptPolicy: .isolated)
         #expect(environment.pendingPageID == nil)
+    }
+
+    @Test func reservationCleanupOnlyAppliesToItsOwnUnusedPage() async throws {
+        let budget = PresentationMemoryBudget(maximumRetainedBytes: 1024, maximumTransientBytes: 1024)
+        let environment = SVGWebEnvironment(memoryBudget: budget)
+        let first = try #require(await environment.anticipateFirstPage(scriptPolicy: .isolated))
+        #expect(await environment.reserveFirstPage(scriptPolicy: .isolated) == nil)
+        environment.cancelReservation(first)
+        #expect(environment.pendingPageID == nil)
+        let second = try #require(await environment.anticipateFirstPage(scriptPolicy: .disabled))
+        let page = try #require(environment.pendingPageID)
+        environment.cancelReservation(first)
+        #expect(environment.pendingPageID == page)
+        await budget.handleMemoryPressure()
+        #expect(environment.pendingPageID == nil)
+        let third = try #require(await environment.reserveFirstPage(scriptPolicy: .isolated))
+        environment.cancelReservation(second)
+        #expect(environment.pendingPageID != nil)
+        environment.cancelReservation(third)
+        #expect(environment.pendingPageID == nil)
+    }
+
+    @Test func anUnfinishedFirstPageDoesNotStartConcurrentLookahead() throws {
+        let environment = SVGWebEnvironment()
+        let first = try fixture(marker: "abandoned")
+        let second = try fixture(marker: "visible")
+        defer {
+            first.cleanUp()
+            second.cleanUp()
+        }
+        let abandoned = environment.makeWebView(frame: .zero, resourceHandler: first.handler, scriptPolicy: .isolated)
+        environment.navigationStarted(in: abandoned, scriptPolicy: .isolated)
+        environment.retire(first.handler)
+        let view = environment.makeWebView(frame: .zero, resourceHandler: second.handler, scriptPolicy: .isolated)
+        defer { environment.retire(second.handler) }
+        environment.navigationFinished(in: abandoned, scriptPolicy: .isolated)
+        environment.navigationStarted(in: view, scriptPolicy: .isolated)
+        #expect(environment.pendingPageID == nil)
+        environment.navigationFinished(in: view, scriptPolicy: .isolated)
+        #expect(environment.pendingPageID != nil)
     }
 
     @Test func firstSwitchUsesAFreshPageWithoutUserStateAndReplenishesItOnce() async throws {
@@ -240,7 +282,9 @@ struct SVGWebEnvironmentTests {
             window.orderOut(nil)
         }
 
-        var reservedID: ObjectIdentifier?
+        let reservation = try #require(await environment.anticipateFirstPage(scriptPolicy: .isolated))
+        var reservedID = environment.pendingPageID
+        try #require(reservedID != nil)
         for index in 1 ... 3 {
             let controller = SVGPresentationController(source: doc.source, autoplay: false, webEnvironment: environment)
             defer { controller.invalidate() }
@@ -257,6 +301,8 @@ struct SVGWebEnvironmentTests {
             #expect(view.url == controller.resourceHandler.sourceURL)
             #expect(view.configuration.preferences.isFraudulentWebsiteWarningEnabled)
             let prepared: ObjectIdentifier = try #require(environment.pendingPageID)
+            environment.cancelReservation(reservation)
+            #expect(environment.pendingPageID == prepared)
             #expect(prepared != ObjectIdentifier(view))
             reservedID = prepared
             if index == 3 {

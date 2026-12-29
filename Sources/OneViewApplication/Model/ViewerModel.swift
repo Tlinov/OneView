@@ -120,7 +120,11 @@ final class ViewerModel: ObservableObject {
         neighborPrefetch = NeighborPrefetchController(
             pipeline: pipeline,
             presentationResolver: presentationResolver,
-            sourceRepository: sourceRepository
+            sourceRepository: sourceRepository,
+            svgAdmitted: { [weak candidateFactory = self.candidateFactory, weak preferences] in
+                guard let preferences else { return }
+                await candidateFactory?.anticipateSVG(scriptPolicy: preferences.svgScriptPolicy)
+            }
         )
         documentPagePrefetch = DocumentPagePrefetchController(pipeline: pipeline)
         observePreferences()

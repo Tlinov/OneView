@@ -46,7 +46,12 @@ extension ViewerModel {
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = true
-        if panel.runModal() == .OK {
+        let selection = OpenPanelSelection(viewer: self)
+        panel.delegate = selection
+        let response = panel.runModal()
+        selection.finish(opening: response == .OK)
+        panel.delegate = nil
+        if response == .OK {
             if inCurrentWindow {
                 open(panel.urls)
             } else {
@@ -165,5 +170,40 @@ extension ViewerModel {
         guard let page = pageMemory.page(for: assetID), page > 0 else { return }
         frameTargetIndex = page
         pageTargetIndex = page
+    }
+}
+
+/// Selection can precede permission to read the file. Only its advertised
+/// format is used here. The regular resolver still verifies the actual bytes.
+@MainActor
+private final class OpenPanelSelection: NSObject, NSOpenSavePanelDelegate {
+    private weak var viewer: ViewerModel?
+    private var preparation: Task<Void, Never>?
+    private var reservation: UUID?
+
+    init(viewer: ViewerModel) {
+        self.viewer = viewer
+    }
+
+    func panelSelectionDidChange(_ sender: Any?) {
+        guard let url = (sender as? NSOpenPanel)?.urls.first, url.isFileURL,
+              SupportedFormatsCatalog.definition(for: url.pathExtension)?.runtimeHint == .svg
+        else {
+            finish(opening: false)
+            return
+        }
+        guard preparation == nil else { return }
+        preparation = Task(priority: .utility) { [weak self] in
+            guard let viewer = self?.viewer, !Task.isCancelled else { return }
+            let id = await viewer.candidateFactory.anticipateSVG(scriptPolicy: viewer.preferences.svgScriptPolicy)
+            self?.reservation = id
+        }
+    }
+
+    func finish(opening: Bool) {
+        preparation?.cancel()
+        preparation = nil
+        if !opening, let reservation { viewer?.candidateFactory.cancelSVGPreparation(reservation) }
+        reservation = nil
     }
 }

@@ -10,6 +10,8 @@ final class SVGWebEnvironment {
     private let resourceRouter: SVGResourceSchemeRouter
     private var configuration: WKWebViewConfiguration?
     private weak var initialView: WKWebView?
+    private var didNavigate = false
+    private var sequence: UInt64 = 0
     private var pressureReleaseIsRegistered = false
     private let lookahead: SVGWebViewLookahead?
 
@@ -32,10 +34,37 @@ final class SVGWebEnvironment {
 
     func prepareForUse() async {
         guard !pressureReleaseIsRegistered else { return }
-        pressureReleaseIsRegistered = true
         await memoryBudget.registerPressureRelease(owner: pressureOwnerID) { [weak self] in
             await self?.releaseConfiguration()
         }
+        pressureReleaseIsRegistered = true
+    }
+
+    func reserveFirstPage(scriptPolicy: SVGScriptPolicy) async -> UUID? {
+        guard !didNavigate, initialView == nil, let lookahead, lookahead.pendingPageID == nil else { return nil }
+        let current = sequence
+        await prepareForUse()
+        guard current == sequence, !Task.isCancelled, !didNavigate, initialView == nil else { return nil }
+        return lookahead.reserve(policy: scriptPolicy) {
+            freshView(frame: .zero, scriptPolicy: scriptPolicy)
+        }
+    }
+
+    func anticipateFirstPage(scriptPolicy: SVGScriptPolicy) async -> UUID? {
+        guard let id = await reserveFirstPage(scriptPolicy: scriptPolicy) else { return nil }
+        // Both WKWebView creation and the first script submission can perform
+        // synchronous work. Give a waiting visible load a chance to take over.
+        await Task.yield()
+        guard !Task.isCancelled else {
+            cancelReservation(id)
+            return nil
+        }
+        lookahead?.startGraphics(id)
+        return id
+    }
+
+    func cancelReservation(_ id: UUID) {
+        lookahead?.cancel(id)
     }
 
     func makeWebView(
@@ -44,25 +73,22 @@ final class SVGWebEnvironment {
         scriptPolicy: SVGScriptPolicy
     ) -> WKWebView {
         resourceRouter.register(resourceHandler)
-        if let view = lookahead?.take(matching: scriptPolicy) {
-            view.frame = frame
-            return view
-        }
-        let isFirst = configuration == nil
-        let view = freshView(frame: frame, scriptPolicy: scriptPolicy)
-        if isFirst { initialView = view }
+        let view = lookahead?.take(matching: scriptPolicy) ?? freshView(frame: frame, scriptPolicy: scriptPolicy)
+        if view.frame != frame { view.frame = frame }
+        if !didNavigate { initialView = view }
         return view
     }
 
     func navigationStarted(in view: WKWebView, scriptPolicy: SVGScriptPolicy) {
         // The first page also starts the WebKit services. Give its navigation
         // priority, then overlap the next launch with first-frame confirmation.
-        guard view !== initialView else { return }
+        guard didNavigate else { return }
         prepareNextPage(for: view, scriptPolicy: scriptPolicy)
     }
 
     func navigationFinished(in view: WKWebView, scriptPolicy: SVGScriptPolicy) {
         guard view === initialView else { return }
+        didNavigate = true
         initialView = nil
         prepareNextPage(for: view, scriptPolicy: scriptPolicy)
     }
@@ -75,6 +101,7 @@ final class SVGWebEnvironment {
     }
 
     func endSequence() {
+        sequence &+= 1
         initialView = nil
         lookahead?.reset()
     }
@@ -106,6 +133,7 @@ final class SVGWebEnvironment {
 
     private func releaseConfiguration() {
         endSequence()
+        didNavigate = false
         configuration = nil
     }
 

@@ -1,18 +1,16 @@
 @preconcurrency import WebKit
 
-/// WebKit delays process launch until a page is used. During consecutive SVG
-/// opens, overlap that launch with the current navigation. A page is handed
-/// off once and never returns here, even if its navigation is cancelled.
+/// One unused page across all windows. A page is handed off once and never
+/// returns here, even if its navigation is cancelled.
 @MainActor
 final class SVGWebViewLookahead {
     private struct PendingPage {
+        let id = UUID()
         let view: WKWebView
         let policy: SVGScriptPolicy
         let expires: ContinuousClock.Instant
     }
 
-    /// Keep at most one unused process across windows, without sharing a page
-    /// or extending the lifetime of the factory that owns it.
     private weak static var owner: SVGWebViewLookahead?
 
     private let idleLimit: Duration
@@ -35,23 +33,42 @@ final class SVGWebViewLookahead {
     func recordNavigation(in view: WKWebView, policy: SVGScriptPolicy, makeView: () -> WKWebView) {
         guard lastView !== view else { return }
         lastView = view
-        guard pending == nil else { return }
+        guard let id = reserve(policy: policy, makeView: makeView) else { return }
+        // The current navigation already started the shared graphics process.
+        launch(id, script: "document.readyState")
+    }
+
+    func reserve(policy: SVGScriptPolicy, makeView: () -> WKWebView) -> UUID? {
+        guard pending == nil else { return nil }
         Self.owner?.discard()
         Self.owner = self
-        let next = makeView()
         let expires = ContinuousClock.now.advanced(by: idleLimit)
-        pending = PendingPage(view: next, policy: policy, expires: expires)
-        // Start WebContent in the isolated client world on the initial empty
-        // page. This creates no navigation, document route or history entry.
-        next.evaluateJavaScript("document.readyState", in: nil, in: .defaultClient) { [weak self, weak next] result in
-            guard let self, let next, pending?.view === next else { return }
-            if case .failure = result { discard() }
-        }
-        expiry = Task { [weak self, weak next] in
+        let page = PendingPage(view: makeView(), policy: policy, expires: expires)
+        pending = page
+        expiry = Task { [weak self, id = page.id] in
             try? await Task.sleep(until: expires, clock: .continuous)
-            guard !Task.isCancelled, let self, let next, pending?.view === next else { return }
-            discard()
+            guard !Task.isCancelled else { return }
+            self?.cancel(id)
         }
+        return page.id
+    }
+
+    func startGraphics(_ id: UUID) {
+        // WebContent only connects to the graphics process on a drawing command.
+        // Clear the smallest offscreen surface on the initial empty page. There
+        // is no navigation, document route, DOM mutation or pixel readback.
+        launch(id, script: "new OffscreenCanvas(1, 1).getContext('2d')?.clearRect(0, 0, 1, 1)")
+    }
+
+    private func launch(_ id: UUID, script: String) {
+        guard let pending, pending.id == id else { return }
+        pending.view.evaluateJavaScript(script, in: nil, in: .defaultClient) { [weak self] result in
+            if case .failure = result { self?.cancel(id) }
+        }
+    }
+
+    func cancel(_ id: UUID) {
+        if pending?.id == id { discard() }
     }
 
     func take(matching policy: SVGScriptPolicy) -> WKWebView? {

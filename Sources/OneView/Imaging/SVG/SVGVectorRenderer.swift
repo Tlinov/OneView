@@ -14,7 +14,7 @@ extension SVGVectorSource {
               pixelWidth * pixelHeight <= 8_388_608 else { return nil }
         let cost = Int(pixelWidth * pixelHeight) * 4
         // At most two additional filter buffers plus conversion and display.
-        let multiplier = definitions.values.contains { $0.name == "filter" } ? 5 : 2
+        let multiplier = definitions.values.contains { $0.name == "filter" } ? 5 : 3
         return try await budget.withReservation(cost: cost * multiplier, priority: .visible) {
             try await rasterize(width: Int(pixelWidth), height: Int(pixelHeight), backing: backing, zoom: magnification)
         }
@@ -23,20 +23,43 @@ extension SVGVectorSource {
     @concurrent
     private func rasterize(width: Int, height: Int, backing: CGFloat, zoom: CGFloat) async throws -> CGImage? {
         try Task.checkCancellation()
-        guard let context = Self.bitmap(width, height, space: Self.sRGB) else { return nil }
-        let scale = backing * zoom
-        context.translateBy(x: 0, y: CGFloat(height))
-        context.scaleBy(x: scale, y: -scale)
+        let frame = Frame(width: width, height: height, backing: backing, scale: backing * zoom)
+        let background = parallelBackground(in: frame)
+        var remaining = Self.workLimit
+        let image: CGContext
+        if background.isEmpty {
+            guard let context = Self.bitmap(width, height, space: Self.sRGB) else { return nil }
+            image = context
+        } else {
+            guard let result = try await drawBackground(background, in: frame) else { return nil }
+            image = result.context
+            remaining = result.remaining
+        }
+        prepare(image, in: frame, bottom: height)
+        guard try draw(shapes.dropFirst(background.count), in: image, frame: frame, remaining: &remaining)
+        else { return nil }
+        return image.makeImage()
+    }
+
+    static let workLimit = 32 * 1024 * 1024
+
+    func prepare(_ context: CGContext, in frame: Frame, bottom: Int) {
+        context.translateBy(x: 0, y: CGFloat(bottom))
+        context.scaleBy(x: frame.scale, y: -frame.scale)
         context.clip(to: CGRect(origin: .zero, size: size))
-        var work = 32 * 1024 * 1024
-        for shape in shapes {
+    }
+
+    func draw(
+        _ items: ArraySlice<Element>, in context: CGContext, frame: Frame, remaining: inout Int
+    ) throws -> Bool {
+        for shape in items {
             try Task.checkCancellation()
             context.saveGState()
-            let handled = paint(shape, in: context, scale: scale, backing: backing, remaining: &work)
+            let handled = paint(shape, in: context, scale: frame.scale, backing: frame.backing, remaining: &remaining)
             context.restoreGState()
-            if !handled { return nil }
+            if !handled { return false }
         }
-        return context.makeImage()
+        return true
     }
 
     static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!

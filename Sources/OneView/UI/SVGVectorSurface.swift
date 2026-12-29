@@ -19,7 +19,7 @@ final class SVGVectorSurface {
     private let source: SVGVectorSource
     private let budget: PresentationMemoryBudget
     private var opening: SVGOpeningRequest.Result?
-    private let imageView = NSImageView()
+    private let imageView = NSView()
     private var displayed: Target?
     private var worker: SharedPresentationWork<Bool>?
     private var refresh: Task<Void, Never>?
@@ -33,7 +33,11 @@ final class SVGVectorSurface {
         self.opening = opening
         self.source = source
         self.budget = budget
-        imageView.imageScaling = .scaleAxesIndependently
+        // Host the accepted CGImage directly. AppKit does not need to
+        // redraw an NSImage into a second backing store at every switch.
+        imageView.layer = CALayer()
+        imageView.wantsLayer = true
+        imageView.layer?.contentsGravity = .resize
         imageView.setAccessibilityHidden(true)
     }
 
@@ -82,7 +86,11 @@ final class SVGVectorSurface {
         let size = CGSize(
             width: CGFloat(frame.width) / target.backing, height: CGFloat(frame.height) / target.backing
         )
-        imageView.image = NSImage(cgImage: frame, size: size)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        imageView.layer?.contentsScale = target.backing
+        imageView.layer?.contents = frame
         imageView.frame = CGRect(origin: .zero, size: size)
         if imageView.superview == nil {
             canvas.addSubview(imageView, positioned: .below, relativeTo: canvas.inputSurface)
@@ -144,7 +152,7 @@ final class SVGVectorSurface {
         beginDocument()
         requestDocument = nil
         imageView.removeFromSuperview()
-        imageView.image = nil
+        imageView.layer?.contents = nil
         image = nil
         displayed = nil
     }

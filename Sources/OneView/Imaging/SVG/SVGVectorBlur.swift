@@ -34,9 +34,14 @@ extension SVGVectorSource {
         let pixelWidth = Int(rect.width)
         let pixelHeight = Int(rect.height)
         let pixels = context.width * context.height
+        // At 0 and 1 the two transfer curves are identical. A single solid
+        // fill only varies in coverage, so its premultiplied samples and
+        // blur can stay in the display space without a color conversion.
+        let endpoints = color.components?.allSatisfy { $0 == 0 || $0 == 1 } == true
+        let workingSpace = endpoints ? CGColorSpace.sRGB : CGColorSpace.linearSRGB
         guard pixelWidth <= 8192, pixelHeight <= 8192, pixelWidth * pixelHeight <= pixels,
               pixelWidth * pixelHeight <= remaining,
-              let space = CGColorSpace(name: CGColorSpace.linearSRGB),
+              let space = CGColorSpace(name: workingSpace),
               let source = bitmap(pixelWidth, pixelHeight, space: space),
               let output = bitmap(pixelWidth, pixelHeight, space: space)
         else { return false }

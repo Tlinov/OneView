@@ -1,8 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Adapts the shared OneView window, zoom, and gesture decisions to the one
-/// WebKit surface owned by `SVGPresentationController`.
+/// Adapts window, zoom and gesture decisions to the controller's SVG surface.
 package struct ZoomableSVGCanvas: NSViewRepresentable {
     @ObservedObject var presentation: SVGPresentationController
     let presentationID: MediaPresentationID
@@ -53,13 +52,21 @@ package struct ZoomableSVGCanvas: NSViewRepresentable {
     }
 
     package func updateNSView(_ scrollView: ImageCanvasScrollView, context: Context) {
-        context.coordinator.mountReceipt.update(
-            onFirstMount: {
-                presentationDidMount()
-                presentation.revealFullDetail()
-            },
-            operation: { update(scrollView, coordinator: context.coordinator) }
-        )
+        let coordinator = context.coordinator
+        let changed = coordinator.update(
+            scrollView, canvas: presentation.canvasView,
+            sessionID: presentationID.presentationSessionID,
+            didMount: presentationDidMount
+        ) { changed in
+            update(scrollView, coordinator: coordinator, presentationChanged: changed)
+        }
+        if changed {
+            presentation.revealFullDetail()
+        }
+    }
+
+    package static func dismantleNSView(_: ImageCanvasScrollView, coordinator: Coordinator) {
+        coordinator.invalidateMount()
     }
 
     private func makeScrollView() -> ImageCanvasScrollView {
@@ -71,7 +78,8 @@ package struct ZoomableSVGCanvas: NSViewRepresentable {
 
     private func update(
         _ scrollView: ImageCanvasScrollView,
-        coordinator: Coordinator
+        coordinator: Coordinator,
+        presentationChanged: Bool
     ) {
         configure(scrollView)
         if scrollView.documentView !== presentation.canvasView {
@@ -89,9 +97,6 @@ package struct ZoomableSVGCanvas: NSViewRepresentable {
                 ?? NSScreen.main?.backingScaleFactor
                 ?? 1
         )
-        let presentationChanged = coordinator.lastPresentationSessionID
-            != presentationID.presentationSessionID
-        coordinator.lastPresentationSessionID = presentationID.presentationSessionID
         if presentationChanged {
             scrollView.resetRotation()
         }
@@ -140,13 +145,49 @@ package struct ZoomableSVGCanvas: NSViewRepresentable {
         }
     }
 
+    @MainActor
     package final class Coordinator {
         var lastCommandID: UUID?
-        var lastPresentationSessionID: UUID?
-        let mountReceipt = PresentationMountReceipt()
+        private var sessionID: UUID?
+        private weak var canvas: NSView?
+        private var receipt: PresentationMountReceipt?
 
         init(lastCommandID: UUID?) {
             self.lastCommandID = lastCommandID
+        }
+
+        func invalidateMount() {
+            receipt = nil
+            sessionID = nil
+            canvas = nil
+        }
+
+        func update(
+            _ scrollView: ImageCanvasScrollView, canvas: NSView, sessionID: UUID,
+            didMount: @escaping () -> Void, operation: (Bool) -> Void
+        ) -> Bool {
+            if self.sessionID == sessionID, self.canvas === canvas {
+                operation(false)
+                return false
+            }
+            let receipt = PresentationMountReceipt()
+            self.receipt = receipt
+            self.sessionID = sessionID
+            self.canvas = canvas
+            receipt.update { operation(true) }
+            // Install the view now. Publishing the handoff must wait until
+            // SwiftUI has finished updating this hierarchy.
+            DispatchQueue.main.async { [weak self, weak scrollView, weak canvas] in
+                guard let self, self.receipt === receipt, self.sessionID == sessionID else { return }
+                guard let scrollView, let canvas, scrollView.documentView === canvas,
+                      canvas.superview === scrollView.contentView
+                else {
+                    invalidateMount()
+                    return
+                }
+                didMount()
+            }
+            return true
         }
     }
 }

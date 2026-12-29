@@ -15,7 +15,7 @@ final class SVGWebEnvironment {
     private var pressureReleaseIsRegistered = false
     private let lookahead: SVGWebViewLookahead?
     private let drawingViews = NSHashTable<WKWebView>.weakObjects()
-    private var didMountDrawing = false
+    private var didStartDrawingPair = false
 
     init(
         memoryBudget: PresentationMemoryBudget = .shared,
@@ -78,7 +78,11 @@ final class SVGWebEnvironment {
         resourceRouter.register(resourceHandler)
         let view = lookahead?.take(matching: scriptPolicy, forDrawing: forDrawing)
             ?? freshView(frame: frame, scriptPolicy: scriptPolicy)
-        if forDrawing { drawingViews.add(view) }
+        if forDrawing {
+            drawingViews.add(view)
+        } else {
+            didStartDrawingPair = false
+        }
         if view.frame != frame { view.frame = frame }
         if !didNavigate { initialView = view }
         return view
@@ -92,18 +96,14 @@ final class SVGWebEnvironment {
     }
 
     func navigationFinished(in view: WKWebView, scriptPolicy: SVGScriptPolicy) {
-        guard view === initialView else { return }
+        // Stage the second view during the first drawing's paint. A visible
+        // drawing cannot give up its renderer until its successor is ready.
+        // Subsequent handoffs supply the free view without another launch.
+        let startsPair = !didStartDrawingPair && drawingViews.contains(view)
+        guard view === initialView || startsPair else { return }
+        if startsPair { didStartDrawingPair = true }
         didNavigate = true
         initialView = nil
-        guard !drawingViews.contains(view) else { return }
-        prepareNextPage(for: view, scriptPolicy: scriptPolicy)
-    }
-
-    func drawingDidMount(in view: WKWebView, scriptPolicy: SVGScriptPolicy) {
-        // The first visible drawing needs a second view to stage its successor.
-        // After the handoff the previous view becomes the next staging surface.
-        guard !didMountDrawing, drawingViews.contains(view) else { return }
-        didMountDrawing = true
         prepareNextPage(for: view, scriptPolicy: scriptPolicy)
     }
 
@@ -118,7 +118,7 @@ final class SVGWebEnvironment {
         sequence &+= 1
         initialView = nil
         drawingViews.removeAllObjects()
-        didMountDrawing = false
+        didStartDrawingPair = false
         lookahead?.reset()
     }
 

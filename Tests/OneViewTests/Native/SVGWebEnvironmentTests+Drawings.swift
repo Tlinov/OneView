@@ -23,6 +23,8 @@ extension SVGWebEnvironmentTests {
         try await stage.prepare(#require(previous))
         oldCanvas.imageCanvasSetMagnification(2, centeredAt: .zero)
         #expect(view.magnification == 2)
+        let visible = try await stage.takePartner(first.source, in: environment)
+        defer { visible.invalidate() }
         previous?.invalidate()
         previous = nil
         #expect(!environment.containsRoute(for: route))
@@ -148,7 +150,10 @@ extension SVGWebEnvironmentTests {
         let environment = SVGWebEnvironment()
         let first = SVGPresentationController(source: document.source, autoplay: false, webEnvironment: environment)
         try await stage.prepare(first)
+        let visible = try await stage.takePartner(document.source, in: environment)
+        defer { visible.invalidate() }
         first.invalidate()
+        #expect(environment.pendingPageID == ObjectIdentifier(first.canvasView.renderingView))
         let next = SVGPresentationController(source: document.source, autoplay: false, webEnvironment: environment)
         defer { next.invalidate() }
         #expect(next.canvasView.renderingView !== first.canvasView.renderingView)
@@ -198,10 +203,24 @@ private struct DrawingStage {
         try await presentation.prepare()
     }
 
+    func takePartner(
+        _ source: SVGPreparedSource,
+        in environment: SVGWebEnvironment
+    ) async throws -> SVGPresentationController {
+        let spare = try #require(environment.pendingPageID)
+        let controller = SVGPresentationController(source: source, autoplay: false, webEnvironment: environment)
+        #expect(ObjectIdentifier(controller.canvasView.renderingView) == spare)
+        try await prepare(controller)
+        #expect(environment.pendingPageID == nil)
+        return controller
+    }
+
     func retire(_ source: SVGPreparedSource, in environment: SVGWebEnvironment) async throws -> WKWebView {
         let controller = SVGPresentationController(source: source, autoplay: false, webEnvironment: environment)
-        defer { controller.invalidate() }
         try await prepare(controller)
+        let visible = try await takePartner(source, in: environment)
+        defer { visible.invalidate() }
+        controller.invalidate()
         return controller.canvasView.renderingView
     }
 }

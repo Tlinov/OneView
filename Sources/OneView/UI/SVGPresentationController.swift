@@ -179,7 +179,6 @@ package final class SVGPresentationController: NSObject, ObservableObject {
     func revealFullDetail() {
         guard !isInvalidated else { return }
         hasMounted = true
-        if allowsViewReuse { webEnvironment.drawingDidMount(in: webView, scriptPolicy: scriptPolicy) }
         guard source.usesOpeningImage else { return }
         canvasView.trackFittedDrawingScale()
         if canvasView.showsOpeningImage {

@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import IOSurface
 
 /// One actual open command, received before its window exists. Read the
 /// selected file while AppKit builds the window. No browser, neighboring
@@ -7,7 +8,7 @@ import Foundation
 package final class SVGOpeningRequest: Sendable {
     struct Result {
         let source: SVGPreparedSource
-        let image: CGImage?
+        let image: IOSurface?
         let backing: CGFloat
     }
 
@@ -25,7 +26,7 @@ package final class SVGOpeningRequest: Sendable {
             let source = try await repository.takeSVG(url)
             try Task.checkCancellation()
             let size = source.sourceGeometry.size
-            var image: CGImage?
+            var image: IOSurface?
             let fits = size.width >= minimum.width && size.height >= minimum.height
                 && size.width <= available.width && size.height <= available.height
             if let vector = source.vector, fits {

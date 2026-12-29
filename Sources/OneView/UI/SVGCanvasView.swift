@@ -1,4 +1,5 @@
 import AppKit
+import IOSurface
 @preconcurrency import WebKit
 
 struct SVGNativeSurfaceGeometry: Equatable {
@@ -16,7 +17,7 @@ final class SVGCanvasView: NSView {
     let inputSurface = CanvasImageView()
     private(set) var installedView: WKWebView?
     let vectorSurface: SVGVectorSurface?
-    var nativeImage: CGImage? {
+    var nativeImage: IOSurface? {
         vectorSurface?.image
     }
 

@@ -98,6 +98,12 @@ extension ViewerWindowCoordinator {
         asset: ImageAsset,
         presentation: PreparedPresentation
     ) {
+        // Media canvases fit as part of the mount. Only text needs an
+        // additional fit when the document switches its layout mode.
+        guard case .text = presentation else {
+            fitScheduler.cancel()
+            return
+        }
         fitScheduler.schedule { [weak self, weak window] in
             guard let self, let window,
                   case let .presented(visibleAsset, visiblePresentation) = viewer.state,

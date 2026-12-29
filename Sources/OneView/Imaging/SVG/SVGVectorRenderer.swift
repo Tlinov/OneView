@@ -1,44 +1,78 @@
 import CoreGraphics
 import Foundation
+import IOSurface
 
 extension SVGVectorSource {
     /// The canvas bounds clip the drawing in points. Only the camera scales it.
     /// The physical raster always includes the full requested display density.
     func render(
         size: CGSize, backing: CGFloat, magnification: CGFloat, budget: PresentationMemoryBudget
-    ) async throws -> CGImage? {
+    ) async throws -> IOSurface? {
         let pixelWidth = ceil(size.width * backing)
         let pixelHeight = ceil(size.height * backing)
         guard backing == 1 || backing == 2, (0.01 ... 16).contains(magnification),
               (1 ... 8192).contains(pixelWidth), (1 ... 8192).contains(pixelHeight),
               pixelWidth * pixelHeight <= 8_388_608 else { return nil }
-        let cost = Int(pixelWidth * pixelHeight) * 4
+        let cost = Self.surfaceCost(width: Int(pixelWidth), height: Int(pixelHeight))
         // At most two additional filter buffers plus conversion and display.
-        let multiplier = definitions.values.contains { $0.name == "filter" } ? 5 : 3
-        return try await budget.withReservation(cost: cost * multiplier, priority: .visible) {
+        let temporaryFrames = definitions.values.contains { $0.name == "filter" } ? 4 : 2
+        let reserved = cost + temporaryFrames * Int(pixelWidth * pixelHeight) * 4
+        return try await budget.withReservation(cost: reserved, priority: .visible) {
             try await rasterize(width: Int(pixelWidth), height: Int(pixelHeight), backing: backing, zoom: magnification)
         }
     }
 
     @concurrent
-    private func rasterize(width: Int, height: Int, backing: CGFloat, zoom: CGFloat) async throws -> CGImage? {
+    private func rasterize(width: Int, height: Int, backing: CGFloat, zoom: CGFloat) async throws -> IOSurface? {
         try Task.checkCancellation()
         let frame = Frame(width: width, height: height, backing: backing, scale: backing * zoom)
+        guard let surface = Self.makeSurface(width: width, height: height),
+              surface.lock(options: [], seed: nil) == 0 else { return nil }
+        let rendered: Bool
+        do {
+            rendered = try await paintFrame(frame, into: surface)
+        } catch {
+            surface.unlock(options: [], seed: nil)
+            throw error
+        }
+        guard surface.unlock(options: [], seed: nil) == 0, rendered else { return nil }
+        return surface
+    }
+
+    private nonisolated(nonsending) func paintFrame(_ frame: Frame, into surface: IOSurface) async throws -> Bool {
+        guard let image = Self.destination(surface) else { return false }
         let background = parallelBackground(in: frame)
         var remaining = Self.workLimit
-        let image: CGContext
-        if background.isEmpty {
-            guard let context = Self.bitmap(width, height, space: Self.sRGB) else { return nil }
-            image = context
-        } else {
-            guard let result = try await drawBackground(background, in: frame) else { return nil }
-            image = result.context
-            remaining = result.remaining
+        var concurrentBudget = remaining
+        var foreground = shapes.dropFirst(background.count)
+        let filterLimit = frame.width * frame.height / 4
+        let concurrentFilter = background.isEmpty ? nil : foreground.first.flatMap { element in
+            planBlur(element, scale: frame.scale, pixels: filterLimit, remaining: &concurrentBudget)
         }
-        prepare(image, in: frame, bottom: height)
-        guard try draw(shapes.dropFirst(background.count), in: image, frame: frame, remaining: &remaining)
-        else { return nil }
-        return image.makeImage()
+        if let blur = concurrentFilter {
+            // The first filtered shape reads only its own source. Its two temporary
+            // buffers and scratch must fit alongside the background bands.
+            // Keep larger filters on the serial path under the same reservation.
+            async let filtered = blur.render()
+            guard let balance = try await drawBackground(background, in: frame, into: image, budget: concurrentBudget),
+                  let rendered = await filtered else { return false }
+            try Task.checkCancellation()
+            remaining = balance
+            prepare(image, in: frame, bottom: frame.height)
+            image.saveGState()
+            blur.composite(rendered, in: image)
+            image.restoreGState()
+            foreground = foreground.dropFirst()
+        } else {
+            if !background.isEmpty {
+                guard let balance = try await drawBackground(background, in: frame, into: image) else { return false }
+                remaining = balance
+            } else {
+                image.clear(CGRect(x: 0, y: 0, width: frame.width, height: frame.height))
+            }
+            prepare(image, in: frame, bottom: frame.height)
+        }
+        return try draw(foreground, in: image, frame: frame, remaining: &remaining)
     }
 
     static let workLimit = 32 * 1024 * 1024
@@ -79,19 +113,32 @@ extension SVGVectorSource {
         if shape.name == "text" {
             return Self.text(shape, in: context, scale: scale, backing: backing, remaining: &remaining)
         }
-        guard let opacity = Self.fraction(attributes["opacity"], default: 1), (0 ... 1).contains(opacity),
-              let path = Self.outline(shape), !path.isEmpty else { return false }
-        let bounds = path.boundingBoxOfPath
-        let area = bounds.width * bounds.height * scale * scale
-        guard area.isFinite, area > 0, area <= CGFloat(remaining) else { return false }
-        remaining -= Int(ceil(area))
+        if attributes["filter"] != nil {
+            let pixels = context.width * context.height
+            guard let blur = planBlur(shape, scale: scale, pixels: pixels, remaining: &remaining),
+                  let image = blur.render() else { return false }
+            blur.composite(image, in: context)
+            return true
+        }
+        return paintPath(shape, in: context, scale: scale, remaining: &remaining)
+    }
+
+    private func paintPath(
+        _ shape: Element, in context: CGContext, scale: CGFloat, remaining: inout Int
+    ) -> Bool {
+        let attributes = shape.attributes
+        guard let opacity = Self.fraction(attributes["opacity"], default: 1),
+              (0 ... 1).contains(opacity) else { return false }
         context.setAlpha(opacity)
+        guard let path = Self.outline(shape),
+              Self.charge(path, scale: scale, remaining: &remaining) else { return false }
+        let bounds = path.boundingBoxOfPath
         if let transform = attributes["transform"] {
             guard let rotation = Self.rotation(transform) else { return false }
             context.concatenate(rotation)
         }
         if let stroke = attributes["stroke"] {
-            guard opacity == 1, attributes["fill"] == "none", attributes["filter"] == nil,
+            guard opacity == 1, attributes["fill"] == "none",
                   let color = Self.color(stroke),
                   let width = Self.number(attributes["stroke-width"], default: 1), width > 0 else { return false }
             let extra = (bounds.width + bounds.height + width) * width * scale * scale
@@ -106,24 +153,38 @@ extension SVGVectorSource {
         // Element opacity applies to the isolated fill. The exact geometric
         // clip matters at fractional extrema of antialiased curves. A filter
         // already produces an isolated image with its own, larger clip.
-        let isolate = opacity < 1 && attributes["filter"] == nil
+        let isolate = opacity < 1
         if isolate {
             context.clip(to: bounds)
             context.beginTransparencyLayer(auxiliaryInfo: nil)
         }
         defer { if isolate { context.endTransparencyLayer() } }
-        return fill(shape, path: path, in: context, scale: scale, remaining: &remaining)
+        return fill(shape, path: path, in: context)
     }
 
-    private func fill(
-        _ shape: Element, path: CGPath, in context: CGContext, scale: CGFloat, remaining: inout Int
-    ) -> Bool {
+    private static func charge(_ path: CGPath, scale: CGFloat, remaining: inout Int) -> Bool {
+        guard !path.isEmpty else { return false }
+        let bounds = path.boundingBoxOfPath
+        let area = bounds.width * bounds.height * scale * scale
+        guard area.isFinite, area > 0, area <= CGFloat(remaining) else { return false }
+        remaining -= Int(ceil(area))
+        return true
+    }
+
+    private func planBlur(_ shape: Element, scale: CGFloat, pixels: Int, remaining: inout Int) -> BlurPlan? {
         let attributes = shape.attributes
-        if let reference = attributes["filter"] {
-            guard attributes["transform"] == nil, let filter = definition(reference, named: "filter"),
-                  let color = Self.color(attributes["fill"] ?? "black") else { return false }
-            return Self.blur(filter, shape: (path, color), in: context, scale: scale, remaining: &remaining)
-        }
+        guard let reference = attributes["filter"], attributes["transform"] == nil, attributes["stroke"] == nil,
+              let filter = definition(reference, named: "filter"),
+              let opacity = Self.fraction(attributes["opacity"], default: 1), (0 ... 1).contains(opacity),
+              let color = Self.color(attributes["fill"] ?? "black"), let path = Self.outline(shape),
+              Self.charge(path, scale: scale, remaining: &remaining) else { return nil }
+        return Self.planBlur(
+            filter, shape: (path, color), opacity: opacity, target: (scale, pixels), remaining: &remaining
+        )
+    }
+
+    private func fill(_ shape: Element, path: CGPath, in context: CGContext) -> Bool {
+        let attributes = shape.attributes
         context.addPath(path)
         let fill = attributes["fill"] ?? "black"
         if let color = Self.color(fill) {

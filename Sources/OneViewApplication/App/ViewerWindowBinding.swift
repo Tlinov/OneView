@@ -49,8 +49,8 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
         )
 
         viewer.$state.combineLatest(viewer.$presentationHandoff, viewer.$pendingAsset)
-            .sink { [weak viewer, weak window] state, handoff, pendingAsset in
-                window?.title = Self.windowTitle(
+            .map { [weak viewer] state, handoff, pendingAsset in
+                Self.windowTitle(
                     visibleContext: viewer?.visibleFileContext(
                         state: state,
                         presentationHandoff: handoff
@@ -58,6 +58,10 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
                     state: state,
                     pendingAsset: pendingAsset
                 )
+            }
+            .removeDuplicates()
+            .sink { [weak window] title in
+                if window?.title != title { window?.title = title }
             }
             .store(in: &observations)
 

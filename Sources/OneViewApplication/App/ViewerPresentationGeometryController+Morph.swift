@@ -71,7 +71,9 @@ extension ViewerPresentationGeometryController {
             }
             achievedFrame = targetFrame
         } else {
-            window.setFrame(targetFrame, display: true)
+            if window.frame != targetFrame {
+                window.setFrame(targetFrame, display: window.isVisible)
+            }
             achievedFrame = window.frame
         }
         zoomState = ViewerWindowZoomState(

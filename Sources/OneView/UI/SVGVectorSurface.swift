@@ -1,4 +1,5 @@
 import AppKit
+import IOSurface
 
 /// Owns the current native frame until the same document needs a browser.
 /// Resizes render from the display list again, never from an enlarged bitmap.
@@ -23,7 +24,7 @@ final class SVGVectorSurface {
     private var displayed: Target?
     private var worker: SharedPresentationWork<Bool>?
     private var refresh: Task<Void, Never>?
-    private(set) var image: CGImage?
+    private(set) var image: IOSurface?
     private(set) var enabled = true
     var requestDocument: (@MainActor () async throws -> Void)?
 
@@ -33,8 +34,8 @@ final class SVGVectorSurface {
         self.opening = opening
         self.source = source
         self.budget = budget
-        // Host the accepted CGImage directly. AppKit does not need to
-        // redraw an NSImage into a second backing store at every switch.
+        // Hand Core Animation the completed, immutable backing store.
+        // Committing this layer never needs to upload a client bitmap.
         imageView.layer = CALayer()
         imageView.wantsLayer = true
         imageView.layer?.contentsGravity = .resize
@@ -44,7 +45,16 @@ final class SVGVectorSurface {
     func prepare(in canvas: SVGCanvasView) async throws -> Bool {
         try Task.checkCancellation()
         while enabled {
-            if displayed == Target(canvas) { return true }
+            let target = Target(canvas)
+            if displayed == target { return true }
+            if let initial = opening {
+                opening = nil
+                if target.size == source.size, target.zoom == 1, target.backing == initial.backing {
+                    guard let frame = initial.image else { return false }
+                    install(frame, target: target, in: canvas)
+                    return true
+                }
+            }
             let current: SharedPresentationWork<Bool>
             if let worker, !worker.isCancelled {
                 current = worker
@@ -65,24 +75,23 @@ final class SVGVectorSurface {
 
     private func draw(in canvas: SVGCanvasView) async throws -> Bool {
         let target = Target(canvas)
-        let frame: CGImage?
-        let initial = opening
-        opening = nil
-        if let initial, target.size == source.size, target.zoom == 1, target.backing == initial.backing {
-            frame = initial.image
-        } else {
-            do {
-                frame = try await source.render(
-                    size: target.size, backing: target.backing, magnification: target.zoom, budget: budget
-                )
-            } catch PresentationMemoryError.transientLimitExceeded {
-                return false
-            }
+        let frame: IOSurface?
+        do {
+            frame = try await source.render(
+                size: target.size, backing: target.backing, magnification: target.zoom, budget: budget
+            )
+        } catch PresentationMemoryError.transientLimitExceeded {
+            return false
         }
         try Task.checkCancellation()
         guard enabled else { return false }
         guard target == Target(canvas) else { return true }
         guard let frame else { return false }
+        install(frame, target: target, in: canvas)
+        return true
+    }
+
+    private func install(_ frame: IOSurface, target: Target, in canvas: SVGCanvasView) {
         let size = CGSize(
             width: CGFloat(frame.width) / target.backing, height: CGFloat(frame.height) / target.backing
         )
@@ -97,7 +106,6 @@ final class SVGVectorSurface {
         }
         displayed = target
         image = frame
-        return true
     }
 
     func viewportChanged(in canvas: SVGCanvasView) {

@@ -10,6 +10,7 @@ final class ViewerWindowCoordinator {
     let viewer: ViewerModel
     let controls: ViewerControls
     private weak var presentationTraceChannel: PresentationTraceNavigationChannel?
+    private let presentWindow: (@MainActor (NSWindow) -> Void)?
     let presentationGeometry: ViewerPresentationGeometryController
     let fitScheduler = ViewerWindowFitScheduler()
     var textModeObservation: AnyCancellable?
@@ -31,11 +32,13 @@ final class ViewerWindowCoordinator {
     init(
         viewer: ViewerModel,
         controls: ViewerControls,
-        presentationTraceChannel: PresentationTraceNavigationChannel?
+        presentationTraceChannel: PresentationTraceNavigationChannel?,
+        presentWindow: (@MainActor (NSWindow) -> Void)? = nil
     ) {
         self.viewer = viewer
         self.controls = controls
         self.presentationTraceChannel = presentationTraceChannel
+        self.presentWindow = presentWindow
         presentationGeometry = ViewerPresentationGeometryController(
             preferences: viewer.preferences
         )
@@ -195,7 +198,6 @@ final class ViewerWindowCoordinator {
             glassContent.addSubview(contentView)
         }
         window.contentView = material.glassView
-        window.setContentSize(ViewerPresentationGeometryController.emptyContentSize)
         // ViewerWindowBinding supplies the initial title and all updates.
         window.titleVisibility = .hidden
         window.setAccessibilityIdentifier("viewer.window")
@@ -233,11 +235,12 @@ final class ViewerWindowCoordinator {
               pendingAsset?.id != pendingPresentationAssetID
         else { return }
         if pendingCandidate?.state == .committed {
+            // Lay out a new host once at the committed size. The host takes
+            // the staged canvas and its receipt clears pendingCandidate.
+            if viewerHostingView == nil, case .presented(_, .svg) = state {
+                fit(window: window, state: state, force: true)
+            }
             refreshHiddenViewerHost()
-            scheduleCommittedPresentation(
-                of: pendingPresentationAssetID,
-                in: window
-            )
             return
         }
         guard pendingCandidate == nil else { return }
@@ -264,15 +267,15 @@ final class ViewerWindowCoordinator {
         in window: NSWindow
     ) {
         presentationTask?.cancel()
+        // Combine delivers pendingCandidate from willSet. One main-actor
+        // turn is enough to observe the accepted state after publication.
         presentationTask = Task { [weak self, weak window] in
-            await Task.yield()
             guard let self, let window, !Task.isCancelled,
                   self.pendingPresentationAssetID == pendingPresentationAssetID,
                   committedAssetID(in: viewer.state) == pendingPresentationAssetID,
                   viewer.pendingAsset?.id != pendingPresentationAssetID,
                   viewer.pendingCandidate == nil
             else { return }
-            window.contentView?.layoutSubtreeIfNeeded()
             self.pendingPresentationAssetID = nil
             presentationTask = nil
             presentCommitted(window)
@@ -309,6 +312,15 @@ final class ViewerWindowCoordinator {
 
     private func present(_ window: NSWindow) {
         if window.isMiniaturized { window.deminiaturize(nil) }
+        if let presentWindow {
+            presentWindow(window)
+        } else {
+            orderFront(window)
+        }
+        windowDidBecomeActive?(self)
+    }
+
+    private func orderFront(_ window: NSWindow) {
         if presentationTraceChannel != nil {
             // The explicit profiling launch has no Launch Services foreground
             // donor. Qualify its real visible window before measuring frames.
@@ -317,7 +329,6 @@ final class ViewerWindowCoordinator {
             NSApp.activate()
         }
         window.makeKeyAndOrderFront(nil)
-        windowDidBecomeActive?(self)
     }
 }
 

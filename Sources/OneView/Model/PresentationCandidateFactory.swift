@@ -111,9 +111,9 @@ package final class PresentationCandidateFactory {
         }
 
         if let result = try await options.svgOpening?.value(for: asset.url) {
-            return try await makeSVGCandidate(for: asset, options: options, opening: result)
+            return try await makeSVGCandidate(for: asset, options: options, source: result.source, opening: result)
         }
-        let plan = try await resolver.resolve(asset.url)
+        let (plan, drawing) = try await Self.resolve(asset.url, using: resolver, sources: sourceRepository)
         try Task.checkCancellation()
         if plan != .svg { svgWebEnvironment?.endSequence() }
         switch plan {
@@ -122,7 +122,8 @@ package final class PresentationCandidateFactory {
         case .pdf:
             return try await makePDFCandidate(for: asset, options: options)
         case .svg:
-            return try await makeSVGCandidate(for: asset, options: options)
+            guard let drawing else { throw PresentationPreparationError.unreadable }
+            return try await makeSVGCandidate(for: asset, options: options, source: drawing)
         case .video:
             return try await makeVideoCandidate(for: asset, options: options)
         case let .text(format):
@@ -138,6 +139,17 @@ package final class PresentationCandidateFactory {
 }
 
 private extension PresentationCandidateFactory {
+    /// Keep the format probe and SVG read off the main actor in one trip.
+    /// A pending AppKit transaction must not delay starting the file read.
+    static func resolve(
+        _ url: URL, using resolver: isolated PresentationResolver, sources: PresentationSourceRepository
+    ) async throws -> (PresentationPlan, SVGPreparedSource?) {
+        let plan = try await resolver.resolve(url)
+        try Task.checkCancellation()
+        guard plan == .svg else { return (plan, nil) }
+        return try await (plan, sources.takeSVG(url))
+    }
+
     func makePDFCandidate(
         for asset: ImageAsset,
         options: PresentationCandidateOptions
@@ -170,12 +182,10 @@ private extension PresentationCandidateFactory {
     func makeSVGCandidate(
         for asset: ImageAsset,
         options: PresentationCandidateOptions,
+        source: SVGPreparedSource,
         opening: SVGOpeningRequest.Result? = nil
     ) async throws -> PresentationCandidate {
         let environment = svgEnvironment
-        // A self-contained vector drawing needs neither a document nor a process.
-        // Decide from the admitted snapshot before creating any WebKit objects.
-        let source = if let opening { opening.source } else { try await sourceRepository.takeSVG(asset.url) }
         let vector = source.vector.map {
             SVGVectorSurface(source: $0, budget: sourceRepository.resourceBudget, opening: opening)
         }

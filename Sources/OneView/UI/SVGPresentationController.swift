@@ -18,7 +18,9 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         canvasView.renderingView
     }
 
-    let resourceHandler: SVGResourceSchemeHandler
+    // Nothing needs a document URL, resource queue or streamer until a
+    // drawing actually enters the browser.
+    private(set) lazy var resourceHandler = SVGResourceSchemeHandler(source: source)
     let webEnvironment: SVGWebEnvironment
     let scriptPolicy: SVGScriptPolicy
     let frameProbe: WebKitFrameProbe
@@ -68,8 +70,6 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         isPlaying = autoplay && openingImage == nil
         hasAnimation = false
         hasInteractiveDocument = false
-        let resourceHandler = SVGResourceSchemeHandler(source: source)
-        self.resourceHandler = resourceHandler
         hasCachedOpeningImage = openingImage != nil
         canvasView = SVGCanvasView(vectorSurface: vectorSurface, frameProbe: frameProbe, policy: readinessPolicy)
         super.init()
@@ -103,7 +103,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         }
 
         canvasView.frame.size = source.sourceGeometry.size
-        canvasView.layoutSubtreeIfNeeded()
+        if vectorSurface == nil { canvasView.layoutSubtreeIfNeeded() }
 
         canvasView.inputSurface.assetURL = fileURL
         canvasView.inputSurface.copyToPasteboard = { [weak self] pasteboard in

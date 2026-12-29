@@ -1,5 +1,6 @@
 import AppKit
 @testable import OneView
+import OneViewTestSupport
 import Testing
 @preconcurrency import WebKit
 
@@ -100,6 +101,8 @@ extension SVGWebEnvironmentTests {
         }
         try await svg.prepare()
         let last = try #require(canvas.nativeImage)
+        #expect(last !== first)
+        #expect(try pixel(first) == [255, 0, 0, 255])
         #expect(last.width == first.width * 2)
         #expect(last.height == first.height * 2)
         #expect(try pixel(last) == [255, 0, 0, 255])
@@ -108,6 +111,7 @@ extension SVGWebEnvironmentTests {
         await Task.yield()
         #expect(canvas.nativeImage == nil)
         #expect(canvas.installedView == nil)
+        #expect(try pixel(last) == [255, 0, 0, 255])
         #expect(!environment.containsRoute(for: svg.resourceHandler))
         await #expect(throws: CancellationError.self) { try await svg.prepare() }
     }
@@ -158,7 +162,8 @@ extension SVGWebEnvironmentTests {
         }
     }
 
-    private func pixel(_ image: CGImage) throws -> [UInt8] {
+    private func pixel(_ surface: IOSurface) throws -> [UInt8] {
+        let image = try #require(surfacePixels(surface))
         let data = try #require(image.dataProvider?.data)
         let offset = image.bytesPerRow * (image.height / 2) + (image.width / 2) * 4
         let bytes = try #require(CFDataGetBytePtr(data))

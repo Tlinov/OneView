@@ -28,8 +28,8 @@ extension SVGVectorSource {
     }
 
     nonisolated(nonsending) func drawBackground(
-        _ items: ArraySlice<Element>, in frame: Frame
-    ) async throws -> (context: CGContext, remaining: Int)? {
+        _ items: ArraySlice<Element>, in frame: Frame, into context: CGContext, budget: Int = Self.workLimit
+    ) async throws -> Int? {
         // Keep the dither pattern aligned across bands. Limit task count even
         // on a large display and use the exact same transform within each band.
         let count = min(6, max(2, frame.width * frame.height / (224 * 1024)))
@@ -43,15 +43,14 @@ extension SVGVectorSource {
                     prepare(context, in: frame, bottom: bottom)
                     // Each band charges the full, unclipped geometry, so all
                     // return the same balance for the remaining foreground.
-                    var remaining = Self.workLimit
+                    var remaining = budget
                     guard try draw(items, in: context, frame: frame, remaining: &remaining),
                           let image = context.makeImage() else { return nil }
                     return Band(top: top, image: image, remaining: remaining)
                 }
             }
-            guard let context = Self.bitmap(frame.width, frame.height, space: Self.sRGB) else { return nil }
             context.setBlendMode(.copy)
-            var remaining = Self.workLimit
+            var remaining = budget
             for try await part in group {
                 guard let part else {
                     group.cancelAll()
@@ -64,7 +63,7 @@ extension SVGVectorSource {
                 remaining = part.remaining
             }
             context.setBlendMode(.normal)
-            return (context, remaining)
+            return remaining
         }
     }
 }

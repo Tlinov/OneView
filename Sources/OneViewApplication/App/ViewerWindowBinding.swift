@@ -24,7 +24,7 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
         viewer: ViewerModel,
         window: NSWindow,
         windowMaterial: ViewerWindowMaterialController,
-        hostingView: NSView,
+        hostingView: NSView?,
         mountPending: @escaping (PresentationCandidate?) -> Void,
         stateDidChange: @escaping (ViewerModel.State) -> Void,
         presentationStateDidChange: @escaping PresentationStateDidChange,
@@ -70,7 +70,7 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
         )
         bindChrome(to: window)
         bindFullScreen(to: window, material: windowMaterial)
-        bindAccessibility(to: hostingView)
+        if let hostingView { bindAccessibility(to: hostingView) }
     }
 
     private func bindPresentationState(
@@ -216,7 +216,7 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
         applyWindowButtonsVisibility(viewer.showsWindowButtons, to: window, animated: false)
     }
 
-    private func bindAccessibility(to hostingView: NSView) {
+    func bindAccessibility(to hostingView: NSView) {
         viewer.$state.combineLatest(
             viewer.$presentationHandoff,
             viewer.$pendingAsset,

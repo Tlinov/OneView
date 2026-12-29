@@ -20,6 +20,7 @@ package struct PresentationCandidateOptions {
     package var rasterSourceGeometryOverride: ImageSourceGeometry?
     package var autoplayAnimations = true
     package var autoplayVideos = false
+    package var svgOpening: SVGOpeningRequest?
     package var svgScriptPolicy = SVGScriptPolicy.isolated
     package var textAllowsEditing = true
     package var textViewMode = TextDocumentViewMode.automatic
@@ -81,6 +82,16 @@ package final class PresentationCandidateFactory {
         return environment
     }
 
+    package func beginSVGOpening(
+        _ url: URL, backing: CGFloat, available: CGSize, minimum: CGSize
+    ) -> SVGOpeningRequest? {
+        guard buildOverride == nil, url.isFileURL, url.pathExtension.lowercased() == "svg" else { return nil }
+        return SVGOpeningRequest(
+            url: url.standardizedFileURL, resolver: resolver, repository: sourceRepository,
+            backing: backing, available: available, minimum: minimum
+        )
+    }
+
     @discardableResult
     package func anticipateSVG(scriptPolicy: SVGScriptPolicy) async -> UUID? {
         guard buildOverride == nil else { return nil }
@@ -99,6 +110,9 @@ package final class PresentationCandidateFactory {
             return try await buildOverride(asset, options)
         }
 
+        if let result = try await options.svgOpening?.value(for: asset.url) {
+            return try await makeSVGCandidate(for: asset, options: options, opening: result)
+        }
         let plan = try await resolver.resolve(asset.url)
         try Task.checkCancellation()
         if plan != .svg { svgWebEnvironment?.endSequence() }
@@ -155,15 +169,16 @@ private extension PresentationCandidateFactory {
 
     func makeSVGCandidate(
         for asset: ImageAsset,
-        options: PresentationCandidateOptions
+        options: PresentationCandidateOptions,
+        opening: SVGOpeningRequest.Result? = nil
     ) async throws -> PresentationCandidate {
         let environment = svgEnvironment
-        async let loading = sourceRepository.takeSVG(asset.url)
-        // Overlap view construction with source I/O. With no advance notice
-        // let the document navigation itself start WebContent.
-        let reservation = await environment.reserveFirstPage(scriptPolicy: options.svgScriptPolicy)
-        defer { if let reservation { environment.cancelReservation(reservation) } }
-        let source = try await loading
+        // A self-contained vector drawing needs neither a document nor a process.
+        // Decide from the admitted snapshot before creating any WebKit objects.
+        let source = if let opening { opening.source } else { try await sourceRepository.takeSVG(asset.url) }
+        let vector = source.vector.map {
+            SVGVectorSurface(source: $0, budget: sourceRepository.resourceBudget, opening: opening)
+        }
         let openingImage: CGImage? = if source.usesOpeningImage {
             await SVGOpeningImageCache.shared.image(for: SVGOpeningImage.cacheKey(for: source))
         } else {
@@ -175,7 +190,8 @@ private extension PresentationCandidateFactory {
             autoplay: options.autoplayAnimations,
             scriptPolicy: options.svgScriptPolicy,
             webEnvironment: environment,
-            openingImage: openingImage
+            openingImage: openingImage,
+            vectorSurface: vector
         )
         let sessionFailure = options.sessionFailure
         controller.onSessionFailure { [weak controller] error in

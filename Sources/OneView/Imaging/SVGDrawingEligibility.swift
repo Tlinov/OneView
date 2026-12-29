@@ -10,7 +10,7 @@ struct SVGDrawingEligibility {
     private var hasTurbulence = false
     private var sawRoot = false
 
-    init?(data: Data) {
+    init?(data: Data, allowsDirectData: Bool) {
         // Keep the existing image-mode path for turbulence and let XMLParser
         // identify its elements directly in UTF-16 and UTF-32 encodings.
         if data.prefix(4).contains(0) || data.range(of: Self.turbulenceName) != nil {
@@ -19,8 +19,7 @@ struct SVGDrawingEligibility {
         }
         // A direct UTF-8 navigation must not reinterpret a declared encoding.
         // Keep larger documents on the streaming path and exclude DTD defaults.
-        guard data.count <= 256 * 1024, data.range(of: Self.documentType) == nil,
-              Self.usesUTF8(data) else { return nil }
+        guard data.count <= 256 * 1024, allowsDirectData else { return nil }
         checksViewReuse = true
     }
 
@@ -30,6 +29,10 @@ struct SVGDrawingEligibility {
 
     var canReuseWebView: Bool {
         checksViewReuse && isSelfContained && sawRoot && !hasTurbulence
+    }
+
+    static func allowsDirectData(_ data: Data) -> Bool {
+        !data.prefix(4).contains(0) && usesUTF8(data) && data.range(of: documentType) == nil
     }
 
     private static func usesUTF8(_ data: Data) -> Bool {

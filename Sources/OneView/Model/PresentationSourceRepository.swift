@@ -81,7 +81,7 @@ package actor PresentationSourceRepository {
             case let .pdf(metadata):
                 metadata.byteCost
             case let .svg(document):
-                max(document.sourceData.count, 1)
+                max(document.sourceData.count, 1) + (document.vector?.byteCost ?? 0)
             case .video:
                 nil
             case let .text(document):

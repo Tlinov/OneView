@@ -14,26 +14,33 @@ package final class SVGPresentationController: NSObject, ObservableObject {
 
     let canvasView: SVGCanvasView
 
-    private let webView: WKWebView
+    var webView: WKWebView {
+        canvasView.renderingView
+    }
+
     let resourceHandler: SVGResourceSchemeHandler
-    private let webEnvironment: SVGWebEnvironment
+    let webEnvironment: SVGWebEnvironment
     let scriptPolicy: SVGScriptPolicy
-    private let frameProbe: WebKitFrameProbe
+    let frameProbe: WebKitFrameProbe
     private let readinessPolicy: SVGReadinessPolicy
     private let readinessClock: PresentationReadinessClock
-    private let runtimeBridge: SVGRuntimeBridge
+    private let hasCachedOpeningImage: Bool
+    private lazy var runtimeBridge = SVGRuntimeBridge(
+        webView: webView, frameProbe: frameProbe, scriptPolicy: scriptPolicy, source: source,
+        hasCachedOpeningImage: hasCachedOpeningImage
+    )
     private var preparationTask: SharedPresentationWork<Void>?
     private var recoveryTask: Task<Void, Never>?
     private var recoveryRevision: UInt64 = 0
     private var sessionFailureHandler: SessionFailureHandler?
     private var terminalSessionFailure: Error?
-    private(set) var navigationReceipt: WebKitFrameProbe.NavigationReceipt?
+    var navigationReceipt: WebKitFrameProbe.NavigationReceipt?
     private let openingImageCache: SVGOpeningImageCache
     private let openingCacheKey: String?
-    private var isPrepared = false
+    private(set) var isPrepared = false
     private var hasMounted = false
     private var refinementTask: Task<Void, Never>?
-    private var isInvalidated = false
+    private(set) var isInvalidated = false
     private var allowsViewReuse: Bool
 
     init(
@@ -45,7 +52,8 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         readinessPolicy: SVGReadinessPolicy = .production,
         readinessClock: PresentationReadinessClock = .continuous,
         openingImage: CGImage? = nil,
-        openingImageCache: SVGOpeningImageCache = .shared
+        openingImageCache: SVGOpeningImageCache = .shared,
+        vectorSurface: SVGVectorSurface? = nil
     ) {
         self.source = source
         allowsViewReuse = source.canReuseWebView
@@ -62,20 +70,14 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         hasInteractiveDocument = false
         let resourceHandler = SVGResourceSchemeHandler(source: source)
         self.resourceHandler = resourceHandler
-        let webView = webEnvironment.makeWebView(
-            frame: .zero, resourceHandler: resourceHandler,
-            scriptPolicy: scriptPolicy, forDrawing: source.canReuseWebView
-        )
-        self.webView = webView
-        runtimeBridge = SVGRuntimeBridge(
-            webView: webView,
-            frameProbe: frameProbe,
-            scriptPolicy: scriptPolicy,
-            source: source,
-            hasCachedOpeningImage: openingImage != nil
-        )
-        canvasView = SVGCanvasView(webView: webView, frameProbe: frameProbe, policy: readinessPolicy)
+        hasCachedOpeningImage = openingImage != nil
+        canvasView = SVGCanvasView(vectorSurface: vectorSurface, frameProbe: frameProbe, policy: readinessPolicy)
         super.init()
+        if vectorSurface == nil { installDocument() }
+        vectorSurface?.requestDocument = { [weak self] in
+            guard let self, !isInvalidated else { throw CancellationError() }
+            try await prepareLiveDocument()
+        }
         canvasView.authoredDrawingFailed = { [weak self] error in self?.reportTerminalSessionFailure(error) }
         if source.usesOpeningImage { canvasView.staticDrawing.resourceHandler = resourceHandler }
         if let openingImage { canvasView.showOpeningImage(openingImage) }
@@ -83,9 +85,13 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         canvasView.confirmWindowFrame = { [weak self] request in
             guard let self, !isInvalidated else { throw CancellationError() }
             try Task.checkCancellation()
-            if canvasView.showsOpeningImage {
+            if canvasView.showsOpeningImage || canvasView.vectorSurface != nil && !isPrepared {
                 let revision = canvasView.viewportRevision
-                try await prepareLiveDocument()
+                if canvasView.showsOpeningImage {
+                    try await prepareLiveDocument()
+                } else {
+                    try await prepare()
+                }
                 try Task.checkCancellation()
                 // Opening confirmed the entire canvas, including the requested window region.
                 guard revision == canvasView.viewportRevision,
@@ -99,9 +105,6 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         canvasView.frame.size = source.sourceGeometry.size
         canvasView.layoutSubtreeIfNeeded()
 
-        webView.navigationDelegate = self
-        webView.allowsMagnification = false
-        webView.underPageBackgroundColor = .clear
         canvasView.inputSurface.assetURL = fileURL
         canvasView.inputSurface.copyToPasteboard = { [weak self] pasteboard in
             self?.copyContent(to: pasteboard) == true
@@ -111,10 +114,16 @@ package final class SVGPresentationController: NSObject, ObservableObject {
     func prepare() async throws {
         guard !isInvalidated else { throw CancellationError() }
         if canvasView.showsOpeningImage { return }
+        if let vector = canvasView.vectorSurface, try await vector.prepare(in: canvasView) {
+            guard !isInvalidated else { throw CancellationError() }
+            if isPlaying { isPlaying = false }
+            return
+        }
         try await prepareLiveDocument()
     }
 
     private func prepareLiveDocument() async throws {
+        guard !isInvalidated else { throw CancellationError() }
         if isPrepared { return }
         if let terminalSessionFailure { throw terminalSessionFailure }
         try Task.checkCancellation()
@@ -122,9 +131,16 @@ package final class SVGPresentationController: NSObject, ObservableObject {
             try await preparationTask.value()
             return
         }
+        canvasView.vectorSurface?.beginDocument()
+        if canvasView.installedView == nil { installDocument() }
         let task = SharedPresentationWork { [weak self] in
             guard let self else { throw CancellationError() }
-            try await loadUntilReady()
+            do {
+                try await loadUntilReady()
+            } catch {
+                if !isInvalidated { canvasView.vectorSurface?.restoreIfNeeded(in: canvasView) }
+                throw error
+            }
         }
         preparationTask = task
         defer { if preparationTask === task { preparationTask = nil } }
@@ -160,6 +176,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         isInvalidated = true
         refinementTask?.cancel()
         refinementTask = nil
+        canvasView.vectorSurface?.invalidate()
         canvasView.staticDrawing.invalidate(in: canvasView)
         preparationTask?.cancel()
         preparationTask = nil
@@ -170,6 +187,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
         navigationReceipt = nil
         canvasView.confirmWindowFrame = nil
         canvasView.invalidateInteractionRouting()
+        guard let webView = canvasView.installedView else { return }
         webView.stopLoading()
         webView.navigationDelegate = nil
         let reusable = allowsViewReuse && isPrepared && !hasAnimation && !hasInteractiveDocument
@@ -199,29 +217,12 @@ package final class SVGPresentationController: NSObject, ObservableObject {
 
     func runtimeState() async throws -> SVGRuntimeState {
         guard !isInvalidated else { throw CancellationError() }
-        if canvasView.showsOpeningImage || source.canReuseWebView { try await prepareLiveDocument() }
+        if canvasView.showsOpeningImage || canvasView.vectorSurface != nil || source.canReuseWebView {
+            try await prepareLiveDocument()
+        }
         return try await runtimeBridge.state(
             deadline: readinessPolicy.documentReadyDeadline(using: readinessClock)
         )
-    }
-
-    /// Sets the one canvas/page-scale pair before WebKit starts loading. The
-    /// same pair is reused when SwiftUI accepts the prepared surface, so the
-    /// first remote layer tree already has the shape the window will reveal.
-    @discardableResult
-    package func stageInitialViewport(_ viewport: CGSize, backingScale: CGFloat) -> CGSize {
-        guard !isPrepared, !isInvalidated,
-              viewport.width > 0, viewport.height > 0
-        else { return canvasView.bounds.size }
-        let sourceSize = source.sourceGeometry.naturalPointSize(backingScale: backingScale)
-        let magnification = ImageDisplayGeometry.coveringMagnification(imageSize: sourceSize, viewport: viewport)
-        canvasView.frame.size = CGSize(
-            width: sourceSize.width * magnification,
-            height: sourceSize.height * magnification
-        )
-        canvasView.layoutSubtreeIfNeeded()
-        canvasView.imageCanvasSetMagnification(magnification, centeredAt: .zero)
-        return canvasView.bounds.size
     }
 
     package func evaluateInSVGDocument(_ expression: String) async throws -> Any? {
@@ -239,6 +240,19 @@ package final class SVGPresentationController: NSObject, ObservableObject {
 }
 
 private extension SVGPresentationController {
+    private func installDocument() {
+        let view = webEnvironment.makeWebView(
+            frame: .zero, resourceHandler: resourceHandler,
+            scriptPolicy: scriptPolicy, forDrawing: source.canReuseWebView
+        )
+        view.allowsMagnification = false
+        view.underPageBackgroundColor = .clear
+        view.navigationDelegate = self
+        canvasView.install(view)
+        // Install document-start viewport and load scripts before navigation.
+        _ = runtimeBridge
+    }
+
     private func loadUntilReady() async throws {
         let signposter = PresentationInstrumentation.signposter
         let interval = signposter.beginInterval("PrepareSurface", id: signposter.makeSignpostID())
@@ -302,7 +316,14 @@ private extension SVGPresentationController {
             )
         }
         guard !isInvalidated else { throw CancellationError() }
-        if source.canReuseWebView, webView.alphaValue == 0 { webView.alphaValue = 1 }
+        finishDocument()
+    }
+
+    private func finishDocument() {
+        if canvasView.vectorSurface != nil || source.canReuseWebView {
+            canvasView.vectorSurface?.finishDocument()
+            if webView.alphaValue == 0 { webView.alphaValue = 1 }
+        }
         isPrepared = true
         if hasMounted { cacheOpeningImage() }
     }
@@ -367,7 +388,7 @@ private extension SVGPresentationController {
         _ rhs: CGSize,
         magnification: CGFloat = 1
     ) -> Bool {
-        let backingScale = max(webView.window?.backingScaleFactor ?? 1, 1)
+        let backingScale = max(canvasView.window?.backingScaleFactor ?? 1, 1)
         let tolerance = 1 / (max(magnification, 0.001) * backingScale) + 0.001
         return abs(lhs.width - rhs.width) <= tolerance
             && abs(lhs.height - rhs.height) <= tolerance
@@ -382,28 +403,8 @@ private extension SVGPresentationController {
         preparationTask = nil
         recoveryTask?.cancel()
         recoveryTask = nil
-        webView.stopLoading()
+        canvasView.installedView?.stopLoading()
         sessionFailureHandler?(error)
-    }
-
-    private func waitForNavigation(
-        _ navigation: WKNavigation,
-        deadline: PresentationReadinessDeadline
-    ) async throws {
-        let receipt = frameProbe.navigationReceipt(for: navigation)
-        navigationReceipt = receipt
-        webEnvironment.navigationStarted(in: webView, scriptPolicy: scriptPolicy)
-        defer {
-            if navigationReceipt === receipt { navigationReceipt = nil }
-        }
-        try await withTaskCancellationHandler {
-            try await frameProbe.waitForNavigation(receipt, timeout: deadline.remaining())
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                self?.webView.stopLoading()
-            }
-        }
-        webEnvironment.navigationFinished(in: webView, scriptPolicy: scriptPolicy)
     }
 
     private func applyPlaybackState() {

@@ -144,7 +144,8 @@ extension ViewerModel {
 
     func activateSelection(
         at index: Int,
-        presentation: LoadPresentation = .navigation
+        presentation: LoadPresentation = .navigation,
+        svgOpening: SVGOpeningRequest? = nil
     ) {
         guard catalog.indices.contains(index) else { return }
         rememberOpeningOrigin()
@@ -152,7 +153,7 @@ extension ViewerModel {
         neighborPrefetch.prepareVisibleLoad(of: catalog[index].id)
         resetFrames()
         restoreRememberedPage(for: catalog[index].id)
-        loadSelected(presentation: presentation)
+        loadSelected(presentation: presentation, svgOpening: svgOpening)
     }
 
     func rememberCurrentPage() {

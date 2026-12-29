@@ -92,12 +92,14 @@ final class ViewerWindowCoordinator {
 
     private func makeWindow(prepareToOpen: Bool) -> NSWindow {
         let size = ViewerPresentationGeometryController.emptyContentSize
-        let hostingView = makeViewerHostingView(frame: CGRect(origin: .zero, size: size))
+        let hostingView = prepareToOpen ? nil : makeViewerHostingView(frame: CGRect(origin: .zero, size: size))
         let window = ViewerWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
-            defer: false
+            // Staging needs a view hierarchy and display scale, but no
+            // WindowServer surface until the committed window is ordered.
+            defer: prepareToOpen
         )
         let windowMaterial = configure(window, contentView: hostingView, prepareToOpen: prepareToOpen)
         presentationGeometry.attach(to: window)
@@ -172,7 +174,7 @@ final class ViewerWindowCoordinator {
 
     private func configure(
         _ window: NSWindow,
-        contentView: NSView,
+        contentView: NSView?,
         prepareToOpen: Bool
     ) -> ViewerWindowMaterialController {
         let material = ViewerWindowMaterialController(
@@ -183,22 +185,22 @@ final class ViewerWindowCoordinator {
         preparationHostView.autoresizingMask = [.width, .height]
         glassContent.addSubview(preparationHostView)
         self.preparationHostView = preparationHostView
-        contentView.frame = glassContent.bounds
-        contentView.autoresizingMask = [.width, .height]
+        contentView?.frame = glassContent.bounds
+        contentView?.autoresizingMask = [.width, .height]
         if prepareToOpen {
             // Keep the staging surface at its real window size, but skip layout
             // of an empty viewer. The first handoff still needs a mount receipt.
             viewer.requirePresentationMountReceipts()
-        } else {
+        } else if let contentView {
             glassContent.addSubview(contentView)
         }
         window.contentView = material.glassView
         window.setContentSize(ViewerPresentationGeometryController.emptyContentSize)
-        window.title = "OneView"
+        // ViewerWindowBinding supplies the initial title and all updates.
+        window.titleVisibility = .hidden
         window.setAccessibilityIdentifier("viewer.window")
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
-        window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
         window.isRestorable = false
         window.isReleasedWhenClosed = false
@@ -278,17 +280,23 @@ final class ViewerWindowCoordinator {
     }
 
     private func attachHiddenHostIfNeeded() {
-        guard let host = viewerHostingView, host.superview == nil,
-              let container = windowMaterial?.contentView else { return }
+        guard viewerHostingView?.superview == nil, let container = windowMaterial?.contentView else { return }
+        let host: NSHostingView<ViewerWindowRoot>
+        if let viewerHostingView {
+            host = viewerHostingView
+        } else {
+            host = makeViewerHostingView(frame: container.bounds)
+            viewerHostingView = host
+            binding?.bindAccessibility(to: host)
+        }
         host.frame = container.bounds
         container.addSubview(host)
     }
 
     private func refreshHiddenViewerHost() {
-        guard let viewerHostingView else { return }
-        viewerHostingView.rootView = makeViewerRootView()
+        viewerHostingView?.rootView = makeViewerRootView()
         attachHiddenHostIfNeeded()
-        viewerHostingView.layoutSubtreeIfNeeded()
+        viewerHostingView?.layoutSubtreeIfNeeded()
     }
 
     private func presentCommitted(_ window: NSWindow) {

@@ -14,7 +14,16 @@ final class SVGCanvasView: NSView {
     ) async throws -> Void
 
     let inputSurface = CanvasImageView()
-    private let webView: WKWebView
+    private(set) var installedView: WKWebView?
+    let vectorSurface: SVGVectorSurface?
+    var nativeImage: CGImage? {
+        vectorSurface?.image
+    }
+
+    private var webView: WKWebView {
+        renderingView
+    }
+
     let staticDrawing = SVGStaticDrawingSurface()
     let frameProbe: WebKitFrameProbe
     let documentReadyTimeout: Duration
@@ -36,24 +45,21 @@ final class SVGCanvasView: NSView {
     private var interactiveSingleClickTask: Task<Void, Never>?
 
     init(
-        webView: WKWebView, frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
-        policy: SVGReadinessPolicy = .production
+        webView: WKWebView? = nil, vectorSurface: SVGVectorSurface? = nil,
+        frameProbe: WebKitFrameProbe = WebKitFrameProbe(), policy: SVGReadinessPolicy = .production
     ) {
-        self.webView = webView
+        self.vectorSurface = vectorSurface
         self.frameProbe = frameProbe
         documentReadyTimeout = policy.documentReadyTimeout
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
         layer?.masksToBounds = true
-        webView.frame = bounds
-        webView.autoresizingMask = []
-        webView.setAccessibilityHidden(true)
-        addSubview(webView)
         inputSurface.setAccessibilityRole(.image)
         inputSurface.frame = bounds
         inputSurface.autoresizingMask = []
         addSubview(inputSurface)
+        if let webView { install(webView) }
     }
 
     @available(*, unavailable)
@@ -81,6 +87,12 @@ final class SVGCanvasView: NSView {
         super.viewDidChangeBackingProperties()
         viewportRevision &+= 1
         staticDrawing.update(in: self)
+        vectorSurface?.viewportChanged(in: self)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        vectorSurface?.viewportChanged(in: self)
     }
 
     override func layout() {
@@ -92,7 +104,9 @@ final class SVGCanvasView: NSView {
     /// value. Relying on a later AppKit autoresizing pass leaves WKWebView one
     /// gesture packet behind and exposes the previous surface at the edges.
     private func synchronizeNativeSurfaceGeometry(restoringDocument: Bool = false) {
-        guard webView.superview === self else { return }
+        if inputSurface.frame != bounds { inputSurface.frame = bounds }
+        vectorSurface?.viewportChanged(in: self)
+        guard let webView = installedView, webView.superview === self else { return }
         // WebKit sends integer-point view sizes to its remote process. Rounding
         // down a fractional canvas cuts off rendered pixels on Retina displays.
         // The canvas is the exact visible clip; only the native drawable extent
@@ -106,7 +120,6 @@ final class SVGCanvasView: NSView {
             webView.layoutSubtreeIfNeeded()
         }
         staticDrawing.update(in: self)
-        if inputSurface.frame != bounds { inputSurface.frame = bounds }
     }
 
     func trackFittedDrawingScale() {
@@ -174,17 +187,31 @@ final class SVGCanvasView: NSView {
     }
 
     var renderingView: WKWebView {
-        webView
+        guard let installedView else {
+            preconditionFailure("A native SVG has no browser until it needs a document")
+        }
+        return installedView
+    }
+
+    func install(_ view: WKWebView) {
+        precondition(installedView == nil)
+        installedView = view
+        view.autoresizingMask = []
+        view.setAccessibilityHidden(true)
+        if nativeImage != nil { view.alphaValue = 0 }
+        addSubview(view, positioned: .below, relativeTo: inputSurface)
+        synchronizeNativeSurfaceGeometry()
+        if intendedMagnification != 1 { reapplyIntendedMagnification() }
     }
 
     var renderingScale: CGFloat {
-        webView.magnification
+        installedView?.magnification ?? intendedMagnification
     }
 
     var nativeSurfaceGeometry: SVGNativeSurfaceGeometry {
         SVGNativeSurfaceGeometry(
-            rendererViewport: webView.bounds.size,
-            visibleFrame: webView.frame.intersection(bounds)
+            rendererViewport: installedView?.bounds.size ?? bounds.size,
+            visibleFrame: installedView?.frame.intersection(bounds) ?? bounds
         )
     }
 
@@ -211,7 +238,7 @@ final class SVGCanvasView: NSView {
     }
 
     private func updateInputSurfaceVisibility() {
-        guard webView.superview === self else { return }
+        guard let webView = installedView, webView.superview === self else { return }
         let authoredDocumentOwnsInput = presentsInteractiveDocument
         inputSurface.isHidden = authoredDocumentOwnsInput
         // A passive SVG can contain hundreds of thousands of drawing nodes.
@@ -356,12 +383,13 @@ private extension SVGCanvasView {
         in window: NSWindow,
         locationInWindow: CGPoint
     ) -> Bool {
-        guard let target = window.contentViewHit(at: locationInWindow) else { return false }
+        guard let webView = installedView, let target = window.contentViewHit(at: locationInWindow)
+        else { return false }
         return target === webView || target.isDescendant(of: webView)
     }
 
     func firstResponderBelongsToWebDocument(in window: NSWindow) -> Bool {
-        guard let responder = window.firstResponder as? NSView else { return false }
+        guard let webView = installedView, let responder = window.firstResponder as? NSView else { return false }
         return responder === webView || responder.isDescendant(of: webView)
     }
 }
@@ -371,9 +399,10 @@ extension SVGCanvasView: ImageCanvasDocumentScaling {
         _ magnification: CGFloat,
         centeredAt _: CGPoint
     ) {
-        guard webView.superview === self, magnification.isFinite, magnification > 0 else { return }
+        guard magnification.isFinite, magnification > 0 else { return }
         requestDrawingScale(magnification)
-        guard !staticDrawing.presentsZoom else { return }
+        vectorSurface?.viewportChanged(in: self)
+        guard let webView = installedView, webView.superview === self, !staticDrawing.presentsZoom else { return }
         let tolerance = max(0.000_001, magnification * 0.000_001)
         guard abs(webView.magnification - magnification) > tolerance else { return }
         // The outer scroll view is the sole camera owner. WebKit receives the

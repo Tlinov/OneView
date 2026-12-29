@@ -196,6 +196,10 @@ final class ViewerModel: ObservableObject {
     }
 
     func open(_ url: URL) {
+        open(url, svgOpening: nil)
+    }
+
+    func open(_ url: URL, svgOpening: SVGOpeningRequest?) {
         guard url.isFileURL else { return }
         let normalizedURL = url.standardizedFileURL
         transitionAfterSavingCurrentDocument { [weak self] in
@@ -204,7 +208,7 @@ final class ViewerModel: ObservableObject {
             if normalizedURL == committedAssetURL, selectedAsset?.url == normalizedURL {
                 reloadSelected()
             } else {
-                openImmediately(normalizedURL)
+                openImmediately(normalizedURL, svgOpening: svgOpening)
             }
         }
     }
@@ -240,14 +244,14 @@ final class ViewerModel: ObservableObject {
         }
     }
 
-    func openImmediately(_ normalizedURL: URL) {
+    func openImmediately(_ normalizedURL: URL, svgOpening: SVGOpeningRequest? = nil) {
         rememberOpeningOrigin()
         rememberCurrentPage()
         beginBrowsingSession()
         catalogScope = .folder
         let selectedAsset = ImageAsset(url: normalizedURL)
         catalog = [selectedAsset]
-        activateSelection(at: 0)
+        activateSelection(at: 0, svgOpening: svgOpening)
         discoverCatalog(containing: normalizedURL, selectedAsset: selectedAsset)
     }
 

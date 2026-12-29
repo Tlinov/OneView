@@ -1,0 +1,79 @@
+import Accelerate
+import CoreGraphics
+
+extension SVGVectorSource {
+    /// SVG filters operate on premultiplied components in linear RGB by default.
+    /// Use the three box passes from the SVG blur approximation. The odd kernel
+    /// keeps each sample centred, as in WebKit's Accelerate implementation.
+    static func blur(
+        _ filter: Element, shape: (CGPath, CGColor), in context: CGContext, scale: CGFloat,
+        remaining: inout Int
+    ) -> Bool {
+        let (path, color) = shape
+        guard filter.children.count == 1, let operation = filter.children.first,
+              let sigma = number(operation.attributes["stdDeviation"]), sigma > 0 else { return false }
+        let factor = Float(0.75) * sqrt(2 * Float.pi)
+        let diameter = max(2, Int(Float(sigma * scale) * factor + 0.5)) | 1
+        guard diameter <= 127 else { return false }
+        let bounds = path.boundingBoxOfPath
+        let attributes = filter.attributes
+        guard let posX = fraction(attributes["x"], default: -0.1), let posY = fraction(attributes["y"], default: -0.1),
+              let width = fraction(attributes["width"], default: 1.2),
+              let height = fraction(attributes["height"], default: 1.2),
+              posX <= 0, posY <= 0, posX + width >= 1, posY + height >= 1 else { return false }
+        let clip = CGRect(
+            x: bounds.minX + posX * bounds.width, y: bounds.minY + posY * bounds.height,
+            width: width * bounds.width, height: height * bounds.height
+        )
+        let padding = CGFloat(3 * (diameter / 2) + 1)
+        // The clipped filter boundary and the transparent exterior are
+        // interchangeable only when the complete kernel fits inside the clip.
+        guard clip.contains(bounds.insetBy(dx: -padding / scale, dy: -padding / scale)) else { return false }
+        let rect = bounds.applying(CGAffineTransform(scaleX: scale, y: scale))
+            .insetBy(dx: -padding, dy: -padding).integral
+        let pixelWidth = Int(rect.width)
+        let pixelHeight = Int(rect.height)
+        let pixels = context.width * context.height
+        guard pixelWidth <= 8192, pixelHeight <= 8192, pixelWidth * pixelHeight <= pixels,
+              pixelWidth * pixelHeight <= remaining,
+              let space = CGColorSpace(name: CGColorSpace.linearSRGB),
+              let source = bitmap(pixelWidth, pixelHeight, space: space),
+              let output = bitmap(pixelWidth, pixelHeight, space: space)
+        else { return false }
+        remaining -= pixelWidth * pixelHeight
+        source.translateBy(x: -rect.minX, y: rect.maxY)
+        source.scaleBy(x: scale, y: -scale)
+        source.setFillColor(color)
+        source.addPath(path)
+        source.fillPath()
+        guard convolve(source, output, kernel: UInt32(diameter)), let image = output.makeImage() else { return false }
+        context.clip(to: clip)
+        context.translateBy(x: rect.minX / scale, y: rect.maxY / scale)
+        context.scaleBy(x: 1 / scale, y: -1 / scale)
+        context.draw(image, in: CGRect(origin: .zero, size: rect.size))
+        return true
+    }
+
+    private static func convolve(_ source: CGContext, _ output: CGContext, kernel: UInt32) -> Bool {
+        func buffer(_ context: CGContext) -> vImage_Buffer {
+            vImage_Buffer(
+                data: context.data, height: UInt(context.height), width: UInt(context.width),
+                rowBytes: context.bytesPerRow
+            )
+        }
+        var input = buffer(source)
+        var result = buffer(output)
+        let bytes = vImageBoxConvolve_ARGB8888(
+            &input, &result, nil, 0, 0, kernel, kernel, nil, vImage_Flags(kvImageEdgeExtend | kvImageGetTempBufferSize)
+        )
+        guard bytes >= 0, let scratch = malloc(max(bytes, 1)) else { return false }
+        defer { free(scratch) }
+        for _ in 0 ..< 3 {
+            guard !Task.isCancelled, vImageBoxConvolve_ARGB8888(
+                &input, &result, scratch, 0, 0, kernel, kernel, nil, vImage_Flags(kvImageEdgeExtend)
+            ) == kvImageNoError else { return false }
+            swap(&input, &result)
+        }
+        return true
+    }
+}

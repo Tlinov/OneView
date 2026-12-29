@@ -145,8 +145,9 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_: Notification) {
+        let opening = initialDrawingRequest()
         let window = windowCoordinator.viewerWindow(prepareToOpen: !pendingOpenURLs.isEmpty)
-        let openedAssetID = openPendingFile()
+        let openedAssetID = openPendingFile(opening)
         windowCoordinator.requestPresentation(awaiting: openedAssetID)
         showDrafts(automatic: true)
         if let runtimeVerification {
@@ -284,11 +285,24 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
         return coordinator
     }
 
-    private func openPendingFile() -> URL? {
+    private func initialDrawingRequest() -> SVGOpeningRequest? {
+        guard pendingOpenURLs.count == 1, let url = pendingOpenURLs.first,
+              url.pathExtension.lowercased() == "svg", let screen = NSScreen.main else { return nil }
+        return viewer.candidateFactory.beginSVGOpening(
+            url, backing: screen.backingScaleFactor, available: screen.visibleFrame.size,
+            minimum: ViewerWindowSizingPolicy.minimumViewport
+        )
+    }
+
+    private func openPendingFile(_ opening: SVGOpeningRequest?) -> URL? {
         guard let first = pendingOpenURLs.first else { return nil }
         let urls = pendingOpenURLs
         pendingOpenURLs = []
-        viewer.open(urls)
+        if let opening, urls.count == 1 {
+            viewer.open(first, svgOpening: opening)
+        } else {
+            viewer.open(urls)
+        }
         return first.standardizedFileURL
     }
 }

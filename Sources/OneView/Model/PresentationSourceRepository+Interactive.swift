@@ -71,6 +71,12 @@ extension PresentationSourceRepository {
         )
     }
 
+    func needsSVGDocument(_ url: URL, fingerprint: String) -> Bool {
+        let key = SourceKey(fingerprint: fingerprint, family: .svg, url: url)
+        guard case let .svg(source)? = cache[key]?.loaded.artifact else { return false }
+        return source.vector == nil
+    }
+
     func takeSVG(_ url: URL) async throws -> SVGPreparedSource {
         guard case let .svg(document) = try await take(url, plan: .svg) else {
             throw PresentationPreparationError.unsupported

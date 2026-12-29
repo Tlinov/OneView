@@ -2,7 +2,7 @@ import Foundation
 import OneView
 
 extension ViewerModel {
-    func loadSelected(presentation: LoadPresentation) {
+    func loadSelected(presentation: LoadPresentation, svgOpening: SVGOpeningRequest? = nil) {
         let epoch = beginPresentationOperation()
         guard let asset = selectedAsset else {
             clearCommittedPresentation()
@@ -26,6 +26,7 @@ extension ViewerModel {
             await loadInitialCandidate(
                 asset,
                 presentation: presentation,
+                svgOpening: svgOpening,
                 epoch: epoch
             )
         }
@@ -53,6 +54,7 @@ extension ViewerModel {
     private func loadInitialCandidate(
         _ asset: ImageAsset,
         presentation intent: LoadPresentation,
+        svgOpening: SVGOpeningRequest?,
         epoch: UInt64
     ) async {
         let requestedItemIndex = rasterTargetFrameIndex
@@ -61,15 +63,11 @@ extension ViewerModel {
         do {
             let entry = await FileEntryIdentity.capture(asset.url)
             try Task.checkCancellation()
-            let built = try await candidateFactory.makeCandidate(
-                for: asset,
-                options: candidateOptions(
-                    for: asset,
-                    intent: intent,
-                    itemIndex: requestedItemIndex,
-                    maxPixelSize: requestedMaxPixelSize
-                )
+            var options = candidateOptions(
+                for: asset, intent: intent, itemIndex: requestedItemIndex, maxPixelSize: requestedMaxPixelSize
             )
+            options.svgOpening = svgOpening
+            let built = try await candidateFactory.makeCandidate(for: asset, options: options)
             candidate = built
             guard isCurrent(asset: asset, epoch: epoch), !Task.isCancelled else {
                 await presentationRetirement.retire(built).value

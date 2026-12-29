@@ -37,6 +37,7 @@ package final class NeighborPrefetchController {
     private let resolvePlan: ResolvePlan
     private let isRetained: IsRetained?
     private let prefetchAsset: PrefetchAsset
+    private let needsDocument: @Sendable (URL, String) async -> Bool
     private let svgAdmitted: (@MainActor () async -> Void)?
     private var flights: [URL: Flight] = [:]
     private var admissions: [URL: Admission] = [:]
@@ -48,6 +49,7 @@ package final class NeighborPrefetchController {
         reconcileVideoNeighborTargets: @escaping ReconcileVideoNeighborTargets = { _ in },
         resolvePlan: @escaping ResolvePlan,
         isRetained: IsRetained? = nil,
+        needsDocument: @escaping @Sendable (URL, String) async -> Bool = { _, _ in true },
         svgAdmitted: (@MainActor () async -> Void)? = nil,
         prefetchAsset: @escaping PrefetchAsset
     ) {
@@ -55,6 +57,7 @@ package final class NeighborPrefetchController {
         self.reconcileVideoNeighborTargets = reconcileVideoNeighborTargets
         self.resolvePlan = resolvePlan
         self.isRetained = isRetained
+        self.needsDocument = needsDocument
         self.svgAdmitted = svgAdmitted
         self.prefetchAsset = prefetchAsset
     }
@@ -78,6 +81,9 @@ package final class NeighborPrefetchController {
                     return await pipeline.hasCachedPreview(asset, fingerprint: fingerprint)
                 }
                 return await sourceRepository.hasCachedSource(asset, plan: plan, fingerprint: fingerprint)
+            },
+            needsDocument: { url, fingerprint in
+                await sourceRepository.needsSVGDocument(url, fingerprint: fingerprint)
             },
             svgAdmitted: svgAdmitted,
             prefetchAsset: { asset, plan, workToken in
@@ -195,7 +201,7 @@ package final class NeighborPrefetchController {
         admissions[assetID] = nil
 
         let flightID = UUID()
-        let task = Task(priority: .utility) { [weak self, memoryBudget, resolvePlan, prefetchAsset] in
+        let task = Task(priority: .utility) { [weak self, memoryBudget, resolvePlan, prefetchAsset, needsDocument] in
             let admission: Admission?
             do {
                 admission = try await memoryBudget.withManagedWork(priority: .prefetch) { [weak self] token in
@@ -206,7 +212,7 @@ package final class NeighborPrefetchController {
                         throw CancellationError()
                     }
                     guard await prefetchAsset(asset, plan, token) == .admitted else { return nil }
-                    if plan == .svg {
+                    if plan == .svg, await needsDocument(assetID, fingerprint) {
                         try Task.checkCancellation()
                         await self?.prepareSVGIfCurrent(assetID, flightID: flightID)
                     }

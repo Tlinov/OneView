@@ -85,6 +85,7 @@ package struct SVGPreparedSource: Equatable {
     let hasAuthoredInteraction: Bool
     let usesOpeningImage: Bool
     let canReuseWebView: Bool
+    let vector: SVGVectorSource?
 
     init(
         sourceURL: URL,
@@ -95,7 +96,8 @@ package struct SVGPreparedSource: Equatable {
         hasDeclarativeAnimation: Bool,
         hasAuthoredInteraction: Bool,
         usesOpeningImage: Bool,
-        canReuseWebView: Bool = false
+        canReuseWebView: Bool = false,
+        vector: SVGVectorSource? = nil
     ) {
         self.sourceURL = sourceURL.standardizedFileURL
         resourceRoot = try? EmbeddedDocumentResourceRoot(self.sourceURL.deletingLastPathComponent())
@@ -110,6 +112,7 @@ package struct SVGPreparedSource: Equatable {
         self.hasAuthoredInteraction = hasAuthoredInteraction
         self.usesOpeningImage = usesOpeningImage
         self.canReuseWebView = canReuseWebView
+        self.vector = vector
     }
 }
 
@@ -209,16 +212,20 @@ enum SVGPreparedSourceLoader {
             hasAuthoredInteraction: metadata.hasAuthoredInteraction,
             usesOpeningImage: isStatic && size.width * size.height >= 512 * 512
                 && metadata.drawing?.usesOpeningImage == true,
-            canReuseWebView: isStatic && metadata.drawing?.canReuseWebView == true
+            canReuseWebView: isStatic && metadata.drawing?.canReuseWebView == true,
+            vector: isStatic ? metadata.vector?.result : nil
         )
     }
 }
 
 private final class SVGMetadataParser: NSObject, XMLParserDelegate {
     private(set) var drawing: SVGDrawingEligibility?
+    private(set) var vector: SVGVectorSource.Builder?
 
     init(data: Data) {
-        drawing = SVGDrawingEligibility(data: data)
+        let direct = SVGDrawingEligibility.allowsDirectData(data)
+        drawing = SVGDrawingEligibility(data: data, allowsDirectData: direct)
+        vector = direct ? SVGVectorSource.Builder() : nil
     }
 
     private var rootAttributes: [String: String]?
@@ -229,6 +236,19 @@ private final class SVGMetadataParser: NSObject, XMLParserDelegate {
 
     func parser(_: XMLParser, foundProcessingInstructionWithTarget _: String, data _: String?) {
         drawing = nil
+        vector = nil
+    }
+
+    func parser(_: XMLParser, foundCharacters string: String) {
+        if vector?.append(string) == false { vector = nil }
+    }
+
+    func parser(_: XMLParser, foundCDATA _: Data) {
+        vector = nil
+    }
+
+    func parser(_: XMLParser, didEndElement _: String, namespaceURI _: String?, qualifiedName _: String?) {
+        vector?.end()
     }
 
     var intrinsicSize: CGSize {
@@ -263,6 +283,7 @@ private final class SVGMetadataParser: NSObject, XMLParserDelegate {
         attributes attributeDict: [String: String] = [:]
     ) {
         let localName = elementName.split(separator: ":").last?.lowercased() ?? ""
+        if vector?.start(elementName, attributeDict) == false { vector = nil }
         drawing?.inspect(name: elementName, localName: localName, attributes: attributeDict)
         if rootAttributes == nil {
             isSVG = localName == "svg"

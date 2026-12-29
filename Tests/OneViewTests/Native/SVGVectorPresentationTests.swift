@@ -133,6 +133,63 @@ extension SVGWebEnvironmentTests {
         await #expect(throws: CancellationError.self) { try await svg.prepare() }
     }
 
+    @Test func cancelledStagingCannotCommitAnIndependentFrame() async throws {
+        let file = try vectorFixture(Self.drawing)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let source = try SVGPreparedSourceLoader.loadSynchronously(file)
+        let vector = try #require(source.vector)
+        let surface = SVGVectorSurface(source: vector, budget: .shared)
+        let svg = SVGPresentationController(source: source, autoplay: false, vectorSurface: surface)
+        let host = Host(svg)
+        defer { host.close() }
+        host.view.mount(nil)
+        host.view.stageDrawing(svg, viewport: host.view.bounds.size)
+        #expect(host.view.stagedCanvas === svg.canvasView)
+        host.view.unmount(preserving: nil)
+
+        await #expect(throws: CancellationError.self) { try await svg.prepare() }
+        #expect(host.view.stagedCanvas == nil)
+        #expect(svg.canvasView.window == nil)
+        #expect(svg.canvasView.installedView == nil)
+    }
+
+    @Test func aDetachedDrawingCanFallBackOnlyInItsOwnPreparationHost() async throws {
+        let file = try vectorFixture(Self.drawing)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let source = try SVGPreparedSourceLoader.loadSynchronously(file)
+        let vector = try #require(source.vector)
+        let budget = PresentationMemoryBudget(maximumRetainedBytes: 32, maximumTransientBytes: 256)
+        func drawing() -> SVGPresentationController {
+            SVGPresentationController(
+                source: source, autoplay: false,
+                vectorSurface: SVGVectorSurface(source: vector, budget: budget)
+            )
+        }
+        let first = drawing()
+        let next = drawing()
+        let host = Host(first)
+        defer {
+            next.invalidate()
+            host.close()
+        }
+        host.view.mount(nil)
+        let viewport = host.view.bounds.size
+        host.view.stageDrawing(first, viewport: viewport)
+        #expect(first.canvasView.window == nil)
+        host.view.stageDrawing(next, viewport: viewport)
+        await #expect(throws: CancellationError.self) { try await first.prepare() }
+        #expect(first.canvasView.installedView == nil)
+        #expect(host.view.stagedCanvas === next.canvasView)
+        #expect(host.view.subviews.isEmpty)
+
+        try await next.prepare()
+        #expect(next.canvasView.window === host.window)
+        #expect(next.canvasView.superview === host.view)
+        #expect(next.canvasView.preparationHost == nil)
+        #expect(next.canvasView.installedView?.url == next.resourceHandler.sourceURL)
+        #expect(next.canvasView.nativeImage == nil)
+    }
+
     @Test func unsupportedDrawingAndSmallMemoryBudgetUseWholeOriginal() async throws {
         for item in [Self.drawing, Self.drawing + "<text x='1' y='22' font-size='10'>Literal</text>"] {
             let file = try vectorFixture(item)

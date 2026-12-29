@@ -131,6 +131,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
             try await preparationTask.value()
             return
         }
+        try canvasView.preparationHost?.attachForDocument(self)
         canvasView.vectorSurface?.beginDocument()
         if canvasView.installedView == nil { installDocument() }
         let task = SharedPresentationWork { [weak self] in

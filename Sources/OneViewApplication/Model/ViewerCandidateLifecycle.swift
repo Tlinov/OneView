@@ -75,7 +75,8 @@ extension ViewerModel {
             }
 
             publishPendingCandidate(built)
-            await Task.yield()
+            // The window binding stages synchronously. prepare() owns the
+            // cancellable task and already suspends this operation.
             try await built.prepare()
             guard isCurrent(asset: asset, epoch: epoch),
                   pendingCandidate === built,

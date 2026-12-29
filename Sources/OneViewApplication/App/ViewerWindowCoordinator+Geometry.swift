@@ -193,14 +193,7 @@ extension ViewerWindowCoordinator {
                 browsingSessionID: viewer.browsingSessionID
             )
             if let viewport {
-                let canvasSize = svg.stageInitialViewport(
-                    viewport,
-                    backingScale: window.backingScaleFactor
-                )
-                preparationHostView?.mount(
-                    presentation,
-                    viewport: canvasSize
-                )
+                preparationHostView?.stageDrawing(svg, viewport: viewport)
                 return
             }
         }

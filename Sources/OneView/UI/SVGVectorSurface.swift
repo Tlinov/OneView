@@ -12,7 +12,8 @@ final class SVGVectorSurface {
 
         @MainActor init(_ canvas: SVGCanvasView) {
             size = canvas.bounds.size
-            backing = canvas.window?.backingScaleFactor ?? 1
+            let window = canvas.window ?? canvas.preparationHost?.window
+            backing = window?.backingScaleFactor ?? 1
             zoom = canvas.intendedMagnification
         }
     }
@@ -45,6 +46,9 @@ final class SVGVectorSurface {
     func prepare(in canvas: SVGCanvasView) async throws -> Bool {
         try Task.checkCancellation()
         while enabled {
+            if let host = canvas.preparationHost, host.stagedCanvas !== canvas {
+                throw CancellationError()
+            }
             let target = Target(canvas)
             if displayed == target { return true }
             if let initial = opening {

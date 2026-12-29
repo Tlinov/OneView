@@ -17,6 +17,7 @@ final class SVGCanvasView: NSView {
     let inputSurface = CanvasImageView()
     private(set) var installedView: WKWebView?
     let vectorSurface: SVGVectorSurface?
+    weak var preparationHost: PresentationPreparationHostView?
     var nativeImage: IOSurface? {
         vectorSurface?.image
     }
@@ -93,6 +94,7 @@ final class SVGCanvasView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if window != nil { preparationHost = nil }
         vectorSurface?.viewportChanged(in: self)
     }
 

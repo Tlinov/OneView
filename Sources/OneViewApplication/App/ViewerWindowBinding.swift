@@ -255,9 +255,11 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
             .zoomButton,
         ].compactMap(window.standardWindowButton)
         guard animated else {
+            let alpha: CGFloat = isVisible ? 1 : 0
+            let hidden = !isVisible
             for button in buttons {
-                button.alphaValue = isVisible ? 1 : 0
-                button.isHidden = !isVisible
+                if button.alphaValue != alpha { button.alphaValue = alpha }
+                if button.isHidden != hidden { button.isHidden = hidden }
             }
             return
         }

@@ -3,6 +3,9 @@ import Foundation
 @testable import OneView
 import Testing
 
+/// These tests start fresh SwiftPM hosts. Keep their process launches sequential
+/// while the rest of the core target exercises concurrent work.
+@Suite(.serialized)
 struct OneViewDraftStoreTests {
     private func directory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

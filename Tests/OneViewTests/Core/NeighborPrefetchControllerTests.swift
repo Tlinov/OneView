@@ -49,7 +49,7 @@ struct NeighborPrefetchControllerTests {
         controller.prefetch(catalog: catalog, selectedIndex: 1)
         try await recorder.waitForCalls(2)
         controller.prefetch(catalog: catalog, selectedIndex: 1)
-        try await Task.sleep(for: .milliseconds(40))
+        try await recorder.waitForRetentionChecks(2)
         #expect(await recorder.calls.map(\.plan) == [.svg, .svg])
     }
 
@@ -123,18 +123,16 @@ struct NeighborPrefetchControllerTests {
             ImageAsset(url: URL(fileURLWithPath: "/library/selected.png")),
         ]
 
+        // A retry is a new demand. Poll only the recorder, or a slow first
+        // response can make the wait itself trigger the next retry.
         for expectedCalls in 1 ... 3 {
-            try await requestPrefetch(
-                controller,
-                catalog: catalog,
-                selectedIndex: 1,
-                until: expectedCalls,
-                recorder: recorder
-            )
+            controller.prefetch(catalog: catalog, selectedIndex: 1)
+            try await recorder.waitForCalls(expectedCalls)
+            let calls = await recorder.calls
+            #expect(calls.count == expectedCalls)
         }
         controller.prefetch(catalog: catalog, selectedIndex: 1)
-        try await Task.sleep(for: .milliseconds(40))
-
+        try await recorder.waitForRetentionChecks(1)
         #expect(await recorder.calls.map(\.plan) == [.svg, .svg, .svg])
     }
 
@@ -241,27 +239,6 @@ struct NeighborPrefetchControllerTests {
 
         #expect(await decodeRecorder.sizes.isEmpty)
     }
-
-    @MainActor
-    private func requestPrefetch(
-        _ controller: NeighborPrefetchController,
-        catalog: [ImageAsset],
-        selectedIndex: Int,
-        until expectedCalls: Int,
-        recorder: PrefetchRecorder
-    ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(2))
-        while await recorder.calls.count < expectedCalls, clock.now < deadline {
-            controller.prefetch(
-                catalog: catalog,
-                selectedIndex: selectedIndex
-            )
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        try await recorder.waitForCalls(expectedCalls)
-        #expect(await recorder.calls.count == expectedCalls)
-    }
 }
 
 private actor PrefetchDecodeRecorder {
@@ -283,6 +260,7 @@ private struct RecordingPrefetchDecoder: RasterDecoder {
 
 private actor PrefetchRecorder {
     private var outcomes: [PresentationPrefetchOutcome]
+    private var retentionChecks = 0
     private(set) var calls: [(asset: ImageAsset, plan: PresentationPlan)] = []
 
     init(outcomes: [PresentationPrefetchOutcome] = []) {
@@ -290,7 +268,16 @@ private actor PrefetchRecorder {
     }
 
     func contains(_ asset: ImageAsset, plan: PresentationPlan) -> Bool {
-        calls.contains { $0.asset.id == asset.id && $0.plan == plan }
+        retentionChecks += 1
+        return calls.contains { $0.asset.id == asset.id && $0.plan == plan }
+    }
+
+    func waitForRetentionChecks(_ count: Int) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while retentionChecks < count, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(retentionChecks == count)
     }
 
     func record(asset: ImageAsset, plan: PresentationPlan) -> PresentationPrefetchOutcome {

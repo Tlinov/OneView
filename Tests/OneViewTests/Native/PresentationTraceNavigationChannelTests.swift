@@ -100,6 +100,11 @@ struct PresentationTraceNavigationChannelTests {
         #expect(transport.send(command: .beginMeasurement).responses.map(\.acknowledgement) == [
             .unavailable,
         ])
+        // The coordinator orders the window on the turn after mount. Forcing
+        // focus earlier lets that queued order undo the later orderOut.
+        try await traceWaitUntil {
+            viewer.traceReadyAssetURL == files.first && viewer.pendingCandidate == nil && window.isVisible
+        }
         try await NativeTestApplication.withInputFocus(in: window) {
             let ready = transport.send(command: .ready)
             try await traceWaitUntil { ready.responses.count == 1 }
@@ -110,7 +115,7 @@ struct PresentationTraceNavigationChannelTests {
             #expect(transport.send(command: .endMeasurement).responses.map(\.acknowledgement) == [.unavailable])
             #expect(transport.send(command: .beginMeasurement).responses.map(\.acknowledgement) == [.applied])
             window.orderOut(nil)
-            try await traceWaitUntil { !window.occlusionState.contains(.visible) }
+            try await traceWaitUntil { !window.isVisible && !window.occlusionState.contains(.visible) }
             #expect(transport.send(command: .endMeasurement).responses.map(\.acknowledgement) == [.unavailable])
             #expect(transport.send(command: .beginMeasurement).responses.map(\.acknowledgement) == [.unavailable])
         }

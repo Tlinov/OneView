@@ -16,7 +16,7 @@ struct PDFReadingPosition: Codable, Equatable {
 @MainActor
 package final class PDFReadingPositionStore {
     package static let shared = PDFReadingPositionStore()
-    private struct Entry: Codable {
+    private struct Entry: Codable, Equatable {
         let url: URL
         let fingerprint: String
         let renameIdentity: String?
@@ -35,43 +35,51 @@ package final class PDFReadingPositionStore {
     }
 
     func position(for url: URL, fingerprint: String) -> PDFReadingPosition? {
-        entries.first { $0.url == url.standardizedFileURL && $0.fingerprint == fingerprint }?.position
+        let url = url.standardizedFileURL
+        return entries.first { $0.url == url && $0.fingerprint == fingerprint }?.position
     }
 
     func remember(_ position: PDFReadingPosition, for url: URL, fingerprint: String) {
-        guard position.isValid, fingerprint == FileContentFingerprint.make(for: url) else { return }
-        let url = url.standardizedFileURL
-        entries.removeAll { $0.url == url }
-        entries.insert(
-            Entry(
-                url: url,
-                fingerprint: fingerprint,
-                renameIdentity: FileContentFingerprint.renameStableIdentity(for: url),
-                position: position
-            ),
-            at: 0
+        guard position.isValid else { return }
+        let current = FileContentFingerprint.identity(for: url)
+        guard current.fingerprint == fingerprint else { return }
+        let entry = Entry(
+            url: url.standardizedFileURL,
+            fingerprint: fingerprint,
+            renameIdentity: current.metadata?.renameStableIdentity,
+            position: position
         )
-        entries = Array(entries.prefix(limit))
+        // Scroll settling, closing and termination can all report the same position.
+        guard entries.first != entry else { return }
+        entries.removeAll { $0.url == entry.url }
+        entries.insert(entry, at: 0)
+        if entries.count > limit { entries.removeLast() }
         persist()
     }
 
     package func forget(_ url: URL) {
-        entries.removeAll { $0.url == url.standardizedFileURL }
-        persist()
+        let url = url.standardizedFileURL
+        let previousCount = entries.count
+        entries.removeAll { $0.url == url }
+        if entries.count != previousCount { persist() }
     }
 
     package func rename(from source: URL, to destination: URL) {
-        guard let entry = entries.first(where: { $0.url == source.standardizedFileURL }) else { return }
-        entries.removeAll { $0.url == source.standardizedFileURL || $0.url == destination.standardizedFileURL }
+        let source = source.standardizedFileURL
+        guard let entry = entries.first(where: { $0.url == source }) else { return }
+        let destination = destination.standardizedFileURL
+        entries.removeAll { $0.url == source || $0.url == destination }
+        // Validate the rename against the same stat that supplies the new fingerprint.
+        let current = FileContentFingerprint.identity(for: destination)
         guard let identity = entry.renameIdentity,
-              identity == FileContentFingerprint.renameStableIdentity(for: destination)
+              identity == current.metadata?.renameStableIdentity
         else {
             persist()
             return
         }
         entries.insert(Entry(
-            url: destination.standardizedFileURL,
-            fingerprint: FileContentFingerprint.make(for: destination),
+            url: destination,
+            fingerprint: current.fingerprint,
             renameIdentity: identity,
             position: entry.position
         ), at: 0)

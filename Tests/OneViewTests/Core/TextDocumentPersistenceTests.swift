@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 @testable import OneView
 import Testing
@@ -54,15 +55,11 @@ struct TextDocumentPersistenceTests {
         let url = temporaryFile(named: "xattr.md")
         defer { try? FileManager.default.removeItem(at: url) }
         try Data("# Before".utf8).write(to: url)
-        try runXattr(["-w", "com.oneview.test", "keep-me", url.path])
+        try writeAttribute("com.oneview.test", value: "keep-me", at: url)
 
         _ = try await edit("# After", at: url)
 
-        #expect(
-            try runXattr(["-p", "com.oneview.test", url.path])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                == "keep-me"
-        )
+        #expect(try readAttribute("com.oneview.test", at: url) == Data("keep-me".utf8))
     }
 
     @MainActor
@@ -97,7 +94,7 @@ struct TextDocumentPersistenceTests {
         let fingerprint = FileContentFingerprint.make(for: url)
         let modificationDate = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
 
-        try runXattr(["-w", "com.oneview.finder-test", "opened", url.path])
+        try writeAttribute("com.oneview.finder-test", value: "opened", at: url)
         #expect(FileContentFingerprint.make(for: url) != fingerprint)
         let currentDate = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         #expect(currentDate == modificationDate)
@@ -105,7 +102,7 @@ struct TextDocumentPersistenceTests {
 
         #expect(await document.flush())
         #expect(try String(contentsOf: url, encoding: .utf8) == "# After")
-        #expect(try runXattr(["-p", "com.oneview.finder-test", url.path]) == "opened\n")
+        #expect(try readAttribute("com.oneview.finder-test", at: url) == Data("opened".utf8))
     }
 
     @MainActor
@@ -267,24 +264,21 @@ struct TextDocumentPersistenceTests {
             .appendingPathComponent("oneview-text-\(UUID().uuidString)-\(name)")
     }
 
-    @discardableResult
-    private func runXattr(_ arguments: [String]) throws -> String {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
-        process.arguments = arguments
-        let output = Pipe()
-        let error = Pipe()
-        process.standardOutput = output
-        process.standardError = error
-        try process.run()
-        process.waitUntilExit()
-
-        let outputData = output.fileHandleForReading.readDataToEndOfFile()
-        guard process.terminationStatus == 0 else {
-            let errorData = error.fileHandleForReading.readDataToEndOfFile()
-            let message = String(data: errorData, encoding: .utf8) ?? "xattr failed"
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: message])
+    private func writeAttribute(_ name: String, value: String, at url: URL) throws {
+        let result = Data(value.utf8).withUnsafeBytes { bytes in
+            setxattr(url.path, name, bytes.baseAddress, bytes.count, 0, 0)
         }
-        return String(data: outputData, encoding: .utf8) ?? ""
+        try #require(result == 0)
+    }
+
+    private func readAttribute(_ name: String, at url: URL) throws -> Data {
+        let size = getxattr(url.path, name, nil, 0, 0, 0)
+        try #require(size >= 0)
+        var data = Data(count: size)
+        let count = data.withUnsafeMutableBytes { bytes in
+            getxattr(url.path, name, bytes.baseAddress, bytes.count, 0, 0)
+        }
+        try #require(count == size)
+        return data
     }
 }

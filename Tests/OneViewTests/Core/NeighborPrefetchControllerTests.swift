@@ -14,6 +14,7 @@ struct NeighborPrefetchControllerTests {
                 await recorder.record(asset: asset, plan: plan)
             }
         )
+        defer { withExtendedLifetime(controller) {} }
         let catalog = [
             ImageAsset(url: URL(fileURLWithPath: "/library/a.png")),
             ImageAsset(url: URL(fileURLWithPath: "/library/b.mov")),
@@ -40,6 +41,7 @@ struct NeighborPrefetchControllerTests {
                 await recorder.record(asset: asset, plan: plan)
             }
         )
+        defer { withExtendedLifetime(controller) {} }
         let catalog = [
             ImageAsset(url: URL(fileURLWithPath: "/library/a.png")),
             ImageAsset(url: URL(fileURLWithPath: "/library/b.png")),
@@ -61,6 +63,7 @@ struct NeighborPrefetchControllerTests {
             presentationResolver: PresentationResolver(resolutionOverride: { _ in .raster }),
             sourceRepository: .isolated()
         )
+        defer { withExtendedLifetime(controller) {} }
         let catalog = [
             ImageAsset(url: URL(fileURLWithPath: "/library/a.png")),
             ImageAsset(url: URL(fileURLWithPath: "/library/b.png")),
@@ -92,6 +95,7 @@ struct NeighborPrefetchControllerTests {
                 await recorder.record(asset: asset, plan: plan)
             }
         )
+        defer { withExtendedLifetime(controller) {} }
         let catalog = [ImageAsset(url: neighborURL), ImageAsset(url: selectedURL)]
 
         controller.prefetch(catalog: catalog, selectedIndex: 1)
@@ -118,6 +122,7 @@ struct NeighborPrefetchControllerTests {
                 await recorder.record(asset: asset, plan: plan)
             }
         )
+        defer { withExtendedLifetime(controller) {} }
         let catalog = [
             ImageAsset(url: URL(fileURLWithPath: "/library/retry-neighbor.svg")),
             ImageAsset(url: URL(fileURLWithPath: "/library/selected.png")),
@@ -146,6 +151,7 @@ struct NeighborPrefetchControllerTests {
                 return .failed
             }
         )
+        defer { withExtendedLifetime(controller) {} }
         let catalog = [
             ImageAsset(url: URL(fileURLWithPath: "/library/a.png")),
             ImageAsset(url: URL(fileURLWithPath: "/library/b.png")),
@@ -189,6 +195,7 @@ struct NeighborPrefetchControllerTests {
                 await repository.prefetch(asset, plan: plan, workToken: token)
             }
         )
+        defer { withExtendedLifetime(controller) {} }
         let catalog = [ImageAsset(url: neighborURL), ImageAsset(url: selectedURL)]
 
         controller.prefetch(catalog: catalog, selectedIndex: 1)
@@ -202,8 +209,10 @@ struct NeighborPrefetchControllerTests {
 
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(1))
+        // A single new demand must be enough. Reissuing it on each poll cancels
+        // the prior reconciliation before a busy executor can complete it.
+        controller.prefetch(catalog: catalog, selectedIndex: 1)
         while await budget.snapshot().neighborArtifacts == 0, clock.now < deadline {
-            controller.prefetch(catalog: catalog, selectedIndex: 1)
             try await Task.sleep(for: .milliseconds(5))
         }
 
@@ -231,6 +240,7 @@ struct NeighborPrefetchControllerTests {
             sourceRepository: .isolated()
         )
 
+        defer { withExtendedLifetime(controller) {} }
         controller.prefetch(
             catalog: [ImageAsset(url: svgURL), ImageAsset(url: selectedURL)],
             selectedIndex: 1

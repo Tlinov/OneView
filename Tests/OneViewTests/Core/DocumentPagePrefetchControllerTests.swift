@@ -9,6 +9,7 @@ struct DocumentPagePrefetchControllerTests {
         let requests = DocumentPagePrefetchRequests()
         let pipeline = RasterPipeline(decoder: DocumentPagePrefetchDecoder(requests: requests))
         let controller = DocumentPagePrefetchController(pipeline: pipeline)
+        defer { controller.cancel() }
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/prefetch.pdf"))
 
         controller.prefetchNeighbors(of: asset, visibleFrame: decodedFrame(index: 2, count: 5))
@@ -25,11 +26,13 @@ struct DocumentPagePrefetchControllerTests {
         let requests = DocumentPagePrefetchRequests()
         let pipeline = RasterPipeline(decoder: DocumentPagePrefetchDecoder(requests: requests), resourceBudget: budget)
         let controller = DocumentPagePrefetchController(pipeline: pipeline)
+        defer { controller.cancel() }
         let files = NeighborPrefetchController(
             pipeline: pipeline,
             presentationResolver: PresentationResolver(resolutionOverride: { _ in .raster }),
             sourceRepository: .isolated()
         )
+        defer { withExtendedLifetime(files) {} }
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/retry-pages.tiff"))
         let neighbor = ImageAsset(url: URL(fileURLWithPath: "/tmp/retry-neighbor.tiff"))
         let visible = decodedFrame(index: 2, count: 5)
@@ -54,6 +57,7 @@ struct DocumentPagePrefetchControllerTests {
         let requests = DocumentPagePrefetchRequests(blockedFrames: [1, 3])
         let pipeline = RasterPipeline(decoder: DocumentPagePrefetchDecoder(requests: requests))
         let controller = DocumentPagePrefetchController(pipeline: pipeline)
+        defer { controller.cancel() }
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/prefetch-cancel.pdf"))
 
         controller.prefetchNeighbors(of: asset, visibleFrame: decodedFrame(index: 2, count: 6))
@@ -70,6 +74,7 @@ struct DocumentPagePrefetchControllerTests {
         let requests = DocumentPagePrefetchRequests(blockedFrames: [1, 3])
         let pipeline = RasterPipeline(decoder: DocumentPagePrefetchDecoder(requests: requests))
         let controller = DocumentPagePrefetchController(pipeline: pipeline)
+        defer { controller.cancel() }
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/prefetch-shared.pdf"))
         controller.prefetchNeighbors(of: asset, visibleFrame: decodedFrame(index: 2, count: 6))
         try await waitUntil { await requests.startedFrames == [1, 3] }
@@ -88,6 +93,7 @@ struct DocumentPagePrefetchControllerTests {
         let requests = DocumentPagePrefetchRequests(blockedFrames: [1])
         let pipeline = RasterPipeline(decoder: DocumentPagePrefetchDecoder(requests: requests))
         let controller = DocumentPagePrefetchController(pipeline: pipeline)
+        defer { controller.cancel() }
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/mixed.gif"))
 
         controller.prefetchNeighbors(of: asset, visibleFrame: decodedFrame(index: 0, count: 3))
@@ -132,6 +138,7 @@ struct DocumentPagePrefetchControllerTests {
 
     private func waitUntil(
         timeout: Duration = .seconds(1),
+        sourceLocation: SourceLocation = #_sourceLocation,
         _ condition: @escaping @Sendable () async -> Bool
     ) async throws {
         let clock = ContinuousClock()
@@ -139,7 +146,7 @@ struct DocumentPagePrefetchControllerTests {
         while await !condition(), clock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(await condition())
+        #expect(await condition(), sourceLocation: sourceLocation)
     }
 }
 
@@ -149,7 +156,7 @@ private struct DocumentPagePrefetchRequest: Hashable {
 }
 
 private actor DocumentPagePrefetchRequests {
-    private let blockedFrames: Set<Int>
+    private var blockedFrames: Set<Int>
     private(set) var values: [DocumentPagePrefetchRequest] = []
     private(set) var startedFrames: Set<Int> = []
     private(set) var cancelledFrames: Set<Int> = []
@@ -182,6 +189,7 @@ private actor DocumentPagePrefetchRequests {
     }
 
     func releaseAll() {
+        blockedFrames.removeAll()
         continuations.forEach { $0.resume() }
         continuations.removeAll()
     }

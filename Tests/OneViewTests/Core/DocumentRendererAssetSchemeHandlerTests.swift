@@ -13,33 +13,35 @@ struct DocumentRendererAssetSchemeHandlerTests {
     }
 
     @MainActor
-    @Test func readsLazyAssetsAwayFromTheWebKitMainThread() {
+    @Test func readsLazyAssetsAwayFromTheWebKitMainThread() async {
         let loader = RendererAssetLoaderProbe(data: Data("renderer".utf8))
         let consumer = RendererAssetConsumer()
         let handler = DocumentRendererAssetSchemeHandler(dataLoader: loader.load)
+        defer { withExtendedLifetime(handler) {} }
 
         _ = handler.startLoad(request: Self.assetRequest, consumer: consumer)
 
-        #expect(consumer.waitUntilCompleted())
-        #expect(loader.waitUntilCompleted())
+        #expect(await consumer.waitUntilCompleted())
+        #expect(await loader.waitUntilCompleted())
         #expect(loader.didRunOnMainThread == false)
         #expect(consumer.receivedData == Data("renderer".utf8))
         #expect(consumer.failure == nil)
     }
 
     @MainActor
-    @Test func cancellationSuppressesDeliveryAfterAnInFlightRead() {
+    @Test func cancellationSuppressesDeliveryAfterAnInFlightRead() async {
         let loader = BlockingRendererAssetLoader()
         let consumer = RendererAssetConsumer()
         let handler = DocumentRendererAssetSchemeHandler(dataLoader: loader.load)
+        defer { withExtendedLifetime(handler) {} }
         let load = handler.startLoad(request: Self.assetRequest, consumer: consumer)
-        #expect(loader.waitUntilStarted())
+        #expect(await loader.waitUntilStarted())
 
         load.cancel()
         loader.release()
 
-        #expect(loader.waitUntilCompleted())
-        #expect(!consumer.waitUntilCompleted(timeout: 0.1))
+        #expect(await loader.waitUntilCompleted())
+        #expect(await !consumer.waitUntilCompleted(timeout: 0.1))
         #expect(consumer.receivedData == nil)
         #expect(consumer.failure == nil)
     }
@@ -69,8 +71,8 @@ private final class RendererAssetLoaderProbe: @unchecked Sendable {
         return data
     }
 
-    func waitUntilCompleted() -> Bool {
-        completed.wait(timeout: .now() + 1) == .success
+    func waitUntilCompleted() async -> Bool {
+        await completed.waitOffMainThread()
     }
 }
 
@@ -86,16 +88,16 @@ private final class BlockingRendererAssetLoader: @unchecked Sendable {
         return Data("obsolete".utf8)
     }
 
-    func waitUntilStarted() -> Bool {
-        started.wait(timeout: .now() + 1) == .success
+    func waitUntilStarted() async -> Bool {
+        await started.waitOffMainThread()
     }
 
     func release() {
         releaseSignal.signal()
     }
 
-    func waitUntilCompleted() -> Bool {
-        completed.wait(timeout: .now() + 1) == .success
+    func waitUntilCompleted() async -> Bool {
+        await completed.waitOffMainThread()
     }
 }
 
@@ -128,7 +130,19 @@ private final class RendererAssetConsumer: URLSchemeLoadConsumer, @unchecked Sen
         completed.signal()
     }
 
-    func waitUntilCompleted(timeout: TimeInterval = 1) -> Bool {
-        completed.wait(timeout: .now() + timeout) == .success
+    func waitUntilCompleted(timeout: TimeInterval = 1) async -> Bool {
+        await completed.waitOffMainThread(timeout: timeout)
+    }
+}
+
+private extension DispatchSemaphore {
+    /// Keep the original deadline while other tests use the main actor.
+    func waitOffMainThread(timeout: TimeInterval = 1) async -> Bool {
+        let deadline = DispatchTime.now() + timeout
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(returning: self.wait(timeout: deadline) == .success)
+            }
+        }
     }
 }

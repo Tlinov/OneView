@@ -5,7 +5,7 @@ import Testing
 struct PresentationCandidateTests {
     @MainActor
     @Test func concurrentPreparationHasOneOwnerAndCommitTransfersPresentation() async throws {
-        let fixture = fixturePresentation()
+        let fixture = try await CandidateFixture()
         var preparationCount = 0
         var commitCount = 0
         let candidate = PresentationCandidate(
@@ -38,7 +38,7 @@ struct PresentationCandidateTests {
 
     @MainActor
     @Test func discardingPendingPreparationCancelsAndRetiresItOnce() async throws {
-        let fixture = fixturePresentation()
+        let fixture = try await CandidateFixture()
         var discardCount = 0
         let candidate = PresentationCandidate(
             asset: fixture.asset,
@@ -64,13 +64,12 @@ struct PresentationCandidateTests {
     }
 
     @MainActor
-    @Test func failedPreparationCannotPublishItsPresentation() async {
-        let fixture = fixturePresentation()
+    @Test func failedPreparationCannotPublishItsPresentation() async throws {
+        let fixture = try await CandidateFixture()
         let candidate = PresentationCandidate(
             asset: fixture.asset,
             presentation: fixture.presentation,
-            preparation: { throw PresentationPreparationError.timedOut },
-            discard: {}
+            preparation: { throw PresentationPreparationError.timedOut }
         )
 
         await #expect(throws: PresentationPreparationError.timedOut) {
@@ -82,11 +81,12 @@ struct PresentationCandidateTests {
         }
         await candidate.discard()
         #expect(candidate.state == .discarded)
+        #expect(fixture.session.isInvalidated)
     }
 
     @MainActor
     @Test func exactRasterLikeResultCanEnterAsAlreadyPrepared() async throws {
-        let fixture = fixturePresentation()
+        let fixture = try await CandidateFixture()
         let candidate = PresentationCandidate(
             prepared: fixture.asset,
             presentation: fixture.presentation
@@ -94,14 +94,17 @@ struct PresentationCandidateTests {
 
         #expect(candidate.state == .prepared)
         #expect(candidate.presentation != nil)
-        _ = try await candidate.commit()
+        let committed = try await candidate.commit()
+        #expect(committed.sharesLifecycleOwner(with: fixture.presentation))
+        await candidate.discard()
+        #expect(!fixture.session.isInvalidated)
         #expect(candidate.state == .committed)
         #expect(candidate.presentation == nil)
     }
 
     @MainActor
     @Test func discardDuringCommitPreventsItsSynchronousPublicationAndRetiresOnce() async throws {
-        let fixture = fixturePresentation()
+        let fixture = try await CandidateFixture()
         let acknowledgement = CandidateCommitGate()
         var completionCount = 0
         var discardCount = 0
@@ -115,29 +118,34 @@ struct PresentationCandidateTests {
         let commit = Task { try await candidate.commit() }
         await acknowledgement.waitUntilRequested()
 
-        let discard = Task { await candidate.discard() }
-        await Task.yield()
-        acknowledgement.release()
+        // discard() registers synchronously on this actor before the queued release can run.
+        let release = Task { acknowledgement.release() }
+        await candidate.discard()
 
         await #expect(throws: CancellationError.self) {
             try await commit.value
         }
-        await discard.value
+        await release.value
         #expect(candidate.state == .discarded)
         #expect(candidate.presentation == nil)
         #expect(completionCount == 0)
         #expect(discardCount == 1)
     }
+}
 
-    @MainActor
-    private func fixturePresentation() -> (
-        asset: ImageAsset,
-        presentation: PreparedPresentation
-    ) {
+/// A playback session gives each candidate its own lifecycle without initializing Quick Look.
+@MainActor
+private struct CandidateFixture {
+    let asset: ImageAsset
+    let presentation: PreparedPresentation
+    let session = RasterPlaybackSession(autoplay: false)
+
+    init() async throws {
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("oneview-candidate-\(UUID().uuidString).preview")
-        let controller = SystemPreviewController(url: url, autoplay: false)
-        return (ImageAsset(url: url), .systemPreview(controller))
+            .appendingPathComponent("oneview-candidate-\(UUID().uuidString).png")
+        let decode = try await SuccessfulDecoder().decode(url, frameIndex: 0, maxPixelSize: 2)
+        asset = ImageAsset(url: url)
+        presentation = .raster(RasterPresentation(decode: decode, playbackSession: session))
     }
 }
 

@@ -14,6 +14,7 @@ package final class TextPresentationController: ObservableObject {
 
     @Published package private(set) var document: EditableTextDocument?
     @Published package internal(set) var viewMode: TextDocumentViewMode = .automatic
+    var viewModeRequest: UInt64 = 0
     let surface: TextDocumentPresentationSurface
 
     var acceptsUserEdits: Bool {
@@ -40,7 +41,12 @@ package final class TextPresentationController: ObservableObject {
     private var terminalSessionFailure: Error?
     private var currentBehavior = TextDocumentSurfaceBehavior.staging
     private var requestedAllowsEditing = true
-    private var editTransitionIsActive = false
+    private var leavingDocument = false
+    private var mutationOwner: UUID?
+    private var editTransitionIsActive: Bool {
+        leavingDocument || mutationOwner != nil
+    }
+
     private var rendererUpdateWasDeferred = false
     private var sourceSyncTask: Task<Void, Never>?
     private var sourceSyncRevision: UInt64 = 0
@@ -189,7 +195,8 @@ package final class TextPresentationController: ObservableObject {
             throw TextDocumentBridgeError.failed(code: "commit_candidate_mismatch")
         }
         requestedAllowsEditing = replacement.allowsEditing
-        editTransitionIsActive = false
+        leavingDocument = false
+        mutationOwner = nil
         rendererUpdateWasDeferred = false
         viewMode = replacement.candidate.document.viewMode
         document = nextDocument
@@ -250,13 +257,13 @@ package final class TextPresentationController: ObservableObject {
         if sourceSyncTask != nil { rendererUpdateWasDeferred = true }
         sourceSyncTask?.cancel()
         sourceSyncTask = nil
-        editTransitionIsActive = true
+        leavingDocument = true
         applyActiveDocumentUpdate()
     }
 
     package func endEditTransition(allowsEditing: Bool) {
         requestedAllowsEditing = allowsEditing
-        editTransitionIsActive = false
+        leavingDocument = false
         applyActiveDocumentUpdate()
     }
 
@@ -342,10 +349,32 @@ package extension TextPresentationController {
         guard !isInvalidated, self.document === document else { return false }
         // The final source and edit lock come from one WebKit turn. Keep the
         // editor sealed through the write and any recovery choice.
-        if freezing, !editTransitionIsActive {
+        if freezing, synchronized, !leavingDocument {
             beginEditTransition()
         }
         return synchronized
+    }
+
+    /// Keep an independent hold while the file coordinator waits. A navigation
+    /// that finishes or rolls back during the wait must not unlock this editor.
+    func beginFileMutation(_ owner: UUID) async -> Bool {
+        guard mutationOwner == nil, let document, !isInvalidated else { return false }
+        mutationOwner = owner
+        if !leavingDocument {
+            if let sourceSyncTask { await sourceSyncTask.value }
+            guard self.document === document, mutationOwner == owner, !isInvalidated else { return false }
+            cancelFormattingCommands()
+            let synchronized = await surface.synchronizeActiveSource(freezing: true)
+            guard synchronized, self.document === document, mutationOwner == owner, !isInvalidated else { return false }
+            applyActiveDocumentUpdate()
+        }
+        return true
+    }
+
+    func endFileMutation(_ owner: UUID) {
+        guard mutationOwner == owner else { return }
+        mutationOwner = nil
+        applyActiveDocumentUpdate()
     }
 
     func prepareForFileMutation() async -> Bool {

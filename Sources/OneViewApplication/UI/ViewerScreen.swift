@@ -124,6 +124,12 @@ struct ViewerScreen: View {
                 ViewerFailureState(assetName: asset.name, message: message) {
                     viewer.presentOpenPanel(inCurrentWindow: true)
                 }
+                .overlay(alignment: .bottom) {
+                    if viewer.strandedDocument != nil {
+                        Button(OneViewL10n.string("text.save_copy")) { viewer.saveTextDocument() }
+                            .padding()
+                    }
+                }
             }
         }
     }

@@ -3,7 +3,7 @@ import Foundation
 
 @MainActor
 package final class TextDocumentTransitionGate {
-    private var task: Task<Void, Never>?
+    private(set) var task: Task<Void, Never>?
     package private(set) var isPreparingForTermination = false
 
     package init() {}

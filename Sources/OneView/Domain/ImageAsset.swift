@@ -5,7 +5,7 @@ package struct ImageAsset: Identifiable, Equatable {
     package let presentationSessionID: UUID
 
     package init(url: URL, presentationSessionID: UUID = UUID()) {
-        self.url = url
+        self.url = url.standardizedFileURL
         self.presentationSessionID = presentationSessionID
     }
 

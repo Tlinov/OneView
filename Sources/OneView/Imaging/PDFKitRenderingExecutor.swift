@@ -21,26 +21,29 @@ final class PDFKitRenderingExecutor: Sendable {
         fingerprint: String,
         loader: @escaping PDFDocumentStore.DocumentLoader
     ) async throws -> PDFKitSerialDocument {
-        try await withCheckedThrowingContinuation { continuation in
-            queue.async { [self] in
-                let result = Result<PDFKitSerialDocument, Error> {
-                    precondition(isCurrentExecutor)
-                    guard let document = loader(url) else {
-                        throw PresentationPreparationError.unreadable
-                    }
-                    guard fingerprint == FileContentFingerprint.make(for: url) else {
-                        throw PresentationPreparationError.sourceChangedDuringPreparation
-                    }
-                    return PDFKitSerialDocument(document: document, executor: self)
-                }
-                continuation.resume(with: result)
+        try await perform { [self] in
+            guard let document = loader(url) else {
+                throw PresentationPreparationError.unreadable
             }
+            guard fingerprint == FileContentFingerprint.make(for: url) else {
+                throw PresentationPreparationError.sourceChangedDuringPreparation
+            }
+            return PDFKitSerialDocument(document: document, executor: self)
         }
     }
 
     fileprivate func render<Value: Sendable>(
         _ owner: PDFKitSerialDocument,
         operation: @escaping @Sendable (PDFDocument) throws -> Value
+    ) async throws -> Value {
+        try await perform {
+            guard let document = owner.documentOnExecutor else { throw CancellationError() }
+            return try operation(document)
+        }
+    }
+
+    private func perform<Value: Sendable>(
+        _ operation: @escaping @Sendable () throws -> Value
     ) async throws -> Value {
         let cancellation = PDFKitQueuedOperationCancellation()
         return try await withTaskCancellationHandler {
@@ -49,10 +52,7 @@ final class PDFKitRenderingExecutor: Sendable {
                     let result = Result<Value, Error> {
                         precondition(self.isCurrentExecutor)
                         try cancellation.checkCancellation()
-                        guard let document = owner.documentOnExecutor else {
-                            throw CancellationError()
-                        }
-                        return try operation(document)
+                        return try operation()
                     }
                     continuation.resume(with: result)
                 }

@@ -14,7 +14,9 @@ package final class SystemPreviewController {
     package let sourceGeometry: ImageSourceGeometry
     let canvasView: SystemPreviewCanvasView
 
-    private let sourceFingerprint: String
+    private var sourceFingerprint: String
+    private var sourceRenameIdentity: String?
+    private var isCommitted = false
     private var isPrepared = false
     private var isInvalidated = false
     private var loadingReceipt: SystemPreviewLoadingReceipt?
@@ -62,6 +64,7 @@ package final class SystemPreviewController {
         if canvasView.hasWarmFrame {
             await Task.yield()
             try canvasView.proveWarmFrame()
+            sourceRenameIdentity = FileContentFingerprint.renameStableIdentity(for: url)
             try acceptPreparedSource(loadingReceipt)
             self.loadingReceipt = loadingReceipt
             return
@@ -74,21 +77,24 @@ package final class SystemPreviewController {
     }
 
     func commit() {
-        guard isPrepared,
-              let loadingReceipt,
+        guard isPrepared, !isInvalidated else { return }
+        isCommitted = true
+        guard let loadingReceipt,
               liveRevealTask == nil,
               canvasView.hasWarmFrame
         else { return }
         liveRevealTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { liveRevealTask = nil }
+            defer {
+                if self.loadingReceipt?.revision == loadingReceipt.revision { liveRevealTask = nil }
+            }
             do {
                 try await firstFrameReadiness(canvasView, loadingReceipt, .seconds(2))
-                try Task.checkCancellation()
-                guard !isInvalidated else { throw CancellationError() }
+                try acceptPreparedSource(loadingReceipt)
                 try canvasView.completeLoading(loadingReceipt)
                 canvasView.revealLivePreview()
                 self.loadingReceipt = nil
+                liveRevealTask = nil
             } catch {
                 // The system thumbnail continues as the exact surface when
                 // live Quick Look misses its bounded reveal.
@@ -97,8 +103,23 @@ package final class SystemPreviewController {
     }
 
     package func move(to url: URL) {
-        self.url = url.standardizedFileURL
-        canvasView.assetURL = self.url
+        let nextURL = url.standardizedFileURL
+        guard !isInvalidated, nextURL != self.url else { return }
+        self.url = nextURL
+        liveRevealTask?.cancel()
+        liveRevealTask = nil
+        if canvasView.hasWarmFrame {
+            sourceFingerprint = FileContentFingerprint.make(for: nextURL)
+            guard let sourceRenameIdentity,
+                  sourceRenameIdentity == FileContentFingerprint.renameStableIdentity(for: nextURL)
+            else {
+                canvasView.assetURL = nextURL
+                loadingReceipt = nil
+                return
+            }
+        }
+        loadingReceipt = canvasView.retarget(to: nextURL, previous: loadingReceipt)
+        if isCommitted, loadingReceipt != nil { commit() }
     }
 
     func invalidate() {
@@ -239,6 +260,21 @@ final class SystemPreviewCanvasView: NSView {
         )
     }
 
+    func retarget(
+        to url: URL,
+        previous: SystemPreviewLoadingReceipt?
+    ) -> SystemPreviewLoadingReceipt? {
+        assetURL = url
+        guard hasStartedLoading else { return nil }
+        loadingRevision &+= 1
+        previewView.previewItem = url as NSURL
+        previewView.refreshPreviewItem()
+        // The pre-item canvas is still the correct baseline. A sample taken
+        // during rename can already contain the very same finished document.
+        guard let previous else { return nil }
+        return SystemPreviewLoadingReceipt(revision: loadingRevision, url: url, baseline: previous.baseline)
+    }
+
     func matches(_ receipt: SystemPreviewLoadingReceipt) -> Bool {
         hasStartedLoading
             && loadingRevision == receipt.revision
@@ -254,6 +290,7 @@ final class SystemPreviewCanvasView: NSView {
 
     func revealLivePreview() {
         warmFrameView?.removeFromSuperview()
+        warmFrameView = nil
     }
 
     func frameSample() -> NativeFrameSample? {
@@ -268,6 +305,7 @@ final class SystemPreviewCanvasView: NSView {
     func invalidate() {
         loadingRevision &+= 1
         hasStartedLoading = false
+        revealLivePreview()
         previewView.close()
         removeFromSuperview()
     }

@@ -82,10 +82,11 @@ public actor OneViewPreviewService {
         for fileURL: URL,
         maximumPixelDimension: Int = 1024
     ) async throws -> OneViewPreviewFrame {
-        let request = normalizedRequest(
+        var request = normalizedRequest(
             fileURL: fileURL,
             maximumPixelDimension: maximumPixelDimension
         )
+        request.pressureEpoch = await memoryBudget.pressureEpoch
         let key = requestKey(for: request)
         if let cached = cache[key] {
             await memoryBudget.touch(cached.artifactID)
@@ -140,6 +141,7 @@ private extension OneViewPreviewService {
                 }
                 await self.completeFlight(
                     result,
+                    pressureEpoch: request.pressureEpoch,
                     key: key,
                     flightID: flightID,
                     pendingResult: pendingResult
@@ -179,6 +181,7 @@ private extension OneViewPreviewService {
 
     func completeFlight(
         _ result: Result<OneViewPassivePreviewResult, Error>,
+        pressureEpoch: UInt64?,
         key: PreviewRequestKey,
         flightID: UUID,
         pendingResult: SharedPreviewPendingResult
@@ -192,7 +195,7 @@ private extension OneViewPreviewService {
         }
         flights[key] = nil
         if case let .success(rendered) = result, rendered.needsFrameCache {
-            await cache(rendered.frame, for: key)
+            await cache(rendered.frame, for: key, pressureEpoch: pressureEpoch)
         }
         await pendingResult.resolve(result)
     }
@@ -210,7 +213,7 @@ private extension OneViewPreviewService {
         }
     }
 
-    func cache(_ frame: OneViewPreviewFrame, for key: PreviewRequestKey) async {
+    func cache(_ frame: OneViewPreviewFrame, for key: PreviewRequestKey, pressureEpoch: UInt64?) async {
         let admissionID = UUID()
         let artifactID = PresentationMemoryBudget.ArtifactID(
             owner: resourceOwnerID,
@@ -224,7 +227,8 @@ private extension OneViewPreviewService {
         let admitted = await memoryBudget.admitArtifact(
             artifactID,
             cost: frame.image.bytesPerRow * frame.image.height,
-            retention: .passive
+            retention: .passive,
+            pressureEpoch: pressureEpoch
         ) { [weak self, admissionID] in
             await self?.evict(key, admissionID: admissionID)
         }

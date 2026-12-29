@@ -109,6 +109,7 @@ extension ViewerModel {
     }
 
     var canSaveTextDocument: Bool {
+        if strandedDocument != nil { return true }
         guard let presentation = currentTextPresentation, let document = presentation.document else { return false }
         return document.isModified || presentation.inputState.isEditingDocument
     }
@@ -125,10 +126,10 @@ extension ViewerModel {
 
     func selectAssetAfterSaving(at index: Int) {
         guard catalog.indices.contains(index) else { return }
-        let targetID = catalog[index].id
+        let targetID = catalog[index].presentationSessionID
         transitionAfterSavingCurrentDocument { [weak self] in
             guard let self,
-                  let targetIndex = catalog.firstIndex(where: { $0.id == targetID })
+                  let targetIndex = catalog.firstIndex(where: { $0.presentationSessionID == targetID })
             else { return }
             rememberCurrentPage()
             pendingNavigationHeaderHint = true

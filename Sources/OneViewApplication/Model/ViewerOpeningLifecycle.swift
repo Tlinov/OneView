@@ -51,6 +51,7 @@ extension ViewerModel {
             documentOpened: documentOpened
         )
         sibling.openFilesHandler = openFilesHandler
+        sibling.draftStore = draftStore
         return sibling
     }
 }

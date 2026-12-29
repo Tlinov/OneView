@@ -321,3 +321,26 @@ extension ViewerModelTests {
         #expect(viewer.readyFrameIndex == 2)
     }
 }
+
+extension ViewerModelTests {
+    @MainActor
+    @Test func positionLookupTracksTheExactSessionAndRejectsAmbiguousFallbacks() {
+        let viewer = ViewerModel()
+        let url = URL(fileURLWithPath: "/tmp/first.jpg")
+        let visible = ImageAsset(url: url)
+        let other = ImageAsset(url: URL(fileURLWithPath: "/tmp/other.jpg"))
+        viewer.publishState(.failed(visible, "test"))
+        viewer.publishSelectedIndex(0)
+        viewer.publishCatalog([other, ImageAsset(url: url)])
+        #expect(viewer.visibleFileContext?.position == 2)
+        #expect(viewer.positionLookup?.index == 1)
+        viewer.publishCatalog([ImageAsset(url: url), other, ImageAsset(url: url)])
+        #expect(viewer.positionLookup == nil)
+        #expect(viewer.visibleFileContext?.position == nil)
+        #expect(viewer.fileMutationTarget(for: visible) == nil)
+        viewer.publishCatalog([ImageAsset(url: url), other, visible])
+        #expect(viewer.visibleFileContext?.position == 3)
+        viewer.publishSelectedIndex(2)
+        #expect(viewer.visibleFileContext?.position == 3)
+    }
+}

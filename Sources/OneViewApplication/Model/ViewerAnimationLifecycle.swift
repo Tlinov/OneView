@@ -6,6 +6,7 @@ extension ViewerModel {
         guard pendingAsset == nil,
               case let .presented(asset, .raster(presentation)) = state,
               selectedAsset?.id == asset.id,
+              selectedAsset?.presentationSessionID == asset.presentationSessionID,
               presentation.container.isAnimated
         else { return nil }
         return presentation
@@ -24,20 +25,32 @@ extension ViewerModel {
         guard presentation.container.isAnimated, let frame = presentation.playbackSession.visibleFrame else {
             return presentation.decode
         }
-        return RasterDecode(container: presentation.container, frame: frame)
+        return RasterDecode(
+            container: presentation.container, frame: frame,
+            sourceIdentity: presentation.decode.sourceIdentity
+        )
     }
 
-    func rasterPlaybackSession(
-        for asset: ImageAsset,
-        autoplay: Bool
-    ) -> RasterPlaybackSession {
-        guard pendingAsset == nil,
-              case let .presented(currentAsset, .raster(presentation)) = state,
-              currentAsset.id == asset.id
-        else {
-            return RasterPlaybackSession(autoplay: autoplay)
+    func movedRaster(_ presentation: RasterPresentation, to asset: ImageAsset) -> RasterPresentation {
+        let owner = presentation.playbackSession
+        guard let decoded = presentation.decode.rebindingSource(afterMoveTo: asset.url) else {
+            owner.setPlaying(false)
+            owner.retarget(visibleFrameIndex(in: presentation))
+            return presentation
         }
-        return presentation.playbackSession
+        return RasterPresentation(decode: decoded, playbackSession: owner)
+    }
+
+    /// An outstanding decode still belongs to the old URL. Resume an interrupted
+    /// transition against the moved file, leaving a running frame timer intact.
+    func resumeMovedRasterIfNeeded(_ asset: ImageAsset) {
+        guard pendingAsset == nil,
+              selectedAsset?.presentationSessionID == asset.presentationSessionID,
+              case let .presented(_, .raster(presentation)) = state else { return }
+        let changingFrame = presentation.container.isAnimated
+            && presentation.playbackSession.targetFrameIndex != visibleFrameIndex(in: presentation)
+        guard changingFrame || inFlightImageRequest != nil else { return }
+        loadSelected(presentation: .refinement)
     }
 
     func schedulePlayback(
@@ -50,7 +63,8 @@ extension ViewerModel {
             decode: frame,
             maxPixelSize: renderMaxPixelSize,
             pipeline: pipeline
-        ) { [weak self] nextFrameIndex in
+        ) { [weak self, weak owner = presentation.playbackSession] nextFrameIndex in
+            guard let owner, self?.currentAnimatedRasterPresentation?.playbackSession === owner else { return }
             self?.selectFrame(nextFrameIndex, pausesAnimation: false)
         }
     }
@@ -76,7 +90,6 @@ extension ViewerModel {
         failedImageRequest = nil
         completedImageDemand = nil
         renderMaxPixelSize = viewportMaxPixelSize
-        prefetchedAssetID = nil
     }
 
     func selectFrame(_ index: Int, pausesAnimation: Bool) {
@@ -114,18 +127,27 @@ extension ViewerModel {
         loadingTask = Task { [weak self, pipeline] in
             do {
                 let decoded = try await pipeline.decode(
-                    asset, frameIndex: index, maxPixelSize: demand
+                    asset, frameIndex: index, maxPixelSize: demand,
+                    matchingSourceFingerprint: presentation.decode.sourceFingerprint
                 )
                 guard let self, !Task.isCancelled,
                       selectedAsset?.id == asset.id,
+                      currentAnimatedRasterPresentation?.playbackSession === presentation.playbackSession,
                       presentation.playbackSession.targetFrameIndex == index,
                       !requiresPlayback || presentation.playbackSession.isPlaying
                 else { return }
                 acceptDecoded(decoded, asset: asset, epoch: epoch, requestedMaxPixelSize: demand)
+            } catch PresentationPreparationError.sourceChangedDuringPreparation {
+                self?.reopenChangedRaster(asset: asset, epoch: epoch)
             } catch {
                 guard let self, !Task.isCancelled, selectedAsset?.id == asset.id,
+                      currentAnimatedRasterPresentation?.playbackSession === presentation.playbackSession,
                       !requiresPlayback || presentation.playbackSession.isPlaying
                 else { return }
+                if error is CancellationError {
+                    pauseRasterPlayback(presentation)
+                    return
+                }
                 _ = recoverFromFailedImageLoad(
                     asset: asset,
                     request: ImageRequest(

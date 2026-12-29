@@ -17,33 +17,26 @@ struct PDFNavigatorPopover: View {
     @State private var query = ""
     @FocusState private var fieldFocused: Bool
 
-    private var flattenedRows: [PDFNavigatorOutlineRow] {
-        presentation.flattenedOutlineRows()
-    }
-
-    private var activeRowID: String? {
-        presentation.activeOutlineRowID(in: flattenedRows)
-    }
-
     private var filteredRows: [PDFNavigatorOutlineRow] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, Int(trimmed) == nil else {
-            return flattenedRows
+            return presentation.outlineRows
         }
-        return flattenedRows.filter { row in
+        return presentation.outlineRows.filter { row in
             row.title.localizedCaseInsensitiveContains(trimmed)
         }
     }
 
     var body: some View {
+        let rows = filteredRows
         VStack(spacing: 0) {
             inputHeader
-            if !filteredRows.isEmpty {
+            if !rows.isEmpty {
                 Divider().opacity(0.5)
-                outlineList
+                outlineList(rows, activeRowID: presentation.activeOutlineRowID)
             }
         }
-        .frame(width: flattenedRows.isEmpty ? 228 : 308)
+        .frame(width: presentation.outlineRows.isEmpty ? 228 : 308)
         .onAppear {
             query = ""
             Task { @MainActor in
@@ -58,7 +51,7 @@ struct PDFNavigatorPopover: View {
 
     private var inputHeader: some View {
         HStack(spacing: 8) {
-            Image(systemName: flattenedRows.isEmpty ? "number" : "list.bullet.indent")
+            Image(systemName: presentation.outlineRows.isEmpty ? "number" : "list.bullet.indent")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
 
@@ -79,11 +72,11 @@ struct PDFNavigatorPopover: View {
         .padding(.vertical, 10)
     }
 
-    private var outlineList: some View {
+    private func outlineList(_ rows: [PDFNavigatorOutlineRow], activeRowID: String?) -> some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(filteredRows) { row in
+                    ForEach(rows) { row in
                         outlineButton(for: row, isCurrent: row.id == activeRowID)
                             .id(row.id)
                     }
@@ -131,6 +124,11 @@ struct PDFNavigatorPopover: View {
         .buttonStyle(.plain)
     }
 
+    static func pageIndex(for number: Int, pageCount: Int) -> Int? {
+        guard number > 0, pageCount > 0 else { return nil }
+        return min(number, pageCount) - 1
+    }
+
     private func submitQuery() {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -138,7 +136,7 @@ struct PDFNavigatorPopover: View {
             return
         }
         if let oneBasedPage = Int(trimmed) {
-            let clamped = min(max(oneBasedPage - 1, 0), max(presentation.pageCount - 1, 0))
+            guard let clamped = Self.pageIndex(for: oneBasedPage, pageCount: presentation.pageCount) else { return }
             presentation.jumpToPageRecordingHistory(at: clamped)
             presentation.closeNavigator()
             return

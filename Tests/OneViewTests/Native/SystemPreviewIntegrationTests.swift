@@ -102,6 +102,49 @@ struct SystemPreviewIntegrationTests {
         }
     }
 
+    @MainActor
+    @Test func renameRestartsWarmRevealAndReleasesItsCover() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).rtf")
+        let moved = url.deletingLastPathComponent().appendingPathComponent("\(UUID().uuidString).rtf")
+        try Data("{\\rtf1 live preview}".utf8).write(to: url)
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: moved)
+        }
+        var receipts: [SystemPreviewLoadingReceipt] = []
+        let warm = try makeWarmFrame()
+        let presentation = SystemPreviewController(
+            url: url, autoplay: false, sourceGeometry: warm.sourceGeometry, warmFrame: warm,
+            firstFrameReadiness: { _, receipt, timeout in
+                receipts.append(receipt)
+                if receipts.count == 1 { try? await Task.sleep(for: timeout) }
+            }
+        )
+        let host = PresentationPreparationHostView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))
+        let window = NSWindow(contentRect: host.bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        NativeTestApplication.order(window)
+        host.mount(.systemPreview(presentation))
+        defer {
+            presentation.invalidate()
+            window.orderOut(nil)
+        }
+        let canvas = presentation.canvasView
+        weak var cover: NSView?
+        cover = canvas.subviews.first { $0 is NSImageView }
+        try #require(cover != nil)
+        try await presentation.prepare()
+        presentation.commit()
+        try await waitUntil { receipts.count == 1 }
+        try FileManager.default.moveItem(at: url, to: moved)
+        presentation.move(to: moved)
+        try await waitUntil { receipts.count == 2 && !canvas.hasWarmFrame && cover == nil }
+        try #require(receipts.count == 2)
+        #expect(!canvas.matches(receipts[0]))
+        #expect(canvas.matches(receipts[1]))
+        #expect(receipts[1].url == moved.standardizedFileURL)
+    }
+
     @Test func readinessRequiresTwoStableNonBaselineFrames() {
         let baseline = sample(fill: 0)
         let contentA = sample(fill: 80)

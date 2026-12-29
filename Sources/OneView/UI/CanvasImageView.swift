@@ -17,19 +17,13 @@ final class CanvasImageView: NSView, NSGestureRecognizerDelegate, ImageCanvasRot
 
     var assetURL: URL?
     private(set) var quarterTurns: Int = 0
-    private var rotatedImageCache: RotatedImageCache?
+    private var rotatedLayer: CALayer?
     private var isPanningViewport = false
     private var didPanDuringMouseDrag = false
     private var didDragWindow = false
     private var pendingWindowDragEvent: NSEvent?
     private var pendingSingleClickTask: Task<Void, Never>?
     private var lastPanWindowLocation: CGPoint = .zero
-
-    private struct RotatedImageCache {
-        let sourceID: ObjectIdentifier
-        let quarterTurns: Int
-        let image: CGImage
-    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -49,19 +43,16 @@ final class CanvasImageView: NSView, NSGestureRecognizerDelegate, ImageCanvasRot
         }
     }
 
+    /// Only a pasteboard consumer needs an oriented bitmap. The screen uses
+    /// the current source directly, including during animated playback.
     var renderedImage: CGImage? {
         guard let displayedImage else { return nil }
-        let turns = ((quarterTurns % 4) + 4) % 4
-        guard turns != 0 else { return displayedImage }
-        let sourceID = ObjectIdentifier(displayedImage)
-        if let cached = rotatedImageCache, cached.sourceID == sourceID, cached.quarterTurns == turns {
-            return cached.image
-        }
-        guard let rotated = Self.rotatedCGImage(displayedImage, quarterTurns: turns) else {
-            return displayedImage
-        }
-        rotatedImageCache = RotatedImageCache(sourceID: sourceID, quarterTurns: turns, image: rotated)
-        return rotated
+        return RasterBitmapTransform.rotated(displayedImage, quarterTurns: quarterTurns)
+    }
+
+    override func layout() {
+        super.layout()
+        if let rotatedLayer { positionRotatedLayer(rotatedLayer) }
     }
 
     func imageCanvasSetQuarterTurns(_ quarterTurns: Int) {
@@ -309,10 +300,42 @@ extension CanvasImageView {
     }
 
     private func updateDisplayedContents() {
-        layer?.contents = renderedImage
-        layer?.preferredDynamicRange = (displayedImage?.contentHeadroom ?? 1) > 1
+        guard let layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        layer.preferredDynamicRange = (displayedImage?.contentHeadroom ?? 1) > 1
             ? .automatic
             : .standard
+        guard quarterTurns != 0, let displayedImage else {
+            rotatedLayer?.contents = nil
+            rotatedLayer?.removeFromSuperlayer()
+            rotatedLayer = nil
+            layer.contents = displayedImage
+            return
+        }
+        layer.contents = nil
+        let surface = rotatedLayer ?? CALayer()
+        if surface.superlayer !== layer {
+            surface.magnificationFilter = layer.magnificationFilter
+            surface.minificationFilter = layer.minificationFilter
+            layer.addSublayer(surface)
+            rotatedLayer = surface
+        }
+        surface.preferredDynamicRange = layer.preferredDynamicRange
+        surface.contents = displayedImage
+        positionRotatedLayer(surface)
+    }
+
+    private func positionRotatedLayer(_ surface: CALayer) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let size = ImageSourceGeometry.rotatedSize(bounds.size, quarterTurns: quarterTurns)
+        surface.bounds = CGRect(origin: .zero, size: size)
+        surface.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        let direction: CGFloat = layer?.isGeometryFlipped == true ? 1 : -1
+        surface.setAffineTransform(CGAffineTransform(rotationAngle: direction * CGFloat(quarterTurns) * .pi / 2))
     }
 
     private func configureLayerIfNeeded() {
@@ -374,50 +397,5 @@ extension CanvasImageView {
         else { return false }
         return click.numberOfClicksRequired == 1
             && otherClick.numberOfClicksRequired == 2
-    }
-
-    fileprivate static func rotatedCGImage(_ image: CGImage, quarterTurns: Int) -> CGImage? {
-        let turns = ((quarterTurns % 4) + 4) % 4
-        guard turns != 0 else { return image }
-        let srcWidth = image.width
-        let srcHeight = image.height
-        guard srcWidth > 0, srcHeight > 0 else { return nil }
-        let dstWidth = turns % 2 == 1 ? srcHeight : srcWidth
-        let dstHeight = turns % 2 == 1 ? srcWidth : srcHeight
-
-        let context = CGContext(
-            data: nil,
-            width: dstWidth,
-            height: dstHeight,
-            bitsPerComponent: image.bitsPerComponent,
-            bytesPerRow: 0,
-            space: image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: image.bitmapInfo.rawValue
-        ) ?? CGContext(
-            data: nil,
-            width: dstWidth,
-            height: dstHeight,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )
-        guard let context else { return nil }
-
-        switch turns {
-        case 1:
-            context.translateBy(x: 0, y: CGFloat(srcWidth))
-            context.rotate(by: -.pi / 2)
-        case 2:
-            context.translateBy(x: CGFloat(srcWidth), y: CGFloat(srcHeight))
-            context.rotate(by: .pi)
-        case 3:
-            context.translateBy(x: CGFloat(srcHeight), y: 0)
-            context.rotate(by: .pi / 2)
-        default:
-            break
-        }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: srcWidth, height: srcHeight))
-        return context.makeImage()
     }
 }

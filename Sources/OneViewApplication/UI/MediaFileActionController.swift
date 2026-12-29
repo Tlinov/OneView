@@ -146,18 +146,11 @@ final class MediaFileActionController {
 
         Task { [weak self, weak viewer] in
             guard let self, let viewer else { return }
-            guard await viewer.prepareForFileMutation(target) else {
-                presentError(
-                    title: OneViewL10n.string("file.rename.invalid_title"),
-                    message: OneViewL10n.string("file.rename.save_failed")
-                )
-                return
-            }
             do {
-                try fileManager.moveItem(at: asset.url, to: destinationURL)
-                let mutation = FileMutation.moved(target, destinationURL: destinationURL)
-                viewer.accept(mutation)
-                fileMutationSink(mutation)
+                try await coordinate(target, viewer: viewer, options: .forMoving) {
+                    try self.fileManager.moveItem(at: asset.url, to: destinationURL)
+                    return .moved(target, destinationURL: destinationURL)
+                }
             } catch {
                 presentError(
                     title: OneViewL10n.string("file.rename.invalid_title"),
@@ -171,23 +164,44 @@ final class MediaFileActionController {
         guard let target = viewer.fileMutationTarget(for: asset) else { return }
         Task { [weak self, weak viewer] in
             guard let self, let viewer else { return }
-            guard await viewer.prepareForFileMutation(target) else {
-                presentError(
-                    title: OneViewL10n.string("file.trash.failed_title"),
-                    message: OneViewL10n.string("file.rename.save_failed")
-                )
-                return
-            }
             do {
-                try fileManager.trashItem(at: asset.url, resultingItemURL: nil)
-                let mutation = FileMutation.removed(target)
-                viewer.accept(mutation)
-                fileMutationSink(mutation)
+                try await coordinate(target, viewer: viewer, options: .forDeleting) {
+                    try self.fileManager.trashItem(at: asset.url, resultingItemURL: nil)
+                    return .removed(target)
+                }
             } catch {
                 presentError(
                     title: OneViewL10n.string("file.trash.failed_title"),
                     message: error.localizedDescription
                 )
+            }
+        }
+    }
+
+    private func coordinate(
+        _ target: FileMutationTarget,
+        viewer: ViewerModel,
+        options: NSFileCoordinator.WritingOptions,
+        perform: @escaping @MainActor () throws -> FileMutation
+    ) async throws {
+        let owner = UUID()
+        let editor = viewer.visibleTextPresentation(for: target)
+        defer { editor?.endFileMutation(owner) }
+        guard await editor?.beginFileMutation(owner) ?? true,
+              await viewer.prepareForFileMutation(target) else { throw FileActionError.unsaved }
+        let coordinator = NSFileCoordinator()
+        let intent = NSFileAccessIntent.writingIntent(with: target.sourceURL, options: options)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            coordinator.coordinate(with: [intent], queue: .main) { error in
+                MainActor.assumeIsolated {
+                    continuation.resume(with: Result {
+                        if let error { throw error }
+                        try viewer.verifyFileAction(target)
+                        let mutation = try perform()
+                        viewer.accept(mutation)
+                        self.fileMutationSink(mutation)
+                    })
+                }
             }
         }
     }

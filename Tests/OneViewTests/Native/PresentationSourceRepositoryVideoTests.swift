@@ -42,6 +42,41 @@ struct PresentationSourceRepositoryVideoTests {
     }
 
     @MainActor
+    @Test func aWindowRecoversItsTwoVideoNeighborsAfterAnotherWindowTookTheLease() async throws {
+        let directory = try temporaryVideoDirectory(fileCount: 6)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let catalog = (0 ..< 6).map { ImageAsset(url: directory.appendingPathComponent("\($0).mov")) }
+        let loader = SyntheticVideoWarmSourceLoader()
+        let repository = PresentationSourceRepository(videoSourceLoader: loader.load)
+        func controller() -> NeighborPrefetchController {
+            NeighborPrefetchController(
+                pipeline: RasterPipeline(),
+                presentationResolver: PresentationResolver(resolutionOverride: { _ in .video }),
+                sourceRepository: repository
+            )
+        }
+        let first = controller()
+        let second = controller()
+        func waitForTargets(_ targets: Set<URL>) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+            while ContinuousClock.now < deadline {
+                if await Set(repository.cache.keys.map(\.url)) == targets { return }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(await Set(repository.cache.keys.map(\.url)) == targets)
+        }
+        first.prefetch(catalog: catalog, selectedIndex: 1)
+        try await waitForTargets([catalog[0].url, catalog[2].url])
+        second.prefetch(catalog: catalog, selectedIndex: 4)
+        try await waitForTargets([catalog[3].url, catalog[5].url])
+        first.prefetch(catalog: catalog, selectedIndex: 1)
+        try await waitForTargets([catalog[0].url, catalog[2].url])
+        #expect(await loader.count(for: catalog[0].url) == 2)
+        #expect(await loader.count(for: catalog[2].url) == 2)
+        withExtendedLifetime((first, second)) {}
+    }
+
+    @MainActor
     @Test func neighborTargetsBoundOpaqueWarmAssetsToTheCurrentTwoFiles() async throws {
         let directory = try temporaryVideoDirectory(fileCount: 5)
         defer { try? FileManager.default.removeItem(at: directory) }

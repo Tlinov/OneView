@@ -259,6 +259,40 @@ struct RasterPipelineTests {
         #expect(await !probe.wasCancelled)
     }
 
+    @Test func reloadDoesNotCancelAnotherWindowOrPublishItsLateResult() async throws {
+        let probe = CancellableDecodeProbe()
+        let pipeline = RasterPipeline(decoder: CancellableDecoder(probe: probe))
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/other-window.raw"))
+        let sibling = Task { try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 4096) }
+        await probe.waitUntilStarted()
+        let reload = Task { try await pipeline.reload(asset, frameIndex: 0, maxPixelSize: 4096) }
+        try await waitUntil { await probe.startCount == 2 }
+        await probe.release()
+        let fresh = try await reload.value
+        let previous = try await sibling.value
+        #expect(await !probe.wasCancelled)
+        #expect(previous.image !== fresh.image)
+        let cached = await pipeline.cachedDecoded(asset, frameIndex: 0, satisfying: 4096)
+        #expect(cached?.image === fresh.image)
+        #expect(await pipeline.detachedFlights.isEmpty)
+    }
+
+    @Test func detachedDecodeStopsWhenTheLastWindowCancels() async throws {
+        let probe = CancellableDecodeProbe()
+        let pipeline = RasterPipeline(decoder: CancellableDecoder(probe: probe))
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/detached-window.raw"))
+        let request = Task { try await pipeline.decode(asset, frameIndex: 0, maxPixelSize: 4096) }
+        await probe.waitUntilStarted()
+        await pipeline.invalidate(asset)
+        #expect(await pipeline.detachedFlights.count == 1)
+        request.cancel()
+        try await waitUntil { await probe.wasCancelled }
+        await probe.release()
+        await #expect(throws: CancellationError.self) { try await request.value }
+        #expect(await pipeline.detachedFlights.isEmpty)
+        #expect(await pipeline.cachedPreview(asset) == nil)
+    }
+
     func waitUntil(
         timeout: Duration = .seconds(1),
         _ condition: @escaping @Sendable () async -> Bool

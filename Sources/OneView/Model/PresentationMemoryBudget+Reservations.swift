@@ -1,8 +1,25 @@
 import Foundation
+import Synchronization
+
+/// Follows one source flight through reservations, including retries. The
+/// reservation can be queued before the interactive reader arrives.
+final class SourceDemand: Sendable {
+    @TaskLocal static var current: SourceDemand?
+    private let visible = Mutex(false)
+    var isVisible: Bool {
+        visible.withLock { $0 }
+    }
+
+    func promote() {
+        visible.withLock { $0 = true }
+    }
+}
 
 extension PresentationMemoryBudget {
     func acquireReservation(cost: Int, priority: WorkPriority) async throws -> UUID {
         try Task.checkCancellation()
+        let demand = SourceDemand.current
+        let priority: WorkPriority = demand?.isVisible == true ? .visible : priority
         let cost = max(cost, 0)
         guard cost <= limits.maximumTransientBytes else {
             throw PresentationMemoryError.transientLimitExceeded(
@@ -12,7 +29,7 @@ extension PresentationMemoryBudget {
         }
 
         if waiters.isEmpty, reservedBytes + cost <= limits.maximumTransientBytes {
-            return installReservation(cost: cost, priority: priority)
+            return installReservation(cost: cost, demand: demand, priority: priority)
         }
 
         let waiterID = UUID()
@@ -23,6 +40,7 @@ extension PresentationMemoryBudget {
                 waiters[waiterID] = ReservationWaiter(
                     id: waiterID,
                     cost: cost,
+                    demand: demand,
                     priority: priority,
                     sequence: sequence,
                     continuation: continuation
@@ -34,10 +52,21 @@ extension PresentationMemoryBudget {
         }
     }
 
-    func installReservation(cost: Int, priority: WorkPriority) -> UUID {
+    func promoteReservations(for demand: SourceDemand) {
+        for (id, waiter) in waiters where waiter.demand === demand {
+            waiters[id]?.priority = .visible
+        }
+        for (id, entry) in reservations where entry.demand === demand {
+            reservations[id]?.priority = .visible
+        }
+        grantWaitingReservations()
+    }
+
+    func installReservation(cost: Int, demand: SourceDemand?, priority: WorkPriority) -> UUID {
         let id = UUID()
         reservations[id] = ReservationEntry(
             cost: cost,
+            demand: demand,
             priority: priority
         )
         reservedBytes += cost
@@ -78,6 +107,7 @@ extension PresentationMemoryBudget {
             waiters[waiter.id] = nil
             waiter.continuation.resume(returning: installReservation(
                 cost: waiter.cost,
+                demand: waiter.demand,
                 priority: waiter.priority
             ))
         }
@@ -86,7 +116,7 @@ extension PresentationMemoryBudget {
     func requestNonVisibleReservationCancellation() -> [@Sendable () -> Void] {
         var cancellations: [@Sendable () -> Void] = []
         for id in reservations.keys {
-            guard var reservation = reservations[id], reservation.priority != .visible else {
+            guard var reservation = reservations[id], !reservation.priority.finishesUnderPressure else {
                 continue
             }
             reservation.cancellationRequested = true
@@ -99,11 +129,11 @@ extension PresentationMemoryBudget {
     }
 
     private func nextWaiter() -> ReservationWaiter? {
-        waiters.values.sorted { lhs, rhs in
+        waiters.values.min { lhs, rhs in
             if lhs.priority.rawValue != rhs.priority.rawValue {
                 return lhs.priority.rawValue > rhs.priority.rawValue
             }
             return lhs.sequence < rhs.sequence
-        }.first
+        }
     }
 }

@@ -15,6 +15,29 @@ struct RasterBandDecoderTests {
         }
     }
 
+    @Test func photoshopUsesThePaddedSampleStrideAcrossBandBoundaries() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).psd")
+        defer { try? FileManager.default.removeItem(at: url) }
+        for size in [(3444, 2444), (4200, 2800), (3000, 4000), (9000, 1200)] {
+            try writeImage(url, type: "com.adobe.photoshop-image", gray: false, size: size)
+            try compare(url, edges: [1024, 1536])
+        }
+    }
+
+    @Test func deepReductionEitherMatchesImageIOOrUsesNativeDecoding() async throws {
+        for type in ["com.adobe.photoshop-image", UTType.tiff.identifier] {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: url) }
+            try writeImage(url, type: type, gray: false, size: (9000, 1200))
+            let metadata = try ImageIOSourceMetadata(url: url, frameIndex: 0)
+            #expect(RasterBandPlan(metadata: metadata, edge: 512, maximumWorkingBytes: limit) == nil)
+            let decoded = try await ImageIORasterDecoder().decode(url, frameIndex: 0, maxPixelSize: 512)
+            try expectSamePixels(decoded.image, reference: reference(url, edge: 512))
+            try writeImage(url, type: type, gray: false, size: (9088, 1280))
+            try compare(url, edges: [256, 512])
+        }
+    }
+
     @Test func grayscaleTIFFMatchesNativePixelsAcrossStripBoundaries() throws {
         try withImage(type: UTType.tiff.identifier, gray: true) { url in
             try compare(url, edges: [1024, 2048, 2304, 4096])
@@ -137,9 +160,10 @@ struct RasterBandDecoderTests {
     }
 
     private func writeImage(
-        _ url: URL, type: String, gray: Bool, compression: Int = 5, orientation: Int = 1
+        _ url: URL, type: String, gray: Bool, compression: Int = 5, orientation: Int = 1,
+        size: (Int, Int) = (4608, 2656)
     ) throws {
-        let width = 4608, height = 2656
+        let (width, height) = size
         let space = try #require(gray ? CGColorSpaceCreateDeviceGray() : CGColorSpace(name: CGColorSpace.displayP3))
         let context = try #require(CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,

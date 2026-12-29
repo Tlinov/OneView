@@ -3,28 +3,38 @@ import OneView
 
 extension ViewerModel {
     var requiresTerminationPreparation: Bool {
-        currentTextPresentation != nil
+        currentTextDocument != nil
+    }
+
+    var currentTextPresentation: TextPresentationController? {
+        guard case let .presented(_, .text(presentation)) = state else { return nil }
+        return presentation
+    }
+
+    /// The last accepted document outlives a failed web content process.
+    var currentTextDocument: EditableTextDocument? {
+        strandedDocument ?? currentTextPresentation?.document
     }
 
     func saveTextDocument() {
         guard !textDocumentTransitions.isPreparingForTermination,
-              let presentation = currentTextPresentation,
-              let document = presentation.document,
-              let window = presentation.inputState.window,
+              let document = currentTextDocument,
+              let window = recoveryWindow ?? currentTextPresentation?.inputState.window,
               window.attachedSheet == nil
         else { return }
+        let presentation = currentTextPresentation
         Task { [weak self, weak window] in
-            let synchronized = await presentation.synchronizeActiveEdits()
+            let synchronized = await presentation?.synchronizeActiveEdits() ?? false
             guard let self, let window, !textDocumentTransitions.isPreparingForTermination,
-                  currentTextDocument === document
-            else { return }
+                  currentTextDocument === document else { return }
             if synchronized {
                 _ = await document.flush()
                 guard case .failed = document.saveState else { return }
             }
             guard !textDocumentTransitions.isPreparingForTermination, currentTextDocument === document else { return }
             _ = await TextDocumentSaveRecovery.resolve(
-                document, in: window, synchronized: synchronized, closing: false
+                document, in: window, synchronized: synchronized, closing: false,
+                detached: strandedDocument === document
             )
         }
     }
@@ -32,21 +42,22 @@ extension ViewerModel {
     func prepareForTermination(in window: NSWindow? = nil) async -> Bool {
         await textDocumentTransitions.prepareForTermination {
             if pendingAsset != nil { cancelOpening() }
-            guard let presentation = currentTextPresentation, let document = presentation.document else { return true }
-            let synchronized = await presentation.synchronizeActiveEdits(freezing: true)
+            guard let document = currentTextDocument else { return true }
+            let presentation = currentTextPresentation
+            let synchronized = await presentation?.synchronizeActiveEdits(freezing: true) ?? false
             guard currentTextDocument === document else { return false }
-            if synchronized {
-                if await document.hasSavedCopyOfCurrentEdits() { return currentTextDocument === document }
-                if await document.flush() { return currentTextDocument === document }
-            }
+            if synchronized || strandedDocument === document,
+               await document.hasSavedCopyOfCurrentEdits() { return currentTextDocument === document }
+            if synchronized, await document.flush() { return currentTextDocument === document }
             guard currentTextDocument === document else { return false }
             if let window {
                 let canClose = await TextDocumentSaveRecovery.resolve(
-                    document, in: window, synchronized: synchronized, closing: true
+                    document, in: window, synchronized: synchronized, closing: true,
+                    detached: strandedDocument === document
                 )
                 if canClose { return currentTextDocument === document }
             }
-            presentation.endEditTransition(allowsEditing: true)
+            presentation?.endEditTransition(allowsEditing: true)
             return false
         }
     }
@@ -58,18 +69,11 @@ extension ViewerModel {
 
     func finishClosingTextDocument() {
         defer { textDocumentTransitions.finishTerminationPreparation() }
-        guard currentTextPresentation != nil else { return }
+        guard currentTextDocument != nil else { return }
         cancelOpening()
+        strandedDocument = nil
+        recoveryWindow = nil
         clearCommittedPresentation()
-    }
-
-    var currentTextPresentation: TextPresentationController? {
-        guard case let .presented(_, .text(presentation)) = state else { return nil }
-        return presentation
-    }
-
-    var currentTextDocument: EditableTextDocument? {
-        currentTextPresentation?.document
     }
 
     var canToggleTextViewMode: Bool {
@@ -80,10 +84,19 @@ extension ViewerModel {
     }
 
     func toggleTextViewMode() {
-        guard canToggleTextViewMode, let text = currentTextPresentation else { return }
-        let mode: TextDocumentViewMode = preferences.textViewMode == .source ? .automatic : .source
-        preferences.textViewMode = mode
-        Task { await text.setViewMode(mode) }
+        guard canToggleTextViewMode, let text = currentTextPresentation, let document = text.document else { return }
+        let mode: TextDocumentViewMode = (pendingTextMode?.mode ?? text.viewMode) == .source ? .automatic : .source
+        let request = UUID()
+        pendingTextMode = (request, mode)
+        Task { [weak self] in
+            guard self?.pendingTextMode?.id == request, self?.currentTextPresentation === text,
+                  text.document === document else { return }
+            let accepted = await text.setViewMode(mode)
+            guard let self, pendingTextMode?.id == request else { return }
+            pendingTextMode = nil
+            guard accepted, currentTextPresentation === text, text.document === document else { return }
+            preferences.textViewMode = mode
+        }
     }
 
     func transitionAfterSavingCurrentDocument(
@@ -93,21 +106,35 @@ extension ViewerModel {
         let presentation = currentTextPresentation
         textDocumentTransitions.perform(
             afterSynchronizing: {
-                await presentation?.synchronizeActiveEdits(freezing: true) ?? true
+                await presentation?.synchronizeActiveEdits(freezing: true) ?? false
             },
             saving: document,
             recover: { [weak self] synchronized in
-                guard let presentation, let document, self?.currentTextDocument === document else { return false }
-                if let window = presentation.inputState.window {
+                guard let self, let document, currentTextDocument === document else { return false }
+                if synchronized || strandedDocument === document,
+                   await document.hasSavedCopyOfCurrentEdits() { return currentTextDocument === document }
+                if let window = recoveryWindow ?? presentation?.inputState.window {
                     let recovered = await TextDocumentSaveRecovery.resolve(
-                        document, in: window, synchronized: synchronized, closing: false
+                        document, in: window, synchronized: synchronized, closing: false,
+                        detached: strandedDocument === document
                     )
-                    if recovered, self?.currentTextDocument === document { return true }
+                    if recovered, currentTextDocument === document { return true }
                 }
-                if !Task.isCancelled { presentation.endEditTransition(allowsEditing: true) }
+                if !Task.isCancelled { presentation?.endEditTransition(allowsEditing: true) }
                 return false
             },
-            transition: transition
+            transition: { [weak self] in
+                guard let self, currentTextDocument === document else { return }
+                if strandedDocument === document {
+                    strandedDocument = nil
+                    recoveryWindow = nil
+                }
+                let previousEpoch = operationEpoch
+                transition()
+                if previousEpoch == operationEpoch, currentTextPresentation === presentation {
+                    presentation?.endEditTransition(allowsEditing: true)
+                }
+            }
         )
     }
 }

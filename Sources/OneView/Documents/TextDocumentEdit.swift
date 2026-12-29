@@ -1,6 +1,6 @@
 import Foundation
 
-struct TextDocumentEdit {
+struct TextDocumentEdit: Codable {
     let range: NSRange
     let insert: String
 

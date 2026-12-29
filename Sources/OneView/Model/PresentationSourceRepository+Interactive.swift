@@ -135,7 +135,8 @@ extension PresentationSourceRepository {
         let url = url.standardizedFileURL
         let key = SourceKey(
             fingerprint: FileContentFingerprint.make(for: url),
-            family: family
+            family: family,
+            url: url
         )
         if family == .video { retireStaleOpaqueVideoSource(for: url, keeping: key) }
         if let cached = cache[key] {
@@ -144,21 +145,37 @@ extension PresentationSourceRepository {
             }
             return cached.loaded
         }
-        if let flight = flights[key] {
+        if var flight = flights[key] {
             if priority > flight.priority {
-                flight.task.cancel()
-                flights[key] = nil
-                await flight.pendingLoad.resolve(.failure(CancellationError()))
-                return try await load(
-                    url,
-                    plan: plan,
-                    priority: priority,
-                    workToken: workToken
-                )
+                // The visible consumer joins the physical read, even if the
+                // original neighbor stops holding its own lease.
+                flight.priority = priority
+                flight.workToken = nil
+                flight.demand.promote()
+                flight.task.escalatePriority(to: priority)
+                flights[key] = flight
+                await resourceBudget.promoteReservations(for: flight.demand)
             }
-            return try await flight.pendingLoad.value()
+            do {
+                return try await flight.pendingLoad.value()
+            } catch is CancellationError where workToken == nil && !Task.isCancelled {
+                // Pressure or lease eviction may have won the race to cancel
+                // this particular speculative flight before the promotion.
+                guard flight.demand.isVisible else { throw CancellationError() }
+                return try await load(url, plan: plan, priority: priority, workToken: nil)
+            }
         }
 
+        return try await startLoad(url, key: key, plan: plan, priority: priority, workToken: workToken)
+    }
+
+    private func startLoad(
+        _ url: URL,
+        key: SourceKey,
+        plan: PresentationPlan,
+        priority: TaskPriority,
+        workToken: PresentationMemoryBudget.WorkToken?
+    ) async throws -> LoadedSource {
         let flightID = UUID()
         let pendingLoad = PendingSourceLoad<LoadedSource> { [weak self] in
             await self?.cancelFlightIfUnobserved(key, flightID: flightID)
@@ -169,15 +186,15 @@ extension PresentationSourceRepository {
             systemPreviewSourceLoader: systemPreviewSourceLoader,
             resourceBudget: resourceBudget
         )
+        let demand = SourceDemand()
         let task = Task(priority: priority) { [self] in
             let result: Result<SourceArtifact, Error>
             do {
-                result = try await .success(Self.prepare(
-                    url,
-                    plan: plan,
-                    priority: priority,
-                    dependencies: dependencies
-                ))
+                result = try await SourceDemand.$current.withValue(demand) {
+                    try await .success(Self.prepare(
+                        url, plan: plan, priority: priority, dependencies: dependencies
+                    ))
+                }
             } catch {
                 result = .failure(error)
             }
@@ -188,6 +205,7 @@ extension PresentationSourceRepository {
             url: url,
             pendingLoad: pendingLoad,
             task: task,
+            demand: demand,
             priority: priority,
             workToken: workToken
         )

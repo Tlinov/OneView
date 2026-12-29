@@ -263,6 +263,7 @@ private struct TextSaveFailureChromeHoldObserver: View {
     @ObservedObject var document: EditableTextDocument
 
     private var hasSaveFailure: Bool {
+        if document.recoveryError != nil { return true }
         if case .failed = document.saveState { return true }
         return false
     }
@@ -287,6 +288,15 @@ private struct TextDocumentSaveStatusButton: View {
     @ObservedObject var document: EditableTextDocument
 
     var body: some View {
+        if let message = document.recoveryError {
+            saveButton(symbol: "exclamationmark.triangle.fill", size: 12, tint: .orange,
+                       help: OneViewL10n.string("draft.unprotected", message))
+        } else {
+            status
+        }
+    }
+
+    @ViewBuilder private var status: some View {
         switch document.saveState {
         case .saved:
             EmptyView()

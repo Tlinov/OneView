@@ -9,6 +9,8 @@ final class FramePlaybackController {
     private(set) var nextDeadline: ContinuousClock.Instant?
     private var deadlineInterval: OSSignpostIntervalState?
 
+    isolated deinit { cancel() }
+
     /// Кадры анимации идут по цепочке дедлайнов, а не «длительность после
     /// декода»: медленный кадр не сдвигает все последующие, а опоздание не
     /// копит долг и не выливается в очередь догоняющих кадров.
@@ -27,11 +29,9 @@ final class FramePlaybackController {
         pipeline: RasterPipeline,
         advance: @escaping @MainActor (Int) -> Void
     ) {
-        finishDeadlineInterval()
-        advanceTask?.cancel()
         prefetchTask?.cancel()
         guard decode.container.isAnimated, let duration = decode.frame.duration else {
-            nextDeadline = nil
+            cancel()
             return
         }
 
@@ -43,6 +43,10 @@ final class FramePlaybackController {
                 maxPixelSize: maxPixelSize
             )
         }
+        // A refinement of the visible frame can improve its neighbor, but
+        // does not restart this frame's clock. A real advance consumes the
+        // timer in beginAutomaticFrameTransition before scheduling again.
+        guard advanceTask == nil else { return }
         let deadline = Self.frameDeadline(
             previous: nextDeadline,
             now: clock.now,
@@ -53,9 +57,9 @@ final class FramePlaybackController {
             "PlaybackDeadline",
             id: PresentationInstrumentation.signposter.makeSignpostID()
         )
-        advanceTask = Task { [clock] in
+        advanceTask = Task { [weak self, clock] in
             try? await clock.sleep(until: deadline)
-            guard !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled else { return }
             finishDeadlineInterval()
             advance(nextFrameIndex)
         }

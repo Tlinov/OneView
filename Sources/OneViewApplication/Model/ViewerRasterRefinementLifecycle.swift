@@ -20,13 +20,17 @@ extension ViewerModel {
     private func requestSelectedFrameRender(maxPixelSize: Int) {
         let demand = max(maxPixelSize, 1)
         renderMaxPixelSize = demand
+        // The pending candidate consumes the latest viewport demand on commit.
+        // A refinement must never cancel an explicit reopen of the same URL.
+        guard pendingAsset == nil else { return }
         if var handoff = presentationHandoff {
             handoff.refinementDemand = max(handoff.refinementDemand ?? 0, demand)
             publishPresentationHandoff(handoff)
             return
         }
-        guard case let .presented(committedAsset, .raster(presentation)) = state,
+        guard case let .presented(committedAsset, .raster) = state,
               let asset = selectedAsset,
+              committedAsset.presentationSessionID == asset.presentationSessionID,
               committedAsset.id == asset.id
         else { return }
         let targetFrameIndex = rasterTargetFrameIndex
@@ -51,12 +55,13 @@ extension ViewerModel {
         ) == true {
             return
         }
-        presentation.playbackSession.cancelScheduledFrame()
         loadSelected(presentation: .refinement)
     }
 
     private var currentImagePresentationID: MediaPresentationID? {
-        guard case let .presented(asset, .raster(presentation)) = state,
+        guard pendingAsset == nil,
+              case let .presented(asset, .raster(presentation)) = state,
+              selectedAsset?.presentationSessionID == asset.presentationSessionID,
               selectedAsset?.id == asset.id,
               visibleFrameIndex(in: presentation) == rasterTargetFrameIndex
         else { return nil }
@@ -67,6 +72,8 @@ extension ViewerModel {
         _ asset: ImageAsset,
         epoch: UInt64
     ) {
+        guard case let .presented(_, .raster(presentation)) = state else { return }
+        let fingerprint = presentation.decode.sourceFingerprint
         let targetFrameIndex = rasterTargetFrameIndex
         let requestedMaxPixelSize = renderMaxPixelSize
         let requestID = UUID()
@@ -88,13 +95,19 @@ extension ViewerModel {
                     frameIndex: targetFrameIndex,
                     maxPixelSize: requestedMaxPixelSize,
                     intent: .refinement,
-                    pipeline: pipeline
+                    pipeline: pipeline,
+                    sourceFingerprint: fingerprint
                 )
                 guard !Task.isCancelled,
                       isCurrent(asset: asset, epoch: epoch),
                       rasterTargetFrameIndex == targetFrameIndex
                 else { return }
                 acceptDecoded(decoded, asset: asset, epoch: epoch, requestedMaxPixelSize: requestedMaxPixelSize)
+            } catch PresentationPreparationError.sourceChangedDuringPreparation {
+                self?.reopenChangedRaster(asset: asset, epoch: epoch)
+            } catch is CancellationError {
+                // Cancellation is not evidence that this tier cannot be decoded.
+                return
             } catch {
                 guard let self, !Task.isCancelled, isCurrent(asset: asset, epoch: epoch) else {
                     return
@@ -112,27 +125,39 @@ extension ViewerModel {
         }
     }
 
+    func reopenChangedRaster(asset: ImageAsset, epoch: UInt64) {
+        guard !Task.isCancelled, isCurrent(asset: asset, epoch: epoch),
+              pendingAsset == nil, selectedAsset?.presentationSessionID == asset.presentationSessionID
+        else { return }
+        pageMemory.forget(asset.id)
+        resetFrames()
+        loadSelected(presentation: .changedRaster)
+    }
+
     func acceptDecoded(
         _ decoded: RasterDecode,
         asset: ImageAsset,
         epoch: UInt64,
         requestedMaxPixelSize: Int
     ) {
-        guard isCurrent(asset: asset, epoch: epoch),
+        guard isCurrent(asset: asset, epoch: epoch), pendingAsset == nil,
+              case let .presented(currentAsset, .raster(current)) = state,
+              currentAsset.id == asset.id,
+              currentAsset.presentationSessionID == asset.presentationSessionID,
               decoded.frameIndex == rasterTargetFrameIndex
         else { return }
+        guard current.decode.sourceFingerprint == decoded.sourceFingerprint,
+              current.container.temporalModel == decoded.container.temporalModel
+        else {
+            reopenChangedRaster(asset: asset, epoch: epoch)
+            return
+        }
         let visibleDecoded = decodedWithStableInferredGeometry(decoded, asset: asset)
         failedImageRequest = nil
         completedImageDemand = CompletedImageDemand(
             assetID: asset.id, decoded: visibleDecoded, requestedMaxPixelSize: requestedMaxPixelSize
         )
-        let isFrameTick = visibleDecoded.isAnimated
-            && committedAnimationAsset == asset.id
-            && pendingAsset == nil
-        let playbackSession = rasterPlaybackSession(
-            for: asset,
-            autoplay: visibleDecoded.isAnimated && preferences.autoplayAnimations
-        )
+        let playbackSession = current.playbackSession
         if visibleDecoded.isAnimated {
             playbackSession.accept(visibleDecoded.frame)
         }
@@ -140,7 +165,7 @@ extension ViewerModel {
             decode: visibleDecoded,
             playbackSession: playbackSession
         )
-        if !isFrameTick {
+        if !visibleDecoded.isAnimated {
             commit(.presented(
                 asset,
                 .raster(rasterPresentation)
@@ -154,13 +179,6 @@ extension ViewerModel {
                 frame: visibleDecoded
             )
         }
-    }
-
-    private var committedAnimationAsset: URL? {
-        guard case let .presented(asset, .raster(presentation)) = state,
-              presentation.container.isAnimated
-        else { return nil }
-        return asset.id
     }
 
     private func clearImageRequest(id: UUID) {

@@ -151,6 +151,10 @@ extension ViewerWindowCoordinator {
     }
 
     func handleWindowClosed() {
+        viewer.cancelOpening()
+        viewer.cancelCatalogDiscovery()
+        viewer.documentPagePrefetch.cancel()
+        viewer.neighborPrefetch.prefetch(catalog: [], selectedIndex: nil)
         fitScheduler.cancel()
         presentationTask?.cancel()
         presentationTask = nil

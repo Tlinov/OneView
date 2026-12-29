@@ -59,6 +59,8 @@ extension ViewerModel {
         let requestedMaxPixelSize = renderMaxPixelSize
         var candidate: PresentationCandidate?
         do {
+            let entry = await FileEntryIdentity.capture(asset.url)
+            try Task.checkCancellation()
             let built = try await candidateFactory.makeCandidate(
                 for: asset,
                 options: candidateOptions(
@@ -86,6 +88,9 @@ extension ViewerModel {
             }
 
             let prepared = try await built.commit()
+            if isCurrent(asset: asset, epoch: epoch) {
+                rememberAcceptedEntry(entry, for: asset)
+            }
             acceptInitialPresentation(
                 prepared,
                 asset: asset,
@@ -129,14 +134,14 @@ extension ViewerModel {
         options.rasterMaxPixelSize = maxPixelSize
         options.rasterLoad = intent == .reload ? .reload : .navigation
         options.rasterAllowsProgressivePreview = intent == .navigation
-        options.rasterSourceGeometryOverride = stableRasterGeometry(
-            for: asset,
-            frameIndex: itemIndex
-        )
-        options.autoplayAnimations = preferences.autoplayAnimations
+        if intent != .reload, intent != .changedRaster {
+            options.rasterSourceGeometryOverride = stableRasterGeometry(for: asset, frameIndex: itemIndex)
+        }
+        options.autoplayAnimations = intent != .changedRaster && preferences.autoplayAnimations
         options.autoplayVideos = preferences.autoplayVideos
         options.svgScriptPolicy = preferences.svgScriptPolicy
         options.textPresentation = currentTextPresentation
+        options.draftStore = draftStore
         options.textViewMode = preferences.textViewMode
         options.textViewportMemory = textDocumentViewportMemory
         options.sessionFailure = { [weak self] presentation, error in
@@ -169,11 +174,18 @@ extension ViewerModel {
         guard case let .presented(asset, current) = state,
               current.sharesLifecycleOwner(with: presentation)
         else { return }
-        commit(
-            .failed(asset, error.localizedDescription),
-            for: asset,
-            epoch: operationEpoch
-        )
+        if case let .text(controller) = current, let document = controller.document, document.saveState != .saved {
+            strandedDocument = document
+            recoveryWindow = controller.inputState.window
+        }
+        if pendingAsset != nil { cancelOpening() }
+        // A failed navigation can leave B selected while the mounted A dies.
+        // A terminal failure belongs to the mounted session, regardless of intent.
+        guard case let .presented(_, stillCurrent) = state,
+              stillCurrent.sharesLifecycleOwner(with: current) else { return }
+        publishReplacementFailure(nil)
+        publishState(.failed(asset, error.localizedDescription))
+        current.invalidate()
     }
 
     private func acceptInitialPresentation(
@@ -222,18 +234,15 @@ extension ViewerModel {
         case .pdf, .svg, .video, .text, .systemPreview:
             commit(.presented(asset, presentation), for: asset, epoch: epoch)
         }
-        if prefetchedAssetID != asset.id {
-            prefetchNeighbors(for: asset)
-        }
+        prefetchNeighbors(for: asset)
     }
 
-    func prefetchNeighbors(for asset: ImageAsset) {
-        prefetchedAssetID = asset.id
+    func prefetchNeighbors(for _: ImageAsset) {
         neighborPrefetch.prefetch(catalog: catalog, selectedIndex: selectedIndex)
     }
 
     func finishPendingLoad(of asset: ImageAsset) {
-        guard pendingAsset?.id == asset.id else { return }
+        guard pendingAsset?.presentationSessionID == asset.presentationSessionID else { return }
         publishPendingAsset(nil)
     }
 
@@ -255,6 +264,7 @@ extension ViewerModel {
     }
 
     func isCurrent(asset: ImageAsset, epoch: UInt64) -> Bool {
-        selectedAsset?.id == asset.id && operationEpoch == epoch
+        selectedAsset?.presentationSessionID == asset.presentationSessionID
+            && selectedAsset?.url == asset.url && operationEpoch == epoch
     }
 }

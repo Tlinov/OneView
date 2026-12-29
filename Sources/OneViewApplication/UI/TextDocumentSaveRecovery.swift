@@ -8,7 +8,8 @@ enum TextDocumentSaveRecovery {
         _ document: EditableTextDocument,
         in window: NSWindow,
         synchronized: Bool,
-        closing: Bool
+        closing: Bool,
+        detached: Bool = false
     ) async -> Bool {
         if window.isMiniaturized {
             window.deminiaturize(nil)
@@ -21,12 +22,15 @@ enum TextDocumentSaveRecovery {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = OneViewL10n.string("text.save_failed", document.url.lastPathComponent)
-        if synchronized, case let .failed(message) = document.saveState {
+        let canExport = synchronized || detached
+        if detached {
+            alert.informativeText = OneViewL10n.string("draft.interrupted")
+        } else if synchronized, case let .failed(message) = document.saveState {
             alert.informativeText = message
         } else {
             alert.informativeText = OneViewL10n.string("error.save_before_transition")
         }
-        if synchronized {
+        if canExport {
             alert.addButton(withTitle: OneViewL10n.string("text.save_copy"))
         }
         let cancel = alert.addButton(withTitle: OneViewL10n.string("common.cancel"))
@@ -37,10 +41,12 @@ enum TextDocumentSaveRecovery {
             discard.keyEquivalent = ""
         }
         let response = await alert.beginSheetModal(for: window)
-        if synchronized, response == .alertFirstButtonReturn {
+        if canExport, response == .alertFirstButtonReturn {
             return await saveCopy(document, in: window)
         }
-        return closing && response == (synchronized ? .alertThirdButtonReturn : .alertSecondButtonReturn)
+        let discard: NSApplication.ModalResponse = canExport ? .alertThirdButtonReturn : .alertSecondButtonReturn
+        guard closing, response == discard else { return false }
+        return await document.discardDraft()
     }
 
     private static func saveCopy(_ document: EditableTextDocument, in window: NSWindow) async -> Bool {

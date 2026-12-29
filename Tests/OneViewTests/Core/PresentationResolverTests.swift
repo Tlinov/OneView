@@ -5,6 +5,21 @@ import Testing
 import UniformTypeIdentifiers
 
 struct PresentationResolverTests {
+    @Test func longSVGPrologueIsReadUntilTheFirstRealElementWithinBudget() async throws {
+        let comment = "<!-- <svg/> " + String(repeating: "A", count: 5000) + "-->"
+        let svg = try ResolverFixture(
+            name: "long.SVG", data: Data((comment + "<svg width='24' height='24'/>").utf8)
+        )
+        let other = try ResolverFixture(
+            name: "other.svg", data: Data((comment + "<html><svg/></html>").utf8)
+        )
+        defer { svg.cleanUp(); other.cleanUp() }
+        #expect(try await PresentationResolver().resolve(svg.url) == .svg)
+        #expect(try await PresentationResolver().resolve(other.url) == .systemPreview)
+        #expect(try SVGSourceSniffer.recognizes(svg.url))
+        #expect(try !SVGSourceSniffer.recognizes(svg.url, maximumCount: 4096))
+    }
+
     @Test func realSVGSignatureOwnsRuntimeClassificationEvenUnderAWrongExtension() async throws {
         let fixture = try ResolverFixture(
             name: "misnamed.png",

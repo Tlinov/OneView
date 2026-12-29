@@ -250,8 +250,8 @@ extension OneViewPDFView {
             Command(OneViewL10n.string("menu.view.rotate_right"), #selector(rotateRightCommand(_:)), true),
             Command(OneViewL10n.string("pdf.previous_page"), #selector(goToPreviousPage(_:)), canGoToPreviousPage),
             Command(OneViewL10n.string("pdf.next_page"), #selector(goToNextPage(_:)), canGoToNextPage),
-            Command(OneViewL10n.string("pdf.back"), #selector(goBack(_:)), canGoBack),
-            Command(OneViewL10n.string("pdf.forward"), #selector(goForward(_:)), canGoForward),
+            Command(OneViewL10n.string("pdf.back"), #selector(goBack(_:)), owner?.canGoBack == true),
+            Command(OneViewL10n.string("pdf.forward"), #selector(goForward(_:)), owner?.canGoForward == true),
             Command(OneViewL10n.string("pdf.print"), #selector(printDocument(_:)), document?.allowsPrinting == true),
         ]
         menu.autoenablesItems = false

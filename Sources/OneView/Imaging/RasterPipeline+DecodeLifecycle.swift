@@ -42,7 +42,12 @@ extension RasterPipeline {
             }
         }
         for key in inFlight.keys where key.sourceFrame.sourcePath == sourcePath {
-            inFlight.removeValue(forKey: key)?.task.cancel()
+            guard let flight = inFlight.removeValue(forKey: key) else { continue }
+            if flight.consumers.values.contains(nil) {
+                detachedFlights[flight.id] = flight
+            } else {
+                flight.task.cancel()
+            }
         }
         for id in retired {
             await resourceBudget.removeArtifact(id)
@@ -131,12 +136,13 @@ extension RasterPipeline {
                     consumerID: retry.consumerID,
                     priority: retry.priority,
                     workToken: retry.workToken,
+                    pressureEpoch: retry.pressureEpoch,
                     remainingSourceChangeRetries: retry.remainingSourceChangeRetries - 1
                 ),
                 allowsDominatingFlight: true
             )
         }
-        guard !wasCancelled,
+        guard !wasCancelled, !isSourceChange,
               acquired.key != retry.requestedKey
         else { throw error }
 
@@ -170,6 +176,7 @@ extension RasterPipeline {
         }
 
         let pendingResult = RasterDecodePendingResult()
+        let isPreview = cacheRetention == .passive
         let task = Task.detached(priority: priority) { [decoder] in
             do {
                 try Task.checkCancellation()
@@ -178,16 +185,17 @@ extension RasterPipeline {
                     frameIndex: requestedKey.sourceFrame.frameIndex,
                     maxPixelSize: requestedKey.maxPixelSize,
                     priority: priority,
-                    expectedFingerprint: requestedKey.sourceFrame.sourceFingerprint
+                    expectedFingerprint: requestedKey.sourceFrame.sourceFingerprint,
+                    isPreview: isPreview
                 ))
-                guard FileContentFingerprint.make(for: url)
-                    == requestedKey.sourceFrame.sourceFingerprint
-                else {
+                let identity = FileContentFingerprint.identity(for: url)
+                guard identity.fingerprint == requestedKey.sourceFrame.sourceFingerprint else {
                     throw PresentationPreparationError.sourceChangedDuringPreparation
                 }
                 try Task.checkCancellation()
-                await pendingResult.resolve(.success(decoded))
-                return decoded
+                let result = decoded.identifyingSource(identity)
+                await pendingResult.resolve(.success(result))
+                return result
             } catch {
                 await pendingResult.resolve(.failure(error))
                 throw error
@@ -198,6 +206,7 @@ extension RasterPipeline {
             task: task,
             pendingResult: pendingResult,
             priority: priority,
+            pressureEpoch: retry.pressureEpoch,
             consumers: [consumerID: workToken]
         )
         inFlight[requestedKey] = decode
@@ -211,6 +220,7 @@ extension RasterPipeline {
         consumerID: UUID,
         workToken: PresentationMemoryBudget.WorkToken?
     ) async {
+        if detachedFlights.removeValue(forKey: decodeID) != nil { return }
         guard let decode = inFlight[key], decode.id == decodeID,
               decode.consumers.keys.contains(consumerID)
         else { return }
@@ -230,7 +240,8 @@ extension RasterPipeline {
             artifactID,
             cost: cost,
             retention: cacheRetention,
-            workToken: effectiveWorkToken
+            workToken: effectiveWorkToken,
+            pressureEpoch: decode.pressureEpoch
         ) { [weak self, admissionID] in
             await self?.evictFromBudget(key, admissionID: admissionID)
         }
@@ -242,11 +253,22 @@ extension RasterPipeline {
     }
 
     func failDecode(key: DecodeKey, decodeID: UUID) {
+        detachedFlights[decodeID] = nil
         guard inFlight[key]?.id == decodeID else { return }
         inFlight[key] = nil
     }
 
     func releaseConsumer(key: DecodeKey, decodeID: UUID, consumerID: UUID) {
+        if var detached = detachedFlights[decodeID] {
+            detached.consumers[consumerID] = nil
+            if !detached.consumers.values.contains(nil) {
+                detachedFlights[decodeID] = nil
+                detached.task.cancel()
+            } else {
+                detachedFlights[decodeID] = detached
+            }
+            return
+        }
         guard var decode = inFlight[key], decode.id == decodeID,
               decode.consumers.removeValue(forKey: consumerID) != nil
         else { return }

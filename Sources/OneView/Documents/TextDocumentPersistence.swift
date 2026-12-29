@@ -113,8 +113,13 @@ extension TextDocumentLoader {
     private static func stage(_ data: Data, beside target: URL, commit: (URL) throws -> Void) throws {
         let temporary = target.deletingLastPathComponent()
             .appendingPathComponent(".oneview-text-\(UUID().uuidString).tmp")
-        try data.write(to: temporary, options: .withoutOverwriting)
+        let descriptor = Darwin.open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { try? FileManager.default.removeItem(at: temporary) }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        try handle.write(contentsOf: data)
+        try handle.synchronize()
+        try handle.close()
         try commit(temporary)
     }
 

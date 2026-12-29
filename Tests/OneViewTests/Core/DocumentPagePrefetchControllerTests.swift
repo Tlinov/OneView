@@ -20,6 +20,36 @@ struct DocumentPagePrefetchControllerTests {
     }
 
     @MainActor
+    @Test func sameTargetsWarmAgainAfterTheirArtifactsAreEvicted() async throws {
+        let budget = PresentationMemoryBudget(maximumRetainedBytes: 1 << 20, maximumTransientBytes: 1 << 20)
+        let requests = DocumentPagePrefetchRequests()
+        let pipeline = RasterPipeline(decoder: DocumentPagePrefetchDecoder(requests: requests), resourceBudget: budget)
+        let controller = DocumentPagePrefetchController(pipeline: pipeline)
+        let files = NeighborPrefetchController(
+            pipeline: pipeline,
+            presentationResolver: PresentationResolver(resolutionOverride: { _ in .raster }),
+            sourceRepository: .isolated()
+        )
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/retry-pages.tiff"))
+        let neighbor = ImageAsset(url: URL(fileURLWithPath: "/tmp/retry-neighbor.tiff"))
+        let visible = decodedFrame(index: 2, count: 5)
+        func request() {
+            controller.prefetchNeighbors(of: asset, visibleFrame: visible)
+            files.prefetch(catalog: [asset, neighbor], selectedIndex: 0)
+        }
+        request()
+        try await waitUntil { await budget.snapshot().artifacts == 3 }
+        await budget.handleMemoryPressure()
+        #expect(await budget.snapshot().artifacts == 0)
+        request()
+        try await waitUntil { await budget.snapshot().artifacts == 3 }
+        #expect(await requests.values.map(\.frameIndex).sorted() == [0, 0, 1, 1, 3, 3])
+        #expect(await pipeline.cachedPreview(neighbor) != nil)
+        #expect(await pipeline.cachedPreview(asset, frameIndex: 1) != nil)
+        #expect(await pipeline.cachedPreview(asset, frameIndex: 3) != nil)
+    }
+
+    @MainActor
     @Test func movingToAnotherPageCancelsObsoletePrefetch() async throws {
         let requests = DocumentPagePrefetchRequests(blockedFrames: [1, 3])
         let pipeline = RasterPipeline(decoder: DocumentPagePrefetchDecoder(requests: requests))

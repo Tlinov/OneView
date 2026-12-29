@@ -5,6 +5,7 @@ package struct RasterDecodeRequest {
     package let frameIndex: Int
     package let maxPixelSize: Int
     package let priority: TaskPriority
+    package let isPreview: Bool
     package let expectedFingerprint: String
 
     package init(
@@ -12,12 +13,14 @@ package struct RasterDecodeRequest {
         frameIndex: Int,
         maxPixelSize: Int,
         priority: TaskPriority,
-        expectedFingerprint: String? = nil
+        expectedFingerprint: String? = nil,
+        isPreview: Bool = false
     ) {
         self.url = url
         self.frameIndex = frameIndex
         self.maxPixelSize = maxPixelSize
         self.priority = priority
+        self.isPreview = isPreview
         self.expectedFingerprint = expectedFingerprint
             ?? FileContentFingerprint.make(for: url)
     }

@@ -45,22 +45,26 @@ extension PDFPresentationController {
             memoryBudget: memoryBudget,
             memoryPolicy: memoryPolicy
         )
-        for attempt in 0 ..< 3 {
-            if attempt > 0 {
-                try? await Task.sleep(for: .milliseconds(160), clock: .continuous)
-            }
-            guard ownsReload(revision) else { return }
+        var failures = 0
+        while failures < 3, ownsReload(revision) {
             let outcome = await request.prepare()
             guard ownsReload(revision) else { return }
             switch outcome {
             case .unchanged: return
-            case .incompleteWrite: continue
+            case .deferred:
+                // Pressure cancelled this reservation. A new file event or
+                // invalidation revokes the revision and stops the retry.
+                try? await Task.sleep(for: .milliseconds(320))
+                continue
+            case .incompleteWrite: break
             case let .corrupted(fingerprint):
                 lastRejectedReloadFingerprint = fingerprint
                 return
             case let .ready(source):
                 if await openReplacement(source, revision: revision) { return }
             }
+            failures += 1
+            if failures < 3 { try? await Task.sleep(for: .milliseconds(160)) }
         }
     }
 
@@ -169,5 +173,11 @@ extension PDFPresentationController {
         } else {
             positionDocument(point: targetPoint, on: targetPage, at: snapshot.viewportPoint)
         }
+    }
+}
+
+package extension PDFPresentationController {
+    var acceptedFileFingerprint: String {
+        sourceFingerprint
     }
 }

@@ -47,7 +47,9 @@ struct ImageIORasterDecoder: RasterDecoder {
         )
         return try await memoryBudget.withReservation(
             cost: max(plan.reservedWorkingBytes, bands?.workingBytes ?? 0),
-            priority: .init(taskPriority: request.priority)
+            priority: request.isPreview
+                ? .init(previewPriority: request.priority)
+                : .init(taskPriority: request.priority)
         ) {
             try Task.checkCancellation()
             try Self.requireFingerprint(request.expectedFingerprint, at: request.url)

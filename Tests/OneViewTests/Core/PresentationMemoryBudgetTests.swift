@@ -52,6 +52,31 @@ struct PresentationMemoryBudgetTests {
         #expect(await recorder.values == ["second"])
     }
 
+    @Test func rejectingAnOfferPreservesEveryUsefulArtifactAndItsEvictionCallback() async {
+        let budget = makeBudget(retained: 100)
+        let owner = UUID()
+        let recorder = ResourceEventRecorder()
+        let neighbor = artifact(owner: owner, key: "neighbor")
+        let passive = artifact(owner: owner, key: "existing")
+        let candidate = artifact(owner: owner, key: "candidate")
+        #expect(await budget.admitArtifact(neighbor, cost: 80, retention: .neighbor) {
+            await recorder.record("neighbor")
+        })
+        #expect(await budget.admitArtifact(passive, cost: 16, retention: .passive) {
+            await recorder.record("existing")
+        })
+        let before = await budget.snapshot()
+        let admitted = await budget.admitArtifact(candidate, cost: 32, retention: .passive) {
+            await recorder.record("candidate")
+        }
+        #expect(!admitted)
+        #expect(before.retainedBytes == 96)
+        #expect(await budget.snapshot() == before)
+        #expect(await recorder.values == ["candidate"])
+        await budget.handleMemoryPressure()
+        #expect(await recorder.values == ["candidate", "existing", "neighbor"])
+    }
+
     @Test func oversizedArtifactRejectsItself() async {
         let budget = makeBudget(retained: 5)
         let recorder = ResourceEventRecorder()

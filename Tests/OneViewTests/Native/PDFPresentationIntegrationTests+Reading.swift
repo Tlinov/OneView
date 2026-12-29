@@ -7,6 +7,53 @@ import Testing
 
 extension PDFPresentationIntegrationTests {
     @MainActor
+    @Test func historyStopsAtBothEndsAndNewNavigationDropsForwardHistory() async throws {
+        let url = try makeOutlinedDocument(firstPageHeight: 770, secondPageHeight: 770, thirdPageHeight: 770)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let reader = try await loadPDFPresentation(url, pageIndex: 0)
+        defer { reader.invalidate() }
+        PDFPresentationTestWindow.shared.host.mount(.pdf(reader))
+        try await reader.prepare()
+        let row = try #require(reader.outlineRows.first)
+        #expect(reader.activeOutlineRowID == nil)
+        reader.jumpToPageRecordingHistory(at: 1)
+        #expect(reader.activeOutlineRowID == row.id)
+        #expect(reader.sectionTitle(forPageIndex: 2) == row.title)
+        reader.selectPage(at: 2)
+        reader.goBack()
+        #expect(reader.pageIndex == 1)
+        for _ in 0 ..< 5 {
+            reader.canvasView.pdfView.goBack(nil)
+        }
+        #expect(reader.pageIndex == 0)
+        #expect(!reader.canGoBack)
+        #expect(reader.canGoForward)
+        for _ in 0 ..< 5 {
+            reader.canvasView.pdfView.goForward(nil)
+        }
+        #expect(reader.pageIndex == 2)
+        #expect(!reader.canGoForward)
+        reader.goBack()
+        reader.selectPage(at: 0)
+        #expect(!reader.canGoForward)
+        reader.goForward()
+        reader.canvasView.displayIfNeeded()
+        await Task.yield()
+        #expect(reader.pageIndex == 0)
+        reader.invalidate()
+        #expect(reader.outlineRows.isEmpty)
+        #expect(reader.activeOutlineRowID == nil)
+    }
+
+    @MainActor
+    @Test func navigatorRejectsNonPositiveNumbersWithoutOverflow() {
+        #expect(PDFNavigatorPopover.pageIndex(for: Int.min, pageCount: 12) == nil)
+        #expect(PDFNavigatorPopover.pageIndex(for: 0, pageCount: 12) == nil)
+        #expect(PDFNavigatorPopover.pageIndex(for: 1, pageCount: 12) == 0)
+        #expect(PDFNavigatorPopover.pageIndex(for: Int.max, pageCount: 12) == 11)
+    }
+
+    @MainActor
     @Test func searchPageEntryAndOutlineUseTheLiveUnlockedDocument() async throws {
         let url = try makeOutlinedDocument()
         defer { try? FileManager.default.removeItem(at: url) }

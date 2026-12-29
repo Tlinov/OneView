@@ -11,6 +11,7 @@ extension ViewerModel {
     enum LoadPresentation {
         case navigation
         case reload
+        case changedRaster
         case refinement
     }
 

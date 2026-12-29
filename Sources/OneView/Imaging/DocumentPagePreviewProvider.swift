@@ -12,7 +12,7 @@ package struct DocumentPagePreviewProvider {
             pipeline: pipeline,
             resolver: PresentationResolver(),
             pdfRenderer: PDFDocumentStore.shared,
-            thumbnailer: Self.thumbnail
+            thumbnailer: RasterBitmapTransform.thumbnail
         )
     }
 
@@ -20,7 +20,7 @@ package struct DocumentPagePreviewProvider {
         pipeline: RasterPipeline,
         resolver: PresentationResolver = PresentationResolver(),
         pdfRenderer: PDFDocumentStore = .shared,
-        thumbnailer: @escaping Thumbnailer = Self.thumbnail
+        thumbnailer: @escaping Thumbnailer = RasterBitmapTransform.thumbnail
     ) {
         renderPage = { asset, index, demand in
             guard let plan = try? await resolver.resolve(asset.url) else { return nil }
@@ -48,7 +48,7 @@ package struct DocumentPagePreviewProvider {
 
     init(
         renderPage: @escaping PageRenderer,
-        thumbnailer: @escaping Thumbnailer = Self.thumbnail
+        thumbnailer: @escaping Thumbnailer = RasterBitmapTransform.thumbnail
     ) {
         self.renderPage = renderPage
         self.thumbnailer = thumbnailer
@@ -78,31 +78,5 @@ package struct DocumentPagePreviewProvider {
             worker.cancel()
         }
         return Task.isCancelled ? nil : image
-    }
-
-    private static func thumbnail(_ image: CGImage, maxPixelSize: Int) -> CGImage? {
-        let sourceSize = CGSize(width: image.width, height: image.height)
-        guard max(sourceSize.width, sourceSize.height) > CGFloat(maxPixelSize) else {
-            return image
-        }
-        let target = ImageRenderPolicy.constrainedSize(
-            source: sourceSize,
-            maxPixelSize: maxPixelSize
-        )
-        let width = max(Int(target.width.rounded(.down)), 1)
-        let height = max(Int(target.height.rounded(.down)), 1)
-        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(
-                  data: nil,
-                  width: width,
-                  height: height,
-                  bitsPerComponent: 8,
-                  bytesPerRow: 0,
-                  space: colorSpace,
-                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              ) else { return nil }
-        context.interpolationQuality = .high
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return context.makeImage()
     }
 }

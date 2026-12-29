@@ -5,6 +5,7 @@ struct OneViewPassivePreviewRequest {
     let fileURL: URL
     let maximumPixelDimension: Int
     let priority: TaskPriority
+    var pressureEpoch: UInt64?
 }
 
 struct OneViewPassivePreviewResult {
@@ -77,18 +78,36 @@ private extension OneViewPassivePreviewPipeline {
             ImageAsset(url: request.fileURL),
             frameIndex: 0,
             maxPixelSize: request.maximumPixelDimension,
-            priority: request.priority
+            priority: request.priority,
+            pressureEpoch: request.pressureEpoch
         )
-        return OneViewPassivePreviewResult(
-            frame: OneViewPreviewFrame(
-                image: decoded.image,
-                sourceSize: decoded.sourceGeometry.size,
-                formatName: decoded.formatName,
-                kind: .image,
-                pageOrFrameCount: decoded.frameCount
-            ),
-            needsFrameCache: false
-        )
+        try Task.checkCancellation()
+        let limit = request.maximumPixelDimension
+        let resized = max(decoded.image.width, decoded.image.height) > limit
+        @Sendable func result() throws -> OneViewPassivePreviewResult {
+            guard let image = RasterBitmapTransform.thumbnail(decoded.image, maxPixelSize: limit)
+            else { throw OneViewPreviewError.renderingFailed }
+            return OneViewPassivePreviewResult(
+                frame: OneViewPreviewFrame(
+                    image: image,
+                    sourceSize: decoded.sourceGeometry.size,
+                    formatName: decoded.formatName,
+                    kind: .image,
+                    pageOrFrameCount: decoded.frameCount
+                ),
+                needsFrameCache: resized
+            )
+        }
+        // A dominating cache entry or shared decode can exceed the client's
+        // maximum. Only a distinct downsampled bitmap needs another cache entry.
+        guard resized else { return try result() }
+        return try await memoryBudget.withReservation(
+            cost: 2 * limit * limit * max(8, decoded.image.bitsPerPixel / 8),
+            priority: .init(previewPriority: request.priority)
+        ) {
+            try Task.checkCancellation()
+            return try result()
+        }
     }
 
     func renderDocument(
@@ -155,7 +174,7 @@ private extension OneViewPassivePreviewPipeline {
         do {
             document = try await TextDocumentLoader.loadDocument(
                 request.fileURL, priority: request.priority, memoryBudget: memoryBudget,
-                workPriority: .init(taskPriority: request.priority)
+                workPriority: .init(previewPriority: request.priority)
             )
         } catch CocoaError.fileReadInapplicableStringEncoding {
             return try await renderDocument(request, plan: .systemPreview, with: renderers.system)
@@ -166,7 +185,7 @@ private extension OneViewPassivePreviewPipeline {
         )
         return try await memoryBudget.withReservation(
             cost: workingBytes,
-            priority: .init(taskPriority: request.priority)
+            priority: .init(previewPriority: request.priority)
         ) {
             let image = try await EmbeddingTextPreviewRenderer.render(
                 source: document.source,
@@ -198,7 +217,7 @@ private extension OneViewPassivePreviewPipeline {
         )
         return try await memoryBudget.withReservation(
             cost: workingBytes,
-            priority: .init(taskPriority: request.priority),
+            priority: .init(previewPriority: request.priority),
             operation: operation
         )
     }

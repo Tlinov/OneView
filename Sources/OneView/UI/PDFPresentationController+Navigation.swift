@@ -56,61 +56,60 @@ package extension PDFPresentationController {
     }
 
     func jumpToPageRecordingHistory(at index: Int) {
-        guard index >= 0, index < pageCount else { return }
-        if index != pageIndex, let before = captureJumpSnapshot() {
-            linkPreview.recordJump(from: before)
-        }
-        _ = selectPage(at: index)
+        selectPage(at: index)
     }
 
-    internal func flattenedOutlineRows() -> [PDFNavigatorOutlineRow] {
-        guard let document = ownedDocument else { return [] }
-        var rows: [PDFNavigatorOutlineRow] = []
+    internal func rebuildOutlineIndex() {
+        outlineRows = []
+        sectionStarts = []
+        activeOutlineRowID = nil
+        guard let document = ownedDocument else { return }
+        var starts: [Int: Int] = [:]
         func appendItems(_ items: [PDFOutlineItem], depth: Int) {
             for item in items {
-                let pageIdx = item.destination?.page.map { document.index(for: $0) }
-                let resolvedIndex = (pageIdx != nil && pageIdx! >= 0) ? pageIdx : nil
-                rows.append(PDFNavigatorOutlineRow(
+                let index = item.destination?.page.flatMap { page -> Int? in
+                    let index = document.index(for: page)
+                    guard (0 ..< document.pageCount).contains(index) else { return nil }
+                    // The last nested heading on this page is the active one.
+                    starts[index] = outlineRows.count
+                    return index
+                }
+                outlineRows.append(PDFNavigatorOutlineRow(
                     id: item.id,
                     title: item.title,
                     depth: depth,
-                    pageIndex: resolvedIndex,
+                    pageIndex: index,
                     destination: item.destination
                 ))
-                if let children = item.children {
-                    appendItems(children, depth: depth + 1)
-                }
+                if let children = item.children { appendItems(children, depth: depth + 1) }
             }
         }
         appendItems(outline, depth: 0)
-        return rows
+        sectionStarts = starts.map { (page: $0.key, row: $0.value) }.sorted { $0.page < $1.page }
+        updateOutlineSelection()
     }
 
-    internal func activeOutlineRowID(in rows: [PDFNavigatorOutlineRow]) -> String? {
-        var activeID: String?
-        var bestPage = -1
-        for row in rows {
-            guard let rowPage = row.pageIndex, rowPage <= pageIndex else { continue }
-            if rowPage >= bestPage {
-                bestPage = rowPage
-                activeID = row.id
+    internal func updateOutlineSelection() {
+        activeOutlineRowID = section(at: pageIndex)?.id
+    }
+
+    private func section(at index: Int) -> PDFNavigatorOutlineRow? {
+        var lower = 0
+        var upper = sectionStarts.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if sectionStarts[middle].page <= index {
+                lower = middle + 1
+            } else {
+                upper = middle
             }
         }
-        return activeID
+        guard lower > 0 else { return nil }
+        return outlineRows[sectionStarts[lower - 1].row]
     }
 
     internal func sectionTitle(forPageIndex targetIndex: Int) -> String? {
-        let rows = flattenedOutlineRows()
-        var activeTitle: String?
-        var bestPage = -1
-        for row in rows {
-            guard let rowPage = row.pageIndex, rowPage <= targetIndex else { continue }
-            if rowPage >= bestPage {
-                bestPage = rowPage
-                activeTitle = row.title
-            }
-        }
-        return activeTitle
+        section(at: targetIndex)?.title
     }
 
     internal func navigateFromOutlineRow(_ row: PDFNavigatorOutlineRow) {

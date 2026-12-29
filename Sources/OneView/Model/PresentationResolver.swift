@@ -44,7 +44,7 @@ package actor PresentationResolver {
 
         let url = url.standardizedFileURL
         let prefix = try filePrefix(url, maximumCount: 4096)
-        if SVGSourceSniffer.recognizes(prefix.data) { return .svg }
+        if try SVGSourceSniffer.recognizes(prefix.data, truncated: prefix.isTruncated, at: url) { return .svg }
         if prefix.data.starts(with: Data("%PDF-".utf8)) { return .pdf }
 
         if let declared = SupportedFormatsCatalog.definition(

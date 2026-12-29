@@ -26,7 +26,7 @@ package final class VideoPlaybackController: ObservableObject {
     private var interruptionObservers: [VideoObserverToken] = []
     private var timeControlObserver: NSKeyValueObservation?
     private var muteObserver: NSKeyValueObservation?
-    private var preparationTask: Task<Void, Error>?
+    private var preparationTask: SharedPresentationWork<Void>?
     private let firstFrameReadiness: FirstFrameReadiness
     private var isPrepared = false
     private var isInvalidated = false
@@ -116,22 +116,18 @@ package final class VideoPlaybackController: ObservableObject {
     package func prepare() async throws {
         if isPrepared { return }
         guard !isInvalidated else { throw CancellationError() }
+        try Task.checkCancellation()
         if let preparationTask {
-            try await preparationTask.value
+            try await preparationTask.value()
             return
         }
-        let task = Task { @MainActor [weak self] in
+        let task = SharedPresentationWork { [weak self] in
             guard let self else { throw CancellationError() }
             try await waitForFirstFrame()
         }
         preparationTask = task
-        do {
-            try await task.value
-            preparationTask = nil
-        } catch {
-            preparationTask = nil
-            throw error
-        }
+        defer { if preparationTask === task { preparationTask = nil } }
+        try await task.value()
     }
 
     package func togglePlayback() {

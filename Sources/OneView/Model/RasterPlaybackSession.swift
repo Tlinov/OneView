@@ -4,6 +4,7 @@ import Foundation
 /// the deadline/prefetch mechanism that advances that state.
 @MainActor
 package final class RasterPlaybackSession {
+    nonisolated let ownerID = UUID()
     package let playback: AnimationPlayback
 
     private let framePlayback: FramePlaybackController
@@ -79,11 +80,6 @@ package final class RasterPlaybackSession {
     package func beginAutomaticFrameTransition() {
         guard !isInvalidated else { return }
         framePlayback.beginAutomaticFrameTransition()
-    }
-
-    package func cancelScheduledFrame() {
-        guard !isInvalidated else { return }
-        framePlayback.cancel()
     }
 
     package func pauseForTransition() {

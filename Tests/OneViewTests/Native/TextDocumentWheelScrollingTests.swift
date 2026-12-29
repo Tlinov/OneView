@@ -17,7 +17,10 @@ extension TextDocumentEditorIntegrationTests {
         let (window, webView) = try await MermaidDiagramIntegrationHarness.hostedWindow(for: document, viewMode: mode)
         defer { window.orderOut(nil) }
         _ = try await waitForSource(source, in: webView)
-        let result = try await MermaidDiagramIntegrationHarness.callAsync(webView, wheelMotionProbe)
+        let value = try await WebKitFrameProbe().callAsyncJavaScript(
+            wheelMotionProbe, in: webView, timeout: .seconds(8)
+        )
+        let result = try #require(value as? String)
         let checks = try JSONDecoder().decode([String: Bool].self, from: Data(result.utf8))
         for (behavior, passed) in checks {
             #expect(passed, "\(behavior)")
@@ -34,7 +37,15 @@ const wheel = (deltaY, options = {}, target = content) => {
   target.dispatchEvent(event);
   return event.defaultPrevented;
 };
-const frame = () => new Promise(requestAnimationFrame);
+// WebKit suspends rAF for a fully occluded test window. The actual scroll
+// delta is still checked synchronously and every layout sample must cover
+// the viewport. A visible desktop always waits for the real frame.
+const frame = () => new Promise(resolve => {
+  const id = requestAnimationFrame(() => { clearTimeout(timer); resolve(); });
+  const timer = setTimeout(() => {
+    if (document.hidden) { cancelAnimationFrame(id); resolve(); }
+  }, 50);
+});
 const checks = {};
 for (const delta of [160, 730, 1150, -680]) {
   const before = scroller.scrollTop;

@@ -15,8 +15,8 @@ final class PDFDocumentStore: PassivePreviewRendering, @unchecked Sendable {
     private struct SessionRecord {
         let session: PDFDocumentSession
         var consumers: Int
-        var isLoadComplete: Bool
         var entry: PDFDocumentEntry?
+        var load: Task<Void, Never>?
     }
 
     private let lock = NSLock()
@@ -85,7 +85,7 @@ final class PDFDocumentStore: PassivePreviewRendering, @unchecked Sendable {
         do {
             let result = try await memoryBudget.withReservation(
                 cost: outputWorkingBytes,
-                priority: .init(taskPriority: request.priority)
+                priority: .init(previewPriority: request.priority)
             ) {
                 try Task.checkCancellation()
                 let renderHook = self.renderHook
@@ -120,7 +120,6 @@ final class PDFDocumentStore: PassivePreviewRendering, @unchecked Sendable {
             sessions[fingerprint] = SessionRecord(
                 session: session,
                 consumers: 1,
-                isLoadComplete: false,
                 entry: nil
             )
             return (session, true)
@@ -137,14 +136,15 @@ final class PDFDocumentStore: PassivePreviewRendering, @unchecked Sendable {
         let memoryBudget = memoryBudget
         let memoryPolicy = memoryPolicy
         let pdfKitExecutor = pdfKitExecutor
-        Task.detached(priority: priority) { [self] in
+        let load = Task.detached(priority: priority) { [self] in
             let result: Result<PDFDocumentEntry, Error>
             do {
                 let plan = try memoryPolicy.plan(url)
                 let entry = try await memoryBudget.withReservation(
                     cost: plan.estimatedWorkingBytes,
-                    priority: .init(taskPriority: priority)
+                    priority: .init(previewPriority: priority)
                 ) {
+                    try Task.checkCancellation()
                     let document = try await pdfKitExecutor.load(
                         url,
                         fingerprint: fingerprint,
@@ -158,6 +158,10 @@ final class PDFDocumentStore: PassivePreviewRendering, @unchecked Sendable {
             }
             completeLoad(result, fingerprint: fingerprint, sessionID: session.id)
             await session.pendingLoad.resolve(result)
+        }
+        lock.withLock {
+            guard sessions[fingerprint]?.session.id == session.id else { return }
+            sessions[fingerprint]?.load = load
         }
     }
 
@@ -174,35 +178,30 @@ final class PDFDocumentStore: PassivePreviewRendering, @unchecked Sendable {
                 if case let .success(entry) = result { return entry }
                 return nil
             }
-            record.isLoadComplete = true
             if case let .success(entry) = result {
                 record.entry = entry
             }
-            if record.consumers == 0 {
-                sessions[fingerprint] = nil
-                return record.entry
-            } else {
-                sessions[fingerprint] = record
-                return nil
-            }
+            sessions[fingerprint] = record
+            return nil
         }
         retired?.document.retire()
     }
 
     private func releaseSession(for fingerprint: String, sessionID: UUID) {
-        let retired: PDFDocumentEntry? = lock.withLock {
+        let retired: SessionRecord? = lock.withLock {
             guard var record = sessions[fingerprint], record.session.id == sessionID else {
                 return nil
             }
             record.consumers -= 1
-            if record.consumers == 0, record.isLoadComplete {
-                sessions[fingerprint] = nil
-                return record.entry
-            } else {
-                sessions[fingerprint] = record
-                return nil
+            if record.consumers == 0 {
+                return sessions.removeValue(forKey: fingerprint)
             }
+            sessions[fingerprint] = record
+            return nil
         }
-        retired?.document.retire()
+        // Do not wait for a reservation on behalf of an abandoned rail. A
+        // parse already inside PDFKit still holds its reservation until return.
+        retired?.load?.cancel()
+        retired?.entry?.document.retire()
     }
 }

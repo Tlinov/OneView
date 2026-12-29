@@ -31,6 +31,7 @@ package actor RasterPipeline {
         let consumerID: UUID
         let priority: TaskPriority
         let workToken: PresentationMemoryBudget.WorkToken?
+        var pressureEpoch: UInt64?
         let remainingSourceChangeRetries: Int
     }
 
@@ -39,6 +40,7 @@ package actor RasterPipeline {
         let task: Task<RasterDecode, Error>
         let pendingResult: RasterDecodePendingResult
         let priority: TaskPriority
+        let pressureEpoch: UInt64?
         var consumers: [UUID: PresentationMemoryBudget.WorkToken?]
     }
 
@@ -55,6 +57,9 @@ package actor RasterPipeline {
     var cache: [DecodeKey: CachedDecode] = [:]
     var cachedTiers: [SourceFrameKey: Set<Int>] = [:]
     var inFlight: [DecodeKey: InFlightDecode] = [:]
+    /// Explicit reload detaches previous work from lookup and cache publication.
+    /// Existing consumers in other windows still own the right to finish or cancel.
+    var detachedFlights: [UUID: InFlightDecode] = [:]
 
     package init() {
         decoder = ImageIORasterDecoder(memoryBudget: .shared)
@@ -88,9 +93,14 @@ package actor RasterPipeline {
         _ asset: ImageAsset,
         frameIndex: Int,
         maxPixelSize: Int,
-        priority: TaskPriority? = nil
+        priority: TaskPriority? = nil,
+        matchingSourceFingerprint: String? = nil,
+        pressureEpoch: UInt64? = nil
     ) async throws -> RasterDecode {
         let key = decodeKey(asset: asset, frameIndex: frameIndex, maxPixelSize: maxPixelSize)
+        if let matchingSourceFingerprint, matchingSourceFingerprint != key.sourceFrame.sourceFingerprint {
+            throw PresentationPreparationError.sourceChangedDuringPreparation
+        }
         return try await resolveDecode(
             DecodeRetry(
                 url: asset.url,
@@ -98,7 +108,8 @@ package actor RasterPipeline {
                 consumerID: UUID(),
                 priority: priority ?? Task.currentPriority,
                 workToken: nil,
-                remainingSourceChangeRetries: 1
+                pressureEpoch: pressureEpoch,
+                remainingSourceChangeRetries: matchingSourceFingerprint == nil ? 1 : 0
             ),
             allowsDominatingFlight: true
         )

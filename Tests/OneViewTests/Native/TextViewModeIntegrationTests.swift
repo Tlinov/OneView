@@ -86,11 +86,13 @@ extension OneViewApplicationLaunchIntegrationTests {
         let web = try #require(viewer.currentTextPresentation?.inputState)
         let window = try #require(web.window)
         defer { window.orderOut(nil); window.close(); withExtendedLifetime(delegate) {} }
-        try await expectGutterAtWindowEdge(web, in: window, scrollToEnd: false)
-        let resized = CGSize(width: 480, height: 400)
-        window.setContentSize(resized)
-        try await expectGutterAtWindowEdge(web, in: window, scrollToEnd: true)
-        #expect(window.contentView?.bounds.size == resized)
+        try await NativeTestApplication.withInputFocus(in: window) {
+            try await expectGutterAtWindowEdge(web, in: window, scrollToEnd: false)
+            let resized = CGSize(width: 480, height: 400)
+            window.setContentSize(resized)
+            try await expectGutterAtWindowEdge(web, in: window, scrollToEnd: true)
+            #expect(window.contentView?.bounds.size == resized)
+        }
     }
 
     @MainActor

@@ -5,6 +5,51 @@ import Testing
 
 extension PDFPresentationIntegrationTests {
     @MainActor
+    @Test func lastThumbnailWaiterCancelsTheQueuedLoadAndSharedImagesRespectPressure() async throws {
+        let url = try makeOutlinedDocument()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let limit = 128 * 1024 * 1024
+        let budget = PresentationMemoryBudget(maximumRetainedBytes: limit, maximumTransientBytes: limit)
+        let source = try await PDFPreparedSource.load(url, memoryBudget: budget)
+        let reader = try await PDFPresentationController.load(source, pageIndex: 0)
+        defer { reader.invalidate() }
+
+        let blocker = try await budget.acquireReservation(cost: limit, priority: .visible)
+        let abandoned = Task { await reader.asyncThumbnail(at: 0) != nil }
+        try await waitForThumbnailReservations(1, budget: budget)
+        abandoned.cancel()
+        #expect(await !abandoned.value)
+        try await waitForThumbnailReservations(0, budget: budget)
+        #expect(reader.cachedThumbnail(at: 0) == nil)
+
+        let first = Task { await reader.asyncThumbnail(at: 0) != nil }
+        try await waitForThumbnailReservations(1, budget: budget)
+        var joined = false
+        let second = Task {
+            joined = true
+            return await reader.asyncThumbnail(at: 0) != nil
+        }
+        try await waitForPDFPreparation { joined }
+        first.cancel()
+        await budget.releaseReservation(blocker)
+        #expect(await !first.value)
+        #expect(await second.value)
+        let image = try #require(reader.cachedThumbnail(at: 0))
+        #expect(await budget.snapshot().retainedBytes == image.bytesPerRow * image.height)
+        await budget.handleMemoryPressure()
+        #expect(reader.cachedThumbnail(at: 0) == nil)
+        #expect(await budget.snapshot().retainedBytes == 0)
+    }
+
+    private func waitForThumbnailReservations(_ count: Int, budget: PresentationMemoryBudget) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while await budget.snapshot().waitingReservations != count, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(await budget.snapshot().waitingReservations == count)
+    }
+
+    @MainActor
     @Test func thumbnailUpgradesToRetinaAndTracksPageRotation() async throws {
         let url = try makeOutlinedDocument()
         defer { try? FileManager.default.removeItem(at: url) }

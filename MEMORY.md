@@ -32,16 +32,22 @@ builds and performance checks. This map points to the code that owns each decisi
   caller cancellation. It queries system assignments once per other extension.
   `FolderCatalog` filters and sorts by cached names using Finder order. Normalize
   file URLs before matching the selection, including `/var` and `/private/var`.
-  Multi-file selections keep their own order.
+  Multi-file selections keep their own order. A presentation session distinguishes
+  repeated URLs. File mutations verify the accepted directory entry inside the
+  coordinated operation and rebase any pending navigation rollback.
 - `NeighborPrefetchController` tracks the two adjacent files and their fingerprints.
   `DocumentPagePrefetchController` tracks adjacent raster pages. A selected decode
   survives until a visible consumer can join. A superseded unresolved request stops.
   File replacement at the same path invalidates the warm source immediately.
-- `PresentationMemoryBudget` orders reservations by visible, prefetch, then passive
-  work. Memory pressure releases retained artifacts and cancels speculative work.
+- `PresentationMemoryBudget` orders reservations by visible, requested preview,
+  prefetch, then passive work. Memory pressure releases retained artifacts and
+  cancels speculative work. A requested preview can finish for its caller. The
+  old pressure epoch prevents its return to the cache.
   Its counters cover managed allocations. Use process measurements for the opaque
   memory inside native engines.
-- `PresentationSourceRepository` coalesces source preparation. A video neighbor
+- `PresentationSourceRepository` coalesces preparation by fingerprint, family and
+  requested URL. A visible consumer promotes an existing read and its reservation.
+  A video neighbor
   retains a validated `AVURLAsset` and loaded keys only while its target lease is
   active. Playback starts in `VideoPlaybackController`. Quick Look keeps its exact
   preview cover until the interactive surface has painted stable frames.
@@ -88,6 +94,12 @@ builds and performance checks. This map points to the code that owns each decisi
   original offsets and scalar boundaries before applying changes in reverse order.
   A save reads a stable snapshot. Composition defers autosave and an external
   change preserves the user's edits for recovery.
+- `TextDraftJournal` serializes each document's baseline, edit deltas and cleanup.
+  `OneViewDraftStore` commits one revision at a time in a per-profile SQLite database.
+  A process lock keeps an active document out of the recovery list. Only a
+  verified save, a verified copy or explicit discard resolves a draft.
+  `RecoveredTextDrafts` owns the app panels. A library client supplies its own
+  store and UI. Both owners retain unsaved text after a terminal WebKit failure.
 - `TextPresentationController` owns the WebKit surface and bridge. Protocol v9 sends
   source when preparing the document and uses revisions for subsequent receipts.
   A revision gap requires an exact snapshot. A failed installation rolls back to

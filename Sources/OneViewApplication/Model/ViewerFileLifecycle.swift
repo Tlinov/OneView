@@ -38,9 +38,24 @@ extension ViewerModel {
         return VisibleFileContext(
             asset: asset,
             browsingSessionID: browsingSessionID,
-            catalogIndex: catalogIndex(matching: asset, in: catalog),
+            catalogIndex: visiblePosition(for: asset),
             catalogCount: catalog.count
         )
+    }
+
+    func rememberAcceptedEntry(_ entry: FileEntryIdentity?, for asset: ImageAsset) {
+        let previous = fileAsset(in: visibleFileState)?.presentationSessionID
+        acceptedEntries = acceptedEntries.filter { $0.key == previous }
+        acceptedEntries[asset.presentationSessionID] = entry
+    }
+
+    private func visiblePosition(for asset: ImageAsset) -> Int? {
+        if selectedAsset?.presentationSessionID == asset.presentationSessionID { return selectedIndex }
+        if let positionLookup, positionLookup.id == asset.presentationSessionID,
+           positionLookup.url == asset.url { return positionLookup.index }
+        let index = catalogIndex(matching: asset, in: catalog)
+        positionLookup = CatalogPosition(id: asset.presentationSessionID, url: asset.url, index: index)
+        return index
     }
 
     func fileMutationTarget(for asset: ImageAsset) -> FileMutationTarget? {
@@ -49,14 +64,23 @@ extension ViewerModel {
               context.asset.presentationSessionID == asset.presentationSessionID,
               context.asset.url.standardizedFileURL == asset.url.standardizedFileURL
         else { return nil }
-        return FileMutationTarget(
+        var target = FileMutationTarget(
             asset: context.asset,
-            browsingSessionID: context.browsingSessionID
+            browsingSessionID: context.browsingSessionID,
+            entry: acceptedEntries[asset.presentationSessionID]
         )
+        if case let .presented(_, .pdf(pdf)) = visibleFileState {
+            target.pdfFingerprint = pdf.acceptedFileFingerprint
+        }
+        return target
     }
 
     func canManageFile(_ asset: ImageAsset) -> Bool {
         fileMutationTarget(for: asset) != nil
+    }
+
+    func visibleTextPresentation(for target: FileMutationTarget) -> TextPresentationController? {
+        textPresentation(matching: target, in: visibleFileState)
     }
 
     func prepareForFileMutation(_ target: FileMutationTarget) async -> Bool {
@@ -106,6 +130,11 @@ private extension ViewerModel {
         else { return false }
 
         let movedAsset = target.asset.moved(to: destinationURL)
+        // The rollback snapshot must include filesystem mutations which already succeeded.
+        if var origin = openingOrigin, let oldIndex = catalogIndex(matching: target.asset, in: origin.catalog) {
+            origin.catalog[oldIndex] = movedAsset
+            openingOrigin = origin
+        }
         var nextCatalog = catalog
         nextCatalog[targetIndex] = movedAsset
         publishCatalog(nextCatalog)
@@ -115,6 +144,7 @@ private extension ViewerModel {
             publishPresentationHandoff(handoff)
         } else if state(state, matches: target) {
             publishState(moving(state, to: movedAsset))
+            resumeMovedRasterIfNeeded(movedAsset)
         }
         return true
     }
@@ -129,6 +159,7 @@ private extension ViewerModel {
         else { return false }
 
         cancelCatalogDiscovery()
+        openingOrigin = nil
         let mountedState = visibleFileState
         let targetWasVisible = state(mountedState, matches: target)
         let selectedIntent = selectedAsset
@@ -202,6 +233,9 @@ private extension ViewerModel {
     func moving(_ state: State, to asset: ImageAsset) -> State {
         switch state {
         case let .presented(_, presentation):
+            if case let .raster(raster) = presentation {
+                return .presented(asset, .raster(movedRaster(raster, to: asset)))
+            }
             move(presentation, to: asset.url)
             return .presented(asset, presentation)
         case let .failed(_, message):
@@ -268,10 +302,14 @@ private extension ViewerModel {
         }) {
             return exact
         }
-        let sourceURL = asset.url.standardizedFileURL
-        let matchingURLs = catalog.indices.filter {
-            catalog[$0].url.standardizedFileURL == sourceURL
+        // Catalog entries are normalized once at creation. Never standardize
+        // every URL on every title, toolbar, or accessibility update.
+        let sourceURL = asset.url
+        var position: Int?
+        for index in catalog.indices where catalog[index].url == sourceURL {
+            guard position == nil else { return nil }
+            position = index
         }
-        return matchingURLs.count == 1 ? matchingURLs[0] : nil
+        return position
     }
 }

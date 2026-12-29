@@ -23,6 +23,7 @@ package struct PresentationCandidateOptions {
     package var svgScriptPolicy = SVGScriptPolicy.isolated
     package var textAllowsEditing = true
     package var textViewMode = TextDocumentViewMode.automatic
+    package var draftStore: OneViewDraftStore?
     package var textPresentation: TextPresentationController?
     package var textViewportMemory = TextDocumentViewportMemory()
     package var reuseMatchingTextDocument = false
@@ -339,7 +340,8 @@ private extension PresentationCandidateFactory {
             url: asset.url,
             format: loaded.format,
             source: loaded.source,
-            fileSnapshot: loaded.fileSnapshot
+            fileSnapshot: loaded.fileSnapshot,
+            draftStore: options.draftStore
         )
         let reusesController = options.textPresentation != nil
         let controller = options.textPresentation ?? TextPresentationController(

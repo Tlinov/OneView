@@ -115,6 +115,7 @@ package extension PDFPresentationController {
         let view = canvasView.pdfView
         view.setCurrentSelection(selection, animate: false)
         searchSelection = view.currentSelection
+        if let before = captureJumpSnapshot() { linkPreview.recordJump(from: before) }
         view.go(to: selection)
         nativeStateChanged()
     }

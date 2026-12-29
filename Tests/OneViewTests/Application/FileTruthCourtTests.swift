@@ -358,3 +358,91 @@ extension FileTruthCourtTests {
         #expect(!menuController.validateMenuItem(trash))
     }
 }
+
+extension FileTruthCourtTests {
+    @Test func cancellingNavigationRetainsTheCompletedRenameInTheExplicitSelection() async throws {
+        let gate = FileTruthGate()
+        defer { gate.succeed() }
+        let recorder = try FileTruthRecorder(
+            image: #require(onePixelImage()),
+            preparationGates: [.init(name: "B.png", occurrence: 1): gate]
+        )
+        let fixture = try await mountedFixture(recorder: recorder)
+        let viewer = fixture.viewer
+        let first = try #require(viewer.visibleFileContext?.asset)
+        let renamed = fixture.firstURL.deletingLastPathComponent().appendingPathComponent("C.png")
+        viewer.showNext()
+        try await eventually { gate.hasWaiter }
+        try #require(viewer.acceptMovedFile(first, to: renamed))
+        viewer.cancelOpening()
+
+        #expect(viewer.visibleFileContext?.asset.url == renamed)
+        #expect(viewer.selectedAsset?.url == renamed)
+        #expect(viewer.selectedAsset?.presentationSessionID == first.presentationSessionID)
+        #expect(viewer.catalog.map(\.url) == [renamed, fixture.secondURL])
+        try await eventually { !gate.hasWaiter }
+    }
+
+    @Test func cancellingBeforeMountNeverPublishesTheUnconfirmedFile() async throws {
+        let recorder = try FileTruthRecorder(image: #require(onePixelImage()))
+        let fixture = try await mountedFixture(recorder: recorder)
+        let viewer = fixture.viewer
+        viewer.showNext()
+        try await eventually { viewer.presentationHandoff != nil && viewer.presentedAsset?.url == fixture.secondURL }
+        var events: [URL?] = []
+        let observation = viewer.$state.combineLatest(viewer.$presentationHandoff).sink { state, handoff in
+            events.append(viewer.visibleFileContext(state: state, presentationHandoff: handoff)?.asset.url)
+        }
+        viewer.cancelOpening()
+        observation.cancel()
+
+        #expect(events.count >= 2)
+        #expect(events.allSatisfy { $0 == fixture.firstURL })
+        #expect(viewer.visibleFileContext?.asset.url == fixture.firstURL)
+        #expect(viewer.presentationHandoff == nil)
+    }
+
+    @Test func nextVisitsEachOccurrenceOfARepeatedURLBeforeTheNextFile() async throws {
+        let recorder = try FileTruthRecorder(image: #require(onePixelImage()))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let first = directory.appendingPathComponent("A.png")
+        let second = directory.appendingPathComponent("B.png")
+        let viewer = ViewerModel(candidateFactory: recorder.factory)
+        viewer.requirePresentationMountReceipts()
+        viewer.open([first, first, second])
+        for index in 0 ..< 3 {
+            if index != 0 { viewer.showNext() }
+            try await eventually { viewer.presentationHandoff != nil }
+            try mountCurrent(in: viewer)
+            try #require(viewer.catalog.count == 3)
+            #expect(viewer.selectedIndex == index)
+            let expected = viewer.catalog[index].presentationSessionID
+            #expect(viewer.visibleFileContext?.asset.presentationSessionID == expected)
+            #expect(viewer.visibleFileContext?.position == index + 1)
+        }
+        #expect(recorder.requests.map(\.name) == ["A.png", "A.png", "B.png"])
+    }
+}
+
+extension FileTruthCourtTests {
+    @Test func aFileActionNamesTheSymlinkEvenWhenItPointsToTheSameDocument() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("source.png")
+        let link = directory.appendingPathComponent("link.png")
+        try Data("source".utf8).write(to: source)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+        let recorder = try FileTruthRecorder(image: #require(onePixelImage()))
+        let viewer = ViewerModel(candidateFactory: recorder.factory)
+        viewer.open([link, source])
+        try await eventually { viewer.committedAssetURL == link }
+        let asset = try #require(viewer.visibleFileContext?.asset)
+        let target = try #require(viewer.fileMutationTarget(for: asset))
+        try Data("edited".utf8).write(to: source, options: .atomic)
+        try viewer.verifyFileAction(target)
+        try FileManager.default.moveItem(at: link, to: directory.appendingPathComponent("old-link.png"))
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+        #expect(throws: FileActionError.self) { try viewer.verifyFileAction(target) }
+    }
+}

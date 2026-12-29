@@ -10,7 +10,10 @@ package final class PDFPresentationController: NSObject, ObservableObject {
         Duration
     ) async throws -> Void
 
-    @Published package internal(set) var pageIndex: Int
+    @Published package internal(set) var pageIndex: Int {
+        didSet { if oldValue != pageIndex { updateOutlineSelection() } }
+    }
+
     @Published package internal(set) var sourceGeometry: ImageSourceGeometry
     @Published package internal(set) var scale: CGFloat = 1
     @Published package internal(set) var canGoBack = false
@@ -25,7 +28,13 @@ package final class PDFPresentationController: NSObject, ObservableObject {
     @Published var searchResultIndex: Int?
     @Published var isSearching = false
     @Published var searchFocusRequest = 0
-    @Published var outline: [PDFOutlineItem] = []
+    @Published var outline: [PDFOutlineItem] = [] {
+        didSet { rebuildOutlineIndex() }
+    }
+
+    var outlineRows: [PDFNavigatorOutlineRow] = []
+    var sectionStarts: [(page: Int, row: Int)] = []
+    var activeOutlineRowID: String?
     @Published var searchQuery = ""
     var preservesCameraDuringSearch = false
     let linkPreview = PDFLinkPreviewController()
@@ -119,7 +128,7 @@ package final class PDFPresentationController: NSObject, ObservableObject {
         canvasView.pdfView.owner = self
         for name in [
             Notification.Name.PDFViewPageChanged, .PDFViewScaleChanged,
-            .PDFViewChangedHistory, .PDFViewSelectionChanged,
+            .PDFViewSelectionChanged,
         ] {
             NotificationCenter.default.addObserver(
                 self,
@@ -197,6 +206,9 @@ package final class PDFPresentationController: NSObject, ObservableObject {
               index >= 0, index < document.pageCount,
               let page = document.page(at: index)
         else { return false }
+        if index != pageIndex, let before = captureJumpSnapshot() {
+            linkPreview.recordJump(from: before)
+        }
         goToPageTop(page)
         return true
     }
@@ -221,9 +233,9 @@ package final class PDFPresentationController: NSObject, ObservableObject {
         let geometry = ImageSourceGeometry.points(Self.displayedSize(of: page))
         if sourceGeometry != geometry { sourceGeometry = geometry }
         if scale != view.scaleFactor { scale = view.scaleFactor }
-        let backAvailable = linkPreview.hasBackHistory || view.canGoBack
+        let backAvailable = linkPreview.hasBackHistory
         if canGoBack != backAvailable { canGoBack = backAvailable }
-        let forwardAvailable = linkPreview.hasForwardHistory || view.canGoForward
+        let forwardAvailable = linkPreview.hasForwardHistory
         if canGoForward != forwardAvailable { canGoForward = forwardAvailable }
         let copyAllowed = document.allowsCopying && !(view.currentSelection?.string?.isEmpty ?? true)
         if canCopy != copyAllowed { canCopy = copyAllowed }
@@ -283,7 +295,7 @@ package final class PDFPresentationController: NSObject, ObservableObject {
     private func stopObserving() {
         for name in [
             Notification.Name.PDFViewPageChanged, .PDFViewScaleChanged,
-            .PDFViewChangedHistory, .PDFViewSelectionChanged,
+            .PDFViewSelectionChanged,
         ] {
             NotificationCenter.default.removeObserver(self, name: name, object: canvasView.pdfView)
         }

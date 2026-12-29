@@ -110,7 +110,11 @@ final class PDFFileChangeMonitor {
 
     private func handleDirectoryEvent() {
         guard !isInvalidated else { return }
+        let previous = watchedFileIdentity
         rebindFileWatchIfNeeded()
+        // Directory writes include every sibling. Only a change of the
+        // watched node matters here. In-place writes arrive on fileSource.
+        guard watchedFileIdentity != previous else { return }
         scheduleSettleNotification()
     }
 
@@ -124,10 +128,13 @@ final class PDFFileChangeMonitor {
     }
 
     private func scheduleSettleNotification() {
-        settleDeadline = ContinuousClock.now.advanced(by: settleDelay)
+        let now = ContinuousClock.now
+        settleDeadline = now.advanced(by: settleDelay)
         guard settleTask == nil else { return }
+        let latest = now.advanced(by: settleDelay * 4)
         settleTask = Task { @MainActor [weak self] in
-            while let self, !isInvalidated, let deadline = settleDeadline {
+            while let self, !isInvalidated, let quiet = settleDeadline {
+                let deadline = min(quiet, latest)
                 if ContinuousClock.now >= deadline { break }
                 do {
                     try await Task.sleep(until: deadline, clock: .continuous)
@@ -162,10 +169,9 @@ private struct WatchedNodeIdentity: Equatable {
     let inode: UInt64
 
     static func read(path: String) -> Self? {
-        let descriptor = Darwin.open(path, O_EVTONLY | O_CLOEXEC)
-        guard descriptor >= 0 else { return nil }
-        defer { Darwin.close(descriptor) }
-        return read(fileDescriptor: descriptor)
+        var value = stat()
+        guard stat(path, &value) == 0 else { return nil }
+        return Self(device: UInt64(value.st_dev), inode: UInt64(value.st_ino))
     }
 
     static func read(fileDescriptor: Int32) -> Self? {

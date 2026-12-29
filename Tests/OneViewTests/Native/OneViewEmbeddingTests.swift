@@ -23,6 +23,23 @@ struct OneViewEmbeddingTests {
         #expect(first.image === cached.image)
     }
 
+    @Test func cachedLargeImageProducesABoundedReusableThumbnail() async throws {
+        let url = try temporaryPNG(width: 640, height: 320)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let service = OneViewPreviewService()
+        let large = try await service.preview(for: url, maximumPixelDimension: 512)
+        let small = try await service.preview(for: url, maximumPixelDimension: 128)
+        let repeated = try await service.preview(for: url, maximumPixelDimension: 128)
+        let original = try await service.preview(for: url, maximumPixelDimension: 512)
+        #expect(large.pixelSize == CGSize(width: 512, height: 256))
+        #expect(small.pixelSize == CGSize(width: 128, height: 64))
+        #expect(small.image === repeated.image)
+        #expect(small.image !== large.image)
+        #expect(original.image === large.image)
+        #expect(small.sourceSize == large.sourceSize)
+        #expect(small.formatName == large.formatName)
+    }
+
     @MainActor
     @Test func publicContentControllerEditsAndPersistsPlainTextInsideItsOwnView() async throws {
         let url = FileManager.default.temporaryDirectory

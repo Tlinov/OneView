@@ -2,18 +2,29 @@ import Foundation
 
 extension RasterPipeline {
     func cachedDecode(satisfying requestedKey: DecodeKey) async -> RasterDecode? {
-        if let exact = cache[requestedKey] {
-            await resourceBudget.touch(exact.artifactID)
-            return exact.value
-        }
+        guard let decoded = entry(satisfying: requestedKey) else { return nil }
+        await resourceBudget.touch(decoded.artifactID)
+        return decoded.value
+    }
+
+    func hasCachedPreview(_ asset: ImageAsset, fingerprint: String) -> Bool {
+        let frame = SourceFrameKey(
+            sourcePath: asset.url.standardizedFileURL.path, sourceFingerprint: fingerprint, frameIndex: 0
+        )
+        return entry(satisfying: DecodeKey(
+            sourceFrame: frame, maxPixelSize: ImageRenderPolicy.prefetchMaxPixelSize
+        )) != nil
+    }
+
+    private func entry(satisfying requestedKey: DecodeKey) -> CachedDecode? {
+        if let exact = cache[requestedKey] { return exact }
         let frame = requestedKey.sourceFrame
         guard let tiers = cachedTiers[frame],
               let tier = tiers.lazy.filter({ $0 > requestedKey.maxPixelSize }).min() ?? tiers.max(),
               let decoded = cache[DecodeKey(sourceFrame: frame, maxPixelSize: tier)],
               tier > requestedKey.maxPixelSize || decoded.value.isAtResolutionLimit
         else { return nil }
-        await resourceBudget.touch(decoded.artifactID)
-        return decoded.value
+        return decoded
     }
 
     func decodeKey(asset: ImageAsset, frameIndex: Int, maxPixelSize: Int) -> DecodeKey {

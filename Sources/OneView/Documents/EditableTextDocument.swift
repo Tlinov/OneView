@@ -34,7 +34,7 @@ package final class EditableTextDocument: ObservableObject {
         fileSnapshot?.encoding
     }
 
-    var sourceFingerprint: String? {
+    package var sourceFingerprint: String? {
         fileSnapshot?.fingerprint
     }
 
@@ -72,6 +72,28 @@ package final class EditableTextDocument: ObservableObject {
     }
 
     @Published package private(set) var saveState: SaveState = .saved
+    @Published package private(set) var recoveryError: String?
+    private let journal: TextDraftJournal?
+    var protectedRevision: Int? {
+        journal?.protectedRevision
+    }
+
+    func reportDraftError(_ message: String?) {
+        if recoveryError != message { recoveryError = message }
+    }
+
+    @discardableResult
+    package func awaitRecoveryWrites() async -> Bool {
+        await journal?.wait() ?? true
+    }
+
+    @discardableResult
+    package func discardDraft() async -> Bool {
+        autosaveTask?.cancel()
+        journal?.resolve(self)
+        return await awaitRecoveryWrites()
+    }
+
     private let writer: PersistenceWriter
     private var fileSnapshot: TextDocumentLoader.FileSnapshot?
     @Published private(set) var sourceRevision = 0
@@ -87,12 +109,14 @@ package final class EditableTextDocument: ObservableObject {
         format: TextDocumentFormat,
         source: String,
         fileSnapshot: TextDocumentLoader.FileSnapshot? = nil,
+        draftStore: OneViewDraftStore? = nil,
         writer: AsyncWriter? = nil
     ) {
         self.url = url
         self.format = format
         storage = .loaded(source)
         self.fileSnapshot = fileSnapshot
+        journal = draftStore.map { TextDraftJournal(store: $0, source: source) }
         self.writer = if let writer {
             { source, url, snapshot in
                 try await writer(source, url)
@@ -145,13 +169,14 @@ package final class EditableTextDocument: ObservableObject {
         case .unchanged: return true
         case .changed:
             storage = .editable(buffer, snapshot: nil)
-            didEdit(composing: composing)
+            didEdit(composing: composing, edits: edits)
             return true
         }
     }
 
-    private func didEdit(composing: Bool) {
+    private func didEdit(composing: Bool, edits: [TextDocumentEdit]? = nil) {
         sourceRevision += 1
+        journal?.record(edits, revision: sourceRevision, document: self)
         let state = autosaveFailure.map(SaveState.failed) ?? .modified
         if saveState != state { saveState = state }
         if composing {
@@ -198,7 +223,9 @@ package final class EditableTextDocument: ObservableObject {
         }.value
         guard sourceRevision == revision else { return false }
         savedCopy = (revision, copy)
-        return true
+        journal?.resolve(self)
+        await awaitRecoveryWrites()
+        return sourceRevision == revision
     }
 
     package func flush() async -> Bool {
@@ -208,6 +235,7 @@ package final class EditableTextDocument: ObservableObject {
             let task: Task<SaveResult, Never>
             switch saveState {
             case .saved:
+                await awaitRecoveryWrites()
                 return sourceRevision == expectedRevision
             case .modified, .failed:
                 task = enqueueSave()
@@ -270,7 +298,7 @@ package final class EditableTextDocument: ObservableObject {
     }
 
     private func finishSave(_ result: SaveResult) {
-        guard result.sequence == saveSequence else { return }
+        guard result.sequence == saveSequence, saveTask != nil else { return }
         saveTask = nil
         writeTail = nil
         fileSnapshot = result.fileSnapshot
@@ -278,6 +306,7 @@ package final class EditableTextDocument: ObservableObject {
         if let errorDescription = result.errorDescription {
             saveState = .failed(errorDescription)
         } else {
+            if sourceRevision == result.sourceRevision { journal?.resolve(self) }
             saveState = sourceRevision == result.sourceRevision ? .saved : .modified
         }
     }

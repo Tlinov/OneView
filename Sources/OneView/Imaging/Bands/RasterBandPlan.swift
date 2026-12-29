@@ -74,16 +74,22 @@ struct RasterBandPlan {
         // Match ImageIO's reduction before the final high-quality draw.
         // TIFF keeps the larger level at exact power-of-two boundaries.
         let ratio = (longest - (format == .photoshopRGB ? 0 : 1)) / edge
-        sample = ratio >= 8 ? 8 : ratio >= 4 ? 4 : ratio >= 2 ? 2 : 1
+        // A capped reduction changes the filter across the *entire* image.
+        // Leave deeper pyramids to ImageIO, including nonintegral block edges.
+        guard ratio < 64 else { return nil }
+        sample = 1 << (Int.bitWidth - 1 - max(1, ratio).leadingZeroBitCount)
         guard width.isMultiple(of: sample), height.isMultiple(of: sample) else { return nil }
         outputWidth = Int((Double(width * edge) / Double(longest)).rounded(.toNearestOrEven))
         outputHeight = Int((Double(height * edge) / Double(longest)).rounded(.toNearestOrEven))
         guard outputWidth > 0, outputHeight > 0 else { return nil }
 
-        // Keep Photoshop's four-megapixel planar blocks aligned to the
-        // sampling grid. Splitting inside one changes the filter at a seam.
+        // ImageIO accounts for the padded reduced RGBA stride when dividing
+        // Photoshop into blocks. For 3444 pixels at 2x, 1722 becomes 1724,
+        // so each block spans 1216 original rows. A cut at 1218 leaves a seam.
         let blockPixels = format == .photoshopRGB ? 4 * 1024 * 1024 : 1024 * 1024
-        rowsPerBand = ((blockPixels / width + sample - 1) / sample) * sample
+        let paddedWidth = (width / sample + 3) / 4 * 4 * sample
+        let blockWidth = format == .photoshopRGB ? paddedWidth : width
+        rowsPerBand = ((blockPixels / blockWidth + sample - 1) / sample) * sample
         guard height * width >= 8 * 1024 * 1024 else { return nil }
         let blockCount = (height + rowsPerBand - 1) / rowsPerBand
         let processors = ProcessInfo.processInfo.activeProcessorCount

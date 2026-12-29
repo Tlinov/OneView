@@ -106,10 +106,10 @@ package extension PDFPresentationController {
     }
 
     @discardableResult
-    internal func applyFit(_ intent: PDFFitIntent) -> Bool {
+    internal func applyFit(_ intent: PDFFitIntent, page: PDFPage? = nil) -> Bool {
         let size = viewportSize
         guard size.width > 0, size.height > 0 else { return false }
-        let pageSize = sourceGeometry.size
+        let pageSize = page.map { Self.displayedSize(of: $0) } ?? sourceGeometry.size
         let widthScale = size.width / max(pageSize.width, 1)
         switch intent {
         case .width:
@@ -217,19 +217,13 @@ package extension PDFPresentationController {
     func goBack() {
         if let snapshot = linkPreview.popBack(current: captureJumpSnapshot()) {
             restoreJumpSnapshot(snapshot)
-            return
         }
-        canvasView.pdfView.goBack(nil)
-        nativeStateChanged()
     }
 
     func goForward() {
         if let snapshot = linkPreview.popForward(current: captureJumpSnapshot()) {
             restoreJumpSnapshot(snapshot)
-            return
         }
-        canvasView.pdfView.goForward(nil)
-        nativeStateChanged()
     }
 
     internal func captureJumpSnapshot() -> PDFJumpSnapshot? {
@@ -259,7 +253,7 @@ package extension PDFPresentationController {
         let view = canvasView.pdfView
         view.stopSmoothScroll()
         if snapshot.wasAtWindowCoupledScale, let intent = snapshot.fitIntent {
-            _ = applyFit(intent)
+            _ = applyFit(intent, page: page)
         } else {
             fitIntent = snapshot.fitIntent
             windowCoupledScale = snapshot.windowCoupledScale

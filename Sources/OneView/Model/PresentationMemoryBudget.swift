@@ -15,7 +15,16 @@ actor PresentationMemoryBudget {
     enum WorkPriority: Int {
         case passive
         case prefetch
+        case requestedPreview
         case visible
+
+        var finishesUnderPressure: Bool {
+            self == .visible || self == .requestedPreview
+        }
+
+        init(previewPriority: TaskPriority) {
+            self = previewPriority >= .userInitiated ? .requestedPreview : .passive
+        }
 
         init(taskPriority: TaskPriority) {
             if taskPriority >= .userInitiated {
@@ -95,14 +104,16 @@ actor PresentationMemoryBudget {
     struct ReservationWaiter {
         let id: UUID
         let cost: Int
-        let priority: WorkPriority
+        let demand: SourceDemand?
+        var priority: WorkPriority
         let sequence: UInt64
         let continuation: CheckedContinuation<UUID, Error>
     }
 
     struct ReservationEntry {
         let cost: Int
-        let priority: WorkPriority
+        let demand: SourceDemand?
+        var priority: WorkPriority
         var cancellation: (@Sendable () -> Void)?
         var cancellationRequested = false
     }
@@ -145,15 +156,20 @@ actor PresentationMemoryBudget {
         cost: Int,
         retention: ArtifactRetention,
         workToken: WorkToken? = nil,
+        pressureEpoch: UInt64? = nil,
         evict: @escaping Eviction
     ) async -> Bool {
+        if let pressureEpoch, pressureEpoch != self.pressureEpoch { return false }
         if let workToken, !allowsArtifactAdmission(for: workToken) {
             return false
         }
         let cost = max(cost, 0)
-        if let previous = entries.removeValue(forKey: id) {
-            retainedBytes -= previous.cost
+        guard let victims = victimsForAdmission(id, cost: cost, retention: retention) else {
+            await evict()
+            return false
         }
+        let actions = removeEntries(victims)
+        removeArtifact(id)
         accessSequence &+= 1
         entries[id] = ArtifactEntry(
             cost: cost,
@@ -163,11 +179,10 @@ actor PresentationMemoryBudget {
         )
         retainedBytes += cost
 
-        let evictions = trimRetainedArtifactsToBudget()
-        for action in evictions.actions {
+        for action in actions {
             await action()
         }
-        return !evictions.removedIDs.contains(id)
+        return entries[id] != nil
     }
 
     /// Owns the complete lifetime of non-visible preparation, including work
@@ -293,7 +308,7 @@ actor PresentationMemoryBudget {
             .map(\.key)
         let actions = removeEntries(artifactIDs)
         let cancelledWaiters = waiters.values
-            .filter { $0.priority != .visible }
+            .filter { !$0.priority.finishesUnderPressure }
             .map(\.id)
         let continuations = cancelledWaiters.compactMap { waiters.removeValue(forKey: $0)?.continuation }
         let reservationCancellations = requestNonVisibleReservationCancellation()

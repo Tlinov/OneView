@@ -235,11 +235,11 @@ enum MermaidDiagramIntegrationHarness {
         _ body: String,
         arguments: [String: Any] = [:]
     ) async throws -> String {
-        let value = try await webView.callAsyncJavaScript(
+        let value = try await WebKitFrameProbe().callAsyncJavaScript(
             body,
             arguments: arguments,
-            in: nil,
-            contentWorld: .page
+            in: webView,
+            timeout: .seconds(45)
         )
         return value as? String ?? ""
     }

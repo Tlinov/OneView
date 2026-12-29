@@ -18,8 +18,11 @@ package extension TextPresentationController {
 
     @discardableResult
     func setViewMode(_ mode: TextDocumentViewMode) async -> Bool {
-        guard offersTextViews,
-              await readingCommand("setDocumentView", argument: mode.rawValue) as? Bool == true
+        guard let document else { return false }
+        viewModeRequest &+= 1
+        let request = viewModeRequest
+        guard await readingCommand("setDocumentView", argument: mode.rawValue) as? Bool == true,
+              request == viewModeRequest, self.document === document
         else { return false }
         viewMode = mode
         return true

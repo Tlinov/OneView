@@ -85,6 +85,12 @@ package struct RasterFrame: @unchecked Sendable {
 package struct RasterDecode {
     package let container: RasterContainer
     package let frame: RasterFrame
+    /// Assigned by the pipeline only after checking which source produced the pixels.
+    package let sourceIdentity: FileContentFingerprint.Identity?
+    package var sourceFingerprint: String? {
+        sourceIdentity?.fingerprint
+    }
+
     package let effectiveMaxPixelSize: Int
     /// The decoder guarantees that a larger request would use the same pixel plan.
     package let isAtResolutionLimit: Bool
@@ -93,11 +99,13 @@ package struct RasterDecode {
         container: RasterContainer,
         frame: RasterFrame,
         effectiveMaxPixelSize: Int? = nil,
-        isAtResolutionLimit: Bool = false
+        isAtResolutionLimit: Bool = false,
+        sourceIdentity: FileContentFingerprint.Identity? = nil
     ) {
         self.container = container
         self.frame = frame
         self.isAtResolutionLimit = isAtResolutionLimit
+        self.sourceIdentity = sourceIdentity
         self.effectiveMaxPixelSize = effectiveMaxPixelSize
             ?? max(frame.image.width, frame.image.height)
     }
@@ -166,7 +174,26 @@ package struct RasterDecode {
         RasterDecode(
             container: container.replacingSourceGeometry(sourceGeometry),
             frame: frame,
-            effectiveMaxPixelSize: effectiveMaxPixelSize
+            effectiveMaxPixelSize: effectiveMaxPixelSize,
+            isAtResolutionLimit: isAtResolutionLimit,
+            sourceIdentity: sourceIdentity
+        )
+    }
+
+    package func rebindingSource(afterMoveTo url: URL) -> RasterDecode? {
+        guard let before = sourceIdentity?.metadata?.renameStableIdentity else { return nil }
+        let after = FileContentFingerprint.identity(for: url)
+        guard before == after.metadata?.renameStableIdentity else { return nil }
+        return identifyingSource(after)
+    }
+
+    func identifyingSource(_ identity: FileContentFingerprint.Identity) -> RasterDecode {
+        RasterDecode(
+            container: container,
+            frame: frame,
+            effectiveMaxPixelSize: effectiveMaxPixelSize,
+            isAtResolutionLimit: isAtResolutionLimit,
+            sourceIdentity: identity
         )
     }
 }

@@ -6,10 +6,11 @@ enum RasterPresentationLoad {
         frameIndex: Int,
         maxPixelSize: Int,
         intent: ViewerModel.LoadPresentation,
-        pipeline: RasterPipeline
+        pipeline: RasterPipeline,
+        sourceFingerprint: String? = nil
     ) async throws -> RasterDecode {
         switch intent {
-        case .navigation:
+        case .navigation, .changedRaster:
             try await pipeline.decode(
                 asset,
                 frameIndex: frameIndex,
@@ -26,7 +27,8 @@ enum RasterPresentationLoad {
                 try await pipeline.decode(
                     asset,
                     frameIndex: frameIndex,
-                    maxPixelSize: maxPixelSize
+                    maxPixelSize: maxPixelSize,
+                    matchingSourceFingerprint: sourceFingerprint
                 )
             }
         }

@@ -24,6 +24,11 @@ final class EmbeddedPresentationSession {
     private(set) var committed: (asset: ImageAsset, presentation: PreparedPresentation)?
     private(set) var pending: PresentationCandidate?
     private(set) var epoch: UInt64 = 0
+    private(set) var strandedDocument: EditableTextDocument?
+
+    func releaseRecoveredDocument(_ document: EditableTextDocument) {
+        if strandedDocument === document { strandedDocument = nil }
+    }
 
     init(
         factory: PresentationCandidateFactory,
@@ -163,6 +168,9 @@ private extension EmbeddedPresentationSession {
         guard let current = committed,
               current.presentation.sharesLifecycleOwner(with: presentation)
         else { return }
+        if let document = currentTextPresentation?.document, document.saveState != .saved {
+            strandedDocument = document
+        }
         committed = nil
         didFail(current.asset, error)
         current.presentation.invalidate()

@@ -14,6 +14,10 @@ public final class OneViewContentController: NSViewController {
 
     public var stateDidChange: ((OneViewContentState) -> Void)?
 
+    private var draftStore: OneViewDraftStore?
+    private var exitTask: Task<Bool, Never>?
+    private var suspension: Task<Void, Never>?
+    private var resumeIntent: ContentIntent?
     private let previewService: OneViewPreviewService
     private let candidateFactory: PresentationCandidateFactory
     let pdfPasswordPrompt = PDFPasswordPrompt()
@@ -60,6 +64,17 @@ public final class OneViewContentController: NSViewController {
         super.init(nibName: nil, bundle: nil)
     }
 
+    /// The host chooses the local profile and can enumerate drafts through the store.
+    public convenience init(
+        fileURL: URL? = nil,
+        mode: OneViewContentMode = .preview,
+        previewService: OneViewPreviewService = .shared,
+        draftStore: OneViewDraftStore
+    ) {
+        self.init(fileURL: fileURL, mode: mode, previewService: previewService)
+        self.draftStore = draftStore
+    }
+
     init(
         fileURL: URL? = nil,
         mode: OneViewContentMode = .preview,
@@ -86,6 +101,11 @@ public final class OneViewContentController: NSViewController {
         )
     }
 
+    override public func viewDidAppear() {
+        super.viewDidAppear()
+        if let resumeIntent { beginCurrentRequest(target: resumeIntent) }
+    }
+
     override public func viewDidDisappear() {
         super.viewDidDisappear()
         suspend()
@@ -95,34 +115,27 @@ public final class OneViewContentController: NSViewController {
         let normalized = fileURL?.standardizedFileURL
         let target = ContentIntent(
             fileURL: normalized,
-            mode: pendingIntent?.mode ?? mode
+            mode: pendingIntent?.mode ?? resumeIntent?.mode ?? mode
         )
         guard pendingIntent != target,
-              pendingIntent != nil || normalized != self.fileURL
+              resumeIntent != nil || pendingIntent != nil || normalized != self.fileURL
         else { return }
-        beginCurrentRequest(
-            target: target,
-            flushingCurrentDocument: true
-        )
+        beginCurrentRequest(target: target)
     }
 
     public func setMode(_ mode: OneViewContentMode) {
-        let target = ContentIntent(
-            fileURL: pendingIntent?.fileURL ?? fileURL,
-            mode: mode
-        )
+        let intent = pendingIntent ?? resumeIntent ?? ContentIntent(fileURL: fileURL, mode: self.mode)
+        let target = ContentIntent(fileURL: intent.fileURL, mode: mode)
         guard pendingIntent != target,
-              pendingIntent != nil || mode != self.mode
+              resumeIntent != nil || pendingIntent != nil || mode != self.mode
         else { return }
-        let shouldFlush = self.mode == .edit && mode != .edit
-        beginCurrentRequest(
-            target: target,
-            flushingCurrentDocument: shouldFlush
-        )
+        beginCurrentRequest(target: target)
     }
 
     @discardableResult
     public func save() async -> Bool {
+        guard presentationSession.strandedDocument == nil else { return false }
+        if let exitTask { return await exitTask.value }
         guard let controller = presentationSession.currentTextPresentation,
               let document = controller.document
         else { return true }
@@ -130,16 +143,62 @@ public final class OneViewContentController: NSViewController {
         return await document.flush()
     }
 
+    var ownedDocument: EditableTextDocument? {
+        presentationSession.strandedDocument ?? presentationSession.currentTextPresentation?.document
+    }
+
+    /// Includes the last text accepted before a failed WebKit session.
+    public var hasUnsavedEdits: Bool {
+        ownedDocument.map { $0.saveState != .saved } ?? false
+    }
+
+    public var recoveryError: String? {
+        ownedDocument?.recoveryError
+    }
+
+    /// Wait for the accepted revision to reach the host's recovery store.
+    /// This does not write to the original file.
+    public func flushDraft() async -> Bool {
+        guard let document = ownedDocument, document.saveState != .saved else { return true }
+        guard draftStore != nil else { return false }
+        let revision = document.sourceRevision
+        guard await document.awaitRecoveryWrites(), revision == document.sourceRevision else { return false }
+        return document.saveState == .saved || document.protectedRevision == revision
+    }
+
+    public func saveCopy(to destination: URL) async throws -> Bool {
+        let session = presentationSession
+        if let detached = session.strandedDocument {
+            guard try await detached.saveCopy(to: destination) else { return false }
+            session.releaseRecoveredDocument(detached)
+            resumeIntent = ContentIntent(fileURL: fileURL, mode: mode)
+            return true
+        }
+        guard let controller = session.currentTextPresentation, let document = controller.document,
+              await controller.synchronizeActiveEdits(), controller.document === document else { return false }
+        return try await document.saveCopy(to: destination)
+    }
+
     public func suspend() {
+        guard isViewLoaded else { return }
+        if let pendingIntent { resumeIntent = pendingIntent }
         loadTask?.cancel()
         loadTask = nil
+        requestID = UUID()
+        let id = requestID
+        pdfPasswordPrompt.cancel()
         renderer.endOpening()
         pendingIntent = nil
-        let allowsEditing = mode == .edit
-        Task { [weak self] in
-            guard let self else { return }
+        if case .loading = state {
+            state = renderer.hasExactContent ? fileURL.map(OneViewContentState.ready) ?? .empty : .empty
+        }
+        let exit = exitTask
+        suspension = Task { [weak self, presentationSession] in
             await presentationSession.suspend()
-            endTextTransitionIfVisible(allowsEditing: allowsEditing)
+            _ = await exit?.value
+            guard let self, requestID == id else { return }
+            endTextTransitionIfVisible(allowsEditing: mode == .edit)
+            suspension = nil
         }
     }
 }
@@ -150,43 +209,35 @@ private extension OneViewContentController {
         let mode: OneViewContentMode
     }
 
-    func beginCurrentRequest(
-        target: ContentIntent,
-        flushingCurrentDocument: Bool = false
-    ) {
-        guard isViewLoaded else { return }
+    func beginCurrentRequest(target: ContentIntent) {
+        resumeIntent = nil
+        guard isViewLoaded else {
+            fileURL = target.fileURL
+            mode = target.mode
+            return
+        }
         loadTask?.cancel()
         requestID = UUID()
-        let requestID = requestID
+        let id = requestID
         pendingIntent = target
-
-        if let targetURL = target.fileURL {
-            state = .loading(targetURL)
-        }
         if target.fileURL != nil {
             renderer.beginOpening { [weak self] in self?.cancelOpening() }
         }
-        loadTask = Task { [weak self] in
-            await self?.executeRequest(
-                target,
-                flushingCurrentDocument: flushingCurrentDocument,
-                requestID: requestID
-            )
+        loadTask = Task { [weak self, suspension] in
+            await suspension?.value
+            guard let self, id == requestID, !Task.isCancelled else { return }
+            await executeRequest(target, requestID: id)
         }
+        if let url = target.fileURL, suspension == nil { state = .loading(url) }
     }
 
-    func executeRequest(
-        _ target: ContentIntent,
-        flushingCurrentDocument: Bool,
-        requestID: UUID
-    ) async {
-        if flushingCurrentDocument {
-            guard await prepareCurrentDocumentTransition(
-                for: target,
-                requestID: requestID
-            ) else { return }
-        }
-        guard !Task.isCancelled, requestID == self.requestID else { return }
+    func executeRequest(_ target: ContentIntent, requestID: UUID) async {
+        let resumed = suspension != nil
+        suspension = nil
+        if resumed, let url = target.fileURL { state = .loading(url) }
+        guard requestID == self.requestID, !Task.isCancelled else { return }
+        guard await prepareCurrentDocumentTransition(requestID: requestID),
+              !Task.isCancelled, requestID == self.requestID else { return }
         do {
             guard let targetURL = target.fileURL else {
                 await presentationSession.clear()
@@ -224,7 +275,15 @@ private extension OneViewContentController {
         loadTask = nil
         requestID = UUID()
         pdfPasswordPrompt.cancel()
-        finishCancellation()
+        let id = requestID
+        pendingIntent = nil
+        renderer.endOpening()
+        loadTask = Task { [weak self, exitTask, presentationSession] in
+            await presentationSession.cancelPending()
+            _ = await exitTask?.value
+            guard let self, id == requestID else { return }
+            finishCancellation()
+        }
     }
 
     func finishCancellation() {
@@ -240,40 +299,38 @@ private extension OneViewContentController {
         }
     }
 
-    func prepareCurrentDocumentTransition(
-        for target: ContentIntent,
-        requestID: UUID
-    ) async -> Bool {
-        guard let controller = presentationSession.currentTextPresentation,
-              let document = controller.document
-        else { return true }
-        guard await controller.synchronizeActiveEdits() else {
-            if pendingIntent == target { pendingIntent = nil }
-            presentFailure(
-                for: document.url,
-                message: OneViewL10n.string("error.save_before_transition")
-            )
+    /// All replacement intents share the same exit from the committed document.
+    /// Cancelling a destination never cancels synchronization or the write to A.
+    func prepareCurrentDocumentTransition(requestID: UUID) async -> Bool {
+        let session = presentationSession
+        if let detached = session.strandedDocument {
+            pendingIntent = nil
+            presentFailure(for: detached.url, message: OneViewL10n.string("draft.interrupted"))
             return false
         }
-        if document.isModified {
-            let saved = await document.flush()
-            guard requestID == self.requestID else { return false }
-            guard saved else {
-                if pendingIntent == target { pendingIntent = nil }
-                presentFailure(
-                    for: document.url,
-                    message: document.saveFailureDescription
-                        ?? OneViewL10n.string("error.save_before_transition")
-                )
-                return false
+        guard let controller = session.currentTextPresentation,
+              let document = controller.document else { return true }
+        if textTransitionController !== controller || exitTask == nil {
+            textTransitionController = controller
+            exitTask = Task {
+                guard await controller.synchronizeActiveEdits(freezing: true),
+                      controller.document === document else { return false }
+                if await document.hasSavedCopyOfCurrentEdits() { return true }
+                return await document.flush()
             }
         }
-        if textTransitionController == nil {
-            textTransitionController = controller
-            controller.beginEditTransition()
+        let saved = await exitTask?.value == true
+        guard requestID == self.requestID, !Task.isCancelled else { return false }
+        guard saved, session.currentTextPresentation === controller,
+              controller.document === document
+        else {
+            pendingIntent = nil
+            endTextTransitionIfVisible(allowsEditing: mode == .edit)
+            presentFailure(for: document.url, message: document.saveFailureDescription
+                ?? OneViewL10n.string("error.save_before_transition"))
+            return false
         }
-        guard textTransitionController === controller else { return false }
-        return requestID == self.requestID && !Task.isCancelled
+        return true
     }
 
     func load(
@@ -302,6 +359,7 @@ private extension OneViewContentController {
             options.autoplayAnimations = true
             options.autoplayVideos = false
             options.textAllowsEditing = mode == .edit
+            options.draftStore = draftStore
             options.textViewportMemory = textViewportMemory
             options.reuseMatchingTextDocument = true
             try await presentationSession.replace(
@@ -321,6 +379,7 @@ private extension OneViewContentController {
     }
 
     func endTextTransitionIfVisible(allowsEditing: Bool) {
+        exitTask = nil
         guard let controller = textTransitionController else { return }
         textTransitionController = nil
         guard presentationSession.currentTextPresentation === controller else { return }

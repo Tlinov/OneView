@@ -117,12 +117,12 @@ extension ViewerModel {
     func cancelUnconsumedPresentationHandoff() {
         guard let handoff = presentationHandoff else { return }
         let interruptedState = state
+        publishState(handoff.previousState)
         publishPresentationHandoff(nil)
         PresentationInstrumentation.signposter.endInterval(
             "StateToDisplayPresentation",
             handoff.stateToDisplayInterval
         )
-        publishState(handoff.previousState)
         publishPendingCandidate(nil)
         if case let .presented(_, interruptedPresentation) = interruptedState {
             interruptedPresentation.invalidate()

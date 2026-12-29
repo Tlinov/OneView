@@ -3,6 +3,7 @@ import Foundation
 
 struct PDFReloadRequest {
     enum Outcome {
+        case deferred
         case unchanged
         case incompleteWrite
         case corrupted(String)
@@ -43,7 +44,7 @@ struct PDFReloadRequest {
         } catch PresentationPreparationError.sourceChangedDuringPreparation {
             return .incompleteWrite
         } catch is CancellationError {
-            return .unchanged
+            return .deferred
         } catch {
             let current = FileContentFingerprint.make(for: url)
             return current == candidateFingerprint ? .corrupted(candidateFingerprint) : .incompleteWrite

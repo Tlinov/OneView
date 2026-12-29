@@ -5,6 +5,31 @@ import Testing
 
 struct VideoPlaybackControllerTests {
     @MainActor
+    @Test func discardingAnUnreadyVideoCancelsAndDrainsItsFirstFrameProbe() async throws {
+        let url = try #require(
+            Bundle.module.url(forResource: "video-playback", withExtension: "mov", subdirectory: "Fixtures")
+        )
+        let source = try await VideoPreparedSource.load(url)
+        var started = false
+        var sawCancellation = false
+        let playback = VideoPlaybackController.load(source) { _, timeout in
+            started = true
+            defer { sawCancellation = Task.isCancelled }
+            try await Task.sleep(for: timeout)
+            throw PresentationPreparationError.timedOut
+        }
+        let candidate = PresentationCandidate(
+            asset: ImageAsset(url: url), presentation: .video(playback), preparation: { try await playback.prepare() }
+        )
+        let task = Task { try await candidate.prepare() }
+        try await waitUntil { started }
+        await candidate.discard()
+        #expect(sawCancellation)
+        #expect(candidate.presentation == nil)
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
+    @MainActor
     @Test func loadsSeeksAndControlsANativeVideo() async throws {
         let url = try #require(
             Bundle.module.url(

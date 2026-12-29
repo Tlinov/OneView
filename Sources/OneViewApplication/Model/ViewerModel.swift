@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import OneView
@@ -10,7 +11,18 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var pendingAsset: ImageAsset?
     @Published private(set) var pendingCandidate: PresentationCandidate?
     @Published private(set) var replacementFailure: ReplacementFailure?
-    @Published private(set) var catalog: [ImageAsset] = []
+    @Published private(set) var catalog: [ImageAsset] = [] {
+        didSet { positionLookup = nil }
+    }
+
+    var acceptedEntries: [UUID: FileEntryIdentity] = [:]
+    struct CatalogPosition {
+        let id: UUID
+        let url: URL
+        let index: Int?
+    }
+
+    var positionLookup: CatalogPosition?
     @Published private(set) var selectedIndex: Int?
     @Published var pageTargetIndex = 0
     @Published var chromeState = ViewerChromeState()
@@ -20,7 +32,7 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var showsOpeningStatus = false
     private var openingStatusTask: Task<Void, Never>?
     struct OpeningOrigin {
-        let catalog: [ImageAsset]
+        var catalog: [ImageAsset]
         let selectedIndex: Int?
         let browsingSessionID: UUID
         let catalogScope: CatalogScope
@@ -68,12 +80,15 @@ final class ViewerModel: ObservableObject {
     var presentationMountReceiptsRequired = false
     private var catalogTask: Task<Void, Never>?
     let textDocumentTransitions = TextDocumentTransitionGate()
+    var draftStore: OneViewDraftStore?
+    var strandedDocument: EditableTextDocument?
+    weak var recoveryWindow: NSWindow?
+    var pendingTextMode: (id: UUID, mode: TextDocumentViewMode)?
     var viewportMaxPixelSize = ImageRenderPolicy.prefetchMaxPixelSize
     var renderMaxPixelSize = ImageRenderPolicy.prefetchMaxPixelSize
     var inFlightImageRequest: ImageRequest?
     var failedImageRequest: ImageRequest?
     var completedImageDemand: CompletedImageDemand?
-    var prefetchedAssetID: URL?
     let pdfPasswordPrompt = PDFPasswordPrompt()
     let pageMemory = SessionPageMemory()
     let textDocumentViewportMemory = TextDocumentViewportMemory()
@@ -112,6 +127,7 @@ final class ViewerModel: ObservableObject {
     }
 
     func publishState(_ state: State) {
+        if currentTextPresentation != nil { pendingTextMode = nil }
         self.state = state
         if case let .presented(asset, presentation) = state {
             bindReadingNavigation(to: asset, presentation: presentation)
@@ -192,20 +208,21 @@ final class ViewerModel: ObservableObject {
     /// Несколько выбранных файлов образуют собственный каталог листания —
     /// вместо молчаливого открытия только первого из выделения.
     func open(_ urls: [URL]) {
-        let fileURLs = urls.filter(\.isFileURL).map(\.standardizedFileURL)
-        guard fileURLs.count > 1 else {
-            fileURLs.first.map(open)
+        let files = urls.filter(\.isFileURL)
+        guard files.count > 1 else {
+            files.first.map(open)
             return
         }
+        let assets = files.map { ImageAsset(url: $0) }
         transitionAfterSavingCurrentDocument { [weak self] in
             guard let self else { return }
-            documentOpened(fileURLs)
+            documentOpened(assets.map(\.url))
             rememberOpeningOrigin()
             rememberCurrentPage()
             catalogTask?.cancel()
             beginBrowsingSession()
             catalogScope = .explicitSelection
-            catalog = fileURLs.map { ImageAsset(url: $0) }
+            catalog = assets
             activateSelection(at: 0)
         }
     }
@@ -213,7 +230,7 @@ final class ViewerModel: ObservableObject {
     var committedAssetURL: URL? {
         switch state {
         case let .presented(asset, _):
-            selectedAsset?.id == asset.id ? asset.url : nil
+            asset.url
         case .empty, .failed:
             nil
         }

@@ -3,21 +3,73 @@ import CryptoKit
 import Foundation
 
 enum SVGSourceSniffer {
-    static func recognizes(_ url: URL, maximumCount: Int = 4096) throws -> Bool {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        return try recognizes(handle.read(upToCount: maximumCount) ?? Data())
+    static func recognizes(
+        _ url: URL,
+        maximumCount: Int = PresentationSourceAdmissionPolicy.standard.maximumSVGBytes
+    ) throws -> Bool {
+        try Task.checkCancellation()
+        guard let input = SVGRootInputStream(url, limit: maximumCount) else { return false }
+        let result = rootIsSVG(XMLParser(stream: input))
+        try Task.checkCancellation()
+        return result == true
     }
 
-    static func recognizes(_ data: Data) -> Bool {
+    static func recognizes(_ data: Data, truncated: Bool, at url: URL) throws -> Bool {
+        if let result = rootIsSVG(XMLParser(data: data)) { return result }
+        guard truncated, url.pathExtension.lowercased() == "svg" else { return false }
+        // The small prefix may stop in the middle of a legal XML prologue.
+        // Parse just to the first element, never assuming SVG from the suffix.
+        return try recognizes(url)
+    }
+
+    private static func rootIsSVG(_ parser: XMLParser) -> Bool? {
         let delegate = SVGRootSniffer()
-        let parser = XMLParser(data: data)
         parser.shouldProcessNamespaces = false
         parser.shouldReportNamespacePrefixes = false
         parser.shouldResolveExternalEntities = false
         parser.delegate = delegate
         _ = parser.parse()
         return delegate.isSVG
+    }
+}
+
+private final class SVGRootInputStream: InputStream {
+    private let input: InputStream
+    private var remaining: Int
+    private let deadline = ContinuousClock.now.advanced(by: .milliseconds(250))
+
+    init?(_ url: URL, limit: Int) {
+        guard let input = InputStream(url: url) else { return nil }
+        self.input = input
+        remaining = limit
+        super.init(data: Data())
+    }
+
+    override func open() {
+        input.open()
+    }
+
+    override func close() {
+        input.close()
+    }
+
+    override var streamStatus: Stream.Status {
+        input.streamStatus
+    }
+
+    override var streamError: Error? {
+        input.streamError
+    }
+
+    override var hasBytesAvailable: Bool {
+        remaining > 0 && input.hasBytesAvailable
+    }
+
+    override func read(_ buffer: UnsafeMutablePointer<UInt8>, maxLength len: Int) -> Int {
+        guard remaining > 0, !Task.isCancelled, ContinuousClock.now < deadline else { return 0 }
+        let count = input.read(buffer, maxLength: min(len, remaining, 16384))
+        if count > 0 { remaining -= count }
+        return count
     }
 }
 
@@ -59,7 +111,7 @@ package struct SVGPreparedSource: Equatable {
 }
 
 private final class SVGRootSniffer: NSObject, XMLParserDelegate {
-    private(set) var isSVG = false
+    private(set) var isSVG: Bool?
 
     func parser(
         _ parser: XMLParser,

@@ -7,6 +7,28 @@ import UniformTypeIdentifiers
 @Suite(.serialized)
 struct SVGPresentationIntegrationTests {
     @MainActor
+    @Test func cancellingTheLastSVGPreparationWaiterCancelsAStalledDOMProbe() async throws {
+        let fixture = try LiveSVGFixture()
+        defer { fixture.cleanUp() }
+        let source = try SVGPreparedSourceLoader.loadSynchronously(fixture.url)
+        var started = false
+        let probe = WebKitFrameProbe(javaScriptStarter: { _, _, _ in started = true })
+        let reader = SVGPresentationController(
+            source: source, autoplay: false, frameProbe: probe,
+            readinessPolicy: SVGReadinessPolicy(navigationTimeout: .seconds(4), documentReadyTimeout: .seconds(2))
+        )
+        defer { reader.invalidate() }
+        let preparing = Task { try await reader.prepare() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+        while !started, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(started)
+        preparing.cancel()
+        await #expect(throws: CancellationError.self) { try await preparing.value }
+    }
+
+    @MainActor
     @Test func initialFitStagesOneScaleBeforeReadinessAndConfirmsItsFirstFrame() async throws {
         let fixture = try LiveSVGFixture()
         defer { fixture.cleanUp() }

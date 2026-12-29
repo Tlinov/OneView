@@ -266,6 +266,14 @@ final class OneViewPDFView: PDFView {
         owner?.zoom(by: 0.8)
     }
 
+    override func goBack(_: Any?) {
+        owner?.goBack()
+    }
+
+    override func goForward(_: Any?) {
+        owner?.goForward()
+    }
+
     override func goToNextPage(_: Any?) {
         owner?.selectPage(at: (owner?.pageIndex ?? 0) + 1)
     }

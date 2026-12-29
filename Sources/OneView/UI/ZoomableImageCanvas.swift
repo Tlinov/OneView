@@ -66,8 +66,15 @@ package struct ZoomableImageCanvas: NSViewRepresentable {
     }
 
     package func updateNSView(_ scrollView: ImageCanvasScrollView, context: Context) {
-        context.coordinator.mountReceipt.update(onFirstMount: presentationDidMount) {
-            update(scrollView, coordinator: context.coordinator)
+        let coordinator = context.coordinator
+        coordinator.mountReceipt.update {
+            update(scrollView, coordinator: coordinator)
+        }
+        // SwiftUI keeps the same scroll view while paging through a TIFF.
+        // Measure its first update once, acknowledge each new owner after installation.
+        if coordinator.lastMountedID != presentationID {
+            coordinator.lastMountedID = presentationID
+            presentationDidMount()
         }
     }
 
@@ -159,6 +166,7 @@ package struct ZoomableImageCanvas: NSViewRepresentable {
     package final class Coordinator {
         var lastCommandID: UUID?
         var lastPresentationSessionID: UUID?
+        var lastMountedID: MediaPresentationID?
         let mountReceipt = PresentationMountReceipt()
 
         init(lastCommandID: UUID?) {

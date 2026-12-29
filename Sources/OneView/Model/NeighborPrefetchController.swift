@@ -3,6 +3,7 @@ import Foundation
 @MainActor
 package final class NeighborPrefetchController {
     typealias ResolvePlan = @Sendable (ImageAsset) async throws -> PresentationPlan
+    typealias IsRetained = @Sendable (ImageAsset, PresentationPlan, String) async -> Bool
     typealias PrefetchAsset = @Sendable (
         _ asset: ImageAsset,
         _ plan: PresentationPlan,
@@ -24,13 +25,19 @@ package final class NeighborPrefetchController {
         var phase: FlightPhase
     }
 
+    private struct Admission {
+        let fingerprint: String
+        let plan: PresentationPlan
+    }
+
     private let memoryBudget: PresentationMemoryBudget
     private let videoLeaseOwnerID = UUID()
     private let reconcileVideoNeighborTargets: ReconcileVideoNeighborTargets
     private let resolvePlan: ResolvePlan
+    private let isRetained: IsRetained?
     private let prefetchAsset: PrefetchAsset
     private var flights: [URL: Flight] = [:]
-    private var admittedFingerprints: [URL: String] = [:]
+    private var admissions: [URL: Admission] = [:]
     private var videoLeaseRevision: UInt64 = 0
     private var targetReconciliationTask: Task<Void, Never>?
 
@@ -38,11 +45,13 @@ package final class NeighborPrefetchController {
         memoryBudget: PresentationMemoryBudget = .shared,
         reconcileVideoNeighborTargets: @escaping ReconcileVideoNeighborTargets = { _ in },
         resolvePlan: @escaping ResolvePlan,
+        isRetained: IsRetained? = nil,
         prefetchAsset: @escaping PrefetchAsset
     ) {
         self.memoryBudget = memoryBudget
         self.reconcileVideoNeighborTargets = reconcileVideoNeighborTargets
         self.resolvePlan = resolvePlan
+        self.isRetained = isRetained
         self.prefetchAsset = prefetchAsset
     }
 
@@ -52,11 +61,18 @@ package final class NeighborPrefetchController {
         sourceRepository: PresentationSourceRepository
     ) {
         self.init(
+            memoryBudget: pipeline.resourceBudget,
             reconcileVideoNeighborTargets: { lease in
                 await sourceRepository.reconcileVideoNeighborTargets(lease)
             },
             resolvePlan: { asset in
                 try await presentationResolver.resolve(asset.url)
+            },
+            isRetained: { asset, plan, fingerprint in
+                if plan == .raster {
+                    return await pipeline.hasCachedPreview(asset, fingerprint: fingerprint)
+                }
+                return await sourceRepository.hasCachedSource(asset, plan: plan, fingerprint: fingerprint)
             },
             prefetchAsset: { asset, plan, workToken in
                 switch plan {
@@ -102,24 +118,47 @@ package final class NeighborPrefetchController {
             flight.task.cancel()
             flights[id] = nil
         }
-        for id in admittedFingerprints.keys where !targets.contains(id) {
-            admittedFingerprints[id] = nil
+        for id in admissions.keys where !targets.contains(id) {
+            admissions[id] = nil
         }
 
+        reconcileTargets(targets, neighbors: neighbors)
+    }
+
+    private func reconcileTargets(_ targets: Set<URL>, neighbors: [ImageAsset]) {
         videoLeaseRevision &+= 1
         let lease = VideoNeighborTargetLease(
             ownerID: videoLeaseOwnerID, revision: videoLeaseRevision, targets: targets
         )
         targetReconciliationTask?.cancel()
-        targetReconciliationTask = Task(priority: .utility) { [weak self, reconcileVideoNeighborTargets] in
-            await reconcileVideoNeighborTargets(lease)
+        let reconcile = reconcileVideoNeighborTargets
+        targetReconciliationTask = Task(priority: .utility) { [weak self, memoryBudget] in
+            let epoch = await memoryBudget.pressureEpoch
+            await reconcile(lease)
+            var running: [(ImageAsset, Flight)] = []
             for asset in neighbors {
                 guard !Task.isCancelled else { return }
                 let fingerprint = await Self.fingerprint(for: asset.url)
                 guard !Task.isCancelled, self?.videoLeaseRevision == lease.revision else { return }
-                self?.requestPrefetch(asset, fingerprint: fingerprint)
+                if let flight = self?.flights[asset.id], flight.sourceFingerprint == fingerprint {
+                    running.append((asset, flight))
+                } else {
+                    await self?.ensurePrefetched(asset, fingerprint: fingerprint)
+                }
+            }
+            for (asset, flight) in running {
+                await flight.task.value
+                guard await memoryBudget.pressureEpoch == epoch, !Task.isCancelled else { return }
+                await self?.ensurePrefetched(asset, fingerprint: flight.sourceFingerprint)
             }
         }
+    }
+
+    private func ensurePrefetched(_ asset: ImageAsset, fingerprint: String) async {
+        if let admission = admissions[asset.id], admission.fingerprint == fingerprint,
+           await isRetained?(asset, admission.plan, fingerprint) == true { return }
+        guard !Task.isCancelled else { return }
+        requestPrefetch(asset, fingerprint: fingerprint)
     }
 
     @concurrent
@@ -143,28 +182,28 @@ package final class NeighborPrefetchController {
             flight.task.cancel()
             flights[assetID] = nil
         }
-        guard admittedFingerprints[assetID] != fingerprint else { return }
-        admittedFingerprints[assetID] = nil
+        admissions[assetID] = nil
 
         let flightID = UUID()
         let task = Task(priority: .utility) { [weak self, memoryBudget, resolvePlan, prefetchAsset] in
-            let outcome: PresentationPrefetchOutcome
+            let admission: Admission?
             do {
-                outcome = try await memoryBudget.withManagedWork(priority: .prefetch) { [weak self] token in
+                admission = try await memoryBudget.withManagedWork(priority: .prefetch) { [weak self] token in
                     try Task.checkCancellation()
                     let plan = try await resolvePlan(asset)
                     try Task.checkCancellation()
                     guard await self?.beginPrefetch(assetID, flightID: flightID) == true else {
                         throw CancellationError()
                     }
-                    return await prefetchAsset(asset, plan, token)
+                    guard await prefetchAsset(asset, plan, token) == .admitted else { return nil }
+                    return Admission(fingerprint: fingerprint, plan: plan)
                 }
             } catch {
-                outcome = .cancelled
+                admission = nil
             }
             guard let self, flights[assetID]?.id == flightID else { return }
             flights[assetID] = nil
-            if outcome == .admitted { admittedFingerprints[assetID] = fingerprint }
+            if isRetained != nil { admissions[assetID] = admission }
         }
         flights[assetID] = Flight(id: flightID, task: task, sourceFingerprint: fingerprint, phase: .resolving)
     }

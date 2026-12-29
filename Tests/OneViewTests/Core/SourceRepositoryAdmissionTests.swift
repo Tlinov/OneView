@@ -29,7 +29,7 @@ struct SourceRepositoryAdmissionTests {
         #expect(await harness.loader.startedNames == ["2.txt", "1.txt"])
     }
 
-    @Test func visibleTakeRestartsTheSameWaitingSourceAtVisiblePriority() async throws {
+    @Test func visibleTakePromotesTheSameWaitingSourceWithoutRestartingIt() async throws {
         let directory = try temporaryTextDirectory(fileCount: 1)
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("0.txt")
@@ -49,8 +49,8 @@ struct SourceRepositoryAdmissionTests {
         }
         try await waitUntil {
             let priorities = await harness.loader.requestedPriorities
-            let waitingReservations = await harness.budget.snapshot().waitingReservations
-            return priorities == [.prefetch, .visible] && waitingReservations == 1
+            let waiting = await harness.budget.waiters.values.map(\.priority)
+            return priorities == [.prefetch] && waiting == [.visible]
         }
         await harness.budget.handleMemoryPressure()
         _ = await prefetch.value

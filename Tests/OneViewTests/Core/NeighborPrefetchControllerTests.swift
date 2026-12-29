@@ -35,6 +35,7 @@ struct NeighborPrefetchControllerTests {
         let recorder = PrefetchRecorder()
         let controller = NeighborPrefetchController(
             resolvePlan: { _ in .svg },
+            isRetained: { asset, plan, _ in await recorder.contains(asset, plan: plan) },
             prefetchAsset: { asset, plan, _ in
                 await recorder.record(asset: asset, plan: plan)
             }
@@ -112,6 +113,7 @@ struct NeighborPrefetchControllerTests {
         ])
         let controller = NeighborPrefetchController(
             resolvePlan: { _ in .svg },
+            isRetained: { asset, plan, _ in await recorder.contains(asset, plan: plan) },
             prefetchAsset: { asset, plan, _ in
                 await recorder.record(asset: asset, plan: plan)
             }
@@ -182,6 +184,9 @@ struct NeighborPrefetchControllerTests {
         let controller = NeighborPrefetchController(
             memoryBudget: budget,
             resolvePlan: resolver.resolve,
+            isRetained: { asset, plan, fingerprint in
+                await repository.hasCachedSource(asset, plan: plan, fingerprint: fingerprint)
+            },
             prefetchAsset: { asset, plan, token in
                 await repository.prefetch(asset, plan: plan, workToken: token)
             }
@@ -199,7 +204,7 @@ struct NeighborPrefetchControllerTests {
 
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(1))
-        while await loader.count == 0, clock.now < deadline {
+        while await budget.snapshot().neighborArtifacts == 0, clock.now < deadline {
             controller.prefetch(catalog: catalog, selectedIndex: 1)
             try await Task.sleep(for: .milliseconds(5))
         }
@@ -282,6 +287,10 @@ private actor PrefetchRecorder {
 
     init(outcomes: [PresentationPrefetchOutcome] = []) {
         self.outcomes = outcomes
+    }
+
+    func contains(_ asset: ImageAsset, plan: PresentationPlan) -> Bool {
+        calls.contains { $0.asset.id == asset.id && $0.plan == plan }
     }
 
     func record(asset: ImageAsset, plan: PresentationPlan) -> PresentationPrefetchOutcome {

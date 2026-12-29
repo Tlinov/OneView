@@ -14,6 +14,7 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
     private let presentationTraceChannel: PresentationTraceNavigationChannel?
     private let runtimeVerification: OneViewRuntimeVerification?
     private var menuController: OneViewMenuController?
+    private var recoveredDrafts: RecoveredTextDrafts?
     private var pendingOpenURLs: [URL] = []
     private var terminationTask: Task<Void, Never>?
     private var secondaryWindowCoordinators: [ViewerWindowCoordinator] = []
@@ -102,6 +103,14 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
                 }
             )
         }
+        if viewer == nil, runtimeVerification == nil, presentationTraceChannel == nil {
+            let store = OneViewDraftStore(
+                directory: URL.applicationSupportDirectory.appendingPathComponent("com.oneview.viewer/Drafts"),
+                profileID: "OneView"
+            )
+            self.viewer.draftStore = store
+            recoveredDrafts = RecoveredTextDrafts(store: store)
+        }
         super.init()
         self.viewer.openFilesHandler = { [weak self] urls in
             self?.openFiles(urls)
@@ -128,6 +137,9 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
                 self?.helpWindowController.present()
             }
         )
+        if recoveredDrafts != nil {
+            menuController.presentDrafts = { [weak self] in self?.showDrafts(automatic: false) }
+        }
         self.menuController = menuController
         NSApp.mainMenu = menuController.makeMainMenu()
     }
@@ -136,6 +148,7 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
         let window = windowCoordinator.viewerWindow()
         let openedAssetID = openPendingFile()
         windowCoordinator.requestPresentation(awaiting: openedAssetID)
+        showDrafts(automatic: true)
         if let runtimeVerification {
             runtimeVerification.start(
                 viewer: viewer,
@@ -144,6 +157,10 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
                 helpController: helpWindowController
             )
         }
+    }
+
+    private func showDrafts(automatic: Bool) {
+        recoveredDrafts?.present(automatic: automatic) { [weak self] in self?.openFiles([$0]) }
     }
 
     func application(_: NSApplication, open urls: [URL]) {

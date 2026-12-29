@@ -36,7 +36,8 @@ extension PresentationSourceRepository {
         case let .success(artifact):
             let canonicalKey = SourceKey(
                 fingerprint: artifact.sourceFingerprint,
-                family: key.family
+                family: key.family,
+                url: key.url
             )
             let admissionID = UUID()
             let loaded = LoadedSource(

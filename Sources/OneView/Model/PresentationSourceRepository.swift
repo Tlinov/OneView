@@ -66,6 +66,7 @@ package actor PresentationSourceRepository {
     struct SourceKey: Hashable {
         let fingerprint: String
         let family: Family
+        let url: URL
     }
 
     enum SourceArtifact {
@@ -133,8 +134,9 @@ package actor PresentationSourceRepository {
         let url: URL
         let pendingLoad: PendingSourceLoad<LoadedSource>
         let task: Task<Void, Never>
-        let priority: TaskPriority
-        let workToken: PresentationMemoryBudget.WorkToken?
+        let demand: SourceDemand
+        var priority: TaskPriority
+        var workToken: PresentationMemoryBudget.WorkToken?
     }
 
     struct PreparationDependencies {

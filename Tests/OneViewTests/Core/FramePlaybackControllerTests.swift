@@ -66,6 +66,45 @@ struct FramePlaybackControllerTests {
     }
 
     @MainActor
+    @Test func aPendingDeadlineDoesNotOwnTheController() throws {
+        var controller: FramePlaybackController? = FramePlaybackController()
+        weak let owner = controller
+        try controller?.schedule(
+            asset: ImageAsset(url: URL(fileURLWithPath: "/tmp/oneview-release.gif")),
+            decode: frame(index: 0, duration: 10),
+            maxPixelSize: 64,
+            pipeline: RasterPipeline(),
+            advance: { _ in Issue.record("A retired controller advanced") }
+        )
+        controller = nil
+        #expect(owner == nil)
+    }
+
+    @MainActor
+    @Test func qualityRefinementsKeepTheOriginalDeadlineUntilTheTick() throws {
+        let controller = FramePlaybackController()
+        defer { controller.cancel() }
+        let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/oneview-refinement.gif"))
+        let pipeline = RasterPipeline()
+        func schedule(_ index: Int, pixels: Int) throws {
+            try controller.schedule(
+                asset: asset, decode: frame(index: index, duration: 10),
+                maxPixelSize: pixels, pipeline: pipeline,
+                advance: { _ in Issue.record("Unexpected tick") }
+            )
+        }
+        try schedule(0, pixels: 64)
+        let first = try #require(controller.nextDeadline)
+        for pixels in [128, 256, 512] {
+            try schedule(0, pixels: pixels)
+            #expect(controller.nextDeadline == first)
+        }
+        controller.beginAutomaticFrameTransition()
+        try schedule(1, pixels: 512)
+        #expect(controller.nextDeadline == first + .seconds(10))
+    }
+
+    @MainActor
     @Test func automaticTransitionKeepsTheAuthoredDeadlineChain() throws {
         let controller = FramePlaybackController()
         let asset = ImageAsset(url: URL(fileURLWithPath: "/tmp/oneview-cadence.gif"))

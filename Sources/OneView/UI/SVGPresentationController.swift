@@ -22,7 +22,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
     private let readinessPolicy: SVGReadinessPolicy
     private let readinessClock: PresentationReadinessClock
     private let runtimeBridge: SVGRuntimeBridge
-    private var preparationTask: Task<Void, Error>?
+    private var preparationTask: SharedPresentationWork<Void>?
     private var recoveryTask: Task<Void, Never>?
     private var recoveryRevision: UInt64 = 0
     private var sessionFailureHandler: SessionFailureHandler?
@@ -115,18 +115,18 @@ package final class SVGPresentationController: NSObject, ObservableObject {
     private func prepareLiveDocument() async throws {
         if isPrepared { return }
         if let terminalSessionFailure { throw terminalSessionFailure }
+        try Task.checkCancellation()
         if let preparationTask {
-            try await preparationTask.value
+            try await preparationTask.value()
             return
         }
-
-        let task = Task { @MainActor [weak self] in
+        let task = SharedPresentationWork { [weak self] in
             guard let self else { throw CancellationError() }
             try await loadUntilReady()
         }
         preparationTask = task
-        defer { preparationTask = nil }
-        try await task.value
+        defer { if preparationTask === task { preparationTask = nil } }
+        try await task.value()
     }
 
     package func togglePlayback() {

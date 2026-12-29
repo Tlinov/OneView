@@ -13,6 +13,11 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
     let applicationKeyWindow: @MainActor () -> NSWindow?
     let sendApplicationAction: @MainActor (Selector, Any?, Any?) -> Bool
     var recentMenuItem: NSMenuItem?
+    var presentDrafts: (@MainActor () -> Void)?
+
+    @objc func recoverDrafts() {
+        presentDrafts?()
+    }
 
     var viewer: ViewerModel {
         resolveViewer()
@@ -125,6 +130,9 @@ final class OneViewMenuController: NSObject, NSMenuItemValidation {
         recentMenuItem = recentItem
         menu.addItem(recentItem)
         menu.addItem(item(OneViewL10n.string("menu.file.save"), action: #selector(save), key: "s"))
+        if presentDrafts != nil {
+            menu.addItem(item(OneViewL10n.string("draft.recover"), action: #selector(recoverDrafts)))
+        }
         menu.addItem(.separator())
         menu.addItem(item(OneViewL10n.string("menu.file.reveal"), action: #selector(revealInFinder)))
         menu.addItem(item(OneViewL10n.string("menu.file.rename"), action: #selector(renameFile)))

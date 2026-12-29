@@ -8,6 +8,67 @@ import Testing
 
 extension PDFPresentationIntegrationTests {
     @MainActor
+    @Test func memoryPressureDefersReloadWithoutWaitingForAnotherFileEvent() async throws {
+        let url = try makeOutlinedDocument()
+        let replacement = try makeOutlinedDocument(thirdPageHeight: 560)
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: replacement)
+        }
+        let limit = 128 * 1024 * 1024
+        let budget = PresentationMemoryBudget(maximumRetainedBytes: limit, maximumTransientBytes: limit)
+        let source = try await PDFPreparedSource.load(url, memoryBudget: budget)
+        let reader = try await PDFPresentationController.load(
+            source, pageIndex: 0, liveReloadSettleDelay: .seconds(10), firstFrameReadiness: { _, _, _ in }
+        )
+        defer { reader.invalidate() }
+        try await reader.prepare()
+        reader.activate()
+        try Data(contentsOf: replacement).write(to: url, options: .atomic)
+        let blocker = try await budget.acquireReservation(cost: limit, priority: .visible)
+        reader.scheduleLiveReloadEvaluation()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while await budget.snapshot().waitingReservations == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(await budget.snapshot().waitingReservations == 1)
+        await budget.handleMemoryPressure()
+        await budget.releaseReservation(blocker)
+        await reader.liveReloadTask?.value
+        #expect(reader.pageCount == 3)
+        #expect(await budget.snapshot().reservedBytes == 0)
+    }
+
+    @MainActor
+    @Test func monitorIgnoresSiblingsAndBoundsRepeatedWritesToTheTarget() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("paper.pdf")
+        let log = directory.appendingPathComponent("other.log")
+        let data = Data("ABC".utf8)
+        try data.write(to: file)
+        var notifications = 0
+        let monitor = PDFFileChangeMonitor(url: file, settleDelay: .milliseconds(40)) { notifications += 1 }
+        defer { monitor.invalidate() }
+        try data.write(to: log, options: .atomic)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(notifications == 0)
+        try data.write(to: file, options: .atomic)
+        for _ in 0 ..< 30 {
+            try data.write(to: log, options: .atomic)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(notifications > 0)
+        let afterReplacement = notifications
+        for _ in 0 ..< 30 {
+            try data.write(to: file)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(notifications > afterReplacement)
+    }
+
+    @MainActor
     @Test func reloadWaitsForItsOwnMemoryBudgetAndRetiresSupersededWork() async throws {
         let url = try makeOutlinedDocument(firstPageHeight: 420, secondPageHeight: 620)
         let replacement = try makeOutlinedDocument(firstPageHeight: 500, secondPageHeight: 680, thirdPageHeight: 560)

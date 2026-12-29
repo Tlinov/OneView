@@ -66,6 +66,7 @@ struct TextPresentationSourceSyncRaceTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.contentView = host
         NativeTestApplication.order(window)
         return window

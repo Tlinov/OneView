@@ -82,7 +82,7 @@ export class TextDocumentTransactions {
     };
     this.preparedDocument = null;
     this.applyCandidate(candidate);
-    await this.waitForInstalledFrame(revision);
+    await this.waitForInstalledLayout(revision);
     return this.editor.result("installed");
   }
 
@@ -120,7 +120,7 @@ export class TextDocumentTransactions {
     this.installedDocument = null;
     this.preparationRevision = Math.max(this.preparationRevision, revision + 1);
     this.editor.pendingRevision = this.editor.committedRevision;
-    await this.editor.viewport.waitForNativeViewportTurn();
+    await this.editor.viewport.waitForDocumentLayout();
     this.editor.postVisibleDocument();
     return this.editor.result("rolledBack");
   }
@@ -149,8 +149,8 @@ export class TextDocumentTransactions {
     return installed;
   }
 
-  async waitForInstalledFrame(revision) {
-    await this.editor.viewport.waitForNativeViewportTurn();
+  async waitForInstalledLayout(revision) {
+    await this.editor.viewport.waitForDocumentLayout();
     if (this.installedDocument?.candidate.payload.revision !== revision) {
       throw bridgeError("installed_revision_changed", "Installed document changed before its frame");
     }

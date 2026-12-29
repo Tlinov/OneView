@@ -274,6 +274,21 @@ async function verifyViewportSchedulingBoundary() {
   await new Promise(resolve => setTimeout(resolve, 32))
   assert.equal(measurements, stopped)
   assert.equal(transaction.measureRetryTimer, null)
+
+  let layouts = 0
+  let turns = 0
+  viewport.parent = { ownerDocument: { hidden: true } }
+  viewport.view.elementAtHeight = () => { layouts++ }
+  viewport.waitForNativeViewportTurn = async () => { turns++ }
+  await viewport.waitForDocumentLayout()
+  assert.deepEqual([layouts, turns], [1, 0])
+  viewport.parent.ownerDocument.hidden = false
+  await viewport.waitForDocumentLayout()
+  assert.deepEqual([layouts, turns], [1, 1])
+
+  viewport.view.elementAtHeight = () => { transaction.measureCompleted = true }
+  viewport.scheduleViewportMeasure(transaction, {})
+  assert.equal(transaction.measureRetryTimer, null)
 }
 
 function verifyReferenceLabels() {

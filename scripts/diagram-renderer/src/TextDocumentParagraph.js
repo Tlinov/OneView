@@ -1,24 +1,56 @@
 import { Tree } from "@lezer/common";
 
+// Fragments describe unchanged text. Near an edge Lezer may keep only
+// the prefix or suffix. Treat the whole unrepresented region as changed,
+// even if several edits were batched there.
+function editedRange(fragments, length) {
+  if (!fragments.length || fragments.length > 2) return null;
+  const first = fragments[0], last = fragments.at(-1), tree = first.tree;
+  const prefix = !first.openStart && !first.from && !first.offset;
+  const suffix = !last.openEnd && last.to === length && last.to + last.offset === tree.length;
+  if (last.tree !== tree || (!prefix && !suffix) || (fragments.length === 2 && !(prefix && suffix))) return null;
+  const from = prefix ? first.to : 0, to = suffix ? last.from + last.offset : tree.length;
+  const delta = length - tree.length;
+  return from <= to && from <= to + delta ? { tree, from, to, delta } : null;
+}
+
+// Remember one validated paragraph per immutable tree. In a long line only
+// the edited slice and possible new "www." boundaries need to be read again.
+const checkedParagraph = new WeakMap();
+
+function plainLine(input, start, end, change) {
+  if (end <= start || !/^\p{L}/u.test(input.read(start, Math.min(end, start + 2)))) return false;
+  const checked = checkedParagraph.get(change.tree);
+  const known = checked?.start === start && checked.end === end - change.delta;
+  if (!known && input.lineChunks && input.chunk(start).length < end - start) return false;
+  const text = known
+    ? input.read(Math.max(start, change.from - 3), Math.min(end, change.to + change.delta + 3))
+    : input.read(start, end);
+  return !/[^\p{L}\p{M}\p{N} .,!?;…'—-]/u.test(text) && !/www\./iu.test(text);
+}
+
 // Lezer's Markdown parser normally walks all reusable top-level blocks again.
 // For an isolated, unformatted paragraph, reuse the balanced tree itself.
 // Any change that could alter block structure or markup uses the normal parser.
 export const reuseProseParagraph = {
   wrap(inner, input, fragments, ranges) {
-    if (fragments.length !== 2 || ranges.length !== 1 || ranges[0].from || ranges[0].to !== input.length) return inner;
-    const [prefix, suffix] = fragments;
-    if (prefix.tree !== suffix.tree || prefix.from || prefix.offset || prefix.openStart || suffix.openEnd ||
-        suffix.to !== input.length || suffix.to + suffix.offset !== prefix.tree.length) return inner;
-    const from = prefix.to, to = suffix.from + suffix.offset, delta = -suffix.offset;
-    const block = prefix.tree.resolve(from, -1);
-    if (block.name !== "Paragraph" || !block.parent?.type.isTop || block.firstChild || to > block.to) return inner;
-    const end = block.to + delta;
-    if ((block.from > 0 && (block.from < 2 || input.read(block.from - 2, block.from) !== "\n\n")) ||
-        (end < input.length && input.read(end, Math.min(end + 2, input.length)) !== "\n\n")) return inner;
-    const text = input.read(block.from, end);
-    if (!/^\p{L}[\p{L}\p{M}\p{N} .,!?;…'—-]*$/u.test(text) || text.endsWith(" ") || /www\./iu.test(text)) return inner;
-    const tree = resizeParagraph(prefix.tree, block.from, delta);
+    if (ranges.length !== 1 || ranges[0].from || ranges[0].to !== input.length) return inner;
+    const change = editedRange(fragments, input.length);
+    if (!change) return inner;
+    const { tree: previous, from, to, delta } = change;
+    const block = previous.resolve(from, from ? -1 : 1);
+    if (block.name !== "Paragraph" || !block.parent?.type.isTop || block.firstChild ||
+        from < block.from || to > block.to) return inner;
+    const start = block.from, end = block.to + delta;
+    // Trailing spaces can be a hard break only if another line continues
+    // this paragraph. Require a blank line or the end of the document.
+    if (start && (start < 2 || input.read(start - 2, start) !== "\n\n")) return inner;
+    const after = input.read(end, Math.min(input.length, end + 2));
+    if (after !== "" && after !== "\n" && after !== "\n\n") return inner;
+    if (!plainLine(input, start, end, change)) return inner;
+    const tree = resizeParagraph(previous, start, delta);
     if (!tree) return inner;
+    if (tree !== previous) checkedParagraph.set(tree, { start, end });
     return {
       parsedPos: input.length, stoppedAt: null,
       stopAt(pos) { this.stoppedAt = pos; },

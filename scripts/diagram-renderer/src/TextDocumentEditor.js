@@ -40,6 +40,7 @@ export class TextDocumentEditor {
     this.commitCount = 0;
     this.visibleGeneration = 0;
     this.localRenderToken = 0;
+    this.localRenderTimer = null;
     this.lastError = null;
     this.view = new EditorView({
       parent,
@@ -101,12 +102,16 @@ export class TextDocumentEditor {
   }
 
   scheduleLocalDiagramRender() {
+    clearTimeout(this.localRenderTimer);
+    this.localRenderTimer = null;
     const token = ++this.localRenderToken;
     if (!this.isMarkdown && (this.profile.kind !== "mermaid" || this.displayMode === "source")) return;
     if (this.isMarkdown && !this.diagramBlocks.length && !hasDiagramFence(this.view.state)) return;
     const revision = this.committedRevision;
-    setTimeout(async () => {
-      if (token !== this.localRenderToken || revision !== this.committedRevision) return;
+    const context = this.context;
+    this.localRenderTimer = setTimeout(async () => {
+      this.localRenderTimer = null;
+      if (token !== this.localRenderToken || context !== this.context || revision !== this.committedRevision) return;
       if (this.isMarkdown && hasDiagramFence(this.view.state)) {
         ensureSyntaxTree(this.view.state, this.view.state.doc.length, 100);
       }
@@ -116,7 +121,7 @@ export class TextDocumentEditor {
         return;
       }
       const results = await this.renderDiagrams(blocks, revision, this.vocabulary);
-      if (token !== this.localRenderToken || revision !== this.committedRevision) return;
+      if (token !== this.localRenderToken || context !== this.context || revision !== this.committedRevision) return;
       this.diagramBlocks = blocks;
       this.diagramResults = results;
       this.lastError = firstDiagramFailureCode(results);

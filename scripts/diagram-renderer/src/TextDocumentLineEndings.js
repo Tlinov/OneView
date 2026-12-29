@@ -48,9 +48,8 @@ export function documentText(source, present) {
     : { lines: source.split("\n"), preferred: "\n", initial: RangeSet.empty };
   const original = Text.of(lines);
   const presentation = present?.(original);
-  const changes = presentation?.changes;
   return {
-    doc: changes ? changes.apply(original) : original,
+    doc: presentation?.doc ?? original,
     extensions: [EditorState.lineSeparator.of(preferred), exceptions.init(() => initial),
       rememberEndings, presentation?.extensions ?? []],
   };

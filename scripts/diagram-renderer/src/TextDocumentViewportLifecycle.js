@@ -58,12 +58,21 @@ export class TextDocumentViewport {
       return { status: "stale", ...this.viewportState() };
     }
     this.stagePreparedViewport(prepared);
-    await this.waitForNativeViewportTurn();
+    if (!this.parent.ownerDocument.hidden) await this.waitForNativeViewportTurn();
     if (this.preparedViewport !== prepared) {
       return { status: "stale", ...this.viewportState() };
     }
     this.measurePreparedViewport(prepared);
     return prepared.promise;
+  }
+
+  waitForDocumentLayout() {
+    // A hidden staging view has no reliable display ticks. Flush CodeMirror's
+    // pending layout now. The host still proves the painted frame after sizing.
+    if (!this.parent.ownerDocument.hidden) return this.waitForNativeViewportTurn();
+    this.view.requestMeasure();
+    this.view.elementAtHeight(0);
+    return Promise.resolve();
   }
 
   waitForNativeViewportTurn() {
@@ -171,9 +180,10 @@ export class TextDocumentViewport {
 
   scheduleViewportMeasure(prepared, measureRequest, attempt = 0) {
     if (this.preparedViewport !== prepared) return;
+    this.clearViewportMeasureRetry(prepared);
     this.view.requestMeasure(measureRequest);
     this.view.elementAtHeight(0);
-    this.clearViewportMeasureRetry(prepared);
+    if (this.preparedViewport !== prepared || prepared.measureCompleted) return;
     prepared.measureRetryTimer = setTimeout(() => {
       prepared.measureRetryTimer = null;
       if (this.preparedViewport !== prepared || prepared.measureCompleted) return;

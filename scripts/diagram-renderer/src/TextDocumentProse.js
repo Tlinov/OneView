@@ -1,5 +1,5 @@
 import { invertedEffects } from "@codemirror/commands";
-import { ChangeSet, EditorState, StateEffect, StateField } from "@codemirror/state";
+import { ChangeSet, EditorState, StateEffect, StateField, Text } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin } from "@codemirror/view";
 import { DocInput, language, syntaxTree } from "@codemirror/language";
 import { GFM, parser } from "@lezer/markdown";
@@ -86,27 +86,45 @@ const rememberSuggestions = invertedEffects.of(tr => {
   return [...removed.map(range => suggest.of(range)), ...added.map(range => makeAuthored.of(range.id))];
 });
 
+// Isolated lines of words can only form paragraphs or numbered lists.
+// In every other case (including indented, fenced or multi-line blocks)
+// let the same Markdown grammar decide which titles are safe to infer.
 function inferredMarkers(doc) {
-  const insertions = [];
-  let tree;
-  for (let number = 1; number <= doc.lines; number++) {
-    const line = doc.line(number), level = inferredLevel(doc, line);
-    if (!level) continue;
-    tree ??= proseParser.parse(new DocInput(doc));
-    if (isHeadingContext(tree, line.from, level)) {
-      insertions.push({ from: line.from, insert: "#".repeat(level) + " " });
-    }
+  const candidates = [];
+  let number = 1, from = 0, simple = true, previous = "";
+  for (const text of doc.iterLines()) {
+    if (simple && text && (previous || !/^[\p{L}\d]/u.test(text) ||
+        /[^\p{L}\p{M}\p{N} .,!?:;()…'«»—-]/u.test(text))) simple = false;
+    const level = inferredLevel(doc, { number, text });
+    if (level) candidates.push({ number, from, level });
+    previous = text;
+    from += text.length + 1;
+    number++;
   }
-  if (!insertions.length) return null;
-  const changes = ChangeSet.of(insertions, doc.length), ranges = [];
-  changes.iterChangedRanges((_a, _b, from, to) => ranges.push({ from, to }));
-  return { changes, ranges };
+  if (!candidates.length) return null;
+  const tree = simple ? null : proseParser.parse(new DocInput(doc));
+  const insertions = [], ranges = [];
+  let shift = 0;
+  for (const { number, from, level } of candidates) {
+    if (tree && !isHeadingContext(tree, from, level)) continue;
+    // The first all-caps line is a level-one title only outside lists.
+    if (!tree && level === 1 && !isHeadingContext(proseParser.parse(doc.line(1).text), 0, level)) continue;
+    const insert = "#".repeat(level) + " ";
+    insertions.push({ number, from, insert });
+    ranges.push({ from: from + shift, to: from + shift + insert.length });
+    shift += insert.length;
+  }
+  return ranges.length ? { insertions, ranges } : null;
 }
 
 export function proseDocument(doc) {
   const markers = inferredMarkers(doc);
   if (!markers) return {};
-  return { changes: markers.changes, extensions: [suggestions.init(() => headingIndex(markers.ranges)),
+  // Cold opening has no selection or history to map. Build the presented
+  // document once instead of applying thousands of individual insertions.
+  const lines = doc.toJSON();
+  for (const { number, insert } of markers.insertions) lines[number - 1] = insert + lines[number - 1];
+  return { doc: Text.of(lines), extensions: [suggestions.init(() => headingIndex(markers.ranges)),
     rememberSuggestions, removeHiddenFragments] };
 }
 
@@ -116,7 +134,7 @@ export function prepareProseView(state) {
   if (!markers) return {};
   // Newly installed fields are initialized against the old document. Record
   // each inferred range in the coordinates after the insertion.
-  return { changes: markers.changes, effects: [
+  return { changes: ChangeSet.of(markers.insertions, state.doc.length), effects: [
     StateEffect.appendConfig.of([suggestions, rememberSuggestions, removeHiddenFragments]),
     installSuggestions.of(markers.ranges),
   ] };

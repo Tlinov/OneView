@@ -8,7 +8,7 @@ import { tableEditing } from './src/TextDocumentTables.js'
 import { visibleMarkdownTree } from './src/TextDocumentHighlighting.js'
 import { reuseProseParagraph } from './src/TextDocumentParagraph.js'
 import { markdown } from '@codemirror/lang-markdown'
-import { language, syntaxTree } from '@codemirror/language'
+import { DocInput, language, syntaxTree } from '@codemirror/language'
 import { proseMarkdownLanguage } from './src/TextDocumentEditorConfiguration.js'
 import { history, redo, undo } from '@codemirror/commands'
 import { Compartment, EditorState, Transaction } from '@codemirror/state'
@@ -16,6 +16,8 @@ import { documentText } from './src/TextDocumentLineEndings.js'
 import { editorPosition, literalProse, prepareProseView, proseDocument, sourcePosition, storedChanges, storedText } from './src/TextDocumentProse.js'
 
 export function verifyProseEditing() {
+  verifyColdHeadings()
+  verifyIsolatedParagraphs()
   verifyReadingModeUndo()
   verifyLargeProseEdits()
   verifyParagraphAndTableUpdates()
@@ -102,6 +104,94 @@ export function verifyProseEditing() {
 
   const authored = '# TITLE\n\n~~~\n\n1. EXAMPLE\n\n~~~\n\nSetext\n------\n'
   assert.equal(open(authored).doc.toString(), authored, 'existing Markdown structures must stay literal')
+}
+
+function verifyColdHeadings() {
+  for (const [source, expected] of [
+    ['TITLE\n\n1. PART\n\nТема\n\nслово.', '# TITLE\n\n## 1. PART\n\n### Тема\n\nслово.'],
+    ['1. TITLE\n\n2) PART', '1. TITLE\n\n## 2) PART'],
+    ['1.2. TITLE\n\nwww.test.com', '# 1.2. TITLE\n\nwww.test.com'],
+    ['TITLE\n---\n\n    1. CODE', 'TITLE\n---\n\n    1. CODE'],
+    ['text.\n\n~~~\n\n1. CODE\n\n~~~\n\nTitle\n', 'text.\n\n~~~\n\n1. CODE\n\n~~~\n\n### Title\n'],
+    ['1. ITEM\n\n> 2. QUOTE\n\n3. LAST', '1. ITEM\n\n> 2. QUOTE\n\n## 3. LAST'],
+    ['A | B\n--|--\n1.2. ROW | TEXT\n', 'A | B\n--|--\n1.2. ROW | TEXT\n'],
+  ]) {
+    const cold = EditorState.create(documentText(source, proseDocument))
+    const raw = EditorState.create(documentText(source))
+    const switched = raw.update(prepareProseView(raw)).state
+    for (const state of [cold, switched]) {
+      assert.equal(state.doc.toString(), expected)
+      assert.equal(storedText(state), source)
+      for (let pos = 0; pos <= source.length; pos++)
+        assert.equal(sourcePosition(state, editorPosition(state, pos)), pos)
+    }
+  }
+  // Isolated words and numbered titles should not trigger a complete
+  // Markdown parse before CodeMirror even starts its own parser.
+  const source = '1. ГЛАВА\n\nтекст.\n\n'.repeat(4096)
+  let scanned = 0
+  const chunk = DocInput.prototype.chunk
+  DocInput.prototype.chunk = function (pos) { scanned++; return chunk.call(this, pos) }
+  try {
+    const { doc } = documentText(source, proseDocument)
+    assert.equal(doc.line(doc.lines - 4).text, '## 1. ГЛАВА')
+    assert.equal(scanned, 0)
+  } finally { DocInput.prototype.chunk = chunk }
+}
+
+function verifyIsolatedParagraphs() {
+  let reused = false
+  const reference = parser.configure(GFM)
+  const grammar = parser.configure([GFM, { wrap(inner, ...args) {
+    const result = reuseProseParagraph.wrap(inner, ...args)
+    reused = result !== inner
+    return result
+  } }])
+  const shape = tree => {
+    const nodes = []
+    tree.iterate({ enter(node) { nodes.push([node.name, node.from, node.to]) } })
+    return nodes
+  }
+  const prefix = '## Title\n\nparagraph.\n\n'.repeat(10)
+  function change(source, tree, edits, expectedReuse) {
+    let next = '', offset = 0
+    const ranges = edits.map(([fromA, toA, insert]) => {
+      next += source.slice(offset, fromA)
+      const fromB = next.length
+      next += insert
+      offset = toA
+      return { fromA, toA, fromB, toB: next.length }
+    })
+    next += source.slice(offset)
+    const input = new DocInput(EditorState.create({ doc: next }).doc)
+    let read = 0
+    input.read = function (from, to) { read += to - from; return this.doc.sliceString(from, to) }
+    const fragments = TreeFragment.applyChanges(TreeFragment.addTree(tree), ranges)
+    const result = grammar.parse(input, fragments)
+    assert.equal(reused, expectedReuse, JSON.stringify(edits))
+    assert.deepEqual(shape(result), shape(reference.parse(next)))
+    return { source: next, tree: result, read }
+  }
+  for (const ending of ['', '\n', '\n\n', '\n\n' + prefix]) {
+    const source = prefix + 'текст.' + ending, at = source.length - ending.length
+    const tree = grammar.parse(source)
+    for (const insert of ['a', ' ', '  ', 'слово ']) change(source, tree, [[at, at, insert]], true)
+    for (const insert of [' *b*', ' www.test.net', '  \nline', '\n---', ' [link](url)'])
+      change(source, tree, [[at, at, insert]], false)
+  }
+  for (const text of ['plain\ncontinued', 'plain\n---', 'plain **bold**', 'plain\n# title']) {
+    const source = prefix + text, at = prefix.length + 5
+    change(source, grammar.parse(source), [[at, at, '  ']], false)
+  }
+  const multi = prefix + 'first\n\nlast'
+  change(multi, grammar.parse(multi), [[prefix.length + 1, prefix.length + 2, 'x'],
+    [multi.length, multi.length, '  ']], false)
+  const long = prefix + 'x'.repeat(1024 * 1024) + ' ww.example.org'
+  const first = change(long, grammar.parse(long), [[long.length, long.length, ' ']], true)
+  const second = change(first.source, first.tree, [[first.source.length, first.source.length, 'x']], true)
+  assert.ok(second.read < 32, 'an edit reread the entire validated line')
+  const url = second.source.indexOf('ww.')
+  change(second.source, second.tree, [[url, url, 'w']], false)
 }
 
 function verifyReadingModeUndo() {

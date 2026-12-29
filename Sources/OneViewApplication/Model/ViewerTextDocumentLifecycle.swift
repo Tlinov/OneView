@@ -50,26 +50,35 @@ extension ViewerModel {
         }
     }
 
+    /// The save can finish and release a detached document before its exit
+    /// resumes. Only the same failed presentation may finish that request.
+    private func canFinishExit(of document: EditableTextDocument?, epoch: UInt64) -> Bool {
+        if currentTextDocument === document { return true }
+        guard operationEpoch == epoch, case .failed = state, currentTextDocument == nil else { return false }
+        return document?.saveState == .saved
+    }
+
     func prepareForTermination(in window: NSWindow? = nil) async -> Bool {
         await textDocumentTransitions.prepareForTermination {
             if pendingAsset != nil { cancelOpening() }
             guard let document = currentTextDocument else { return true }
+            let exitEpoch = operationEpoch
             let presentation = currentTextPresentation
             if presentation == nil, await document.awaitActiveSave() {
-                return currentTextDocument == nil || currentTextDocument === document
+                return canFinishExit(of: document, epoch: exitEpoch)
             }
             let synchronized = await presentation?.synchronizeActiveEdits(freezing: true) ?? false
             guard currentTextDocument === document else { return false }
             if synchronized || strandedDocument === document,
-               await document.hasSavedCopyOfCurrentEdits() { return currentTextDocument === document }
-            if synchronized, await document.flush() { return currentTextDocument === document }
+               await document.hasSavedCopyOfCurrentEdits() { return canFinishExit(of: document, epoch: exitEpoch) }
+            if synchronized, await document.flush() { return canFinishExit(of: document, epoch: exitEpoch) }
             guard currentTextDocument === document else { return false }
             if let window {
                 let canClose = await TextDocumentSaveRecovery.resolve(
                     document, in: window, synchronized: synchronized, closing: true,
                     detached: strandedDocument === document
                 )
-                if canClose { return currentTextDocument === document }
+                if canClose { return canFinishExit(of: document, epoch: exitEpoch) }
             }
             presentation?.endEditTransition(allowsEditing: true)
             return false
@@ -116,6 +125,7 @@ extension ViewerModel {
     func transitionAfterSavingCurrentDocument(
         _ transition: @escaping @MainActor () -> Void
     ) {
+        let exitEpoch = operationEpoch
         let document = currentTextDocument
         let presentation = currentTextPresentation
         textDocumentTransitions.perform(
@@ -139,9 +149,7 @@ extension ViewerModel {
                 return false
             },
             transition: { [weak self] in
-                guard let self else { return }
-                let resolved = presentation == nil && document?.saveState == .saved && currentTextDocument == nil
-                guard currentTextDocument === document || resolved else { return }
+                guard let self, canFinishExit(of: document, epoch: exitEpoch) else { return }
                 if strandedDocument === document {
                     strandedDocument = nil
                     recoveryWindow = nil

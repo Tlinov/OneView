@@ -195,6 +195,38 @@ struct RecoveryOwnershipTests {
         #expect(try String(contentsOf: first, encoding: .utf8) == "after")
     }
 
+    @Test(arguments: [true, false])
+    func interruptedSurfaceFinishesAnExitAlreadyWaitingForTheWrite(closing: Bool) async throws {
+        try prepare()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let viewer = ViewerModel()
+        viewer.open([first, next])
+        await viewer.loadingTask?.value
+        defer { viewer.clearCommittedPresentation() }
+        let editor = try #require(viewer.currentTextPresentation?.inputState)
+        let owner = try #require(viewer.currentTextDocument)
+        let unlock = await blockForExternalWrite(first, replace: false)
+        defer { unlock.signal() }
+        _ = try await editor.evaluateJavaScript("""
+        window.OneViewDocumentBridge.selectAll()
+        document.execCommand('insertText', false, 'after')
+        """)
+        try await wait { owner.source == "after" }
+        let exit = Task {
+            if closing { return await viewer.prepareForTermination() }
+            viewer.showNext()
+            await viewer.textDocumentTransitions.task?.value
+            await viewer.loadingTask?.value
+            return viewer.currentTextDocument?.url == next
+        }
+        try await wait { owner.saveState == .saving }
+        editor.navigationDelegate?.webViewWebContentProcessDidTerminate?(editor)
+        try await wait { viewer.strandedDocument === owner }
+        unlock.signal()
+        #expect(await exit.value)
+        #expect(try String(contentsOf: first, encoding: .utf8) == "after")
+    }
+
     @Test func completedHostWriteReleasesTheDetachedDocument() async throws {
         try prepare()
         defer { try? FileManager.default.removeItem(at: folder) }

@@ -178,6 +178,29 @@ extension TextDocumentEditorIntegrationTests {
         #expect(texDoc.source == texSource && !texDoc.isModified)
     }
 
+    @Test func clickingShiftedLatexFormulaRevealsItsCurrentSource() async throws {
+        let doc = EditableTextDocument(
+            url: temporaryURL(extension: "tex"),
+            format: .source(.latex),
+            source: "text\n\n$$x+y$$\n"
+        )
+        let (window, web) = try await MermaidDiagramIntegrationHarness.hostedWindow(for: doc, viewMode: .automatic)
+        defer { window.orderOut(nil) }
+        let result = try await MermaidDiagramIntegrationHarness.callAsync(web, """
+        const bridge = OneViewDocumentBridge;
+        bridge.revealSource(1);
+        const before = document.querySelector('.oneview-math-block math');
+        document.execCommand('insertText', false, 'abc');
+        // Let CodeMirror consume the DOM mutation even when the window is occluded.
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const host = document.querySelector('.oneview-math-block');
+        const retained = before !== null && host.querySelector('math') === before;
+        host.click();
+        return JSON.stringify([retained, bridge.inspect().editor.selection.head]);
+        """)
+        #expect(result == "[true,9]")
+    }
+
     private func expectTokenColors(_ probes: [String: String], in web: WKWebView) async throws {
         let mismatch = try await MermaidDiagramIntegrationHarness.callAsync(web, """
         const content = document.querySelector('.cm-content'), sample = document.createElement('span');

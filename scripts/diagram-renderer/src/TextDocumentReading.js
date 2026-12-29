@@ -13,7 +13,8 @@ import { linkLabelRange } from "./MarkdownReferenceResolver.js";
 export async function setDocumentView(editor, mode, id) {
   if (!["automatic", "source"].includes(mode) || id !== editor.context?.documentID) return false;
   const request = ++editor.viewModeRequest;
-  if (mode === editor.displayMode) return true;
+  const isMounted = () => editor.view.dom.dataset.oneviewView === mode;
+  if (mode === editor.displayMode && isMounted()) return true;
   const language = await languageExtension(editor, editor.profile, mode);
   if (mode === "automatic" && (readsMarkdown(editor.profile) || readsLatex(editor.profile))) {
     await ensureMathEngine(editor.view.state.doc.toString());
@@ -23,13 +24,14 @@ export async function setDocumentView(editor, mode, id) {
   const prose = mode === "automatic" && plainProse(editor.profile) ? prepareProseView(state) : {};
   const doc = prose.changes?.apply(state.doc) ?? state.doc;
   const scroll = editor.view.scrollSnapshot();
-  editor.displayMode = mode;
-  editor.localRenderToken++;
   const effects = [editor.presentationCompartment.reconfigure(
     presentationExtensions(editor, editor.profile, language, editor.vocabulary, mode, doc)
   ), prose.changes ? scroll.map(prose.changes) : scroll];
   if (prose.effects) effects.push(...prose.effects);
   editor.view.dispatch({ changes: prose.changes, effects, annotations: Transaction.addToHistory.of(false) });
+  if (!isMounted()) return false;
+  editor.displayMode = mode;
+  editor.localRenderToken++;
   if (mode === "automatic") {
     editor.refreshPreview();
     editor.scheduleLocalDiagramRender();

@@ -1,5 +1,7 @@
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { Decoration, EditorView } from "@codemirror/view";
+import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
+import { Prec } from "@codemirror/state";
+import { Tree } from "@lezer/common";
+import { Decoration, EditorView, ViewPlugin } from "@codemirror/view";
 import { highlightTree, styleTags, tagHighlighter, tags } from "@lezer/highlight";
 
 // Fenced code uses the named language's colors; unlabelled examples use plain ink.
@@ -45,11 +47,53 @@ const markup = EditorView.baseTheme({
 export const documentHighlighting = [syntaxHighlighting(tokens), markup];
 export const sourceMarkup = syntaxHighlighting(markupTokens);
 
+// highlightTree walks every preceding sibling, even when given a viewport.
+// Tree.iterate skips balanced branches outside that viewport. Keep complete
+// top-level blocks with their original offsets, including nested code trees.
+export function visibleMarkdownTree(tree, from, to) {
+  if (!from || !tree.length) return tree;
+  const children = [], positions = [];
+  let buffered = false;
+  tree.iterate({ from, to, enter(node) {
+    if (node.tree === tree) return;
+    if (!node.tree) buffered = true;
+    else {
+      children.push(node.tree);
+      positions.push(node.from);
+    }
+    return false;
+  }});
+  return buffered ? tree : new Tree(tree.type, children, positions, tree.length, tree.propValues);
+}
+
+export function markdownHighlighting(source) {
+  const highlighters = source ? [tokens, markupTokens] : [tokens];
+  function decorate(view) {
+    const tree = syntaxTree(view.state), marks = [];
+    for (const { from, to } of view.visibleRanges) {
+      highlightTree(visibleMarkdownTree(tree, from, to), highlighters, (start, end, style) => {
+        marks.push(Decoration.mark({ class: style }).range(start, end));
+      }, from, to);
+    }
+    return Decoration.set(marks);
+  }
+  const visible = ViewPlugin.fromClass(class {
+    constructor(view) { this.decorations = decorate(view); }
+    update({ view, changes, docChanged, viewportChanged, startState, state }) {
+      if (docChanged || viewportChanged || syntaxTree(startState) !== syntaxTree(state)) {
+        this.decorations = !viewportChanged && syntaxTree(state).length < view.viewport.to
+          ? this.decorations.map(changes) : decorate(view);
+      }
+    }
+  }, { decorations: plugin => plugin.decorations });
+  return [markup, EditorView.styleModule.of(tokens.module), Prec.high(visible)];
+}
+
 export function highlightEditingBlocks(tree, blocks, viewport, decorations) {
   for (const block of blocks) {
     const from = Math.max(block.from, viewport.from), to = Math.min(block.to, viewport.to);
     if (from >= to) continue;
-    highlightTree(tree, markupTokens, (start, end, style) => {
+    highlightTree(visibleMarkdownTree(tree, from, to), markupTokens, (start, end, style) => {
       decorations.push(Decoration.mark({ class: style }).range(start, end));
     }, from, to);
   }

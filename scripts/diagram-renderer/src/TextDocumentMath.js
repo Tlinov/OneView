@@ -1,20 +1,8 @@
-import { StateField } from "@codemirror/state";
-import { previewMarkers } from "./TextDocumentPreviewIndex.js";
-import { syntaxTree } from "@codemirror/language";
+import { intersectsAny, unescapedCommentIndex } from "./TextDocumentMathIndex.js";
 import { Decoration, WidgetType } from "@codemirror/view";
 
 const QUICK_MATH_PATTERN = /\$|\\[([\]]|\\begin\{(?:equation|align|gather|multline|displaymath)\*?\}/u;
 const LATEX_HEADING_PATTERN = /^\s*\\(title|section\*?|subsection\*?|subsubsection\*?)\{([^{}\n]*)\}\s*$/u;
-const IGNORED_MARKDOWN_NODES = new Set([
-  "FencedCode",
-  "CodeBlock",
-  "InlineCode",
-  "HTMLBlock",
-  "HTMLTag",
-  "Link",
-  "Autolink",
-  "URL",
-]);
 const MAX_CACHE_ENTRIES = 512;
 
 let temmlEngine = null;
@@ -73,120 +61,6 @@ export function overlapsActiveSource(sourceBlocks, from, to) {
   }
   return false;
 }
-
-function excludedCodeRanges(state, from, to, isLatex) {
-  const ranges = [];
-  if (isLatex) {
-    const startLine = state.doc.lineAt(from).number;
-    const endLine = state.doc.lineAt(to).number;
-    for (let number = startLine; number <= endLine; number += 1) {
-      const line = state.doc.line(number);
-      const commentStart = unescapedCommentIndex(line.text);
-      if (commentStart >= 0) {
-        ranges.push({ from: line.from + commentStart, to: line.to });
-      }
-    }
-    return ranges;
-  }
-  syntaxTree(state).iterate({
-    from,
-    to,
-    enter(node) {
-      if (IGNORED_MARKDOWN_NODES.has(node.name)) {
-        ranges.push({ from: node.from, to: node.to });
-        return false;
-      }
-    },
-  });
-  return ranges;
-}
-
-function unescapedCommentIndex(lineText) {
-  for (let i = 0; i < lineText.length; i += 1) {
-    if (lineText[i] === "\\") {
-      i += 1;
-      continue;
-    }
-    if (lineText[i] === "%") return i;
-  }
-  return -1;
-}
-
-function intersectsAny(ranges, from, to) {
-  for (const range of ranges) {
-    if (range.from < to && from < range.to) return true;
-  }
-  return false;
-}
-
-// Pair delimiters from the indexed lines. Looking backwards records the next
-// possible close even when an unmatched opener precedes a different formula.
-function pairDelimiters(tokens, accept) {
-  const next = new Map();
-  for (let i = tokens.length - 1; i >= 0; i--) {
-    const token = tokens[i];
-    if (token.opens) token.end = next.get(token.kind);
-    if (token.closes) next.set(token.kind, token);
-  }
-  let consumed = 0;
-  for (const token of tokens) {
-    if (!token.end || token.from < consumed) continue;
-    consumed = token.end.to;
-    accept(token, token.end);
-  }
-}
-
-function scanDisplayMathBlocks(state, isLatex) {
-  const lines = state.field(previewMarkers).math;
-  if (!lines.size) return [];
-  const delimiters = [], environments = [];
-  for (let it = lines.iter(); it.value; it.next()) {
-    const text = state.doc.sliceString(it.from, it.to);
-    for (let i = 0; i < text.length - 1; i++) {
-      const from = it.from + i;
-      if (text[i] === "\\") {
-        const next = text[++i];
-        if (next === "[" || next === "]") {
-          delimiters.push({ from, to: from + 2, kind: "bracket", opens: next === "[", closes: next === "]" });
-        }
-      } else if (text[i] === "$" && text[i + 1] === "$") {
-        delimiters.push({ from, to: from + 2, kind: "dollar", opens: text[i + 2] !== "$", closes: true });
-      }
-    }
-    for (const match of text.matchAll(/\\(begin|end)\{(equation\*?|align\*?|gather\*?|multline\*?|displaymath)\}/gu)) {
-      const from = it.from + match.index;
-      environments.push({ from, to: from + match[0].length, kind: match[2], opens: match[1] === "begin", closes: match[1] === "end" });
-    }
-  }
-
-  const blocks = [];
-  function accept({ from, to: innerFrom }, { from: innerTo, to }, includeEnvironment) {
-    const firstLine = state.doc.lineAt(from);
-    const lastLine = state.doc.lineAt(to);
-    if (firstLine.number === lastLine.number &&
-        (state.sliceDoc(firstLine.from, from).trim() || state.sliceDoc(to, lastLine.to).trim())) return;
-    if (includeEnvironment && blocks.some(block => block.from < to && from < block.to)) return;
-    if (intersectsAny(excludedCodeRanges(state, from, to, isLatex), from, to)) return;
-    const tex = includeEnvironment ? state.doc.sliceString(from, to) : state.doc.sliceString(innerFrom, innerTo);
-    if (tex.trim()) blocks.push({ from, to, tex });
-  }
-  pairDelimiters(delimiters, (open, close) => accept(open, close, false));
-  pairDelimiters(environments, (open, close) => accept(open, close, true));
-  return blocks.sort((a, b) => a.from - b.from);
-}
-
-function displayMathField(isLatex) {
-  return StateField.define({
-    create: state => scanDisplayMathBlocks(state, isLatex),
-    update(previous, tr) {
-      return tr.docChanged || (!isLatex && syntaxTree(tr.startState) !== syntaxTree(tr.state))
-        ? scanDisplayMathBlocks(tr.state, isLatex) : previous;
-    },
-  });
-}
-
-export const markdownDisplayMath = displayMathField(false);
-export const latexDisplayMath = displayMathField(true);
 
 export function scanInlineMathInLine(lineText, lineFrom, coveredRanges, isLatex = false) {
   if (!lineText.includes("$") && !lineText.includes("\\(") && !lineText.includes("\\[")) {
@@ -323,45 +197,46 @@ class MathWidget extends WidgetType {
     this.displayMode = displayMode;
     this.blockMode = blockMode;
     this.editor = editor;
-    this.html = renderMathToHTML(tex, displayMode);
   }
 
   eq(other) {
     return other.tex === this.tex
       && other.from === this.from
       && other.displayMode === this.displayMode
-      && other.blockMode === this.blockMode
-      && other.html === this.html;
+      && other.blockMode === this.blockMode;
   }
 
-  toDOM() {
+  toDOM(view) {
     const host = document.createElement(this.blockMode ? "div" : "span");
     host.className = this.blockMode
       ? "oneview-math-block"
       : (this.displayMode ? "oneview-math-inline is-display" : "oneview-math-inline");
     host.dataset.oneviewMathSource = this.tex;
-    host.dataset.oneviewSourceFrom = String(this.from);
-    if (this.html) {
-      host.innerHTML = this.html;
-    } else {
+    if (!this.blockMode) host.dataset.oneviewSourceFrom = String(this.from);
+    // CodeMirror mounts only visible widgets. Constructing a decoration must
+    // never evict a visible formula from the bounded HTML cache.
+    const render = () => {
+      const html = renderMathToHTML(this.tex, this.displayMode);
+      if (html) host.innerHTML = html;
+      else host.textContent = this.tex;
+    };
+    if (temmlEngine) render();
+    else {
       host.textContent = this.tex;
-      if (!temmlEngine) {
-        ensureMathEngine("$").then((loaded) => {
-          if (loaded) this.editor?.refreshPreview?.();
-        });
-      }
+      ensureMathEngine("$").then(loaded => { if (loaded && host.isConnected) render(); });
     }
+    const position = () => this.blockMode ? view.posAtDOM(host) : this.from;
     host.tabIndex = 0;
     host.addEventListener("click", (event) => {
       if (!this.editor?.isEditable) return;
       event.preventDefault();
       event.stopPropagation();
-      this.editor.revealSource(this.from);
+      this.editor.revealSource(position());
     });
     host.addEventListener("keydown", (event) => {
       if ((event.key !== "Enter" && event.key !== " ") || !this.editor?.isEditable) return;
       event.preventDefault();
-      this.editor.revealSource(this.from);
+      this.editor.revealSource(position());
     });
     return host;
   }
@@ -374,7 +249,7 @@ class MathWidget extends WidgetType {
 export function makeBlockMathDecoration(block, editor) {
   return Decoration.replace({
     block: true,
-    widget: new MathWidget(block.tex, block.from, true, true, editor),
+    widget: new MathWidget(block.tex, null, true, true, editor),
   }).range(block.from, block.to);
 }
 

@@ -5,8 +5,9 @@ import { search } from "@codemirror/search";
 import { dropCursor, EditorView, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { GFM } from "@lezer/markdown";
 import { livePreviewExtension } from "./TextDocumentLivePreview.js";
+import { reuseProseParagraph } from "./TextDocumentParagraph.js";
 import { wikiLinks } from "./MarkdownWikiLinks.js";
-import { documentHighlighting, markdownSourceStyles, sourceMarkup } from "./TextDocumentHighlighting.js";
+import { documentHighlighting, markdownHighlighting, markdownSourceStyles, sourceMarkup } from "./TextDocumentHighlighting.js";
 import { tableEditing } from "./TextDocumentTables.js";
 import { literalProse, proseDocument, storedText } from "./TextDocumentProse.js";
 import { activeSourceBlocks, sourceInteraction } from "./TextDocumentSourceBlocks.js";
@@ -32,7 +33,7 @@ export function createState(editor, source, profile, languageExtension, editable
       sourceInteraction,
       clickAndDrag(editor),
       dropCursor(),
-      documentHighlighting,
+      readsMarkdown(profile) ? [] : documentHighlighting,
       EditorView.clipboardInputFilter.of((value, state) => value.replace(/\r\n?|\n/gu, state.lineBreak)),
       EditorView.clipboardOutputFilter.of((text, state) => {
         const ranges = state.selection.ranges.filter(range => !range.empty);
@@ -86,7 +87,8 @@ export function presentationExtensions(editor, profile, language, vocabulary, mo
   const extensions = [EditorView.editorAttributes.of({
     "data-oneview-typography": (isMarkdown || isLatexReading) ? "prose" : "code", "data-oneview-view": mode,
   }), grammar];
-  if (mode === "source") return [...extensions, sourceMarkup, lineNumbers(), highlightActiveLineGutter(), sourceActiveRow,
+  if (readsMarkdown(profile)) extensions.push(markdownHighlighting(mode === "source"));
+  if (mode === "source") return [...extensions, readsMarkdown(profile) ? [] : sourceMarkup, lineNumbers(), highlightActiveLineGutter(), sourceActiveRow,
     gutterLineNavigation, plainProse(profile) ? literalProse : []];
   if (isMarkdown) return [...extensions, activeSourceBlocks, tableEditing, livePreviewExtension(editor, vocabulary)];
   if (isLatexReading) return [...extensions, activeSourceBlocks, livePreviewExtension(editor, vocabulary, false, true)];
@@ -97,7 +99,7 @@ export function presentationExtensions(editor, profile, language, vocabulary, mo
 export async function languageExtension(editor, profile, mode = "automatic") {
   if (readsMarkdown(profile)) {
     const support = markdown({
-      extensions: [GFM, wikiLinks, markdownSourceStyles],
+      extensions: [GFM, wikiLinks, markdownSourceStyles, plainProse(profile) ? reuseProseParagraph : []],
       codeLanguages: name => editor.languageRegistry.find(name),
     });
     // A literal TXT needs the parser for color, but Enter and paste must stay plain text.

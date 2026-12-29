@@ -1,6 +1,7 @@
 import { syntaxTree } from "@codemirror/language";
 import { EditorSelection, Prec, StateField } from "@codemirror/state";
 import { BlockWrapper, Decoration, EditorView, keymap, WidgetType } from "@codemirror/view";
+import { previewMarkers } from "./TextDocumentPreviewIndex.js";
 import { activeSourceBlocks } from "./TextDocumentSourceBlocks.js";
 
 function cellsOf(row) {
@@ -28,17 +29,31 @@ class EmptyCell extends WidgetType {
   }
 }
 
+// A GFM table always has a delimiter row containing both "-" and "|".
+// Let the syntax tree decide whether this candidate belongs to a table,
+// including inside quotes or lists, without walking unrelated paragraphs.
+function* indexedTables(state) {
+  const tree = syntaxTree(state), candidates = state.field(previewMarkers).tables;
+  let previousEnd = 0;
+  for (let it = candidates.iter(); it.value; it.next()) {
+    if (it.from < previousEnd) continue;
+    const pipe = it.from + state.doc.sliceString(it.from, it.to).indexOf("|");
+    let node = tree.resolve(pipe, 1);
+    while (node && node.name !== "Table") node = node.parent;
+    if (node) {
+      previousEnd = node.to;
+      yield node;
+    }
+  }
+}
+
 function tableLayout(state) {
   const wrappers = [], marks = [], structure = [];
-  syntaxTree(state).iterate({ enter(ref) {
-    if (ref.name !== "Table") {
-      return ["Document", "Blockquote", "BulletList", "OrderedList", "ListItem"].includes(ref.name);
-    }
-    const table = ref.node;
+  for (const table of indexedTables(state)) {
     const header = table.getChild("TableHeader");
-    if (!header) return false;
+    if (!header) continue;
     const columns = cellsOf(header).length;
-    if (!columns) return false;
+    if (!columns) continue;
     const delimiter = table.getChild("TableDelimiter");
     const alignments = delimiter ? state.sliceDoc(delimiter.from, delimiter.to).trim()
       .replace(/^\||\|$/gu, "").split("|").map(token => {
@@ -49,7 +64,7 @@ function tableLayout(state) {
     // on those lines so hit testing below the table uses the same coordinates.
     wrappers.push(BlockWrapper.create({ tagName: "div", attributes: {
       class: "oneview-table-widget", role: "table", style: `--oneview-columns:${columns}`,
-    }}).range(state.doc.lineAt(ref.from).from, ref.to));
+    }}).range(state.doc.lineAt(table.from).from, table.to));
     if (delimiter) {
       structure.push(Decoration.line({ class: "oneview-table-divider", attributes: { "aria-hidden": "true" } }).range(state.doc.lineAt(delimiter.from).from));
     }
@@ -70,8 +85,7 @@ function tableLayout(state) {
         }
       });
     }
-    return false;
-  }});
+  }
   return { wraps: BlockWrapper.set(wrappers, true), cells: Decoration.set(marks, true), structure: Decoration.set(structure, true) };
 }
 
@@ -126,7 +140,7 @@ const displayed = StateField.define({
 });
 
 export const tableEditing = [
-  tables, displayed,
+  previewMarkers, tables, displayed,
   Prec.high(keymap.of([
     { key: "Tab", run: view => moveCell(view, 1) },
     { key: "Shift-Tab", run: view => moveCell(view, -1) },

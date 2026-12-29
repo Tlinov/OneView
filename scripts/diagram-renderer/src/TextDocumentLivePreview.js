@@ -1,3 +1,4 @@
+import { displayMathBlocks, latexDisplayMath, markdownDisplayMath } from "./TextDocumentMathIndex.js";
 import { previewMarkers, hasDiagramFence } from "./TextDocumentPreviewIndex.js";
 import { syntaxTree } from "@codemirror/language";
 import { StateField } from "@codemirror/state";
@@ -23,8 +24,6 @@ import {
   makeBlockMathDecoration,
   makeInlineMathDecoration,
   overlapsActiveSource,
-  markdownDisplayMath,
-  latexDisplayMath,
   scanInlineMathInLine,
 } from "./TextDocumentMath.js";
 
@@ -36,6 +35,15 @@ export function livePreviewExtension(editor, vocabulary, standalone = false, isL
     update(value, transaction) {
       if (transaction.docChanged && !editor.applyingNativeState) {
         remapDiagramBlocks(editor, transaction.changes);
+      }
+      if (isLatex && transaction.docChanged && !transaction.reconfigured && !editor.diagramBlocks.length &&
+          !transaction.effects.some(effect => effect.is(editor.refreshPreviewEffect))) {
+        const previous = transaction.startState.field(math), next = transaction.state.field(math);
+        const editing = transaction.state.field(activeSourceBlocks, false) || [];
+        if (previous.generation === next.generation && value.size === previous.blocks.size &&
+            !editing.some(({ from, to }) => !displayMathBlocks(next, from, to).next().done)) {
+          return value.map(transaction.changes);
+        }
       }
       if (
         transaction.docChanged || transaction.reconfigured
@@ -100,14 +108,14 @@ function buildDecorations(view, editor, vocabulary, isLatex = false) {
   const state = view.state;
   const sourceBlocks = state.field(activeSourceBlocks, false) || [];
   const decorations = [];
-  const displayMath = state.field(isLatex ? latexDisplayMath : markdownDisplayMath);
-  const covered = [...displayMath];
+  const math = state.field(isLatex ? latexDisplayMath : markdownDisplayMath);
   const visible = mergedVisibleRanges(view);
   const tree = syntaxTree(state);
   const diagramByRange = new Map(editor.diagramBlocks.map((block) => [`${block.from}:${block.to}`, block]));
 
   for (const viewport of visible) {
-    const codeCovered = [...displayMath];
+    const displayMath = [...displayMathBlocks(math, viewport.from, viewport.to)];
+    const covered = [...displayMath], codeCovered = [...displayMath];
     if (!isLatex) {
       tree.iterate({
         from: viewport.from,
@@ -283,7 +291,7 @@ function buildBlockDecorations(state, editor, vocabulary, standalone, isLatex = 
       }).range(block.from, block.to));
     }
   }
-  for (const mathBlock of state.field(isLatex ? latexDisplayMath : markdownDisplayMath)) {
+  for (const mathBlock of displayMathBlocks(state.field(isLatex ? latexDisplayMath : markdownDisplayMath))) {
     if (overlapsActiveSource(sourceBlocks, mathBlock.from, mathBlock.to)) continue;
     decorations.push(makeBlockMathDecoration(mathBlock, editor));
   }

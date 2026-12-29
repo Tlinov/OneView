@@ -4,6 +4,9 @@ import { Decoration, EditorView, ViewPlugin } from "@codemirror/view";
 import { DocInput, language, syntaxTree } from "@codemirror/language";
 import { GFM, parser } from "@lezer/markdown";
 import { exactText, fileOffset } from "./TextDocumentLineEndings.js";
+import {
+  headingIndex, headings, mapHeadings, setHeading, changedHeadings, sourceOffset, editorOffset,
+} from "./TextDocumentHeadingIndex.js";
 
 const proseParser = parser.configure(GFM);
 const maxHeadingLength = 72;
@@ -40,29 +43,18 @@ const suggest = StateEffect.define({
 const makeAuthored = StateEffect.define();
 const installSuggestions = StateEffect.define();
 
-function projection(ranges, length) {
-  return { ranges, omit: ChangeSet.of(ranges, length) };
-}
-
 const suggestions = StateField.define({
-  create: state => projection([], state.doc.length),
+  create: () => null,
   update(previous, tr) {
     const installed = tr.effects.find(effect => effect.is(installSuggestions));
-    if (installed) return projection(installed.value, tr.newDoc.length);
-    if (!tr.docChanged && !tr.effects.some(effect => effect.is(suggest) || effect.is(makeAuthored))) return previous;
+    if (installed) return headingIndex(installed.value);
     const history = tr.isUserEvent("undo") || tr.isUserEvent("redo");
-    const ranges = previous.ranges.filter(range => history || keepsSuggestion(tr, range)).map(range => ({
-      ...range, from: tr.changes.mapPos(range.from, 1), to: tr.changes.mapPos(range.to, -1),
-    })).filter(range => range.from < range.to);
+    let index = mapHeadings(previous, tr, range => history || keepsSuggestion(tr, range));
     for (const effect of tr.effects) {
-      if (!effect.is(suggest) && !effect.is(makeAuthored)) continue;
-      const id = effect.is(suggest) ? effect.value.id : effect.value;
-      const index = ranges.findIndex(range => range.id === id);
-      if (index >= 0) ranges.splice(index, 1);
-      if (effect.is(suggest)) ranges.push(effect.value);
+      if (effect.is(suggest)) index = setHeading(index, effect.value.id, effect.value);
+      if (effect.is(makeAuthored)) index = setHeading(index, effect.value, null);
     }
-    ranges.sort((a, b) => a.from - b.from);
-    return projection(ranges, tr.newDoc.length);
+    return index;
   },
 });
 
@@ -90,12 +82,8 @@ function keepsSuggestion(tr, range) {
 
 const rememberSuggestions = invertedEffects.of(tr => {
   if (!tr.docChanged) return [];
-  const previous = tr.startState.field(suggestions).ranges, next = tr.state.field(suggestions).ranges;
-  const before = new Set(previous.map(range => range.id)), after = new Set(next.map(range => range.id));
-  return [
-    ...previous.filter(range => !after.has(range.id)).map(range => suggest.of(range)),
-    ...next.filter(range => !before.has(range.id)).map(range => makeAuthored.of(range.id)),
-  ];
+  const { removed, added } = changedHeadings(tr.startState.field(suggestions), tr.state.field(suggestions));
+  return [...removed.map(range => suggest.of(range)), ...added.map(range => makeAuthored.of(range.id))];
 });
 
 function inferredMarkers(doc) {
@@ -111,18 +99,16 @@ function inferredMarkers(doc) {
   }
   if (!insertions.length) return null;
   const changes = ChangeSet.of(insertions, doc.length), ranges = [];
-  changes.iterChangedRanges((_a, _b, from, to) => ranges.push({ from, to, id: from }));
+  changes.iterChangedRanges((_a, _b, from, to) => ranges.push({ from, to }));
   return { changes, ranges };
 }
 
 export function proseDocument(doc) {
   const markers = inferredMarkers(doc);
   if (!markers) return {};
-  return { changes: markers.changes, extensions: [suggestions.init(state => projection(markers.ranges, state.doc.length)),
+  return { changes: markers.changes, extensions: [suggestions.init(() => headingIndex(markers.ranges)),
     rememberSuggestions, removeHiddenFragments] };
 }
-
-function omitted(state) { return state.field(suggestions, false)?.omit; }
 
 export function prepareProseView(state) {
   if (state.field(suggestions, false)) return {};
@@ -137,27 +123,26 @@ export function prepareProseView(state) {
 }
 
 export function literalDocument(state) {
-  const omit = omitted(state);
-  return omit && !omit.empty ? omit.apply(state.doc) : state.doc;
+  const index = state.field(suggestions, false);
+  return index?.width ? ChangeSet.of([...headings(index)], state.doc.length).apply(state.doc) : state.doc;
 }
 
 export function sourcePosition(state, pos) {
-  return omitted(state)?.mapPos(pos) ?? pos;
+  return sourceOffset(state.field(suggestions, false), pos);
 }
 
 export function editorPosition(state, pos) {
-  const omit = omitted(state);
-  const clamped = Math.min(Math.max(0, Number(pos) || 0), omit?.newLength ?? state.doc.length);
-  return omit ? omit.invertedDesc.mapPos(clamped, 1) : clamped;
+  const index = state.field(suggestions, false);
+  const length = state.doc.length - (index?.width ?? 0);
+  return editorOffset(index, Math.min(Math.max(0, Number(pos) || 0), length));
 }
 
 export function storedText(state, from = 0, to = state.doc.length) {
-  const ranges = state.field(suggestions, false)?.ranges;
-  if (!ranges?.length) return exactText(state, from, to);
+  const index = state.field(suggestions, false);
+  if (!index?.width || from === to) return exactText(state, from, to);
   let start = from, text = "";
-  for (const range of ranges) {
-    if (range.from >= to) break;
-    if (range.to <= from) continue;
+  for (const range of headings(index, from, to)) {
+    if (range.from >= to || range.to <= from) continue;
     text += exactText(state, start, Math.max(start, range.from));
     start = Math.min(to, range.to);
   }
@@ -165,30 +150,43 @@ export function storedText(state, from = 0, to = state.doc.length) {
 }
 
 export function storedChanges(before, after, edits) {
-  const old = omitted(before), next = omitted(after);
-  let delta = old && !old.empty ? old.invert(before.doc).compose(edits) : edits;
-  if (next && !next.empty) delta = delta.compose(next);
+  // Only a marker that becomes authored (or is restored by undo) needs a
+  // synthetic insertion/deletion. All other markers only shift offsets.
+  const { removed, added } = changedHeadings(before.field(suggestions, false), after.field(suggestions, false));
+  const old = removed.length ? ChangeSet.of(removed, before.doc.length) : null;
+  const next = added.length ? ChangeSet.of(added, after.doc.length) : null;
+  let delta = old ? old.invert(before.doc).compose(edits) : edits;
+  if (next) delta = delta.compose(next);
   const result = [];
   function offset(pos) {
-    const at = editorPosition(before, pos);
-    return pos + fileOffset(before, at) - at;
+    const at = old ? old.invertedDesc.mapPos(pos, 1) : pos;
+    return sourcePosition(before, at) + fileOffset(before, at) - at;
   }
-  delta.iterChangedRanges((from, to, nextFrom, nextTo) => {
-    const insert = storedText(after, editorPosition(after, nextFrom), editorPosition(after, nextTo));
-    if (from !== to || insert) result.push({ from: offset(from), to: offset(to), insert });
+  delta.iterChangedRanges((a, b, c, d) => {
+    const from = offset(a), to = offset(b);
+    const insert = storedText(after, next ? next.invertedDesc.mapPos(c, 1) : c, next ? next.invertedDesc.mapPos(d, 1) : d);
+    if (from !== to || insert) result.push({ from, to, insert });
   });
   return result;
 }
 
 const hidden = Decoration.replace({});
-function hiddenMarkers(state) {
-  return Decoration.set((state.field(suggestions, false)?.ranges ?? []).map(({ from, to }) => hidden.range(from, to)));
-}
 const rawMarkers = StateField.define({
-  create: hiddenMarkers,
+  create(state) {
+    return Decoration.set([...headings(state.field(suggestions, false))].map(({ from, to }) => hidden.range(from, to)));
+  },
   update(value, tr) {
-    return tr.state.field(suggestions, false) === tr.startState.field(suggestions, false)
-      ? value : hiddenMarkers(tr.state);
+    const old = tr.startState.field(suggestions, false), next = tr.state.field(suggestions, false);
+    if (old === next) return value;
+    const { removed, added } = changedHeadings(old, next);
+    if (removed.length) {
+      const retired = new Set(removed.map(range => range.from));
+      value = value.update({
+        filterFrom: removed[0].from, filterTo: removed.at(-1).to, filter: from => !retired.has(from),
+      });
+    }
+    const mapped = value.map(tr.changes);
+    return added.length ? mapped.update({ add: added.map(({ from, to }) => hidden.range(from, to)) }) : mapped;
   },
   provide: field => [EditorView.decorations.from(field), EditorView.atomicRanges.of(view => view.state.field(field))],
 });
@@ -232,9 +230,13 @@ const removeHiddenFragments = EditorState.transactionFilter.of(tr => {
   if (!tr.docChanged) return tr;
   const literal = !!tr.startState.field(rawMarkers, false);
   const deletions = [];
-  for (const range of tr.startState.field(suggestions).ranges) {
-    const line = tr.startState.doc.lineAt(range.from);
-    if (!tr.changes.touchesRange(line.from, line.to)) continue;
+  const doc = tr.startState.doc, touched = new Map();
+  tr.changes.iterChangedRanges((a, b) => {
+    for (const marker of headings(tr.startState.field(suggestions), doc.lineAt(a).from, doc.lineAt(b).to)) {
+      touched.set(marker.id, marker);
+    }
+  });
+  for (const range of touched.values()) {
     const start = tr.changes.mapPos(range.from, 1);
     const joined = !editsHeading(tr, range) && tr.newDoc.lineAt(start).from !== start;
     if (!joined && (!literal || keepsSuggestion(tr, range))) continue;

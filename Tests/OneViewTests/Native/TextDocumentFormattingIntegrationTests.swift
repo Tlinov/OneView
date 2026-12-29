@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 @testable import OneView
+@testable import OneViewApplication
 import SwiftUI
 import Testing
 import WebKit
@@ -8,6 +9,106 @@ import WebKit
 @MainActor
 @Suite(.serialized)
 struct TextDocumentFormattingIntegrationTests {
+    @Test("Formatting, undo and redo preserve the exact separators on disk")
+    func mixedLineEndingsSurviveFormatting() async throws {
+        let original = "a\nb\r\nc\nd"
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).md")
+        try Data(original.utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let viewer = ViewerModel()
+        viewer.open(file)
+        defer { viewer.clearCommittedPresentation() }
+        await viewer.loadingTask?.value
+        let text = try #require(viewer.currentTextPresentation)
+        let document = try #require(text.document)
+        _ = try await MermaidDiagramIntegrationHarness.callAsync(
+            text.inputState, "return String(window.OneViewDocumentBridge.selectAll());"
+        )
+        text.applyFormatting(.bold)
+        let bold = "**\(original)**"
+        for (command, expected) in [("", bold), ("undo", original), ("redo", bold)] {
+            if !command.isEmpty {
+                let success = try await MermaidDiagramIntegrationHarness.callAsync(
+                    text.inputState, "return String(window.OneViewDocumentBridge.\(command)());"
+                )
+                #expect(success == "true")
+            }
+            try await waitUntil("formatting reaches Swift") { document.source == expected }
+            #expect(await document.flush())
+            #expect(try Data(contentsOf: file) == Data(expected.utf8))
+        }
+    }
+
+    @Test("A removed CRLF remains undoable after switching a plain text heading to reading mode")
+    func readingModePreservesDeletedSeparator() async throws {
+        let original = "TITLE\nbody\r\n"
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).txt")
+        try Data(original.utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let suite = "oneview-mode-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let viewer = ViewerModel(preferences: OneViewPreferences(defaults: defaults))
+        viewer.preferences.textViewMode = .source
+        viewer.open(file)
+        defer { viewer.clearCommittedPresentation() }
+        await viewer.loadingTask?.value
+        let text = try #require(viewer.currentTextPresentation)
+        let document = try #require(text.document)
+        _ = try await MermaidDiagramIntegrationHarness.callAsync(text.inputState, """
+        window.OneViewDocumentBridge.revealSource(11);
+        return String(document.execCommand('delete', false, null));
+        """)
+        try await waitUntil("remove CRLF") { document.source == "TITLE\nbody" }
+        viewer.toggleTextViewMode()
+        try await waitUntil("reading mode confirmed") {
+            text.viewMode == .automatic && viewer.preferences.textViewMode == .automatic
+        }
+        let restored = try await MermaidDiagramIntegrationHarness.callAsync(text.inputState, """
+        const editor = document.querySelector('.cm-editor[data-oneview-view=automatic]');
+        return String(!!editor && window.OneViewDocumentBridge.undo());
+        """)
+        #expect(restored == "true")
+        try await waitUntil("restore CRLF") { document.source == original }
+        #expect(await document.flush())
+        #expect(try Data(contentsOf: file) == Data(original.utf8))
+    }
+
+    @Test("Only the last confirmed reading mode updates the preference")
+    func rapidAndRejectedModeRequests() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).txt")
+        try Data("TITLE\nbody\r\n".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let suite = "oneview-mode-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let viewer = ViewerModel(preferences: OneViewPreferences(defaults: defaults))
+        viewer.preferences.textViewMode = .source
+        viewer.open(file)
+        defer { viewer.clearCommittedPresentation() }
+        await viewer.loadingTask?.value
+        let text = try #require(viewer.currentTextPresentation)
+        viewer.toggleTextViewMode()
+        #expect(viewer.preferences.textViewMode == .source)
+        viewer.toggleTextViewMode()
+        try await waitUntil("double toggle completes") { viewer.pendingTextMode == nil }
+        #expect(text.viewMode == .source)
+        #expect(viewer.preferences.textViewMode == .source)
+        let mounted = try await MermaidDiagramIntegrationHarness.callAsync(text.inputState, """
+        return document.querySelector('.cm-editor').dataset.oneviewView;
+        """)
+        #expect(mounted == "source")
+
+        let coordinator = text.surface.coordinator
+        let active = coordinator.activeDocumentID
+        defer { coordinator.activeDocumentID = active }
+        coordinator.activeDocumentID = UUID().uuidString
+        viewer.toggleTextViewMode()
+        try await waitUntil("bridge rejects stale document") { viewer.pendingTextMode == nil }
+        #expect(text.viewMode == .source)
+        #expect(viewer.preferences.textViewMode == .source)
+    }
+
     @Test("Native formatting command changes the exact Markdown source in the one editor")
     func nativeFormattingCommandUsesTheActiveBridgeDocument() async throws {
         let fixture = try await FormattingFixture(

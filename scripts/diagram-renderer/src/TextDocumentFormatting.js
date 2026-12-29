@@ -45,156 +45,93 @@ export function applyFormatting(editor, command, documentID) {
   };
 }
 
+// A line break in the editor is one logical character. Replacing the whole
+// selection would lose the file's individual CR, LF and CRLF separators.
 export function markdownFormattingTransaction(state, command) {
-  const selection = state.selection.main;
-  const original = state.doc.toString();
-  const formatted = formatMarkdownSelection(original, {
-    anchor: selection.anchor,
-    head: selection.head,
-  }, command);
-  if (!formatted.applied) return null;
-  return {
-    changes: minimalTextChange(original, formatted.source, state.lineBreak),
-    selection: formatted.selection,
-  };
-}
-
-export function minimalTextChange(previous, next, lineBreak = "\n") {
-  const limit = Math.min(previous.length, next.length);
-  let prefix = 0;
-  while (prefix < limit && previous.charCodeAt(prefix) === next.charCodeAt(prefix)) prefix += 1;
-  let suffix = 0;
-  while (
-    suffix < limit - prefix
-    && previous.charCodeAt(previous.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)
-  ) suffix += 1;
-  if (prefix === previous.length && prefix === next.length) return [];
-  const insert = next.slice(prefix, next.length - suffix);
-  return {
-    from: prefix,
-    to: previous.length - suffix,
-    insert: lineBreak === "\n" ? insert : insert.replaceAll("\n", lineBreak),
-  };
-}
-
-export function formatMarkdownSelection(source, rawSelection, command) {
-  if (typeof source !== "string" || !validSelection(rawSelection, source.length)) {
-    return unchanged(source, rawSelection);
-  }
-  const selection = {
-    anchor: rawSelection.anchor,
-    head: rawSelection.head,
-  };
+  const { doc } = state, selection = state.selection.main;
   const markers = inlineMarkers[command];
-  if (markers) return formatInline(source, selection, markers[0], markers[1]);
-  if (command === "code-block") return formatCodeBlock(source, selection);
-  if (lineCommands.has(command)) return formatLines(source, selection, command);
-  return unchanged(source, selection);
+  if (markers) return formatInline(doc, selection, ...markers);
+  const first = doc.lineAt(selection.from);
+  const last = doc.lineAt(selection.to > selection.from ? selection.to - 1 : selection.to);
+  if (command === "code-block") return formatCodeBlock(state, first, last, selection);
+  if (lineCommands.has(command)) return formatLines(state, first, last, selection, command);
+  return null;
 }
 
-function formatInline(source, selection, open, close) {
-  const forward = selection.anchor <= selection.head;
-  const from = Math.min(selection.anchor, selection.head);
-  const to = Math.max(selection.anchor, selection.head);
-  const selected = source.slice(from, to);
-  const hasOuterMarkers = hasMatchingOuterMarkers(source, from, to, open, close);
-
-  if (hasOuterMarkers) {
-    const next = source.slice(0, from - open.length)
-      + selected
-      + source.slice(to + close.length);
-    return changed(next, orientedSelection(
-      forward,
-      from - open.length,
-      to - open.length,
-    ));
+function formatInline(doc, { from, to, anchor, head }, open, close) {
+  const forward = anchor <= head;
+  if (hasMatchingOuterMarkers(doc, from, to, open, close)) {
+    return {
+      changes: [{ from: from - open.length, to: from }, { from: to, to: to + close.length }],
+      selection: orientedSelection(forward, from - open.length, to - open.length),
+    };
   }
-
-  if (selected.length >= open.length + close.length
-      && selected.startsWith(open)
-      && selected.endsWith(close)) {
-    const inner = selected.slice(open.length, selected.length - close.length);
-    const next = source.slice(0, from) + inner + source.slice(to);
-    return changed(next, orientedSelection(forward, from, from + inner.length));
+  if (to - from >= open.length + close.length
+      && doc.sliceString(from, from + open.length) === open
+      && doc.sliceString(to - close.length, to) === close) {
+    return {
+      changes: [{ from, to: from + open.length }, { from: to - close.length, to }],
+      selection: orientedSelection(forward, from, to - open.length - close.length),
+    };
   }
-
-  const next = source.slice(0, from) + open + selected + close + source.slice(to);
-  const innerFrom = from + open.length;
-  const innerTo = innerFrom + selected.length;
-  return changed(next, orientedSelection(forward, innerFrom, innerTo));
+  return {
+    changes: [{ from, insert: open }, { from: to, insert: close }],
+    selection: orientedSelection(forward, from + open.length, to + open.length),
+  };
 }
 
-function hasMatchingOuterMarkers(source, from, to, open, close) {
-  if (from < open.length
-      || source.slice(from - open.length, from) !== open
-      || source.slice(to, to + close.length) !== close) {
-    return false;
-  }
-  if (open !== "*" || close !== "*") return true;
-  const leftRun = repeatedMarkerCount(source, from - 1, -1, "*");
-  const rightRun = repeatedMarkerCount(source, to, 1, "*");
-  return leftRun !== 2 && rightRun !== 2;
+function hasMatchingOuterMarkers(doc, from, to, open, close) {
+  if (from < open.length || to + close.length > doc.length
+      || doc.sliceString(from - open.length, from) !== open
+      || doc.sliceString(to, to + close.length) !== close) return false;
+  if (open !== "*") return true;
+  // A pair of asterisks on either side belongs to bold, not italic.
+  const left = doc.sliceString(Math.max(0, from - 3), from);
+  const right = doc.sliceString(to, Math.min(doc.length, to + 3));
+  return !/(?:^|[^*])\*\*$/u.test(left) && !/^\*\*(?:[^*]|$)/u.test(right);
 }
 
-function repeatedMarkerCount(source, start, direction, marker) {
-  let count = 0;
-  for (let index = start; source[index] === marker; index += direction) count += 1;
-  return count;
+function formatCodeBlock(state, first, last, { anchor, head }) {
+  const from = first.from, to = last.to;
+  if (last.number >= first.number + 2 && first.text.startsWith("```") && last.text === "```") {
+    const start = first.to + 1, end = last.from - 1;
+    const map = position => from + Math.max(0, Math.min(end, position) - start);
+    return {
+      changes: [{ from, to: start }, { from: end, to }],
+      selection: { anchor: map(anchor), head: map(head) },
+    };
+  }
+  const opening = "```" + state.lineBreak, closing = state.lineBreak + "```";
+  if (anchor === head && !first.text.trim()) {
+    return {
+      changes: { from, to, insert: opening + closing },
+      selection: { anchor: from + 4, head: from + 4 },
+    };
+  }
+  return {
+    changes: [{ from, insert: opening }, { from: to, insert: closing }],
+    selection: { anchor: anchor + 4, head: head + 4 },
+  };
 }
 
-function formatCodeBlock(source, selection) {
-  const forward = selection.anchor <= selection.head;
-  const bounds = selectedLineBounds(source, selection);
-  const block = source.slice(bounds.start, bounds.end);
-  const fenced = block.match(/^```[^\n]*\n([\s\S]*)\n```$/u);
-  if (fenced) {
-    const inner = fenced[1];
-    const openingLength = block.indexOf("\n") + 1;
-    const next = source.slice(0, bounds.start) + inner + source.slice(bounds.end);
-    const from = clamp(Math.min(selection.anchor, selection.head) - openingLength, 0, inner.length)
-      + bounds.start;
-    const to = clamp(Math.max(selection.anchor, selection.head) - openingLength, 0, inner.length)
-      + bounds.start;
-    return changed(next, orientedSelection(forward, from, to));
+function formatLines(state, first, last, { anchor, head }, command) {
+  const lines = Array.from(state.doc.iterLines(first.number, last.number + 1));
+  const active = lines.filter(line => line.trim().length);
+  const remove = active.length > 0 && active.every(line => lineHasTarget(line, command));
+  let ordinal = 1, offset = first.from;
+  const edits = [];
+  for (const line of lines) {
+    const { indent, removed, inserted } = transformLine(line, command, remove, ordinal);
+    if (removed !== inserted) {
+      const from = offset + indent.length;
+      edits.push({ from, to: from + removed.length, insert: inserted });
+    }
+    if (line.trim().length) ordinal++;
+    offset += line.length + 1;
   }
-
-  if (selection.anchor === selection.head && block.trim().length === 0) {
-    const insertion = "```\n\n```";
-    const next = source.slice(0, bounds.start) + insertion + source.slice(bounds.end);
-    const cursor = bounds.start + 4;
-    return changed(next, { anchor: cursor, head: cursor });
-  }
-
-  const opening = "```\n";
-  const closing = "\n```";
-  const next = source.slice(0, bounds.start) + opening + block + closing + source.slice(bounds.end);
-  const from = Math.min(selection.anchor, selection.head) + opening.length;
-  const to = Math.max(selection.anchor, selection.head) + opening.length;
-  return changed(next, orientedSelection(forward, from, to));
-}
-
-function formatLines(source, selection, command) {
-  const bounds = selectedLineBounds(source, selection);
-  const lines = source.slice(bounds.start, bounds.end).split("\n");
-  const activeLines = lines.filter((line) => line.trim().length > 0);
-  const removesTarget = activeLines.length > 0 && activeLines.every((line) => lineHasTarget(line, command));
-  let ordinal = 1;
-  const transformations = lines.map((line) => {
-    const transformed = transformLine(line, command, removesTarget, ordinal);
-    if (line.trim().length > 0) ordinal += 1;
-    return transformed;
-  });
-  const nextBlock = transformations.map((item) => item.text).join("\n");
-  const next = source.slice(0, bounds.start) + nextBlock + source.slice(bounds.end);
-  const map = (position) => bounds.start + mapBlockOffset(
-    source.slice(bounds.start, bounds.end),
-    transformations,
-    clamp(position - bounds.start, 0, bounds.end - bounds.start),
-  );
-  return changed(next, {
-    anchor: map(selection.anchor),
-    head: map(selection.head),
-  });
+  const changes = state.changes(edits);
+  const map = pos => changes.mapPos(Math.min(pos, last.to), 1);
+  return { changes, selection: { anchor: map(anchor), head: map(head) } };
 }
 
 function transformLine(line, command, removesTarget, ordinal) {
@@ -219,12 +156,7 @@ function transformLine(line, command, removesTarget, ordinal) {
     }
   }
 
-  const text = indent + inserted + body.slice(removed.length);
-  return {
-    text,
-    oldPrefixLength: indent.length + removed.length,
-    newPrefixLength: indent.length + inserted.length,
-  };
+  return { indent, removed, inserted };
 }
 
 function lineHasTarget(line, command) {
@@ -258,61 +190,6 @@ function switchListPrefix(command, ordinal) {
   }
 }
 
-function selectedLineBounds(source, selection) {
-  const from = Math.min(selection.anchor, selection.head);
-  const to = Math.max(selection.anchor, selection.head);
-  const start = source.lastIndexOf("\n", Math.max(0, from - 1)) + 1;
-  const effectiveEnd = to > from && source[to - 1] === "\n" ? to - 1 : to;
-  const nextBreak = source.indexOf("\n", effectiveEnd);
-  return {
-    start,
-    end: nextBreak < 0 ? source.length : nextBreak,
-  };
-}
-
-function mapBlockOffset(originalBlock, transformations, offset) {
-  const originalLines = originalBlock.split("\n");
-  let oldStart = 0;
-  let newStart = 0;
-  for (let index = 0; index < originalLines.length; index += 1) {
-    const oldLine = originalLines[index];
-    const item = transformations[index];
-    const oldEnd = oldStart + oldLine.length;
-    if (offset <= oldEnd || index === originalLines.length - 1) {
-      const column = clamp(offset - oldStart, 0, oldLine.length);
-      const mappedColumn = column <= item.oldPrefixLength
-        ? item.newPrefixLength
-        : column + item.newPrefixLength - item.oldPrefixLength;
-      return newStart + clamp(mappedColumn, 0, item.text.length);
-    }
-    oldStart = oldEnd + 1;
-    newStart += item.text.length + 1;
-  }
-  return newStart;
-}
-
-function validSelection(selection, sourceLength) {
-  return selection
-    && Number.isSafeInteger(selection.anchor)
-    && Number.isSafeInteger(selection.head)
-    && selection.anchor >= 0
-    && selection.head >= 0
-    && selection.anchor <= sourceLength
-    && selection.head <= sourceLength;
-}
-
 function orientedSelection(forward, from, to) {
   return forward ? { anchor: from, head: to } : { anchor: to, head: from };
-}
-
-function changed(source, selection) {
-  return { applied: true, source, selection };
-}
-
-function unchanged(source, selection) {
-  return { applied: false, source, selection };
-}
-
-function clamp(value, minimum, maximum) {
-  return Math.max(minimum, Math.min(maximum, value));
 }

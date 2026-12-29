@@ -11,6 +11,7 @@ function scan(doc, from, to, result) {
   let offset = first.from;
   for (const text of doc.iterLines(first.number, doc.lineAt(to).number + 1)) {
     if (display.test(text)) result.math.push(marker.range(offset, offset + text.length));
+    if (text.includes("|") && text.includes("-")) result.tables.push(marker.range(offset, offset + text.length));
     if (diagram.test(text)) result.diagrams.push(marker.range(offset, offset + text.length));
     offset += text.length + 1;
   }
@@ -18,14 +19,14 @@ function scan(doc, from, to, result) {
 
 export const previewMarkers = StateField.define({
   create({ doc }) {
-    const found = { math: [], diagrams: [] };
+    const found = { math: [], diagrams: [], tables: [] };
     scan(doc, 0, doc.length, found);
-    return { math: RangeSet.of(found.math), diagrams: RangeSet.of(found.diagrams) };
+    return { math: RangeSet.of(found.math), diagrams: RangeSet.of(found.diagrams), tables: RangeSet.of(found.tables) };
   },
   update(previous, tr) {
     if (!tr.docChanged) return previous;
     const doc = tr.newDoc;
-    const additions = { math: [], diagrams: [] };
+    const additions = { math: [], diagrams: [], tables: [] };
     const touched = [];
     tr.changes.iterChangedRanges((_a, _b, start, end) => {
       const from = doc.lineAt(start).from, to = doc.lineAt(end).to;
@@ -42,7 +43,11 @@ export const previewMarkers = StateField.define({
       }
       return add.length ? ranges.update({ add }) : ranges;
     }
-    return { math: update(previous.math, additions.math), diagrams: update(previous.diagrams, additions.diagrams) };
+    return {
+      math: update(previous.math, additions.math),
+      diagrams: update(previous.diagrams, additions.diagrams),
+      tables: update(previous.tables, additions.tables),
+    };
   },
 });
 

@@ -1,15 +1,20 @@
+import assert from 'node:assert/strict'
 import { EditorState } from '@codemirror/state'
 import { history, undo, redo } from '@codemirror/commands'
 import { documentText, exactText, fileOffset } from './src/TextDocumentLineEndings.js'
-import { formatMarkdownSelection, minimalTextChange } from './src/TextDocumentFormatting.js'
+import { markdownFormattingTransaction } from './src/TextDocumentFormatting.js'
+import { storedChanges } from './src/TextDocumentProse.js'
 
 export function verifyFormattingCommands() {
   verifyMixedLineEndings()
-  const selected = (source, from, to, command) => formatMarkdownSelection(
-    source,
-    { anchor: from, head: to },
-    command,
-  )
+  const selected = (source, anchor, head, command) => {
+    const state = EditorState.create({ ...documentText(source), selection: { anchor, head } })
+    const format = markdownFormattingTransaction(state, command)
+    if (!format) return { applied: false, source }
+    const tr = state.update(format)
+    return { applied: true, source: exactText(tr.state), selection: tr.state.selection.main,
+      edits: storedChanges(state, tr.state, tr.changes) }
+  }
   const inlineCases = [
     ['bold', '**Alpha**'],
     ['italic', '*Alpha*'],
@@ -71,16 +76,34 @@ export function verifyFormattingCommands() {
   requireValue(!unknown.applied && unknown.source === 'Alpha',
     'unknown formatting command mutated source')
 
-  const diff = minimalTextChange('Header\nAlpha\nFooter', 'Header\n**Alpha**\nFooter', '\r\n')
-  requireValue(
-    diff.from === 7 && diff.to === 12 && diff.insert === '**Alpha**',
-    'minimalTextChange did not isolate the formatted span',
-  )
-  const multilineDiff = minimalTextChange('One\nTwo', '1. One\n2. Two', '\r\n')
-  requireValue(
-    multilineDiff.from === 0 && multilineDiff.to === 4 && multilineDiff.insert === '1. One\r\n2. ',
-    'minimalTextChange did not preserve configured CRLF line breaks',
-  )
+  assert.deepEqual(selected('Header\r\nAlpha\r\nFooter', 7, 12, 'bold').edits,
+    [{ from: 8, to: 8, insert: '**' }, { from: 13, to: 13, insert: '**' }])
+  assert.deepEqual(selected('One\r\nTwo', 0, 7, 'ordered-list').edits,
+    [{ from: 0, to: 0, insert: '1. ' }, { from: 5, to: 5, insert: '2. ' }])
+  for (const [command, expected] of [
+    ['bold', '**a\nb\r\nc\rd**'],
+    ['code-block', '```\na\nb\r\nc\rd\n```'],
+    ['blockquote', '> a\n> b\r\n> c\r> d'],
+    ['ordered-list', '1. a\n2. b\r\n3. c\r4. d'],
+  ]) {
+    const original = 'a\nb\r\nc\rd'
+    const { doc, extensions } = documentText(original)
+    let state = EditorState.create({ doc, extensions: [extensions, history()], selection: { anchor: doc.length, head: 0 } })
+    let file = original
+    const target = { get state() { return state }, dispatch(tr) {
+      for (const { from, to, insert } of storedChanges(state, tr.state, tr.changes).reverse()) {
+        file = file.slice(0, from) + insert + file.slice(to)
+      }
+      state = tr.state
+      assert.equal(file, exactText(state))
+    } }
+    target.dispatch(state.update(markdownFormattingTransaction(state, command)))
+    assert.equal(file, expected)
+    assert.ok(undo(target))
+    assert.equal(file, original)
+    assert.ok(redo(target))
+    assert.equal(file, expected)
+  }
 }
 
 function requireValue(condition, message) {

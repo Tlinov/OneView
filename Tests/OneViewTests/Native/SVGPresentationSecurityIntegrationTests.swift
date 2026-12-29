@@ -149,20 +149,33 @@ extension SVGPresentationIntegrationTests {
     }
 
     @MainActor
-    @Test(arguments: [false, true])
-    func firstFrameReusesOnlyAReportedDocumentPaint(hasPaint: Bool) async throws {
+    @Test(arguments: [(false, 320, 1.0), (true, 320, 1.0), (true, 160, 1.0), (true, 320, 2.0)])
+    func firstFrameReusesOnlyMatchingDocumentPaint(hasPaint: Bool, rootWidth: Int, reportedScale: Double) async throws {
         let fixture = try StaticStyledSVGFixture()
         defer { fixture.cleanUp() }
         var snapshotCount = 0
+        var frameCount = 0
         let probe = WebKitFrameProbe(
             snapshotStarter: { webView, _, completion in
                 snapshotCount += 1
                 completion(.success(NSImage(size: webView.bounds.size)))
             },
-            javaScriptStarter: { _, _, completion in
+            javaScriptStarter: { webView, _, completion in
+                var state: [String: Any] = ["ready": true, "hasAnimation": false, "hasInteraction": false]
+                if hasPaint {
+                    state["paintedViewport"] = [
+                        "width": webView.bounds.width, "height": webView.bounds.height,
+                        "scale": reportedScale,
+                        "rootWidth": rootWidth, "rootHeight": 180,
+                    ]
+                }
+                completion(.success(state))
+            },
+            asyncJavaScriptStarter: { webView, _, _, completion in
+                frameCount += 1
                 completion(.success([
-                    "ready": true, "hasAnimation": false, "hasInteraction": false,
-                    "hasLoadedContentPaint": hasPaint,
+                    "width": webView.bounds.width, "height": webView.bounds.height,
+                    "rootWidth": 320, "rootHeight": 180, "scale": webView.magnification,
                 ]))
             }
         )
@@ -185,7 +198,9 @@ extension SVGPresentationIntegrationTests {
         let started = clock.now
 
         try await presentation.prepare()
-        #expect(snapshotCount == (hasPaint ? 0 : 1))
+        let additionalFrames = hasPaint && rootWidth == 320 && reportedScale == 1 ? 0 : 1
+        #expect(snapshotCount == additionalFrames)
+        #expect(frameCount == additionalFrames)
         #expect(presentation.canvasView.subviews.compactMap { $0 as? NSImageView }.isEmpty)
         #expect(started.duration(to: clock.now) < .seconds(3))
     }

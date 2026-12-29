@@ -1,11 +1,50 @@
 import AppKit
 @preconcurrency import WebKit
 
-struct WebKitViewportFrameReceipt {
+struct WebKitViewportFrameReceipt: Equatable {
     let width: CGFloat
     let height: CGFloat
+    let scale: CGFloat
     let rootWidth: CGFloat
     let rootHeight: CGFloat
+
+    var viewportSize: CGSize {
+        CGSize(width: width, height: height)
+    }
+
+    var rootSize: CGSize {
+        CGSize(width: rootWidth, height: rootHeight)
+    }
+
+    /// Read both sizes in the same JavaScript turn as the paint observation.
+    static let captureScript = """
+    (() => {
+      const viewport = window.visualViewport;
+      const root = getComputedStyle(document.documentElement);
+      return {
+        width: viewport?.width ?? window.innerWidth,
+        height: viewport?.height ?? window.innerHeight,
+        scale: viewport?.scale ?? 1,
+        rootWidth: parseFloat(root.width),
+        rootHeight: parseFloat(root.height)
+      };
+    })()
+    """
+
+    init?(_ value: Any?) {
+        guard let payload = value as? [String: Any],
+              let width = payload["width"] as? NSNumber,
+              let height = payload["height"] as? NSNumber,
+              let scale = payload["scale"] as? NSNumber,
+              let rootWidth = payload["rootWidth"] as? NSNumber,
+              let rootHeight = payload["rootHeight"] as? NSNumber
+        else { return nil }
+        self.width = CGFloat(width.doubleValue)
+        self.height = CGFloat(height.doubleValue)
+        self.scale = CGFloat(scale.doubleValue)
+        self.rootWidth = CGFloat(rootWidth.doubleValue)
+        self.rootHeight = CGFloat(rootHeight.doubleValue)
+    }
 }
 
 struct WebKitTextDocumentFrameReceipt: Equatable {
@@ -35,42 +74,46 @@ extension WebKitFrameProbe {
         didPaint?(image)
     }
 
+    /// The snapshot after screen updates proves the paint. A hidden document
+    /// can report its identity or computed layout even with its display link stopped.
+    private func frameReceipt(
+        _ read: String, in webView: WKWebView, timeout: Duration
+    ) async throws -> Any? {
+        try await callAsyncJavaScript(
+            """
+            const read = () => { \(read) };
+            if (document.hidden) return read();
+            await new Promise(resolve => {
+              const capture = () => { clearTimeout(fallback); resolve(); };
+              const frameRequest = requestAnimationFrame(capture);
+              const fallback = setTimeout(() => {
+                cancelAnimationFrame(frameRequest);
+                resolve();
+              }, 50);
+            });
+            return read();
+            """,
+            in: webView, timeout: timeout
+        )
+    }
+
     func animationFrameTextDocumentReceipt(
         in webView: WKWebView,
         timeout: Duration
     ) async throws -> WebKitTextDocumentFrameReceipt {
-        // A hidden pending WebView can pause its display link. The short timer
-        // keeps the identity receipt live; the paired snapshot remains the
-        // compositor proof for the same document and generation.
-        let value = try await callAsyncJavaScript(
+        let value = try await frameReceipt(
             """
-            return await new Promise((resolve, reject) => {
-              let finished = false;
-              const capture = () => {
-                if (finished) return;
-                finished = true;
-                const bridge = window.OneViewDocumentBridge;
-                if (!bridge || typeof bridge.inspect !== 'function') {
-                  reject(Object.assign(new Error('Text bridge unavailable'), {
-                    code: 'bridge_unavailable'
-                  }));
-                  return;
-                }
-                const state = bridge.inspect();
-                resolve({
-                  visibleDocumentID: state.visibleDocumentID || '',
-                  visibleGeneration: state.visibleGeneration || 0
-                });
-              };
-              const frameRequest = requestAnimationFrame(capture);
-              setTimeout(() => {
-                cancelAnimationFrame(frameRequest);
-                capture();
-              }, 50);
-            });
+            const bridge = window.OneViewDocumentBridge;
+            if (!bridge || typeof bridge.inspect !== 'function') {
+              throw Object.assign(new Error('Text bridge unavailable'), { code: 'bridge_unavailable' });
+            }
+            const state = bridge.inspect();
+            return {
+              visibleDocumentID: state.visibleDocumentID || '',
+              visibleGeneration: state.visibleGeneration || 0
+            };
             """,
-            in: webView,
-            timeout: timeout
+            in: webView, timeout: timeout
         )
         guard let payload = value as? [String: Any],
               let visibleDocumentID = payload["visibleDocumentID"] as? String,
@@ -86,46 +129,12 @@ extension WebKitFrameProbe {
         in webView: WKWebView,
         timeout: Duration
     ) async throws -> WebKitViewportFrameReceipt {
-        // WebKit may suspend rAF for an occluded pending surface. The one timer
-        // boundary keeps that receipt live; the paired snapshot remains the
-        // proof that the compositor actually produced the requested frame.
-        let value = try await callAsyncJavaScript(
-            """
-            return await new Promise(resolve => {
-              let finished = false;
-              const capture = () => {
-                if (finished) return;
-                finished = true;
-                const viewport = window.visualViewport;
-                const root = getComputedStyle(document.documentElement);
-                resolve({
-                  width: viewport?.width ?? window.innerWidth,
-                  height: viewport?.height ?? window.innerHeight,
-                  rootWidth: parseFloat(root.width),
-                  rootHeight: parseFloat(root.height)
-                });
-              };
-              const frameRequest = requestAnimationFrame(capture);
-              setTimeout(() => {
-                cancelAnimationFrame(frameRequest);
-                capture();
-              }, 50);
-            });
-            """,
-            in: webView,
-            timeout: timeout
+        let value = try await frameReceipt(
+            "return \(WebKitViewportFrameReceipt.captureScript);", in: webView, timeout: timeout
         )
-        guard let payload = value as? [String: Any],
-              let width = payload["width"] as? NSNumber,
-              let height = payload["height"] as? NSNumber,
-              let rootWidth = payload["rootWidth"] as? NSNumber,
-              let rootHeight = payload["rootHeight"] as? NSNumber
-        else { throw PresentationPreparationError.renderingFailed }
-        return WebKitViewportFrameReceipt(
-            width: CGFloat(width.doubleValue),
-            height: CGFloat(height.doubleValue),
-            rootWidth: CGFloat(rootWidth.doubleValue),
-            rootHeight: CGFloat(rootHeight.doubleValue)
-        )
+        guard let receipt = WebKitViewportFrameReceipt(value) else {
+            throw PresentationPreparationError.renderingFailed
+        }
+        return receipt
     }
 }

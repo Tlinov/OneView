@@ -16,6 +16,8 @@ final class SVGCanvasView: NSView {
     let inputSurface = CanvasImageView()
     private let webView: WKWebView
     let staticDrawing = SVGStaticDrawingSurface()
+    let frameProbe: WebKitFrameProbe
+    let documentReadyTimeout: Duration
     private var fittedDrawingScale: CGFloat?
     private(set) var requiresAuthoredVector = false
     private(set) var viewportRevision: UInt64 = 0
@@ -25,6 +27,7 @@ final class SVGCanvasView: NSView {
     }
 
     var confirmWindowFrame: WindowFrameConfirmation?
+    var authoredDrawingFailed: (@MainActor (Error) -> Void)?
     private(set) var intendedMagnification: CGFloat = 1
     private(set) var presentsInteractiveDocument = false
     private var interactionMonitor: Any?
@@ -32,8 +35,13 @@ final class SVGCanvasView: NSView {
     private var interactiveMouseDidDrag = false
     private var interactiveSingleClickTask: Task<Void, Never>?
 
-    init(webView: WKWebView) {
+    init(
+        webView: WKWebView, frameProbe: WebKitFrameProbe = WebKitFrameProbe(),
+        policy: SVGReadinessPolicy = .production
+    ) {
         self.webView = webView
+        self.frameProbe = frameProbe
+        documentReadyTimeout = policy.documentReadyTimeout
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
@@ -83,7 +91,7 @@ final class SVGCanvasView: NSView {
     /// Canvas geometry and the remote renderer viewport are one synchronous
     /// value. Relying on a later AppKit autoresizing pass leaves WKWebView one
     /// gesture packet behind and exposes the previous surface at the edges.
-    private func synchronizeNativeSurfaceGeometry() {
+    private func synchronizeNativeSurfaceGeometry(restoringDocument: Bool = false) {
         // WebKit sends integer-point view sizes to its remote process. Rounding
         // down a fractional canvas cuts off rendered pixels on Retina displays.
         // The canvas is the exact visible clip; only the native drawable extent
@@ -92,7 +100,7 @@ final class SVGCanvasView: NSView {
             origin: bounds.origin,
             size: CGSize(width: ceil(bounds.width), height: ceil(bounds.height))
         )
-        if !staticDrawing.presentsZoom, webView.frame != drawable {
+        if restoringDocument || !staticDrawing.presentsZoom, webView.frame != drawable {
             webView.frame = drawable
             webView.layoutSubtreeIfNeeded()
         }
@@ -122,6 +130,28 @@ final class SVGCanvasView: NSView {
 
     func showOpeningImage(_ image: CGImage) {
         staticDrawing.showOpening(image, in: self)
+    }
+
+    /// Region rendering leaves WebKit at its fitted size. Rebuild both parts of
+    /// the zoom behind the cover, then prove the visible region before exposing it.
+    func confirmAuthoredDrawing(in visible: CGRect) async throws {
+        guard let confirmWindowFrame else { throw CancellationError() }
+        let revision = viewportRevision
+        let scale = intendedMagnification
+        _ = try await frameProbe.evaluateJavaScript(
+            SVGOpeningImage.restoreAuthoredDrawing, in: webView,
+            timeout: documentReadyTimeout
+        )
+        try Task.checkCancellation()
+        guard revision == viewportRevision else { throw CancellationError() }
+        synchronizeNativeSurfaceGeometry(restoringDocument: true)
+        webView.setMagnification(scale, centeredAt: .zero)
+        try await confirmWindowFrame(.init(rendererSize: bounds.size, documentRect: visible))
+        try Task.checkCancellation()
+        guard revision == viewportRevision else { throw CancellationError() }
+        guard abs(webView.magnification - scale) <= max(0.000_001, scale * 0.000_001) else {
+            throw PresentationPreparationError.renderingFailed
+        }
     }
 
     func revealCurrentOpeningFrame(confirm: (UInt64) async throws -> Void) async throws {

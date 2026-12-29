@@ -73,8 +73,9 @@ package final class SVGPresentationController: NSObject, ObservableObject {
             source: source,
             hasCachedOpeningImage: openingImage != nil
         )
-        canvasView = SVGCanvasView(webView: webView)
+        canvasView = SVGCanvasView(webView: webView, frameProbe: frameProbe, policy: readinessPolicy)
         super.init()
+        canvasView.authoredDrawingFailed = { [weak self] error in self?.reportTerminalSessionFailure(error) }
         if source.usesOpeningImage { canvasView.staticDrawing.resourceHandler = resourceHandler }
         if let openingImage { canvasView.showOpeningImage(openingImage) }
 
@@ -239,10 +240,7 @@ package final class SVGPresentationController: NSObject, ObservableObject {
 private extension SVGPresentationController {
     private func loadUntilReady() async throws {
         let signposter = PresentationInstrumentation.signposter
-        let interval = signposter.beginInterval(
-            "PrepareSurface",
-            id: signposter.makeSignpostID()
-        )
+        let interval = signposter.beginInterval("PrepareSurface", id: signposter.makeSignpostID())
         defer { signposter.endInterval("PrepareSurface", interval) }
 
         try Task.checkCancellation()
@@ -288,17 +286,18 @@ private extension SVGPresentationController {
             isPlaying: isPlaying,
             deadline: documentReadyDeadline
         )
-        let alreadyPainted = state.hasLoadedContentPaint && preservedViewport
+        let reusePaint = preservedViewport && !source.usesOpeningImage
             && !state.hasAnimation && !state.hasInteraction && !source.hasAuthoredScript
         try await canvasView.revealCurrentOpeningFrame { revision in
             // The complete native drawing already covers the window. Its refinement paints
             // the latest visible rectangle directly from this document after navigation.
+            try documentReadyDeadline.check()
             if canvasView.staticDrawing.presentsZoom { return }
             let bounds = canvasView.bounds
             try await proveWindowFrame(
                 ImageCanvasWindowFrameRequest(rendererSize: bounds.size, documentRect: bounds),
-                deadline: readinessPolicy.documentReadyDeadline(using: readinessClock),
-                alreadyPainted: alreadyPainted && revision == stagedRevision,
+                deadline: documentReadyDeadline,
+                paintedViewport: reusePaint && revision == stagedRevision ? state.paintedViewport : nil,
                 needsZoomPreview: openingCacheKey != nil && !canvasView.staticDrawing.hasPreview
             )
         }
@@ -319,7 +318,7 @@ private extension SVGPresentationController {
     func proveWindowFrame(
         _ request: ImageCanvasWindowFrameRequest,
         deadline: PresentationReadinessDeadline,
-        alreadyPainted: Bool = false,
+        paintedViewport: WebKitViewportFrameReceipt? = nil,
         needsZoomPreview: Bool = false
     ) async throws {
         guard !isInvalidated,
@@ -327,41 +326,42 @@ private extension SVGPresentationController {
               dimensionsMatch(canvasView.nativeSurfaceGeometry.visibleFrame.size, request.rendererSize)
         else { throw PresentationPreparationError.renderingFailed }
 
-        async let receipt = frameProbe.animationFrameViewportReceipt(
-            in: webView,
-            timeout: deadline.remaining()
-        )
+        try deadline.check()
+        try Task.checkCancellation()
+        if let paintedViewport, !needsZoomPreview, matchesViewport(paintedViewport) {
+            return
+        }
+
+        let revision = canvasView.viewportRevision
+        async let receipt = frameProbe.animationFrameViewportReceipt(in: webView, timeout: deadline.remaining())
+        var rect = webView.convert(request.documentRect, from: canvasView).intersection(webView.bounds)
+        if rect.isEmpty { rect = webView.bounds }
         var zoomPreview: NSImage?
-        if !alreadyPainted || needsZoomPreview {
-            var rect = webView.convert(request.documentRect, from: canvasView).intersection(webView.bounds)
-            if rect.isEmpty { rect = webView.bounds }
-            try await frameProbe.confirmCompositorFrame(
-                in: webView, rect: rect, timeout: deadline.remaining()
-            ) { image in
-                if needsZoomPreview { zoomPreview = image }
-            }
+        try await frameProbe.confirmCompositorFrame(
+            in: webView, rect: rect, timeout: deadline.remaining()
+        ) { image in
+            if needsZoomPreview { zoomPreview = image }
         }
         let metrics = try await receipt
         try deadline.check()
         try Task.checkCancellation()
-        guard dimensionsMatch(canvasView.nativeSurfaceGeometry.visibleFrame.size, request.rendererSize) else {
-            throw PresentationPreparationError.renderingFailed
-        }
+        guard !isInvalidated, revision == canvasView.viewportRevision else { throw CancellationError() }
+        guard dimensionsMatch(canvasView.nativeSurfaceGeometry.visibleFrame.size, request.rendererSize),
+              matchesViewport(metrics)
+        else { throw PresentationPreparationError.renderingFailed }
+        if let zoomPreview { canvasView.staticDrawing.remember(zoomPreview) }
+    }
+
+    private func matchesViewport(_ metrics: WebKitViewportFrameReceipt) -> Bool {
         let magnification = max(webView.magnification, 0.001)
         let expectedViewport = CGSize(
             width: webView.bounds.width / magnification,
             height: webView.bounds.height / magnification
         )
-        guard dimensionsMatch(
-            CGSize(width: metrics.width, height: metrics.height),
-            expectedViewport,
-            magnification: magnification
-        ), dimensionsMatch(
-            CGSize(width: metrics.rootWidth, height: metrics.rootHeight),
-            source.sourceGeometry.naturalPointSize(backingScale: 1),
-            magnification: magnification
-        ) else { throw PresentationPreparationError.renderingFailed }
-        if let zoomPreview { canvasView.staticDrawing.remember(zoomPreview) }
+        let rootSize = source.sourceGeometry.naturalPointSize(backingScale: 1)
+        return abs(metrics.scale - magnification) < 0.0001 * magnification
+            && dimensionsMatch(metrics.viewportSize, expectedViewport, magnification: magnification)
+            && dimensionsMatch(metrics.rootSize, rootSize, magnification: magnification)
     }
 
     func dimensionsMatch(
@@ -419,6 +419,7 @@ package extension SVGPresentationController {
     func webViewWebContentProcessDidTerminate(_: WKWebView) {
         navigationReceipt?.failForWebContentTermination()
         guard isPrepared, !isInvalidated else { return }
+        canvasView.staticDrawing.documentWillLoad()
         isPrepared = false
         preparationTask = nil
         recoveryRevision &+= 1

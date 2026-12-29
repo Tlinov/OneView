@@ -107,7 +107,7 @@ extension SVGPresentationIntegrationTests {
     }
 
     @MainActor
-    private func expectDisplayedStripes(in canvas: SVGCanvasView, window: NSWindow) async throws {
+    func expectDisplayedStripes(in canvas: SVGCanvasView, window: NSWindow) async throws {
         try await waitUntil("the displayed image resolves the authored stripes at the latest scale") {
             guard let view = canvas.subviews.compactMap({ $0 as? NSImageView }).first,
                   view.frame == canvas.visibleRect.intersection(canvas.bounds),
@@ -125,7 +125,7 @@ extension SVGPresentationIntegrationTests {
         }
     }
 
-    private func stripedSVG(at file: URL) throws -> SVGPreparedSource {
+    func stripedSVG(at file: URL) throws -> SVGPreparedSource {
         let drawing = """
         <svg xmlns="http://www.w3.org/2000/svg" width="640" height="480">
           <defs><filter id="texture"><feTurbulence baseFrequency=".1"/></filter>
@@ -143,7 +143,7 @@ extension SVGPresentationIntegrationTests {
     }
 
     @MainActor
-    private static func pixelValues(in image: CGImage) throws -> [CGFloat] {
+    static func pixelValues(in image: CGImage) throws -> [CGFloat] {
         let pixels = NSBitmapImageRep(cgImage: image)
         return try (0 ..< pixels.pixelsWide).map { column in
             let color = try #require(pixels.colorAt(x: column, y: pixels.pixelsHigh / 2)?.usingColorSpace(.sRGB))

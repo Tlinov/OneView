@@ -4,13 +4,13 @@ import Foundation
 struct SVGRuntimeState: Equatable {
     /// Cached opening images are admitted only for static, self-contained drawings.
     static let selfContainedDrawing = Self(
-        ready: true, hasAnimation: false, hasInteraction: false, hasLoadedContentPaint: false
+        ready: true, hasAnimation: false, hasInteraction: false, paintedViewport: nil
     )
 
     let ready: Bool
     let hasAnimation: Bool
     let hasInteraction: Bool
-    let hasLoadedContentPaint: Bool
+    let paintedViewport: WebKitViewportFrameReceipt?
 }
 
 /// Owns every JavaScript exchange with the live SVG document. The presentation
@@ -66,18 +66,16 @@ final class SVGRuntimeBridge {
         deadline: PresentationReadinessDeadline, restoringAuthoredDrawing: Bool = false
     ) async throws -> SVGRuntimeState {
         if restoringAuthoredDrawing { try await restoreAuthoredDrawing(timeout: deadline.remaining()) }
-        if usesOpeningImage {
-            _ = try await frameProbe.callAsyncJavaScript(
-                "return await window.__oneviewOpeningImage?.ready ?? false;",
-                in: webView, timeout: deadline.remaining()
-            )
-        }
+        let inspect = stateScript
         while true {
-            let value = try await frameProbe.evaluateJavaScript(
-                stateScript,
-                in: webView,
-                timeout: deadline.remaining()
-            )
+            let value: Any? = if usesOpeningImage {
+                try await frameProbe.callAsyncJavaScript(
+                    "await window.__oneviewOpeningImage?.ready;\nreturn \(inspect);",
+                    in: webView, timeout: deadline.remaining()
+                )
+            } else {
+                try await frameProbe.evaluateJavaScript(inspect, in: webView, timeout: deadline.remaining())
+            }
             try deadline.check()
             guard let payload = value as? [String: Any] else {
                 throw PresentationPreparationError.renderingFailed
@@ -86,7 +84,7 @@ final class SVGRuntimeBridge {
                 ready: payload["ready"] as? Bool ?? false,
                 hasAnimation: payload["hasAnimation"] as? Bool ?? false,
                 hasInteraction: payload["hasInteraction"] as? Bool ?? false,
-                hasLoadedContentPaint: payload["hasLoadedContentPaint"] as? Bool ?? false
+                paintedViewport: WebKitViewportFrameReceipt(payload["paintedViewport"])
             )
             if state.ready { return state }
             try await Task.sleep(for: .milliseconds(10))
@@ -151,19 +149,18 @@ final class SVGRuntimeBridge {
               return false;
             }
           });
-          const navigation = performance.getEntriesByType('navigation')[0];
-          const paint = performance.getEntriesByName('first-contentful-paint', 'paint')[0];
-          return {
-            ready: true,
-            hasLoadedContentPaint: Boolean(opening?.painted || (svgWindow.__oneviewViewportStyle
-              && navigation?.loadEventEnd > 0
-              && paint?.startTime >= navigation.loadEventEnd && svgDocument.fonts?.status === 'loaded'
-              && performance.getEntriesByType('resource').length === 0)),
-            hasAnimation: Boolean(declarativeAnimation || animations.length),
-            hasInteraction: Boolean(
-              authoredInteraction || authoredScript || interactiveStyle
-            )
-          };
+          const hasAnimation = Boolean(declarativeAnimation || animations.length);
+          const hasInteraction = Boolean(authoredInteraction || authoredScript || interactiveStyle);
+          let paintedViewport = null;
+          if (!opening && !hasAnimation && !hasInteraction && svgWindow.__oneviewViewportStyle) {
+            const navigation = performance.getEntriesByType('navigation')[0];
+            const paint = performance.getEntriesByName('first-contentful-paint', 'paint')[0];
+            if (navigation?.loadEventEnd > 0 && paint?.startTime >= navigation.loadEventEnd
+                && svgDocument.fonts?.status === 'loaded' && performance.getEntriesByType('resource').length === 0) {
+              paintedViewport = \(WebKitViewportFrameReceipt.captureScript);
+            }
+          }
+          return { ready: true, hasAnimation, hasInteraction, paintedViewport };
         })()
         """
     }

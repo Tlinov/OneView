@@ -32,7 +32,7 @@ final class SVGDrawingPixels {
     /// Draw the immutable SVG bytes at the requested pixel density. The canvas only
     /// allocates the visible rectangle, including when the document is much larger.
     static func render(
-        in webView: WKWebView, handler: SVGResourceSchemeHandler,
+        in canvas: SVGCanvasView, handler: SVGResourceSchemeHandler,
         size: CGSize, rect: CGRect, backing: CGFloat
     ) async throws -> NSImage {
         guard let width = Int(exactly: (rect.width * backing).rounded()),
@@ -42,20 +42,20 @@ final class SVGDrawingPixels {
         let reply = SVGDrawingPixels(documentURL: handler.sourceURL, width: width, height: height)
         handler.drawingPixels = reply
         defer { if handler.drawingPixels === reply { handler.drawingPixels = nil } }
-        _ = try await webView.callAsyncJavaScript(
+        _ = try await canvas.frameProbe.callAsyncJavaScript(
             renderRegionScript, arguments: [
                 "width": size.width, "height": size.height, "x": rect.minX, "y": rect.minY,
                 "pixelWidth": width, "pixelHeight": height, "density": backing, "reply": reply.url.absoluteString,
-            ], in: nil, contentWorld: .page
+            ], in: canvas.renderingView, timeout: canvas.documentReadyTimeout
         )
         guard let image = reply.image else { throw PresentationPreparationError.renderingFailed }
         return NSImage(cgImage: image, size: rect.size)
     }
 
     private static let renderRegionScript = """
-    const opening = window.__oneviewOpeningImage;
-    let decoded = window.__oneviewDrawingImage || opening?.decoded;
-    if (window.__oneviewDrawingChanged || window.__oneviewDrawingObserver?.takeRecords().length) {
+    let decoded = window.__oneviewDrawingImage;
+    const changed = window.__oneviewDrawingChanged || window.__oneviewDrawingObserver?.takeRecords().length;
+    if (changed) {
       window.__oneviewDrawingChanged = false;
       const source = new XMLSerializer().serializeToString(document.documentElement);
       const url = URL.createObjectURL(new Blob([source], {type: 'image/svg+xml'}));
@@ -71,7 +71,17 @@ final class SVGDrawingPixels {
       decoded = image.decode().then(() => image);
     }
     window.__oneviewDrawingImage = decoded;
-    const image = await decoded;
+    let image;
+    try {
+      image = await decoded;
+      if (!image?.naturalWidth || !image.naturalHeight) throw new Error('Empty SVG image');
+    } catch (error) {
+      if (window.__oneviewDrawingImage === decoded) {
+        delete window.__oneviewDrawingImage;
+        if (changed) window.__oneviewDrawingChanged = true;
+      }
+      throw error;
+    }
     const canvas = document.createElementNS('http://www.w3.org/1999/xhtml','canvas');
     canvas.width = pixelWidth;
     canvas.height = pixelHeight;

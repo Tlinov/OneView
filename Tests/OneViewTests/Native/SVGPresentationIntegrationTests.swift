@@ -47,6 +47,7 @@ struct SVGPresentationIntegrationTests {
                 completion(.success([
                     "width": webView.bounds.width / webView.magnification,
                     "height": webView.bounds.height / webView.magnification,
+                    "scale": webView.magnification,
                     "rootWidth": source.sourceGeometry.size.width,
                     "rootHeight": source.sourceGeometry.size.height,
                 ]))

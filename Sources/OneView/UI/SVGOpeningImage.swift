@@ -27,11 +27,14 @@ enum SVGOpeningImage {
       const url = new URL(document.URL);
       url.search = 'opening-image';
       image.src = url.href;
-      const decoded = image.decode().then(() => image, () => null);
+      const decoded = image.decode().then(() => image, () => {
+        if (window.__oneviewDrawingImage === decoded) delete window.__oneviewDrawingImage;
+        return null;
+      });
       window.__oneviewDrawingImage = decoded;
       let finish;
       const ready = new Promise(resolve => { finish = resolve; });
-      const opening = { decoded, ready, finish, painted: false, layer: null, restore() {
+      const opening = { decoded, ready, finish, layer: null, restore() {
         if (window.__oneviewOpeningImage !== opening) return;
         clearTimeout(opening.timeout);
         document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== style);
@@ -76,13 +79,8 @@ enum SVGOpeningImage {
             opening.layer = layer;
             root.append(layer);
             clearTimeout(opening.timeout);
-            if (document.hidden) {
-              // A hidden staging window has no display ticks. Native code proves the image by snapshot.
-              opening.finish(true);
-            } else {
-              requestAnimationFrame(() => { opening.painted = true; opening.finish(true); });
-              opening.timeout = setTimeout(() => opening.finish(true), 200);
-            }
+            // The native snapshot after screen updates proves the newly attached layer.
+            opening.finish(true);
           } catch (_) { opening.restore(); }
         })();
         """

@@ -1,9 +1,8 @@
 import AppKit
 @preconcurrency import WebKit
 
-/// Reuses one ephemeral configuration across independently routed SVG documents.
-/// Only a document being presented creates a WebView. Existing views retain
-/// their own configuration when memory pressure drops the shared store.
+/// Each SVG owns a fresh page. Only the ephemeral store and routing table
+/// survive handoff. A burst of opens may start one unused page ahead of time.
 @MainActor
 final class SVGWebEnvironment {
     private let memoryBudget: PresentationMemoryBudget
@@ -11,6 +10,7 @@ final class SVGWebEnvironment {
     private let resourceRouter: SVGResourceSchemeRouter
     private var configuration: WKWebViewConfiguration?
     private var pressureReleaseIsRegistered = false
+    private let lookahead = SVGWebViewLookahead()
 
     init(memoryBudget: PresentationMemoryBudget = .shared) {
         self.memoryBudget = memoryBudget
@@ -38,9 +38,32 @@ final class SVGWebEnvironment {
         resourceHandler: SVGResourceSchemeHandler,
         scriptPolicy: SVGScriptPolicy
     ) -> WKWebView {
+        resourceRouter.register(resourceHandler)
+        if let view = lookahead.take(matching: scriptPolicy) {
+            view.frame = frame
+            return view
+        }
+        return freshView(frame: frame, scriptPolicy: scriptPolicy)
+    }
+
+    func navigationStarted(in view: WKWebView, scriptPolicy: SVGScriptPolicy) {
+        guard configuration?.websiteDataStore === view.configuration.websiteDataStore else { return }
+        lookahead.recordNavigation(in: view, policy: scriptPolicy) {
+            freshView(frame: .zero, scriptPolicy: scriptPolicy)
+        }
+    }
+
+    func endSequence() {
+        lookahead.reset()
+    }
+
+    var pendingPageID: ObjectIdentifier? {
+        lookahead.pendingPageID
+    }
+
+    private func freshView(frame: CGRect, scriptPolicy: SVGScriptPolicy) -> WKWebView {
         let configuration = configuration ?? Self.makeConfiguration(resourceRouter: resourceRouter)
         self.configuration = configuration
-        resourceRouter.register(resourceHandler)
         configuration.userContentController = WKUserContentController()
         // The data store is shared, but each document owns its offline policy.
         configuration.preferences = WKPreferences()
@@ -60,6 +83,7 @@ final class SVGWebEnvironment {
     }
 
     private func releaseConfiguration() {
+        endSequence()
         configuration = nil
     }
 

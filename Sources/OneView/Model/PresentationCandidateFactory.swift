@@ -45,7 +45,7 @@ package final class PresentationCandidateFactory {
     private let resolver: PresentationResolver
     private let sourceRepository: PresentationSourceRepository
     private let rasterPipeline: RasterPipeline
-    private lazy var svgWebEnvironment = SVGWebEnvironment()
+    private var svgWebEnvironment: SVGWebEnvironment?
     private lazy var textWebEnvironment = TextDocumentWebEnvironment()
     private let buildOverride: BuildOverride?
 
@@ -84,6 +84,7 @@ package final class PresentationCandidateFactory {
 
         let plan = try await resolver.resolve(asset.url)
         try Task.checkCancellation()
+        if plan != .svg { svgWebEnvironment?.endSequence() }
         switch plan {
         case .raster:
             return try await makeRasterCandidate(for: asset, options: options)
@@ -146,11 +147,13 @@ private extension PresentationCandidateFactory {
             nil
         }
         try Task.checkCancellation()
+        let environment = svgWebEnvironment ?? SVGWebEnvironment()
+        svgWebEnvironment = environment
         let controller = SVGPresentationController(
             source: source,
             autoplay: options.autoplayAnimations,
             scriptPolicy: options.svgScriptPolicy,
-            webEnvironment: svgWebEnvironment,
+            webEnvironment: environment,
             openingImage: openingImage
         )
         let sessionFailure = options.sessionFailure

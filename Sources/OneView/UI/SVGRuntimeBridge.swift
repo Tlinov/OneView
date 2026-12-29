@@ -56,14 +56,18 @@ final class SVGRuntimeBridge {
     }
 
     func initialState(
-        deadline: PresentationReadinessDeadline, restoringAuthoredDrawing: Bool
+        deadline: PresentationReadinessDeadline, canReusePaint: Bool, restoringAuthoredDrawing: Bool
     ) async throws -> SVGRuntimeState {
         if hasCachedDrawing { return .selfContainedDrawing }
-        return try await state(deadline: deadline, restoringAuthoredDrawing: restoringAuthoredDrawing)
+        return try await state(
+            deadline: deadline, restoringAuthoredDrawing: restoringAuthoredDrawing,
+            observeFirstPaint: canReusePaint && !hasAuthoredScript
+                && !hasDeclarativeAnimation && !hasAuthoredInteraction
+        )
     }
 
     func state(
-        deadline: PresentationReadinessDeadline, restoringAuthoredDrawing: Bool = false
+        deadline: PresentationReadinessDeadline, restoringAuthoredDrawing: Bool = false, observeFirstPaint: Bool = false
     ) async throws -> SVGRuntimeState {
         if restoringAuthoredDrawing { try await restoreAuthoredDrawing(timeout: deadline.remaining()) }
         let inspect = stateScript
@@ -71,6 +75,11 @@ final class SVGRuntimeBridge {
             let value: Any? = if usesOpeningImage {
                 try await frameProbe.callAsyncJavaScript(
                     "await window.__oneviewOpeningImage?.ready;\nreturn \(inspect);",
+                    in: webView, timeout: deadline.remaining()
+                )
+            } else if observeFirstPaint {
+                try await frameProbe.callAsyncJavaScript(
+                    "const inspect = () => \(inspect);\n\(Self.inspectInitialPaint)",
                     in: webView, timeout: deadline.remaining()
                 )
             } else {
@@ -120,6 +129,36 @@ final class SVGRuntimeBridge {
         """
     }
 
+    /// didFinish can run just before the first paint. Observe that paint in
+    /// WebContent instead of immediately requesting a second bitmap render.
+    /// A drawing with no content may never emit FCP. After a render opportunity,
+    /// or if display callbacks stop, let the native snapshot prove it as usual.
+    static let inspectInitialPaint = """
+    const state = inspect();
+    if (!state.paintPending || document.hidden || !window.PerformanceObserver?.supportedEntryTypes?.includes('paint')) {
+      return state;
+    }
+    await new Promise(resolve => {
+      let frame;
+      const finish = () => {
+        observer.disconnect();
+        document.removeEventListener('visibilitychange', finish);
+        cancelAnimationFrame(frame);
+        clearTimeout(fallback);
+        resolve();
+      };
+      const observer = new PerformanceObserver(entries => {
+        if (entries.getEntriesByName('first-contentful-paint').length) finish();
+      });
+      observer.observe({type: 'paint', buffered: true});
+      document.addEventListener('visibilitychange', finish);
+      // Animation callbacks precede paint. A second callback bounds one complete render opportunity.
+      frame = requestAnimationFrame(() => { frame = requestAnimationFrame(finish); });
+      const fallback = setTimeout(finish, \(WebKitFrameProbe.suspendedDisplayFallbackMilliseconds));
+    });
+    return inspect();
+    """
+
     private var stateScript: String {
         let authoredScript = allowsJavaScript && hasAuthoredScript
         return """
@@ -152,15 +191,19 @@ final class SVGRuntimeBridge {
           const hasAnimation = Boolean(declarativeAnimation || animations.length);
           const hasInteraction = Boolean(authoredInteraction || authoredScript || interactiveStyle);
           let paintedViewport = null;
+          let paintPending = false;
           if (!opening && !hasAnimation && !hasInteraction && svgWindow.__oneviewViewportStyle) {
             const navigation = performance.getEntriesByType('navigation')[0];
             const paint = performance.getEntriesByName('first-contentful-paint', 'paint')[0];
-            if (navigation?.loadEventEnd > 0 && paint?.startTime >= navigation.loadEventEnd
-                && svgDocument.fonts?.status === 'loaded' && performance.getEntriesByType('resource').length === 0) {
-              paintedViewport = \(WebKitViewportFrameReceipt.captureScript);
+            if (navigation?.loadEventEnd > 0 && svgDocument.fonts?.status === 'loaded'
+                && performance.getEntriesByType('resource').length === 0) {
+              paintPending = !paint;
+              if (paint?.startTime >= navigation.loadEventEnd) {
+                paintedViewport = \(WebKitViewportFrameReceipt.captureScript);
+              }
             }
           }
-          return { ready: true, hasAnimation, hasInteraction, paintedViewport };
+          return { ready: true, hasAnimation, hasInteraction, paintedViewport, paintPending };
         })()
         """
     }

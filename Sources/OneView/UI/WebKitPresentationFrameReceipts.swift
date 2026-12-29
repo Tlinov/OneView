@@ -54,6 +54,9 @@ struct WebKitTextDocumentFrameReceipt: Equatable {
 
 @MainActor
 extension WebKitFrameProbe {
+    /// A window can stop receiving display callbacks while a document loads.
+    static let suspendedDisplayFallbackMilliseconds = 50
+
     /// The image only confirms that WebKit painted the requested region.
     /// Keep its aspect ratio and at least one point on the short edge when downscaling.
     func confirmCompositorFrame(
@@ -106,7 +109,7 @@ extension WebKitFrameProbe {
               const fallback = setTimeout(() => {
                 cancelAnimationFrame(frameRequest);
                 resolve();
-              }, 50);
+              }, \(Self.suspendedDisplayFallbackMilliseconds));
             });
             return read();
             """,

@@ -4,6 +4,7 @@ import Testing
 @preconcurrency import WebKit
 
 @MainActor
+@Suite(.serialized)
 struct SVGWebEnvironmentTests {
     @Test func presentationsReuseOneEphemeralProcessStoreAcrossUniqueOrigins() throws {
         let memoryBudget = PresentationMemoryBudget(
@@ -206,7 +207,97 @@ struct SVGWebEnvironmentTests {
         #expect(environment.containsRoute(for: first.handler))
     }
 
-    private func fixture(marker: String) throws -> SVGEnvironmentFixture {
+    @Test func aBurstStartsOnlyOneUnusedPageAndHandsItOffWithoutUserState() async throws {
+        let budget = PresentationMemoryBudget(maximumRetainedBytes: 1024, maximumTransientBytes: 1024)
+        let environment = SVGWebEnvironment(memoryBudget: budget)
+        let doc = try fixture(marker: "fresh", script: """
+          <script>
+            window.atStart = [history.length, document.referrer, window.name, navigator.userActivation.isActive,
+                              navigator.userActivation.hasBeenActive, localStorage.getItem('saved')].join('|');
+            window.name = 'old';
+            localStorage.setItem('saved', 'old');
+          </script>
+        """)
+        defer { doc.cleanUp() }
+        let host = PresentationPreparationHostView(frame: CGRect(x: 0, y: 0, width: 120, height: 80))
+        let window = NSWindow(contentRect: host.bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        NativeTestApplication.present(window)
+        defer {
+            host.mount(nil)
+            window.orderOut(nil)
+        }
+
+        var reservedID: ObjectIdentifier?
+        for index in 1 ... 3 {
+            let controller = SVGPresentationController(source: doc.source, autoplay: false, webEnvironment: environment)
+            defer { controller.invalidate() }
+            let view = controller.canvasView.renderingView
+            if let reservedID {
+                #expect(ObjectIdentifier(view) == reservedID)
+                #expect(environment.pendingPageID == nil)
+            }
+            host.mount(.svg(controller))
+            try await controller.prepare()
+            let start = try await controller.evaluateInSVGDocument("window.atStart")
+            #expect(start as? String == "1|||false|false|")
+            #expect(!view.canGoBack && !view.canGoForward)
+            #expect(view.url == controller.resourceHandler.sourceURL)
+            #expect(view.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+            if index == 1 {
+                #expect(environment.pendingPageID == nil)
+            } else {
+                let prepared: ObjectIdentifier = try #require(environment.pendingPageID)
+                #expect(prepared != ObjectIdentifier(view))
+                reservedID = prepared
+            }
+            if index == 3 {
+                await budget.handleMemoryPressure()
+                #expect(environment.pendingPageID == nil)
+                #expect(environment.containsRoute(for: controller.resourceHandler))
+                #expect(try await controller.evaluateInSVGDocument("window.name") as? String == "old")
+            }
+        }
+    }
+
+    @Test func lookaheadCannotCrossWindowsPoliciesOrRecoveries() {
+        let first = SVGWebViewLookahead()
+        let second = SVGWebViewLookahead()
+        let view = WKWebView()
+        let next = WKWebView()
+        first.recordNavigation(in: view, policy: .disabled) { WKWebView() }
+        first.recordNavigation(in: view, policy: .disabled) { WKWebView() }
+        #expect(first.pendingPageID == nil)
+        first.recordNavigation(in: next, policy: .disabled) { WKWebView() }
+        #expect(first.pendingPageID != nil)
+        second.recordNavigation(in: next, policy: .isolated) { WKWebView() }
+        second.recordNavigation(in: view, policy: .isolated) { WKWebView() }
+        #expect(first.pendingPageID == nil)
+        #expect(second.pendingPageID != nil)
+        #expect(second.take(matching: .disabled) == nil)
+        #expect(second.take(matching: .isolated) == nil)
+        second.recordNavigation(in: next, policy: .isolated) { WKWebView() }
+        second.reset()
+        #expect(second.pendingPageID == nil)
+        second.recordNavigation(in: view, policy: .isolated) { WKWebView() }
+        #expect(second.pendingPageID == nil)
+    }
+
+    @Test func idleLookaheadReleasesOnlyTheUnclaimedPage() async throws {
+        let sequence = SVGWebViewLookahead(idleLimit: .milliseconds(100))
+        let first = WKWebView()
+        let second = WKWebView()
+        sequence.recordNavigation(in: first, policy: .isolated) { WKWebView() }
+        sequence.recordNavigation(in: second, policy: .isolated) { WKWebView() }
+        try #require(sequence.pendingPageID != nil)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while sequence.pendingPageID != nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(sequence.pendingPageID == nil)
+    }
+
+    private func fixture(marker: String, script: String = "") throws -> SVGEnvironmentFixture {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("oneview-svg-environment-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -214,6 +305,7 @@ struct SVGWebEnvironmentTests {
         let source = Data(
             """
             <svg xmlns="http://www.w3.org/2000/svg" width="120" height="80">
+              \(script)
               <rect id="\(marker)" width="120" height="80"/>
             </svg>
             """.utf8

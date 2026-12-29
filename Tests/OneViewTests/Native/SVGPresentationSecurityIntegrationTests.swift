@@ -149,6 +149,42 @@ extension SVGPresentationIntegrationTests {
     }
 
     @MainActor
+    @Test(arguments: ["paint", "empty", "hidden", "suspended"])
+    func firstPaintObservationNeverSubstitutesAFrameTickForPaint(_ mode: String) async throws {
+        // Drive the ordering explicitly, including the case where the window stops getting display events.
+        let script = """
+        const document = new EventTarget();
+        document.hidden = mode === 'hidden';
+        let painted = false, watching = false, inspections = 0;
+        const inspect = () => ({paintPending: !painted, valid: painted, count: ++inspections});
+        class PerformanceObserver {
+          static supportedEntryTypes = ['paint'];
+          constructor(callback) { this.callback = callback; }
+          observe() {
+            watching = true;
+            if (mode === 'paint') queueMicrotask(() => {
+              painted = true;
+              this.callback({getEntriesByName: name => name === 'first-contentful-paint' ? [{}] : []});
+            });
+          }
+          disconnect() { watching = false; }
+        }
+        const window = {PerformanceObserver};
+        const requestAnimationFrame = callback => { if (mode === 'empty') queueMicrotask(callback); };
+        const cancelAnimationFrame = () => {};
+        const receipt = await (async () => {
+          \(SVGRuntimeBridge.inspectInitialPaint)
+        })();
+        return [receipt.valid, watching, receipt.count];
+        """
+        let result = try await WebKitFrameProbe().callAsyncJavaScript(
+            script, arguments: ["mode": mode], in: WKWebView(), timeout: .seconds(4)
+        )
+        let facts = try #require(result as? [NSNumber])
+        #expect(facts == [NSNumber(value: mode == "paint"), false, NSNumber(value: mode == "hidden" ? 1 : 2)])
+    }
+
+    @MainActor
     @Test(arguments: [(false, 320, 1.0), (true, 320, 1.0), (true, 160, 1.0), (true, 320, 2.0)])
     func firstFrameReusesOnlyMatchingDocumentPaint(hasPaint: Bool, rootWidth: Int, reportedScale: Double) async throws {
         let fixture = try StaticStyledSVGFixture()
@@ -160,7 +196,15 @@ extension SVGPresentationIntegrationTests {
                 snapshotCount += 1
                 completion(.success(NSImage(size: webView.bounds.size)))
             },
-            javaScriptStarter: { webView, _, completion in
+            asyncJavaScriptStarter: { webView, script, _, completion in
+                guard script.contains("first-contentful-paint") else {
+                    frameCount += 1
+                    completion(.success([
+                        "width": webView.bounds.width, "height": webView.bounds.height,
+                        "rootWidth": 320, "rootHeight": 180, "scale": webView.magnification,
+                    ]))
+                    return
+                }
                 var state: [String: Any] = ["ready": true, "hasAnimation": false, "hasInteraction": false]
                 if hasPaint {
                     state["paintedViewport"] = [
@@ -170,13 +214,6 @@ extension SVGPresentationIntegrationTests {
                     ]
                 }
                 completion(.success(state))
-            },
-            asyncJavaScriptStarter: { webView, _, _, completion in
-                frameCount += 1
-                completion(.success([
-                    "width": webView.bounds.width, "height": webView.bounds.height,
-                    "rootWidth": 320, "rootHeight": 180, "scale": webView.magnification,
-                ]))
             }
         )
         let policy = SVGReadinessPolicy(

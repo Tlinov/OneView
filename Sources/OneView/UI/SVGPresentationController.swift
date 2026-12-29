@@ -275,6 +275,7 @@ private extension SVGPresentationController {
         let documentReadyDeadline = readinessPolicy.documentReadyDeadline(using: readinessClock)
         let state = try await runtimeBridge.initialState(
             deadline: documentReadyDeadline,
+            canReusePaint: preservedViewport && stagedRevision == canvasView.viewportRevision,
             restoringAuthoredDrawing: canvasView.requiresAuthoredVector && !canvasView.staticDrawing.presentsZoom
         )
         guard state.ready else { throw PresentationPreparationError.renderingFailed }
@@ -391,6 +392,7 @@ private extension SVGPresentationController {
     ) async throws {
         let receipt = frameProbe.navigationReceipt(for: navigation)
         navigationReceipt = receipt
+        webEnvironment.navigationStarted(in: webView, scriptPolicy: scriptPolicy)
         defer {
             if navigationReceipt === receipt { navigationReceipt = nil }
         }

@@ -28,6 +28,7 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
         mountPending: @escaping (PresentationCandidate?) -> Void,
         stateDidChange: @escaping (ViewerModel.State) -> Void,
         presentationStateDidChange: @escaping PresentationStateDidChange,
+        openingCancelled: @escaping () -> Void = {},
         passwordPromptDidAppear: @escaping () -> Void = {},
         displayDidChange: @escaping () -> Void,
         manualResizeDidEnd: @escaping () -> Void,
@@ -40,6 +41,9 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
         self.windowMaterial = windowMaterial
         super.init()
         window.delegate = self
+        viewer.pending.cancelled
+            .sink { openingCancelled() }
+            .store(in: &observations)
 
         bindPresentationState(
             mountPending: mountPending,
@@ -48,16 +52,10 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
             passwordPromptDidAppear: passwordPromptDidAppear
         )
 
-        viewer.$state.combineLatest(viewer.$presentationHandoff, viewer.$pendingAsset)
-            .map { [weak viewer] state, handoff, pendingAsset in
-                Self.windowTitle(
-                    visibleContext: viewer?.visibleFileContext(
-                        state: state,
-                        presentationHandoff: handoff
-                    ),
-                    state: state,
-                    pendingAsset: pendingAsset
-                )
+        viewer.$state.combineLatest(viewer.$presentationHandoff, viewer.pending.$asset)
+            .map { state, handoff, pendingAsset -> String in
+                let visible = Self.windowState(state, handoff: handoff).asset
+                return visible?.name ?? pendingAsset?.name ?? "OneView"
             }
             .removeDuplicates()
             .sink { [weak window] title in
@@ -83,7 +81,7 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
         presentationStateDidChange: @escaping PresentationStateDidChange,
         passwordPromptDidAppear: @escaping () -> Void
     ) {
-        viewer.$pendingCandidate
+        viewer.pending.$candidate
             .sink(receiveValue: mountPending)
             .store(in: &observations)
 
@@ -92,8 +90,8 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
             .store(in: &observations)
 
         viewer.$state.combineLatest(
-            viewer.$pendingAsset,
-            viewer.$pendingCandidate,
+            viewer.pending.$asset,
+            viewer.pending.$candidate,
             viewer.$replacementFailure
         )
         .sink { state, pendingAsset, pendingCandidate, _ in
@@ -223,21 +221,23 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
     func bindAccessibility(to hostingView: NSView) {
         viewer.$state.combineLatest(
             viewer.$presentationHandoff,
-            viewer.$pendingAsset,
+            viewer.pending.$asset,
             viewer.$replacementFailure
         )
-        .sink { [weak viewer, weak hostingView] state, handoff, pendingAsset, replacementFailure in
-            guard let hostingView else { return }
-            Self.applyAccessibility(
-                visibleContext: viewer?.visibleFileContext(
-                    state: state,
-                    presentationHandoff: handoff
-                ),
-                state: state,
+        .map { state, handoff, pendingAsset, replacementFailure in
+            Self.accessibility(
+                state: Self.windowState(state, handoff: handoff),
                 pendingAsset: pendingAsset,
-                replacementFailure: replacementFailure,
-                to: hostingView
+                replacementFailure: replacementFailure
             )
+        }
+        .removeDuplicates()
+        .sink { [weak hostingView] description in
+            guard let hostingView else { return }
+            hostingView.setAccessibilityRole(.group)
+            hostingView.setAccessibilityIdentifier(description.identifier)
+            hostingView.setAccessibilityLabel(description.label)
+            hostingView.setAccessibilityValue(description.value)
         }
         .store(in: &observations)
     }
@@ -287,72 +287,45 @@ final class ViewerWindowBinding: NSObject, NSWindowDelegate {
 }
 
 private extension ViewerWindowBinding {
-    static func applyAccessibility(
-        visibleContext: ViewerModel.VisibleFileContext?,
-        state: ViewerModel.State,
-        pendingAsset: ImageAsset?,
-        replacementFailure: ViewerModel.ReplacementFailure?,
-        to view: NSView
-    ) {
+    /// Keep the accepted file through a replacement. A cold handoff has
+    /// no predecessor and already owns the window's title and AX label.
+    static func windowState(
+        _ state: ViewerModel.State, handoff: ViewerModel.PresentationHandoff?
+    ) -> ViewerModel.State {
+        guard let previous = handoff?.previousState, previous.asset != nil else { return state }
+        return previous
+    }
+
+    struct Accessibility: Equatable {
         let identifier: String
         let label: String
         let value: String?
-        if let replacementFailure {
-            identifier = "viewer.hotReplacementFailure"
-            label = replacementFailure.asset.name
-            value = replacementFailure.message
-        } else if let visibleContext {
-            switch state {
-            case let .failed(_, message):
-                identifier = "viewer.coldFailure"
-                label = visibleContext.asset.name
-                value = message
-            case .empty, .presented:
-                identifier = "viewer.content"
-                label = visibleContext.asset.name
-                value = nil
-            }
-        } else {
-            switch state {
-            case .empty:
-                if let pendingAsset {
-                    identifier = "viewer.coldLoading"
-                    label = OneViewL10n.string("viewer.loading", pendingAsset.name)
-                    value = pendingAsset.name
-                } else {
-                    identifier = "viewer.empty"
-                    label = "OneView"
-                    value = nil
-                }
-            case let .presented(asset, _):
-                identifier = "viewer.content"
-                label = asset.name
-                value = nil
-            case let .failed(asset, message):
-                identifier = "viewer.coldFailure"
-                label = asset.name
-                value = message
-            }
-        }
-        view.setAccessibilityRole(.group)
-        view.setAccessibilityIdentifier(identifier)
-        view.setAccessibilityLabel(label)
-        view.setAccessibilityValue(value)
     }
 
-    static func windowTitle(
-        visibleContext: ViewerModel.VisibleFileContext?,
+    static func accessibility(
         state: ViewerModel.State,
-        pendingAsset: ImageAsset?
-    ) -> String {
-        if let visibleContext {
-            return visibleContext.asset.name
+        pendingAsset: ImageAsset?,
+        replacementFailure: ViewerModel.ReplacementFailure?
+    ) -> Accessibility {
+        if let replacementFailure {
+            return Accessibility(
+                identifier: "viewer.hotReplacementFailure",
+                label: replacementFailure.asset.name, value: replacementFailure.message
+            )
         }
-        return switch state {
+        switch state {
         case .empty:
-            pendingAsset?.name ?? "OneView"
-        case let .presented(asset, _), let .failed(asset, _):
-            asset.name
+            guard let pendingAsset else {
+                return Accessibility(identifier: "viewer.empty", label: "OneView", value: nil)
+            }
+            return Accessibility(
+                identifier: "viewer.coldLoading",
+                label: OneViewL10n.string("viewer.loading", pendingAsset.name), value: pendingAsset.name
+            )
+        case let .presented(asset, _):
+            return Accessibility(identifier: "viewer.content", label: asset.name, value: nil)
+        case let .failed(asset, message):
+            return Accessibility(identifier: "viewer.coldFailure", label: asset.name, value: message)
         }
     }
 }

@@ -32,7 +32,7 @@ extension ViewerModel {
         state: State,
         presentationHandoff: PresentationHandoff?
     ) -> VisibleFileContext? {
-        guard let asset = fileAsset(in: presentationHandoff?.previousState ?? state) else {
+        guard let asset = (presentationHandoff?.previousState ?? state).asset else {
             return nil
         }
         return VisibleFileContext(
@@ -44,7 +44,7 @@ extension ViewerModel {
     }
 
     func rememberAcceptedEntry(_ entry: FileEntryIdentity?, for asset: ImageAsset) {
-        let previous = fileAsset(in: visibleFileState)?.presentationSessionID
+        let previous = visibleFileState.asset?.presentationSessionID
         acceptedEntries = acceptedEntries.filter { $0.key == previous }
         acceptedEntries[asset.presentationSessionID] = entry
     }
@@ -278,22 +278,13 @@ private extension ViewerModel {
     }
 
     func state(_ state: State, matches target: FileMutationTarget) -> Bool {
-        guard let stateAsset = fileAsset(in: state) else { return false }
+        guard let stateAsset = state.asset else { return false }
         return asset(stateAsset, matches: target)
     }
 
     func asset(_ asset: ImageAsset, matches target: FileMutationTarget) -> Bool {
         asset.presentationSessionID == target.asset.presentationSessionID
             && asset.url.standardizedFileURL == target.sourceURL
-    }
-
-    func fileAsset(in state: State) -> ImageAsset? {
-        switch state {
-        case let .presented(asset, _), let .failed(asset, _):
-            asset
-        case .empty:
-            nil
-        }
     }
 
     func catalogIndex(matching asset: ImageAsset, in catalog: [ImageAsset]) -> Int? {

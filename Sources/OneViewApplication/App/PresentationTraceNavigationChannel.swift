@@ -53,7 +53,7 @@ final class PresentationTraceNavigationChannel {
         try transport.start(namespace: namespace) { [weak self] payload, responseSink in
             self?.receive(payload, responseSink: responseSink)
         }
-        openingObservation = viewer.$pendingAsset.sink { [weak self] asset in
+        openingObservation = viewer.pending.$asset.sink { [weak self] asset in
             guard let self else { return }
             if let asset, pendingRequest?.expectedAsset == nil {
                 pendingRequest?.expectedAsset = asset

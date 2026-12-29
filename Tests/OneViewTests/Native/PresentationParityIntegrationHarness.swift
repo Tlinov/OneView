@@ -67,7 +67,7 @@ final class ViewerParityRecorder {
     init(viewer: ViewerModel, harness: PresentationParityWindowHarness) {
         self.viewer = viewer
         self.harness = harness
-        viewer.$pendingCandidate.sink { [weak self] candidate in
+        viewer.pending.$candidate.sink { [weak self] candidate in
             self?.pendingChanged(candidate)
         }.store(in: &cancellables)
         viewer.$state.sink { [weak self] state in

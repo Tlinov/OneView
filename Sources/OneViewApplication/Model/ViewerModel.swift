@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import Observation
 import OneView
@@ -8,8 +9,25 @@ final class ViewerModel: ObservableObject {
     typealias DocumentOpened = @MainActor ([URL]) -> Void
 
     @Published private(set) var state: State = .empty
-    @Published private(set) var pendingAsset: ImageAsset?
-    @Published private(set) var pendingCandidate: PresentationCandidate?
+
+    /// Window bindings observe preparation independently. The visible document must
+    /// not lay itself out again while its successor is still being read.
+    @MainActor
+    final class PendingLoad: ObservableObject {
+        let cancelled = PassthroughSubject<Void, Never>()
+        @Published fileprivate(set) var asset: ImageAsset?
+        @Published fileprivate(set) var candidate: PresentationCandidate?
+    }
+
+    let pending = PendingLoad()
+    var pendingAsset: ImageAsset? {
+        pending.asset
+    }
+
+    var pendingCandidate: PresentationCandidate? {
+        pending.candidate
+    }
+
     @Published private(set) var replacementFailure: ReplacementFailure?
     @Published private(set) var catalog: [ImageAsset] = [] {
         didSet { positionLookup = nil }
@@ -23,13 +41,18 @@ final class ViewerModel: ObservableObject {
     }
 
     var positionLookup: CatalogPosition?
-    @Published private(set) var selectedIndex: Int?
+    // Selection may already point at B while the file context still owns A.
+    private(set) var selectedIndex: Int?
     @Published var pageTargetIndex = 0
     @Published var chromeState = ViewerChromeState()
     var pendingNavigationHeaderHint = false
     var navigationHeaderHintTask: Task<Void, Never>?
     var chromeHoverDidSuppress: (@MainActor () -> Void)?
-    @Published private(set) var showsOpeningStatus = false
+    @Published private var openingStatusAsset: ImageAsset?
+    var showsOpeningStatus: Bool {
+        openingStatusAsset != nil
+    }
+
     private var openingStatusTask: Task<Void, Never>?
     struct OpeningOrigin {
         var catalog: [ImageAsset]
@@ -143,13 +166,16 @@ final class ViewerModel: ObservableObject {
         // Pending-asset observers can synchronously mount and fit the successor.
         // Its final chrome geometry must already exclude the completed status.
         let isColdOpening = if case .empty = state { true } else { false }
-        showsOpeningStatus = asset != nil && isColdOpening
-        pendingAsset = asset
+        let visible = isColdOpening ? asset : nil
+        if openingStatusAsset != visible {
+            openingStatusAsset = visible
+        }
+        pending.asset = asset
         guard let asset, !showsOpeningStatus else { return }
         openingStatusTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             guard let self, pendingAsset?.presentationSessionID == asset.presentationSessionID else { return }
-            showsOpeningStatus = true
+            openingStatusAsset = asset
         }
     }
 
@@ -168,10 +194,12 @@ final class ViewerModel: ObservableObject {
     }
 
     func publishPendingCandidate(_ candidate: PresentationCandidate?) {
-        pendingCandidate = candidate
+        guard pending.candidate !== candidate else { return }
+        pending.candidate = candidate
     }
 
     func publishReplacementFailure(_ failure: ReplacementFailure?) {
+        guard replacementFailure != nil || failure != nil else { return }
         replacementFailure = failure
         if let failure, readingHistory.pending?.destination.url == failure.asset.url.standardizedFileURL {
             readingHistory.pending = nil
@@ -215,10 +243,10 @@ final class ViewerModel: ObservableObject {
 
     /// Несколько выбранных файлов образуют собственный каталог листания —
     /// вместо молчаливого открытия только первого из выделения.
-    func open(_ urls: [URL]) {
+    func open(_ urls: [URL], svgOpening: SVGOpeningRequest? = nil) {
         let files = urls.filter(\.isFileURL)
         guard files.count > 1 else {
-            files.first.map(open)
+            if let first = files.first { open(first, svgOpening: svgOpening) }
             return
         }
         let assets = files.map { ImageAsset(url: $0) }
@@ -231,7 +259,7 @@ final class ViewerModel: ObservableObject {
             beginBrowsingSession()
             catalogScope = .explicitSelection
             catalog = assets
-            activateSelection(at: 0)
+            activateSelection(at: 0, svgOpening: svgOpening)
         }
     }
 

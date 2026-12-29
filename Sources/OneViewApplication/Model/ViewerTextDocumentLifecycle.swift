@@ -100,6 +100,10 @@ extension ViewerModel {
     }
 
     var canToggleTextViewMode: Bool {
+        canToggleTextViewMode(whileOpening: pendingAsset)
+    }
+
+    func canToggleTextViewMode(whileOpening pendingAsset: ImageAsset?) -> Bool {
         guard case let .presented(asset, .text(text)) = visibleFileState,
               text === currentTextPresentation, text.offersTextViews else { return false }
         guard let pendingAsset else { return true }
@@ -150,7 +154,7 @@ extension ViewerModel {
             },
             transition: { [weak self] in
                 guard let self, canFinishExit(of: document, epoch: exitEpoch) else { return }
-                if strandedDocument === document {
+                if let document, strandedDocument === document {
                     strandedDocument = nil
                     recoveryWindow = nil
                 }

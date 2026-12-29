@@ -48,10 +48,14 @@ final class ViewerWindowCoordinator {
         window ?? makeWindow(prepareToOpen: prepareToOpen)
     }
 
-    func presentViewer() {
+    private func cancelPendingReveal() {
         pendingPresentationAssetID = nil
         presentationTask?.cancel()
         presentationTask = nil
+    }
+
+    func presentViewer() {
+        cancelPendingReveal()
         let window = viewerWindow()
         if !window.isVisible {
             refreshHiddenViewerHost()
@@ -64,19 +68,17 @@ final class ViewerWindowCoordinator {
     func requestPresentation(awaiting assetID: URL? = nil) {
         let window = viewerWindow()
         guard !window.isVisible else {
-            pendingPresentationAssetID = nil
-            presentationTask?.cancel()
-            presentationTask = nil
+            cancelPendingReveal()
             present(window)
             return
         }
         if let assetID {
             let normalizedAssetID = assetID.standardizedFileURL
-            let isCommitted = committedAssetID(in: viewer.state) == normalizedAssetID
+            let isCommitted = viewer.state.asset?.id == normalizedAssetID
                 && viewer.pendingAsset?.id != normalizedAssetID
                 && viewer.pendingCandidate == nil
             if isCommitted {
-                pendingPresentationAssetID = nil
+                cancelPendingReveal()
                 presentCommitted(window)
                 return
             }
@@ -129,6 +131,7 @@ final class ViewerWindowCoordinator {
                     pendingCandidate: pendingCandidate
                 )
             },
+            openingCancelled: { [weak self] in self?.cancelPendingReveal() },
             passwordPromptDidAppear: { [weak self] in
                 self?.presentPendingPasswordPrompt()
             },
@@ -224,14 +227,12 @@ final class ViewerWindowCoordinator {
             && pendingAsset == nil
             && pendingCandidate == nil
         if replacementFailed {
-            self.pendingPresentationAssetID = nil
-            presentationTask?.cancel()
-            presentationTask = nil
+            cancelPendingReveal()
             if !window.isVisible { refreshHiddenViewerHost() }
             present(window)
             return
         }
-        guard committedAssetID(in: state) == pendingPresentationAssetID,
+        guard state.asset?.id == pendingPresentationAssetID,
               pendingAsset?.id != pendingPresentationAssetID
         else { return }
         if pendingCandidate?.state == .committed {
@@ -255,9 +256,7 @@ final class ViewerWindowCoordinator {
 
     private func presentPendingPasswordPrompt() {
         guard let window, !window.isVisible, pendingPresentationAssetID != nil else { return }
-        pendingPresentationAssetID = nil
-        presentationTask?.cancel()
-        presentationTask = nil
+        cancelPendingReveal()
         refreshHiddenViewerHost()
         present(window)
     }
@@ -272,7 +271,7 @@ final class ViewerWindowCoordinator {
         presentationTask = Task { [weak self, weak window] in
             guard let self, let window, !Task.isCancelled,
                   self.pendingPresentationAssetID == pendingPresentationAssetID,
-                  committedAssetID(in: viewer.state) == pendingPresentationAssetID,
+                  viewer.state.asset?.id == pendingPresentationAssetID,
                   viewer.pendingAsset?.id != pendingPresentationAssetID,
                   viewer.pendingCandidate == nil
             else { return }

@@ -16,6 +16,7 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
     private var menuController: OneViewMenuController?
     private var recoveredDrafts: RecoveredTextDrafts?
     private var pendingOpenURLs: [URL] = []
+    private var pendingDrawing: SVGOpeningRequest?
     private var terminationTask: Task<Void, Never>?
     private var secondaryWindowCoordinators: [ViewerWindowCoordinator] = []
     private weak var lastActiveWindowCoordinator: ViewerWindowCoordinator?
@@ -145,9 +146,10 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_: Notification) {
-        let opening = initialDrawingRequest()
-        let window = windowCoordinator.viewerWindow(prepareToOpen: !pendingOpenURLs.isEmpty)
+        let opening = pendingDrawing ?? initialDrawingRequest()
+        pendingDrawing = nil
         let openedAssetID = openPendingFile(opening)
+        let window = windowCoordinator.viewerWindow(prepareToOpen: openedAssetID != nil)
         windowCoordinator.requestPresentation(awaiting: openedAssetID)
         showDrafts(automatic: true)
         if let runtimeVerification {
@@ -167,8 +169,11 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
     func application(_: NSApplication, open urls: [URL]) {
         guard !urls.isEmpty else { return }
         guard windowCoordinator.hasWindow else {
-            for url in urls where !pendingOpenURLs.contains(url) {
+            for url in urls where url.isFileURL && !pendingOpenURLs.contains(url) {
                 pendingOpenURLs.append(url)
+                // The first requested file is the selected one, even when
+                // Launch Services delivers more URLs before launch completes.
+                if pendingOpenURLs.count == 1 { pendingDrawing = initialDrawingRequest() }
             }
             return
         }
@@ -286,7 +291,7 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func initialDrawingRequest() -> SVGOpeningRequest? {
-        guard pendingOpenURLs.count == 1, let url = pendingOpenURLs.first,
+        guard let url = pendingOpenURLs.first,
               url.pathExtension.lowercased() == "svg", let screen = NSScreen.main else { return nil }
         return viewer.candidateFactory.beginSVGOpening(
             url, backing: screen.backingScaleFactor, available: screen.visibleFrame.size,
@@ -298,11 +303,7 @@ final class OneViewApplicationDelegate: NSObject, NSApplicationDelegate {
         guard let first = pendingOpenURLs.first else { return nil }
         let urls = pendingOpenURLs
         pendingOpenURLs = []
-        if let opening, urls.count == 1 {
-            viewer.open(first, svgOpening: opening)
-        } else {
-            viewer.open(urls)
-        }
+        viewer.open(urls, svgOpening: opening)
         return first.standardizedFileURL
     }
 }

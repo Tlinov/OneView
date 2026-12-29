@@ -298,7 +298,9 @@ extension ViewerPresentationGeometryController {
             preservesExistingFileFrame: preservesExistingFileFrame
         )
         self.minimumContentSize = minimumContentSize
-        window.contentMinSize = minimumContentSize
+        if window.contentMinSize != minimumContentSize {
+            window.contentMinSize = minimumContentSize
+        }
 
         let current = window.frame
         let fittedFrameSize = preservesExistingFileFrame ? current.size

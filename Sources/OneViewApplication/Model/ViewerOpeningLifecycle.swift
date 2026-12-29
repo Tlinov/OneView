@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import OneView
 
@@ -15,6 +16,8 @@ extension ViewerModel {
     }
 
     func cancelOpening() {
+        // Drop the reveal request before rollback publishes the previous file.
+        pending.cancelled.send()
         loadingTask?.cancel()
         loadingTask = nil
         pendingNavigationHeaderHint = false

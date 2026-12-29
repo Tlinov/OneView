@@ -40,11 +40,11 @@ struct ViewerScreen: View {
                         switch viewer.visibleFileState {
                         case let .presented(asset, presentation):
                             if case .pdf = presentation { EmptyView() } else {
-                                ViewerFileHeader(asset: asset, presentation: presentation)
+                                fileHeader(for: asset, presentation: presentation)
                                     .transition(.opacity)
                             }
                         case let .failed(asset, _):
-                            ViewerFileHeader(asset: asset, presentation: nil)
+                            fileHeader(for: asset, presentation: nil)
                                 .transition(.opacity)
                         case .empty: EmptyView()
                         }
@@ -236,6 +236,15 @@ struct ViewerScreen: View {
         )
     }
 
+    private func fileHeader(
+        for asset: ImageAsset, presentation: PreparedPresentation?, pdfControls: PDFReaderControls? = nil
+    ) -> ViewerFileHeader {
+        ViewerFileHeader(
+            viewer: viewer, context: viewer.visibleFileContext, asset: asset,
+            presentation: presentation, pdfControls: pdfControls
+        )
+    }
+
     private func pdfContent(
         asset: ImageAsset,
         presentation: PDFPresentationController,
@@ -257,7 +266,7 @@ struct ViewerScreen: View {
             ),
             showsControls: viewer.showsTopHeader,
             chrome: { readerControls in
-                ViewerFileHeader(asset: asset, presentation: .pdf(presentation), pdfControls: readerControls)
+                fileHeader(for: asset, presentation: .pdf(presentation), pdfControls: readerControls)
             }
         )
         .background { PDFNavigatorChromeHold(presentation: presentation) }

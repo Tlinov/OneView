@@ -54,6 +54,13 @@ extension ViewerModel {
         case empty
         case presented(ImageAsset, PreparedPresentation)
         case failed(ImageAsset, String)
+
+        var asset: ImageAsset? {
+            switch self {
+            case let .presented(asset, _), let .failed(asset, _): asset
+            case .empty: nil
+            }
+        }
     }
 
     struct PresentationHandoff {

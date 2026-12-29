@@ -7,6 +7,25 @@ import Testing
 
 struct ViewerModelTests {
     @MainActor
+    @Test func changingTheColdFileUpdatesItsNameEvenWhileTheStatusStaysVisible() {
+        let viewer = ViewerModel()
+        let first = ImageAsset(url: URL(fileURLWithPath: "/tmp/first.svg"))
+        let second = ImageAsset(url: URL(fileURLWithPath: "/tmp/second.svg"))
+        viewer.publishPendingAsset(first)
+        var updates = 0
+        let observation = viewer.objectWillChange.sink { updates += 1 }
+        defer { observation.cancel() }
+        viewer.publishPendingAsset(second)
+        #expect(updates == 1)
+        #expect(viewer.showsOpeningStatus)
+        #expect(viewer.coldPendingAsset?.name == second.name)
+        viewer.publishPendingAsset(nil)
+        #expect(updates == 2)
+        #expect(!viewer.showsOpeningStatus)
+        #expect(viewer.coldPendingAsset == nil)
+    }
+
+    @MainActor
     @Test func singleTogglePinsUnpinsAndDismissesNavigationHint() async throws {
         let viewer = ViewerModel(
             pipeline: RasterPipeline(decoder: ViewerTestDecoder()),

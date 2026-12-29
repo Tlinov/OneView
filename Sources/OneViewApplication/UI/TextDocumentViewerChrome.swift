@@ -163,13 +163,14 @@ struct TextDocumentViewerChrome: View {
 
 struct TextViewModeButton: View {
     @EnvironmentObject private var viewer: ViewerModel
+    @ObservedObject var pending: ViewerModel.PendingLoad
     @ObservedObject var presentation: TextPresentationController
 
     var body: some View {
         if presentation.offersTextViews {
             TextViewModeControl(
                 showsSource: presentation.viewMode == .source,
-                isEnabled: viewer.canToggleTextViewMode,
+                isEnabled: viewer.canToggleTextViewMode(whileOpening: pending.asset),
                 toggle: viewer.toggleTextViewMode
             )
             .frame(width: 28, height: 28)

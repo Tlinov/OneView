@@ -2,7 +2,8 @@ import OneView
 import SwiftUI
 
 struct ViewerFileHeader: View {
-    @EnvironmentObject private var viewer: ViewerModel
+    let viewer: ViewerModel
+    let context: ViewerModel.VisibleFileContext?
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var systemColorScheme
     @State private var showsDetails = false
@@ -28,14 +29,15 @@ struct ViewerFileHeader: View {
             }
             if let pdfControls { pdfControls.inlineControls }
             if case let .text(text) = presentation {
-                TextViewModeButton(presentation: text)
+                TextViewModeButton(pending: viewer.pending, presentation: text)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    if let label = Self.compactPositionLabel(context: viewer.visibleFileContext) {
-                        Text(label).font(.caption).foregroundStyle(.secondary).monospacedDigit().fixedSize()
+            HStack(spacing: 0) {
+                if let label = Self.compactPositionLabel(context: context) {
+                    ViewThatFits(in: .horizontal) {
+                        Text(label).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                            .padding(.trailing, 8).fixedSize()
+                        Color.clear.frame(width: 0, height: 0)
                     }
-                    fileMenu
                 }
                 fileMenu
             }
@@ -94,8 +96,9 @@ struct ViewerFileHeader: View {
     }
 
     private var fileMenu: some View {
-        Menu {
-            if let label = Self.positionLabel(context: viewer.visibleFileContext) { Text(label) }
+        let actionsLabel = OneViewL10n.string("viewer.file_actions")
+        return Menu {
+            if let label = Self.positionLabel(context: context) { Text(label) }
             if let pdfControls {
                 pdfControls.actions
                 Divider()
@@ -108,8 +111,8 @@ struct ViewerFileHeader: View {
             MediaFileContextMenu(asset: asset, actions: .shared, showDetails: { showsDetails = true })
         } label: { Image(systemName: "ellipsis.circle") }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .help(OneViewL10n.string("viewer.file_actions"))
-            .accessibilityLabel(OneViewL10n.string("viewer.file_actions"))
+            .help(actionsLabel)
+            .accessibilityLabel(actionsLabel)
     }
 
     static func compactPositionLabel(context: ViewerModel.VisibleFileContext?) -> String? {

@@ -223,7 +223,7 @@ struct PDFPresentationIntegrationTests {
             pipeline: RasterPipeline(decoder: PDFForbiddenRasterDecoder(probe: probe))
         )
         let host = PDFPresentationTestWindow.shared.host
-        let pendingMount = viewer.$pendingCandidate.sink { candidate in
+        let pendingMount = viewer.pending.$candidate.sink { candidate in
             host.mount(candidate?.presentation)
         }
         defer {

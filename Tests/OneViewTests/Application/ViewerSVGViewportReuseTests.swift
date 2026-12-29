@@ -43,8 +43,18 @@ struct ViewerSVGViewportReuseTests {
         #expect(scroll.magnificationMode == .custom)
         #expect(scroll.presentationMagnification > scroll.fittedMagnification)
 
+        var redraws = 0
+        let observation = viewer.objectWillChange.sink { redraws += 1 }
         viewer.showNext()
+        observation.cancel()
+        #expect(redraws == 0)
+        #expect(viewer.pendingAsset?.url == second.standardizedFileURL)
+        #expect(viewer.visibleFileContext?.asset.presentationSessionID == firstSession)
+        #expect(viewer.visibleFileContext?.position == 1)
+        #expect(window.title == first.lastPathComponent)
         let replacement = try await mounted(second, in: coordinator)
+        #expect(viewer.visibleFileContext?.position == 2)
+        #expect(viewer.showsTopHeader)
         let secondSession = try #require(viewer.visibleFileContext?.asset.presentationSessionID)
         #expect(firstSession != secondSession)
         #expect(reveals == [first.lastPathComponent, second.lastPathComponent])

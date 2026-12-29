@@ -131,7 +131,7 @@ extension ViewerWindowCoordinator {
         if pendingPresentationAssetID == normalized || viewer.pendingAsset?.id == normalized {
             return true
         }
-        return committedAssetID(in: viewer.state) == normalized
+        return viewer.state.asset?.id == normalized
     }
 
     func cascadeWindow(from referenceWindow: NSWindow?) {
@@ -167,15 +167,6 @@ extension ViewerWindowCoordinator {
         pendingPresentationAssetID = nil
         preparationHostView?.mount(nil)
         windowDidClose?(self)
-    }
-
-    func committedAssetID(in state: ViewerModel.State) -> URL? {
-        switch state {
-        case let .presented(asset, _), let .failed(asset, _):
-            asset.id
-        case .empty:
-            nil
-        }
     }
 
     func mountPending(_ candidate: PresentationCandidate?) {

@@ -81,6 +81,23 @@ extension SVGWebEnvironmentTests {
         #expect(try pixel(image) == [0, 0, 255, 255])
     }
 
+    @Test func anEarlyReadFailureOnlyBelongsToTheVersionThatFailed() async throws {
+        let file = try vectorFixture(Self.drawing)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let resolver = PresentationResolver { _ in throw PresentationPreparationError.unreadable }
+        let factory = PresentationCandidateFactory(resolver: resolver)
+        let opening = try #require(factory.beginSVGOpening(
+            file, backing: 2, available: CGSize(width: 512, height: 512), minimum: .zero
+        ))
+        await #expect(throws: PresentationPreparationError.self) {
+            _ = try await opening.value(for: file)
+        }
+        try Data("<svg xmlns='http://www.w3.org/2000/svg' width='300' height='200'/>".utf8)
+            .write(to: file, options: .atomic)
+        let stale = try await opening.value(for: file)
+        #expect(stale == nil)
+    }
+
     @Test func cameraChangesReplaceOnlyTheCurrentFrameAndRetirementNeverCreatesWebKit() async throws {
         let file = try vectorFixture(Self.drawing)
         defer { try? FileManager.default.removeItem(at: file) }

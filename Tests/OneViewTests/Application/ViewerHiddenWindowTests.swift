@@ -6,6 +6,33 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct ViewerHiddenWindowTests {
+    @Test func windowBindsAnAlreadyRequestedDrawingAndRevealsItOnce() async throws {
+        let fixture = try HiddenSVGWindow()
+        defer { fixture.close() }
+        let viewer = fixture.viewer
+        let second = fixture.url.deletingLastPathComponent().appendingPathComponent("second.svg")
+        try FileManager.default.copyItem(at: fixture.url, to: second)
+        let opening = try #require(viewer.candidateFactory.beginSVGOpening(
+            fixture.url, backing: NSScreen.main?.backingScaleFactor ?? 1,
+            available: CGSize(width: 720, height: 520), minimum: ViewerWindowSizingPolicy.minimumViewport
+        ))
+        viewer.open([fixture.url, second], svgOpening: opening)
+        #expect(viewer.showsOpeningStatus)
+        #expect(!fixture.coordinator.hasWindow)
+        #expect(fixture.window.title == fixture.url.lastPathComponent)
+        fixture.coordinator.requestPresentation(awaiting: fixture.url)
+        await viewer.loadingTask?.value
+        await fixture.finishMount()
+
+        let asset = try #require(viewer.visibleFileContext?.asset)
+        #expect(asset.id == fixture.url.standardizedFileURL)
+        #expect(viewer.catalog.map(\.url) == [fixture.url, second].map(\.standardizedFileURL))
+        #expect(fixture.revealedSessions == [asset.presentationSessionID])
+        #expect(!viewer.showsOpeningStatus)
+        #expect(viewer.presentationHandoff == nil)
+        #expect(fixture.revealedCanvas?.nativeImage != nil)
+    }
+
     @Test func aHiddenWindowRevealsTheSameCanvasAndFrameOnlyAfterItsReceipt() async throws {
         let fixture = try HiddenSVGWindow()
         defer { fixture.close() }
@@ -48,6 +75,9 @@ struct ViewerHiddenWindowTests {
         let (oldAsset, oldSVG) = try await fixture.stage()
         fixture.mount(oldSVG.canvasView)
         fixture.viewer.cancelOpening()
+        #expect(fixture.coordinator.pendingPresentationAssetID == nil)
+        #expect(!fixture.coordinator.matchesOpenFile(fixture.url))
+        #expect(fixture.coordinator.canAcceptOpenInPlace)
 
         fixture.viewer.open(fixture.url)
         fixture.coordinator.requestPresentation(awaiting: fixture.url)

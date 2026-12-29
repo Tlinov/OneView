@@ -85,7 +85,7 @@ extension ViewerModel {
         }
         documentPagePrefetch.cancel()
         frameTargetIndex = 0
-        pageTargetIndex = 0
+        if pageTargetIndex != 0 { pageTargetIndex = 0 }
         inFlightImageRequest = nil
         failedImageRequest = nil
         completedImageDemand = nil

@@ -333,16 +333,12 @@ private extension SVGPresentationController {
         }
 
         let revision = canvasView.viewportRevision
-        async let receipt = frameProbe.animationFrameViewportReceipt(in: webView, timeout: deadline.remaining())
         var rect = webView.convert(request.documentRect, from: canvasView).intersection(webView.bounds)
         if rect.isEmpty { rect = webView.bounds }
         var zoomPreview: NSImage?
-        try await frameProbe.confirmCompositorFrame(
-            in: webView, rect: rect, timeout: deadline.remaining()
-        ) { image in
+        let metrics = try await frameProbe.confirmedViewport(in: webView, rect: rect, deadline: deadline) { image in
             if needsZoomPreview { zoomPreview = image }
         }
-        let metrics = try await receipt
         try deadline.check()
         try Task.checkCancellation()
         guard !isInvalidated, revision == canvasView.viewportRevision else { throw CancellationError() }

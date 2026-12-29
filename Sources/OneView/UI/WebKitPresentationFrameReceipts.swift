@@ -74,15 +74,32 @@ extension WebKitFrameProbe {
         didPaint?(image)
     }
 
-    /// The snapshot after screen updates proves the paint. A hidden document
-    /// can report its identity or computed layout even with its display link stopped.
+    /// On a pinch WebKit can publish the new scale before the new width.
+    /// Use the post-update snapshot as the barrier before sampling either.
+    func confirmedViewport(
+        in webView: WKWebView, rect: CGRect, deadline: PresentationReadinessDeadline,
+        didPaint: @escaping (NSImage) -> Void
+    ) async throws -> WebKitViewportFrameReceipt {
+        try await confirmCompositorFrame(
+            in: webView, rect: rect, timeout: deadline.remaining(), didPaint: didPaint
+        )
+        try Task.checkCancellation()
+        let value = try await callAsyncJavaScript(
+            "return \(WebKitViewportFrameReceipt.captureScript);", in: webView, timeout: deadline.remaining()
+        )
+        guard let receipt = WebKitViewportFrameReceipt(value) else {
+            throw PresentationPreparationError.renderingFailed
+        }
+        return receipt
+    }
+
     private func frameReceipt(
-        _ read: String, in webView: WKWebView, timeout: Duration
+        _ read: String, in webView: WKWebView, timeout: Duration, readsHiddenIdentity: Bool = false
     ) async throws -> Any? {
         try await callAsyncJavaScript(
             """
             const read = () => { \(read) };
-            if (document.hidden) return read();
+            \(readsHiddenIdentity ? "if (document.hidden) return read();" : "")
             await new Promise(resolve => {
               const capture = () => { clearTimeout(fallback); resolve(); };
               const frameRequest = requestAnimationFrame(capture);
@@ -113,7 +130,7 @@ extension WebKitFrameProbe {
               visibleGeneration: state.visibleGeneration || 0
             };
             """,
-            in: webView, timeout: timeout
+            in: webView, timeout: timeout, readsHiddenIdentity: true
         )
         guard let payload = value as? [String: Any],
               let visibleDocumentID = payload["visibleDocumentID"] as? String,

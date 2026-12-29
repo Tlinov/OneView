@@ -39,10 +39,16 @@ struct SVGPresentationIntegrationTests {
             snapshotStarter: { webView, configuration, completion in
                 #expect(configuration.rect == webView.bounds)
                 #expect(configuration.snapshotWidth?.doubleValue == 320)
-                snapshotCount += 1
-                completion(.success(NSImage(size: webView.bounds.size)))
+                #expect(configuration.afterScreenUpdates)
+                Task { @MainActor in
+                    await Task.yield()
+                    #expect(liveFrameReceiptCount == 0)
+                    snapshotCount += 1
+                    completion(.success(NSImage(size: webView.bounds.size)))
+                }
             },
             asyncJavaScriptStarter: { webView, _, _, completion in
+                #expect(snapshotCount == 1)
                 liveFrameReceiptCount += 1
                 completion(.success([
                     "width": webView.bounds.width / webView.magnification,

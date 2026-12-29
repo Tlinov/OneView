@@ -211,8 +211,8 @@
       },
       {
         "artifact": "text-document-runtime.min.js",
-        "bytes": 183818,
-        "sha256": "0a47103745137ffd17481887af82eafd8fb206161270bd9624baaa444c6ea5ac",
+        "bytes": 184910,
+        "sha256": "b1c16c02c557b3b02ae140a8d7d6af60df6976bd90c96aac610fa7e5c3508472",
         "entryPoint": "scripts/diagram-renderer/src/TextDocumentRuntime.js",
         "imports": [
           "text-document-chunk-IIDTGWGL.js",
@@ -477,8 +477,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentEditor.js",
-      "bytes": 12554,
-      "sha256": "ca06a01a5050c9ea0cfc671841c1e1d61af3d2472d776272418066d10f02ceba"
+      "bytes": 12752,
+      "sha256": "f04ffd3991c4787d81bfd430afd63191f4fb4a984f1e1f138c35e50af2b96982"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentEditorConfiguration.js",
@@ -552,8 +552,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentReading.js",
-      "bytes": 9157,
-      "sha256": "197e3ee70e25d2f1b0a1be7b5f8ec9228eaaa9e1484061b8121b4e46873af578"
+      "bytes": 9168,
+      "sha256": "0bb4a408e24850a9d0b18686a28280ec20b10fb516d106f186ea26b14267fd47"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentRuntime.js",
@@ -587,8 +587,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentTransactionLifecycle.js",
-      "bytes": 8679,
-      "sha256": "443d2657c88d5163240fd3aebab22e62a6b12bf2f286f5d3728abbfd68fb22be"
+      "bytes": 10189,
+      "sha256": "aa81b8fd5646379e0536c01303888dfc7524636c7d1fc3ce5800864cc3625284"
     },
     {
       "artifact": "scripts/diagram-renderer/src/TextDocumentViewportLifecycle.js",
@@ -604,6 +604,11 @@
       "artifact": "scripts/diagram-renderer/src/TextStructuredLanguages.js",
       "bytes": 3996,
       "sha256": "dbee2de9d46ea0fa6d637c60be17a90766a931c31802cf1aa34b35fdf7fb6f6a"
+    },
+    {
+      "artifact": "scripts/diagram-renderer/verify-diagram-transactions.mjs",
+      "bytes": 6039,
+      "sha256": "61810e2888672666b58dfbce5fb1c9c619d4bf9741498fc3fca4ad552e71355c"
     },
     {
       "artifact": "scripts/diagram-renderer/verify-formatting.mjs",
@@ -622,8 +627,8 @@
     },
     {
       "artifact": "scripts/diagram-renderer/verify.mjs",
-      "bytes": 17430,
-      "sha256": "358b74aa2adfb955f01fcdf82f96c57b6b44538fdf1c372f5a1550519a9aa0c8"
+      "bytes": 17542,
+      "sha256": "2afc1d82db8ec911819254aed6c41d8d13d87d45783fd374045c0805ff7ca3a8"
     }
   ]
 }

@@ -39,8 +39,7 @@ export class TextDocumentEditor {
     this.transactions = new TextDocumentTransactions(this);
     this.commitCount = 0;
     this.visibleGeneration = 0;
-    this.localRenderToken = 0;
-    this.localRenderTimer = null;
+    this.localRender = null;
     this.lastError = null;
     this.view = new EditorView({
       parent,
@@ -101,31 +100,43 @@ export class TextDocumentEditor {
     this.scheduleLocalDiagramRender();
   }
 
+  cancelLocalDiagramRender() {
+    if (!this.localRender) return false;
+    clearTimeout(this.localRender.timer);
+    this.localRender = null;
+    return true;
+  }
+
   scheduleLocalDiagramRender() {
-    clearTimeout(this.localRenderTimer);
-    this.localRenderTimer = null;
-    const token = ++this.localRenderToken;
+    this.cancelLocalDiagramRender();
     if (!this.isMarkdown && (this.profile.kind !== "mermaid" || this.displayMode === "source")) return;
     if (this.isMarkdown && !this.diagramBlocks.length && !hasDiagramFence(this.view.state)) return;
+    if (this.transactions.deferLocalDiagramRender()) return;
     const revision = this.committedRevision;
     const context = this.context;
-    this.localRenderTimer = setTimeout(async () => {
-      this.localRenderTimer = null;
-      if (token !== this.localRenderToken || context !== this.context || revision !== this.committedRevision) return;
-      if (this.isMarkdown && hasDiagramFence(this.view.state)) {
-        ensureSyntaxTree(this.view.state, this.view.state.doc.length, 100);
-      }
-      const blocks = mermaidBlocks(this.view.state, this.isMarkdown ? { kind: "markdown" } : this.profile);
-      if (samePreparedDiagramBlocks(blocks, this.diagramBlocks, this.diagramResults)) {
+    const job = this.localRender = {};
+    const current = () => this.localRender === job && context === this.context && revision === this.committedRevision;
+    job.timer = setTimeout(async () => {
+      job.timer = null;
+      try {
+        if (!current()) return;
+        if (this.isMarkdown && hasDiagramFence(this.view.state)) {
+          ensureSyntaxTree(this.view.state, this.view.state.doc.length, 100);
+        }
+        const blocks = mermaidBlocks(this.view.state, this.isMarkdown ? { kind: "markdown" } : this.profile);
+        if (samePreparedDiagramBlocks(blocks, this.diagramBlocks, this.diagramResults)) {
+          this.diagramBlocks = blocks;
+          return;
+        }
+        const results = await this.renderDiagrams(blocks, revision, this.vocabulary);
+        if (!current()) return;
         this.diagramBlocks = blocks;
-        return;
+        this.diagramResults = results;
+        this.lastError = firstDiagramFailureCode(results);
+        this.refreshPreview();
+      } finally {
+        if (this.localRender === job) this.localRender = null;
       }
-      const results = await this.renderDiagrams(blocks, revision, this.vocabulary);
-      if (token !== this.localRenderToken || context !== this.context || revision !== this.committedRevision) return;
-      this.diagramBlocks = blocks;
-      this.diagramResults = results;
-      this.lastError = firstDiagramFailureCode(results);
-      this.refreshPreview();
     }, 120);
   }
 

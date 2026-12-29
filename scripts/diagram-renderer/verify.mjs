@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { compactReferenceLabel } from './src/MarkdownReferencePresentation.js'
 import { verifyProseEditing } from './verify-prose.mjs'
 import { verifyFormattingCommands } from './verify-formatting.mjs'
+import { verifyDiagramTransactions } from './verify-diagram-transactions.mjs'
 import { verifyMathRendering } from './verify-math.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -87,6 +88,7 @@ const analyzer = new globalThis.MermaidDiagramRenderer({
   officialMermaidURL: 'oneview-renderer://assets/mermaid.min.js',
 })
 verifyCompatibilityAnalyzer(analyzer)
+await verifyDiagramTransactions()
 const workerReceipt = await verifyWorker()
 
 const runtimeBudget = runtimeBudgetReceipt()

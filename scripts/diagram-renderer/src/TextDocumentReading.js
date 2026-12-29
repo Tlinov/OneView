@@ -31,11 +31,10 @@ export async function setDocumentView(editor, mode, id) {
   editor.view.dispatch({ changes: prose.changes, effects, annotations: Transaction.addToHistory.of(false) });
   if (!isMounted()) return false;
   editor.displayMode = mode;
-  editor.localRenderToken++;
   if (mode === "automatic") {
     editor.refreshPreview();
     editor.scheduleLocalDiagramRender();
-  }
+  } else editor.cancelLocalDiagramRender();
   return true;
 }
 

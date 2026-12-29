@@ -9,6 +9,7 @@ export class TextDocumentTransactions {
   constructor(editor) {
     this.editor = editor;
     this.preparationRevision = 0;
+    this.diagramPreparation = null;
     this.preparedDocument = null;
     this.installedDocument = null;
   }
@@ -20,6 +21,35 @@ export class TextDocumentTransactions {
     }
     this.preparationRevision = payload.revision;
     this.editor.pendingRevision = Math.max(this.editor.pendingRevision, payload.revision);
+    // Both documents share one worker. A local render of the visible document
+    // would otherwise switch it back and cancel the candidate's layout.
+    const deferred = this.editor.cancelLocalDiagramRender() || !!this.diagramPreparation?.deferred;
+    this.diagramPreparation = { revision: payload.revision, deferred };
+    try {
+      const result = await this.buildCandidate(payload);
+      if (result.status === "stale") this.resumeLocalDiagramRender(payload.revision);
+      return result;
+    } catch (error) {
+      this.resumeLocalDiagramRender(payload.revision);
+      throw error;
+    }
+  }
+
+  deferLocalDiagramRender() {
+    if (!this.diagramPreparation) return false;
+    this.diagramPreparation.deferred = true;
+    return true;
+  }
+
+  resumeLocalDiagramRender(revision) {
+    if (this.diagramPreparation?.revision !== revision) return;
+    const { deferred } = this.diagramPreparation;
+    this.diagramPreparation = null;
+    this.editor.diagramRenderer.beginRevision(this.editor.committedRevision);
+    if (deferred) this.editor.scheduleLocalDiagramRender();
+  }
+
+  async buildCandidate(payload) {
     const profile = validateProfile(payload.presentationProfile);
     const mode = payload.viewMode;
     const vocabulary = payload.vocabulary;
@@ -68,7 +98,7 @@ export class TextDocumentTransactions {
 
   async installPreparedDocument(revision) {
     const candidate = this.preparedDocument;
-    if (!candidate || candidate.payload.revision !== revision) {
+    if (!candidate || candidate.payload.revision !== revision || this.preparationRevision !== revision) {
       throw bridgeError("candidate_missing", "Prepared document is unavailable");
     }
     if (this.installedDocument?.candidate === candidate) return this.editor.result("installed");
@@ -81,6 +111,7 @@ export class TextDocumentTransactions {
       acknowledged: false,
     };
     this.preparedDocument = null;
+    this.diagramPreparation = null;
     this.applyCandidate(candidate);
     await this.waitForInstalledLayout(revision);
     return this.editor.result("installed");
@@ -137,7 +168,8 @@ export class TextDocumentTransactions {
     // observes a different revision and can no longer populate the prepared
     // slot after native cancellation has completed.
     this.preparationRevision = Math.max(this.preparationRevision, revision + 1);
-    this.editor.pendingRevision = this.editor.committedRevision;
+    if (this.editor.pendingRevision === revision) this.editor.pendingRevision = this.editor.committedRevision;
+    this.resumeLocalDiagramRender(revision);
     return this.editor.result("discarded");
   }
 
@@ -165,6 +197,7 @@ export class TextDocumentTransactions {
       state: this.editor.view.state,
       diagramBlocks: this.editor.diagramBlocks,
       diagramResults: this.editor.diagramResults,
+      deferredDiagramRender: this.diagramPreparation?.deferred,
       lastError: this.editor.lastError,
       isEditable: this.editor.isEditable,
       visibleGeneration: this.editor.visibleGeneration,
@@ -189,6 +222,7 @@ export class TextDocumentTransactions {
   }
 
   restorePresentation(previous) {
+    this.editor.cancelLocalDiagramRender();
     this.editor.context = previous.context;
     this.editor.profile = previous.profile;
     this.editor.displayMode = previous.displayMode;
@@ -202,6 +236,7 @@ export class TextDocumentTransactions {
     this.editor.committedRevision = previous.committedRevision;
     this.editor.commitCount = previous.commitCount;
     this.installState(previous.state);
+    if (previous.deferredDiagramRender) this.editor.scheduleLocalDiagramRender();
   }
 
   installState(state) {
